@@ -584,3 +584,158 @@ await test('the organization sees all reports and schedules it may read', async 
     1,
   )
 })
+
+await test('old active links stay visible and a public table retains its total', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const manager = await stamp(t, owner, a)
+  const id = DocumentId.parse(randomUUID())
+  const table = { columns: ['Page'], numeric: [], rows: [['/']], total: 237 }
+  await storeDocument(t.app, manager, a, {
+    id,
+    title: 'Search',
+    version: null,
+    maximumCents: 0,
+    body: { ...body, sections: [{ ...body.sections[0]!, table }] },
+  })
+  const link = await reportLinks.createLink(t.app, manager, a, id, { expiry: 'never', confirmed: true })
+  const opened = await reportLinks.openReport(t.app, { id: link.id, secret: link.secret }, randomUUID())
+  assert.ok(opened.state === 'ready')
+  assert.deepEqual(opened.report.sections[0]?.table, table)
+  await t.admin.query(
+    `INSERT INTO app.public_report_link(id,workspace_id,document_id,organization_id,secret_hash,
+    content,created_by,created_at,revoked_at,epoch)
+    SELECT left(md5(n::text),12),workspace_id,document_id,organization_id,repeat(md5(n::text),2),
+    content,created_by,created_at+n,created_at+n,epoch
+    FROM app.public_report_link CROSS JOIN generate_series(1,51) n WHERE id=$1`,
+    [link.id],
+  )
+  const links = await reportLinks.listLinks(t.app, manager, a, id)
+  assert.equal(links.items.length, 50)
+  assert.equal(links.items[0]?.id, link.id)
+})
+
+await test('a browser confirmation cannot create a second delivery after a lost response', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const manager = await stamp(t, owner, a)
+  const id = await save(t, manager, a)
+  await t.admin.query(
+    `INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+    VALUES('smtp.test',587,'starttls','reports@studio.example',1,$1)`,
+    [Date.now()],
+  )
+  const input = {
+    delivery: randomUUID(),
+    recipients: ['report@kunde.example'],
+    expiry: '90d',
+    confirmed: true,
+  } as const
+  const send = () =>
+    reportDelivery.send(t.app, manager, origin, a, id, { ...input, recipients: [...input.recipients] })
+  await send()
+  await assert.rejects(send(), fails('conflict'))
+  assert.deepEqual(
+    (await reportDelivery.deliveries(t.app, manager, a, id)).items.map((m) => m.id),
+    [input.delivery],
+  )
+  assert.equal((await t.admin.query('SELECT 1 FROM app.mail_outbox')).rowCount, 1)
+  assert.equal((await reportLinks.listLinks(t.app, manager, a, id)).items.length, 1)
+})
+
+await test('a full outbox leaves the whole delivery planned until both messages fit', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const manager = await stamp(t, owner, a)
+  const id = await save(t, manager, a)
+  const worker = await t.worker()
+  try {
+    const recipients = ['anna@kunde.example', 'ben@kunde.example']
+    const planned = await reportDelivery.deliver(t.app, manager, origin, a, id, {
+      recipients,
+      expiry: '90d',
+      confirmed: true,
+      at: Date.now() + day,
+    })
+    assert.ok(planned.state === 'planned')
+    await t.admin.query('UPDATE app.report_send SET due_at=1 WHERE id=$1', [planned.id])
+    await t.admin.query(
+      `INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+       VALUES('smtp.test',587,'starttls','reports@studio.example',1,1)`,
+    )
+    await t.admin.query(
+      `INSERT INTO app.mail_outbox(idempotency,purpose,recipient,subject,text_body,created_at)
+       SELECT 'fill:'||n,'message','other@kunde.example','Other','Body',$1 FROM generate_series(1,999) n`,
+      [Date.now()],
+    )
+    const sent = async () =>
+      (
+        await t.admin.query<{ recipient: string }>(
+          'SELECT recipient FROM app.mail_outbox WHERE recipient=ANY($1) ORDER BY recipient',
+          [recipients],
+        )
+      ).rows.map((row) => row.recipient)
+    await reportDelivery.sendDue(worker)
+    const history = await reportDelivery.deliveries(t.app, manager, a, id)
+    assert.deepEqual(
+      history.items.map((m) => [m.id, m.state, m.failure]),
+      [[planned.id, 'planned', null]],
+    )
+    assert.deepEqual(await sent(), [])
+    assert.equal((await reportLinks.listLinks(t.app, manager, a, id)).items.length, 0)
+    await t.admin.query(
+      "UPDATE app.mail_outbox SET state='sent',finished_at=$1 WHERE idempotency='fill:1'",
+      [Date.now()],
+    )
+    await reportDelivery.sendDue(worker)
+    await reportDelivery.sendDue(worker)
+    assert.deepEqual(await sent(), recipients)
+    assert.equal((await reportLinks.listLinks(t.app, manager, a, id)).items.length, 1)
+  } finally {
+    await worker.close()
+  }
+})
+
+await test('a refusal at link creation rolls back the queued mail and keeps the reason', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const manager = await stamp(t, owner, a)
+  const id = await save(t, manager, a)
+  const worker = await t.worker()
+  try {
+    const planned = await reportDelivery.deliver(t.app, manager, origin, a, id, {
+      recipients: ['report@kunde.example'],
+      expiry: '90d',
+      confirmed: true,
+      at: Date.now() + 3600000,
+    })
+    assert.ok(planned.state === 'planned')
+    await t.admin.query('UPDATE app.report_send SET due_at=1 WHERE id=$1', [planned.id])
+    await t.admin.query(
+      `INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+       VALUES('smtp.test',587,'starttls','reports@studio.example',1,$1)`,
+      [Date.now()],
+    )
+    // Revoke permission between enqueueing and the final recipient check.
+    await t.admin.query(`
+      CREATE FUNCTION app.deny_during_delivery() RETURNS trigger
+      LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+      BEGIN
+        UPDATE app.report_recipient SET state='denied' WHERE key=lower(NEW.recipient) AND state='allowed';
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER deny_during_delivery AFTER INSERT ON app.mail_outbox
+        FOR EACH ROW EXECUTE FUNCTION app.deny_during_delivery()`)
+    await reportDelivery.sendDue(worker)
+    await reportDelivery.sendDue(worker)
+    const history = await reportDelivery.deliveries(t.app, manager, a, id)
+    assert.deepEqual(
+      history.items.map((m) => [m.id, m.failure]),
+      [[planned.id, 'recipients']],
+    )
+    assert.equal((await t.admin.query('SELECT 1 FROM app.mail_outbox')).rowCount, 0)
+    assert.equal((await reportLinks.listLinks(t.app, manager, a, id)).items.length, 0)
+  } finally {
+    await worker.close()
+  }
+})

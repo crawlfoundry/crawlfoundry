@@ -50,7 +50,7 @@ Potential clicks are an estimate of additional clicks. They are the impressions 
 
 Sort by any column, or switch to **Map** to see score and possible clicks at once. Click a row to open its details beside the list. A dash means that a figure is unknown. Hover over it to read why.
 
-Select pages to add them to your plan. Each page becomes one free task in the Action Center. **Leave as is** takes a page off the list until you bring it back. You find it under **All pages**.
+Select pages to add them to your plan. Each page with open steps gets a free task in the Action Center. Existing tasks count separately. Only pages that failed stay selected. **Leave as is** takes a page off the list until you bring it back. You find it under **All pages**.
 
 Before the first audit you see the pages Google knows. The audit adds scores and next steps.
 
@@ -59,21 +59,21 @@ Before the first audit you see the pages Google knows. The audit adds scores and
 1. **Score** shows the seven parts. Choose one to see what was found and what was expected. The next steps name the points each one can win. Tick the ones you want.
 2. **Compare topics** reads the first ten results for the strongest search of the page and shows which topics they cover and you do not. The maximum price is on the button. Stored results are free.
 3. **Hand to agent** turns the chosen steps into a task and shows the maximum price before it starts. One confirmation is enough. You can also copy the order for your own agent, free of charge.
-4. **Queries** lists the searches Google shows the page for and whether the text answers them. Click one to see how often Google shows your other pages for the same search. **Plan search opportunity** keeps the figures as evidence in a work package. It appears for a current, verifiable loss only.
-5. **History** shows the clicks per week, the parts of the score before and today, and what changed on the page since the audit before. If the weekly clicks of the page are not stored yet, they are fetched once from Search Console, free of charge.
+4. **Queries** lists the searches Google shows the page for and whether the text answers them. A dash means the words could not be checked. These queries are left out of both coverage totals. Click one to see how often Google shows your other pages for the same search. **Plan search opportunity** keeps the figures as evidence in a work package. It appears for a current, verifiable loss only.
+5. **History** shows the clicks per week, the parts of the score before and today, and what changed on the page since the audit before. The total includes the first partial week even when the chart omits it. If the weekly clicks of the page are not stored yet, they are fetched once from Search Console, free of charge.
 
 **Check against site knowledge** sits under **Sources**. It shows the profile and the reviewed entries that name this page as their source and are valid today.
 
 ## Plan a missing page
 
-**Planning** lists saved keywords without a page, and topics you add yourself. Each has a brief with four parts.
+**Planning** lists saved keywords without a page, and topics you add yourself. Sort all missing keywords by search volume or difficulty. Use **More** after the first 500. Each topic has a brief with four parts.
 
-- **Goal** names searches per month, difficulty, intent and the months with the most searches.
-- **Structure** suggests headings from the questions Google shows for this search. If you compared the first page before, it says how many of the pages read write about each point.
+- **Goal** names searches per month, difficulty, intent and the months with the most searches. It also shows your saved notes.
+- **Structure** keeps your own headings. Otherwise it suggests headings from the newest stored results, including those bought here. If you compared the first page before, you can see how many pages cover each point, even when the saved result list is empty.
 - **Facts** lists what your knowledge holds on the topic and what is missing. Enter the answer right there. It is saved in **Knowledge**. If you may not confirm entries, somebody on the team does it.
 - **Links** names own pages the new page should link to.
 
-A deleted brief stays in the bin for 30 days.
+The copy and the agent task keep your notes and outline. Reopening an unchanged brief reuses its task. Deleting a topic in Planning moves all versions of its brief to the bin for 30 days. **Undo** brings them back together.
 
 ## Check a text
 

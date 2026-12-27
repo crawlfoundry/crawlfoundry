@@ -17,13 +17,20 @@ export const GoogleDraft = z.strictObject({
   label: shortText(100),
   shared: z.boolean(),
 })
-// A renewal signs in again for one own account and keeps its name and sharing.
+export const GoogleProviders = z
+  .array(GoogleProvider)
+  .min(1)
+  .max(2)
+  .refine((items) => new Set(items).size === items.length)
+// A renewal keeps the existing account IDs, names and sharing.
 export const GoogleRequest = z.union([
   GoogleDraft,
+  GoogleDraft.omit({ provider: true }).extend({ providers: GoogleProviders }),
   z.strictObject({ provider: GoogleProvider, renew: z.uuid() }),
 ])
 export type GoogleRequest = z.infer<typeof GoogleRequest>
 export const OAuthStart = z.strictObject({
+  providers: GoogleProviders.optional(),
   url: z.url().refine((value) => {
     const u = new URL(value)
     return (
@@ -47,7 +54,7 @@ export const AccountList = z.strictObject({
   workspaceId: WorkspaceId,
   organizationId: OrganizationId,
   provider: GoogleProvider,
-  callback: z.url(),
+  callback: z.url().optional(),
   configured: z.boolean(),
   testing: z.boolean(),
   operator: z.boolean(),
@@ -92,6 +99,14 @@ export const GoogleFound = AccountList.extend({
   failures: z.array(z.strictObject({ account: z.uuid(), issue: SourceFailure })).max(100),
 })
 export type GoogleFound = z.infer<typeof GoogleFound>
+export const GoogleChoicesRequest = GoogleFind.omit({ provider: true })
+export type GoogleChoicesRequest = z.infer<typeof GoogleChoicesRequest>
+const SourceChoices = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), found: GoogleFound, suggestion: GoogleMatch.nullable() }),
+  z.strictObject({ ok: z.literal(false), issue: SourceFailure }),
+])
+export const GoogleChoices = z.strictObject({ gsc: SourceChoices, ga4: SourceChoices })
+export type GoogleChoices = z.infer<typeof GoogleChoices>
 export const Inspect = z.strictObject({
   source: z.uuid(),
   remember: z.literal(true).optional(),

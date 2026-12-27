@@ -279,6 +279,21 @@ await test('search work freezes one exact property row and separates approval, i
   const expired = await read()
   assert.equal(expired.state, 'expired')
   assert.doesNotMatch(JSON.stringify(expired), /rosen|clicks/i)
+  await expectProblem(await reader.call('google/search-rows/sync', { source: id }), 403)
+  const sync = await ok(await owner.call('google/search-rows/sync', { source: id, span: 30 }))
+  assert.ok(sync && typeof sync === 'object' && 'ok' in sync && sync.ok === true)
+  const imported = SearchRowPage.parse(
+    await ok(
+      await owner.call('google/search-rows', {
+        dimension: 'page',
+        period: snapshot.current.period,
+        span: 30,
+      }),
+    ),
+  )
+  assert.equal(imported.source, 'rows')
+  assert.deepEqual(imported.period, snapshot.current.period)
+  assert.equal(imported.items[0]?.page, url)
   await pg.query('DELETE FROM data.google_binding WHERE source=$1', [id])
   assert.deepEqual(ActionList.parse(await ok(await owner.call(list))).packages, [])
   await expectProblem(await owner.call(path), 404)

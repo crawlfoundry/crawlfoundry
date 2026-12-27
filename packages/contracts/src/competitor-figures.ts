@@ -119,12 +119,18 @@ export function marketBands(figures: Figures | undefined) {
 export type LinkGap = Extract<AnyLinkReport, { type: 'linkGap' }>
 export type KeywordGap = Extract<DomainReport, { type: 'gap' }>
 export type GapReport<T> = T extends 'gap' ? KeywordGap : LinkGap
+export type SavedGap<R> = { date: string; report: R; total: number | undefined; partial: boolean }
 export function readGaps<T extends 'gap' | 'linkGap'>(bodies: readonly ReportBody[], type: T) {
-  const gaps = new Map<string, { date: string; report: GapReport<T> }>()
+  const gaps = new Map<string, SavedGap<GapReport<T>>>()
   for (const body of bodies) {
     const report = body.report
     if (report.type === type && 'rival' in report && !gaps.has(report.rival))
-      gaps.set(report.rival, { date: body.date, report: report as GapReport<T> })
+      gaps.set(report.rival, {
+        date: body.date,
+        report: report as GapReport<T>,
+        total: body.total,
+        partial: body.partial,
+      })
   }
   return gaps
 }

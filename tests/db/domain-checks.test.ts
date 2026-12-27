@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { sql } from 'drizzle-orm'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import type { Principal } from '@crawlfoundry/database'
+import { organizations, type Principal } from '@crawlfoundry/database'
 import { domainCheckService } from '../../packages/core/src/domain-checks.ts'
 import { setup } from '../setup.ts'
 
@@ -478,6 +478,27 @@ await test('the lists of a check move to a website once', async () => {
     // Lost links stay behind, and repeating changes nothing.
     assert.equal(await adopt(owner, own), 1)
     assert.equal(await adopt(owner, own), 0)
+
+    // Refused by the account of the installation: its operator learns whose account it is.
+    await t.admin.query(
+      `UPDATE data.domain_check c SET state='failed',reason='account',purchase_id=o.id
+       FROM jobs.check_order o WHERE c.id=$1 AND o.check_id=c.id`,
+      [check.id],
+    )
+    const stamp = await t.app.read(owner, (tx) => organizations.info(tx, org))
+    assert.ok(stamp)
+    const signed = { ...owner, expectedAccess: stamp.accessRevision }
+    const entry = async () =>
+      (await checks.list(signed, org, { kind: null, page: 1, site: null })).items.find(
+        ({ number }) => number === check.number,
+      )
+    assert.equal((await entry())?.supplier, undefined, 'a simulated check has no account')
+    await t.admin.query('UPDATE jobs.check_order SET simulated=false,daily_cents=1 WHERE check_id=$1', [
+      check.id,
+    ])
+    assert.equal((await entry())?.supplier, undefined, 'the owner is no operator')
+    await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+    assert.partialDeepStrictEqual(await entry(), { reason: 'account', supplier: 'dataforseo' })
   } finally {
     await worker.close()
   }

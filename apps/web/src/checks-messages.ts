@@ -26,6 +26,7 @@ export const checksMessages = {
 
   ckTopic: ['Thema', 'Topic'],
   ckTopicHint: ['z. B. Laufrad', 'e.g. balance bike'],
+  ckOffer: ['Angebot', 'Offer'],
   ckFacts: ['Richtige Angaben', 'Correct facts'],
   ckFactsHint: [
     'Freiwillig, z. B. Angebot: Laufräder, Sitz: Köln',
@@ -35,8 +36,13 @@ export const checksMessages = {
   ckAmount: ['Umfang', 'Scope'],
   ckClient: ['Kunde (freiwillig)', 'Client (optional)'],
   ckNoClient: ['Ohne Kunde', 'No client'],
+  ckOtherDomain: [
+    'Gib eine Marke oder {domain} ein. Für eine andere Domain wähle „Ohne Website“.',
+    'Enter a brand or {domain}. For another domain, choose “Without a website”.',
+  ],
   ckNoSite: ['Ohne Website', 'No website'],
   ckUpTo: ['Bis {count} Links', 'Up to {count} links'],
+  ckUpToDomains: ['Bis {count} Domains', 'Up to {count} domains'],
   ckUpToBoth: ['Bis {count} Links und Domains', 'Up to {count} links and domains'],
   ckPlace: ['Markt und Sprache', 'Market and language'],
   ckPayer: ['Es zahlt', 'Paid by'],
@@ -98,7 +104,9 @@ export const checksMessages = {
     '{count, plural, one {# KI-System} other {# KI-Systeme}}',
     '{count, plural, one {# AI system} other {# AI systems}}',
   ],
+  ckDomainCount: ['{count} Domains', '{count} domains'],
   ckLinkCount: ['{count} Links', '{count} links'],
+  ckAlreadyRunning: ['Diese Prüfung läuft schon.', 'This check is already running.'],
   ckRunning: ['Läuft', 'Running'],
   ckFailed: ['Fehlgeschlagen', 'Failed'],
   ckStopped: ['Abgebrochen', 'Stopped'],
@@ -147,6 +155,10 @@ export const checksMessages = {
   ckOpenFree: ['Kostenlos öffnen', 'Open for free'],
   ckBuyFresh: ['Trotzdem neu prüfen', 'Check again anyway'],
   ckNothing: ['Es gibt dazu nichts weiter zu laden.', 'There is nothing more to load for this.'],
+  ckSmallerRunning: [
+    'Für diese Domain läuft eine kleinere Prüfung. Warte, bis sie fertig ist. Dann kannst du sie erweitern.',
+    'A smaller check is running for this domain. Wait for it to finish, then extend it.',
+  ],
 
   ckBusy: ['{name} wird geprüft', 'Checking {name}'],
   ckBusyQuestion: ['Deine Frage wird gestellt', 'Asking your question'],
@@ -198,20 +210,41 @@ export const checksMessages = {
     'Die Prüfung endete vorzeitig. Berechnet wurden {price}, der Rest ist wieder frei.',
     'The check ended early. {price} was charged, the rest is available again.',
   ],
+  ckMissingSystems: ['Antworten fehlen von {systems}.', 'Missing answers from {systems}.'],
+  ckAskAll: [
+    'Bei einer neuen Prüfung fragst du alle Systeme noch einmal.',
+    'A new check asks every system again.',
+  ],
   ckRest: ['Rest laden', 'Load the rest'],
   ckMore: ['Mehr laden', 'Load more'],
   ckMoreHave: ['{count} Links sind schon geladen', '{count} links are already loaded'],
   ckFree: ['kostenlos', 'free'],
   ckCheckLost: ['Verlorene Links prüfen', 'Check lost links'],
   ckLoadingRest: ['Weitere Zeilen werden geladen', 'Loading more rows'],
+  ckTooOld: [
+    'Nach sieben Tagen kannst du diese Prüfung nicht mehr erweitern. Wähle „Neu prüfen“.',
+    'After seven days this check can no longer be extended. Choose “Check again”.',
+  ],
   ckStandLinks: ['Stand {date}.', 'As of {date}.'],
+  ckStandStrongest: [
+    'Stand {date}. Auswahl der stärksten Links.',
+    'As of {date}. Selection of the strongest links.',
+  ],
+  ckStandReferrers: [
+    'Stand {date}. Auswahl der Domains mit den meisten Links.',
+    'As of {date}. Selection of the domains with the most links.',
+  ],
   ckStandLinksPart: [
-    'Stand {date}. Ausschnitt der stärksten Domains und Links.',
-    'As of {date}. Excerpt of the strongest domains and links.',
+    'Stand {date}. Auswahl der stärksten Links und der Domains mit den meisten Links.',
+    'As of {date}. Selection of the strongest links and the domains with the most links.',
+  ],
+  ckSkipped: [
+    '{count, plural, one {Eine Antwort wurde nicht übernommen.} other {# Antworten wurden nicht übernommen.}}',
+    '{count, plural, one {One answer was skipped.} other {# answers were skipped.}}',
   ],
   ckStandMentions: [
-    'Stand {date}, Thema „{topic}“, {place}. Gespeicherte Antworten, enthalten sind nur Google KI-Übersichten.',
-    'As of {date}, topic “{topic}”, {place}. Stored answers, only Google AI Overviews are included.',
+    'Stand {date}, Thema „{topic}“, {place}. Gespeicherte Antworten von Google oder ChatGPT.',
+    'As of {date}, topic “{topic}”, {place}. Stored answers from Google or ChatGPT.',
   ],
   ckStandLive: [
     'Stand {date}, {place}. Antworten schwanken von Tag zu Tag.',

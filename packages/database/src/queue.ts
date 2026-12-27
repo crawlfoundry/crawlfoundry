@@ -6,6 +6,7 @@ import type { Tx } from './connection.ts'
 import { AgentRunMessage, type AgentRunId } from '@crawlfoundry/contracts/agents'
 
 export const queueName = 'audit-v1'
+export const suggestionsApplication = 'cf-suggestions'
 export const suggestionsQueue = 'suggestions-v1'
 export const keywordQueue = 'keyword-data-v1'
 export const marketQueue = 'market-data-v1'
@@ -115,13 +116,14 @@ export async function connectQueue(
   connectionString: string,
   role: 'app' | 'agent' | 'worker' | 'migrate',
   onError: (error: Error) => void,
+  task?: 'market' | 'suggestions',
 ) {
   const worker = role === 'worker'
   const migrate = role === 'migrate'
   const boss = new PgBoss({
     connectionString,
     max: worker ? 5 : 2,
-    application_name: 'audit-' + role,
+    application_name: task === 'suggestions' ? suggestionsApplication : 'audit-' + role,
     migrate,
     createSchema: migrate,
     schedule: false,

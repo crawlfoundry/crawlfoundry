@@ -57,7 +57,12 @@ export type DeviceCrawlOptions = {
   stopAt?: number | undefined
   now?: () => number
 }
-type Result = { facts: DeviceFacts; added: string[]; differs: boolean }
+type Result = {
+  facts: DeviceFacts
+  meta?: ReturnType<typeof compareDevices>['meta']
+  added: string[]
+  differs: boolean
+}
 
 // Mobile and desktop per crawl (rule set 13). page() wraps the crawl's page fetch: the
 // crawl keeps its mobile pages, and the planner of render-sampling.ts picks which pages
@@ -159,6 +164,7 @@ export function deviceCrawl(options: DeviceCrawlOptions) {
     results.set(mobile.path, {
       facts: { why, ...delta.facts, ...(added.length && { addedPaths: added.slice(0, 4) }) },
       added: delta.added,
+      meta: delta.meta,
       differs: delta.reasons.length > 0,
     })
     // The planner keeps the reasons per template. Device reasons share its vocabulary
@@ -324,7 +330,7 @@ export function deviceCrawl(options: DeviceCrawlOptions) {
       const base = { ...record.facts, device: result.facts }
       const { gained, lost } = result.facts.failure
         ? { gained: [], lost: [] }
-        : deviceRules(base, result.facts, (facts) => check(facts, version))
+        : deviceRules(base, result.facts, (facts) => check(facts, version), result.meta)
       // A value outside the contract drops the comparison of this page, never the run.
       const device = DeviceFacts.safeParse({
         ...result.facts,
@@ -341,10 +347,12 @@ export function deviceCrawl(options: DeviceCrawlOptions) {
       const error = (rules: Iterable<Rule>) => [...rules].some((rule) => ruleLevel(rule) === 'error')
       shift.errors += Number(error(desktop)) - Number(error(mobile))
       shift.affected += Number(desktop.size > 0) - Number(mobile.length > 0)
-      if (device.data.noindex !== undefined)
+      if (device.data.status !== undefined && device.data.status !== 200)
+        shift.noindex -= Number(!!record.facts.noindex)
+      else if (device.data.noindex !== undefined)
         shift.noindex += Number(device.data.noindex) - Number(!!record.facts.noindex)
       if (device.data.status !== undefined)
-        shift.broken += Number(device.data.status >= 400) - Number(record.status >= 400)
+        shift.broken += Number(device.data.status !== 200) - Number(record.status !== 200)
       return { ...record, facts, issues }
     })
     const templates = planner.templates()

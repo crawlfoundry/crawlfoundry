@@ -7,6 +7,8 @@ import type {
   LocalOverviewRow,
   LocalSurface,
 } from '@crawlfoundry/contracts/documents'
+import { localOverviewRows } from '@crawlfoundry/contracts/documents'
+import { Pages } from './documents.tsx'
 import { MiniGrid } from './area-grid-map.tsx'
 import {
   brokenRun,
@@ -113,6 +115,8 @@ export function KeywordTable({
     return { ...row, readings, live: !!live, counts }
   })
   const shown = list.filter(rowFits[filter])
+  const [sheet, turn] = useState(1)
+  const page = Math.max(1, Math.min(sheet, Math.ceil(shown.length / localOverviewRows)))
   const chosen = list.filter((row) => row.planned && picked.includes(row.phrase))
   const running = run?.open === true
   const selectable = plan && !!schedule
@@ -292,7 +296,10 @@ export function KeywordTable({
                   variant="ghost"
                   className="table-chip"
                   aria-pressed={id === filter}
-                  onClick={() => choose(id)}
+                  onClick={() => {
+                    turn(1)
+                    choose(id)
+                  }}
                 >
                   {t(label)} <b>{count}</b>
                 </Button>
@@ -318,6 +325,7 @@ export function KeywordTable({
         <DataTable<Row>
           caption={t('lrKeywords')}
           rows={shown}
+          page={{ number: page, size: localOverviewRows }}
           columns={columns}
           identify={(row) => row.phrase + (row.id ?? '')}
           empty={<p className="lr-nothing">{t('lrFilterEmpty')}</p>}
@@ -326,6 +334,9 @@ export function KeywordTable({
           }}
         />
       </div>
+      {shown.length > localOverviewRows && (
+        <Pages page={page} total={shown.length} limit={localOverviewRows} change={turn} />
+      )}
       {selectable && chosen.length > 0 && (
         <Selection
           grid={schedule}

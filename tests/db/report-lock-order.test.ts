@@ -1,20 +1,21 @@
-// A release and the deletion of an own account lock organizations before a website. Whoever works
-// on that website stores rows that name the organization. Both have to succeed at the first try:
+// A release, a changed connection and the deletion of an own account lock organizations before a
+// website. Whoever works there stores rows that name the organization. Both succeed at the first try:
 // the database repeats a deadlocked command, and nobody would notice the circle.
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { sql } from 'drizzle-orm'
+import { presetRights, type ChangeConnection } from '@crawlfoundry/contracts/agent/connections'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
-import { sharedReports, storeDocument } from '@crawlfoundry/core'
+import { agentConnections, sharedReports, storeDocument } from '@crawlfoundry/core'
 import { bind, listScopes, modules, reportDelivery, type Principal } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
 
 await test('a release and a deleted account let work on the website finish', async (suite) => {
   const hash = randomBytes(64).toString('hex')
   await using t = await setup({ passwordHash: hash })
-  const { a, owner, editor, reader } = t.fixture
+  const { a, org, owner, editor, reader } = t.fixture
   await t.admin.query("UPDATE app.membership SET level='manage' WHERE user_id=$1", [editor.subject])
   const [scope] = await t.app.read(owner, (tx) => listScopes(tx, a))
   assert.ok(scope)
@@ -81,6 +82,36 @@ await test('a release and a deleted account let work on the website finish', asy
         ...{ id, version, siteRevision, action: 'release', confirmed: true },
       }),
     )
+  })
+
+  await suite.test('a colleague works while an owner changes a connection', async () => {
+    const { connection } = await agentConnections.createConnection(
+      t.app,
+      owner,
+      org,
+      'http://127.0.0.1:3100',
+      {
+        kind: 'api',
+        label: 'Alt',
+        rights: presetRights('buy'),
+        lifetimeDays: null,
+        requestId: randomUUID(),
+        selection: 'allIncludingFuture',
+      },
+    )
+    const changes: ChangeConnection[] = [{ label: 'Neu' }, { selection: 'allCurrent' }]
+    for (const change of changes) {
+      let tries = 0
+      const db: typeof t.app = {
+        ...t.app,
+        write: (actor, run) => t.app.write(actor, (tx, queue) => (tries++, run(tx, queue))),
+      }
+      const changed = await meet(editor, () =>
+        agentConnections.changeConnection(db, owner, org, connection.id, change),
+      )
+      assert.equal(tries, 1)
+      assert.partialDeepStrictEqual(changed, change)
+    }
   })
 
   await suite.test('somebody works in one window and deletes the account in another', async () => {

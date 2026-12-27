@@ -4,6 +4,7 @@ import {
   closeSync,
   fsyncSync,
   linkSync,
+  lstatSync,
   openSync,
   renameSync,
   unlinkSync,
@@ -13,11 +14,11 @@ import { dirname } from 'node:path'
 
 export const localFile = (path: string, data: string | Buffer, mode = 0o600) => {
   writeFileSync(path, data, { flag: 'wx', mode })
-  if (process.platform !== 'win32') chmodSync(path, mode)
+  chmodSync(path, mode)
 }
 // Windows refuses to replace a file while a virus scanner or another reader
 // holds it open. That lasts milliseconds, so wait up to two seconds.
-function replace(next: string, path: string) {
+function rename(next: string, path: string) {
   for (let attempt = 1; ; attempt++) {
     try {
       renameSync(next, path)
@@ -33,7 +34,24 @@ function replace(next: string, path: string) {
 export function atomicFile(path: string, data: string, mode = 0o600) {
   const next = path + '.' + randomUUID() + '.next'
   localFile(next, data, mode)
-  replace(next, path)
+  let previous: number | undefined
+  try {
+    if (process.platform === 'win32') {
+      const file = lstatSync(path, { throwIfNoEntry: false })
+      if (file?.isFile() && !(file.mode & 0o200)) {
+        chmodSync(path, file.mode | 0o200)
+        previous = file.mode
+      }
+    }
+    rename(next, path)
+  } catch (error) {
+    try {
+      if (previous !== undefined) chmodSync(path, previous)
+    } finally {
+      unlinkSync(next)
+    }
+    throw error
+  }
 }
 
 // A controller crash must leave an intact record or none at all. A WAL receiver

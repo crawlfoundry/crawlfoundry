@@ -21,6 +21,7 @@ export type HealthBreakdownRow = {
 }
 
 export type HealthHistoryPoint = {
+  note?: string | undefined
   runNumber: number
   checkedAt: number
   score: number
@@ -77,6 +78,7 @@ export type HealthCardProps = {
   score: number
   statusLabel: string
   statusTone: HealthTone
+  note?: string | undefined
   previousScore?: number | null | undefined
   delta?: number | null | undefined
   facts: HealthCardFacts
@@ -149,6 +151,7 @@ export function HealthCard({
   statusLabel,
   statusTone,
   previousScore,
+  note,
   delta: explicitDelta,
   facts,
   breakdown,
@@ -176,7 +179,9 @@ export function HealthCard({
   const firstPoint = sortedHistory[0]
   const lastPoint = sortedHistory[sortedHistory.length - 1]
   const totalDelta =
-    sortedHistory.length >= 2 && firstPoint && lastPoint ? lastPoint.score - firstPoint.score : null
+    sortedHistory.length >= 2 && firstPoint && lastPoint && !sortedHistory.some((p) => p.note)
+      ? lastPoint.score - firstPoint.score
+      : null
 
   const gradientId = useId()
   const hostRef = useRef<HTMLDivElement>(null)
@@ -296,7 +301,8 @@ export function HealthCard({
 
   const activePrev =
     clampedActive !== null && clampedActive > 0 ? sortedHistory[clampedActive - 1] : undefined
-  const activeRunDelta = activeRun && activePrev ? activeRun.score - activePrev.score : null
+  const activeRunDelta =
+    activeRun && activePrev && !activeRun.note ? activeRun.score - activePrev.score : null
 
   const hasCounts = breakdown.some((row) => row.countLabel !== undefined || row.count !== undefined)
   const baseRadius = sortedHistory.length > 12 ? 1.8 : 2.5
@@ -308,6 +314,7 @@ export function HealthCard({
       title={labels.title}
       tools={
         <span className="ahc-title-tools">
+          {note && <span className="sub">{note}</span>}
           {priorDelta !== null && (
             <span className={`ahc-delta-text ${deltaTone(priorDelta)}`}>
               {formatDeltaWithArrow(priorDelta, locale)} {labels.vsPrevious}
@@ -459,8 +466,11 @@ export function HealthCard({
                           className={`ahc-chart-pt ${scoreTone(point.score)}`}
                           cx={coord[0].toFixed(1)}
                           cy={coord[1].toFixed(1)}
-                          r={r}
-                        />
+                          r={point.note ? Math.max(r, 4) : r}
+                          strokeDasharray={point.note ? '2 1' : undefined}
+                        >
+                          {point.note && <title>{point.note}</title>}
+                        </circle>
                       )
                     })}
                     {axisTickIndices.map((index) => {
@@ -500,7 +510,7 @@ export function HealthCard({
                           <span>{labels.tooltipDelta ?? labels.vsPrevious}</span>
                           <b>
                             {activeRunDelta === null
-                              ? labels.baseline
+                              ? (activeRun.note ?? labels.baseline)
                               : formatSigned(activeRunDelta, locale)}{' '}
                             · {zoneName(activeRun.score, labels.zones)}
                           </b>

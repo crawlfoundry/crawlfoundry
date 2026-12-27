@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
+  buildChapters,
+  periodLabel,
+  reportText,
   ReportSectionPart,
   ReportSnapshot,
   ScheduleCommand,
@@ -94,6 +97,28 @@ const searchReport = (from: string, to: string, days: { date: string; clicks: nu
 
 await test('an edition without stored data stays empty', () => {
   assert.equal(sharedReports.composeEdition(base(), stored()), null)
+})
+
+await test('only standard titles and introductions qualify for both kinds of edition', () => {
+  const day = (date: string) => ({ date, clicks: 5, impressions: 100, position: 4 })
+  const snapshot = searchReport(period.from, period.to, dates(period.from, 30).map(day))
+  const data = stored(connection('googleSearch', 'gsc', '2026-12-03', snapshot))
+  const t = reportText('de')
+  const title = t('rpDefault') + ' · ' + periodLabel(period, 'de')
+  const intro = t('rpDefaultIntro', { domain: data.site.domain })
+  for (const sections of [[], [{ heading: 'Google-Suche', chapter: 'search' }]]) {
+    const edition = base(sections)
+    const make = (name: string, text: string) =>
+      sharedReports.composeEdition(
+        { ...edition, title: name, template: { ...edition.template, period, intro: text } },
+        data,
+      )?.body
+    const generated = make(title, intro)
+    assert.equal(generated?.generatedText, true)
+    assert.deepEqual(generated?.compare, { from: '2026-10-01', to: '2026-10-31' })
+    assert.equal(make('Position 2', intro)?.generatedText, false)
+    assert.equal(make(title, 'Position 2')?.generatedText, false)
+  }
 })
 
 await test('a monthly edition compares the previous calendar month and notes gaps', () => {
@@ -459,4 +484,58 @@ await test('typed sections identify their part regardless of heading and only le
   assert.equal(audit?.metrics?.[1]?.value, '5')
   assert.equal(backlinks?.text, 'Für diesen Zeitraum liegen keine gespeicherten Daten vor.')
   assert.equal(ReportSectionPart.options.length, 9)
+})
+
+await test('a visit series leaves gaps and switches to page views only for a whole period', () => {
+  const chart = (visits: (number | null)[]) => {
+    const days = dates(period.from, visits.length).map((date, i) => ({
+      date,
+      visitors: null,
+      visits: visits[i] ?? null,
+      views: 20,
+      bounce: null,
+      duration: null,
+    }))
+    const { site, readings } = stored(
+      connection('monitoring', 'tracking', '2026-12-01', {
+        kind: 'traffic',
+        groups: {},
+        groupMetric: 'views',
+        live: null,
+        vitals: null,
+        previous: null,
+        current: {
+          period,
+          days,
+          values: { visitors: null, visits: null, views: 600, bounce: null, duration: null },
+        },
+      }),
+    )
+    return buildChapters(
+      site,
+      { ...readings, window: { from: period.from, to: days.at(-1)!.date } },
+      'en',
+      'full',
+      'seo',
+    ).find((c) => c.chapter === 'visitors')?.section.chart?.series[0]
+  }
+  assert.deepEqual(chart([0, null, 3]), { name: 'Visits', values: [0, null, 3] })
+  assert.deepEqual(chart([null, null, null]), { name: 'Page views', values: [20, 20, 20] })
+})
+
+await test('a short last bucket and a missing day do not reduce daily clicks', () => {
+  const window = { from: '2026-10-01', to: '2026-10-31' }
+  const days = dates(window.from, 31)
+    .filter((_, i) => i !== 3)
+    .map((date) => ({ date, clicks: 7, impressions: 20, position: 1 }))
+  const { site, readings } = stored(
+    connection('googleSearch', 'gsc', '2026-11-02', searchReport(window.from, window.to, days)),
+  )
+  const search = buildChapters(site, { ...readings, window }, 'en', 'full', 'seo').find(
+    (c) => c.chapter === 'search',
+  )
+  assert.deepEqual(search?.section.chart?.series[0], {
+    name: 'Clicks per day',
+    values: Array(16).fill(7),
+  })
 })

@@ -3,8 +3,8 @@ import { globSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { z } from 'zod'
 import { AgentRight } from '@crawlfoundry/contracts/agent/common'
-import { capabilities } from '@crawlfoundry/server/capabilities'
-import { agentTools, instructions } from '../../apps/server/src/capabilities/tools.ts'
+import { capabilities } from '@crawlfoundry/core/capabilities'
+import { agentTools, instructions } from '@crawlfoundry/core/capabilities/tools'
 
 // A program calls what a text names, so every tool in a description, a hint or a page of the
 // documentation has to exist. A name whose tool still comes stands here with its package.
@@ -63,7 +63,11 @@ await test('descriptions name only tools that exist', () => {
   assert.deepEqual(found(texts.map(([place, text]) => [place, JSON.stringify(text)])), [])
 })
 await test('hints in answers name only tools that exist', () => {
-  const places = ['apps/server/src/{,capabilities/}*.ts', 'packages/core/src/agent-*.ts']
+  const places = [
+    'apps/server/src/*.ts',
+    'packages/core/src/capabilities/*.ts',
+    'packages/core/src/agent-*.ts',
+  ]
   assert.deepEqual(found(places.flatMap(files), true), [])
 })
 await test('the documentation names only tools that exist', () => {

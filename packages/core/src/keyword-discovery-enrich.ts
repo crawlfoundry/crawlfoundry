@@ -13,7 +13,7 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { resolveScope } from './access.ts'
+import { Fault, resolveScope } from './access.ts'
 import { cluster, fold, tokens } from './keyword-discovery-text.ts'
 import { readingMetrics } from './keyword-discovery-sources.ts'
 
@@ -25,7 +25,13 @@ import { readingMetrics } from './keyword-discovery-sources.ts'
 // Positions from Search Console and rankings refresh at most every six hours.
 export const enrichmentAge = 6 * 3600000
 
-export function metricInput(key: string, phrase: string, stats: unknown, measuredAt: number) {
+export function metricInput(
+  key: string,
+  phrase: string,
+  stats: unknown,
+  measuredAt: number,
+  fetchedAt = measuredAt,
+) {
   const value = readingMetrics(stats)
   if (!value) return null
   return {
@@ -36,8 +42,10 @@ export function metricInput(key: string, phrase: string, stats: unknown, measure
     competition: value.competition,
     cpc: value.cpc,
     intent: value.intent,
+    ...(value.serpLinks && { serpLinks: value.serpLinks }),
     trend: value.trend,
     measuredAt,
+    fetchedAt,
   } satisfies store.MetricInput
 }
 
@@ -60,7 +68,10 @@ function toMetrics(row: store.CandidateRow): CandidateMetrics | null {
         : { minor: row.cpc_minor, currency: row.cpc_currency as 'USD' },
     intent: (row.intent ?? null) as CandidateMetrics['intent'],
     trend: row.trend ?? [],
+    ...(row.serp_links && { serpLinks: row.serp_links }),
+    ...(row.additional_intents && { additionalIntents: row.additional_intents }),
     measuredAt: row.measured_at,
+    ...(row.fetched_at && row.fetched_at !== row.measured_at && { fetchedAt: row.fetched_at }),
     ...(row.supplier && { supplier: row.supplier }),
   }
 }
@@ -101,6 +112,7 @@ export function purchasedReading(row: store.CandidateRow) {
         ? { minor: row.cpc_minor, currency: row.cpc_currency }
         : null,
     intent: row.intent,
+    ...(row.serp_links && { serpLinks: row.serp_links }),
     trend: row.trend ?? [],
   })
   if (!value.success) return null
@@ -149,7 +161,9 @@ async function context(tx: Tx, s: Scope, run: store.RunRow) {
   const idKey = new Map(saved.map((k) => [k.id, fold(k.phrase)]))
   for (const r of ranked) {
     const key = idKey.get(r.keyword_id)
-    if (key)
+    if (!key) continue
+    if (r.position === null) positions.delete(key)
+    else
       positions.set(key, {
         position: r.position,
         url: r.landing ? r.landing.slice(0, 1100) : null,
@@ -166,7 +180,10 @@ export function stale(run: store.RunRow, now: number) {
 // A connected program may see less than a person, for example no Search Console. It only
 // fills in what nobody has computed for the current keywords yet, dated so that the next
 // person computes it again.
-const isProgram = (actor: Principal) => actor.kind !== 'session'
+function isProgram(actor: Principal) {
+  if (actor.kind === 'own_agent') throw new Fault('forbidden')
+  return actor.kind !== 'session'
+}
 const programStamp = (run: store.RunRow) => run.updated_at - 1
 export const staleFor = (actor: Principal, run: store.RunRow, now: number) =>
   isProgram(actor) ? (run.enriched_at ?? 0) < programStamp(run) : stale(run, now)

@@ -6,6 +6,7 @@ import {
   roundUp,
   type CheckAdopted,
   type CheckEntry,
+  type CheckOffer,
   type CheckRequest,
   type CheckTerms,
 } from '@crawlfoundry/contracts/domain-checks'
@@ -13,12 +14,12 @@ import type { Organization } from '@crawlfoundry/contracts/organization'
 import { Button, ChoiceCard, Dialog, Loading, Select, Table } from '@crawlfoundry/ui'
 import { api } from './api.ts'
 import { adoptCheck } from './checks-api.ts'
-import { leadOf, linkAmounts, partAmount, partLabel, payerLabel } from './checks-data.ts'
+import { leadOf, linkAmounts, longerLists, partAmount, partLabel, payerLabel } from './checks-data.ts'
 import { useChecksApi } from './checks-query.ts'
 import { competitorPoolApi } from './competitor-pool-api.ts'
 import { useSessionPage } from './context.ts'
 import { bareDomain } from './domain-input.ts'
-import { useExpired, LoadProblem } from './evidence.tsx'
+import { useExpired, LoadProblem, ProblemReference } from './evidence.tsx'
 import { RequestError } from './api.ts'
 import { useCommand } from './feature-state.tsx'
 import { administered, SiteDialog } from './new-site.tsx'
@@ -37,6 +38,42 @@ export function usePartName() {
     const engine = aiEngines.find((name) => name === id)
     return label ? t(label) : engine ? engineName(engine) : id
   }
+}
+
+function ExistingCheck({
+  current,
+  again,
+  show,
+}: {
+  current: Extract<CheckOffer, { state: 'current' }>
+  again: (() => void) | undefined
+  show: (number: number) => void
+}) {
+  const { t, locale } = useSessionPage()
+  return (
+    <>
+      <div>
+        <strong>
+          {current.running ? t('ckAlreadyRunning') : t('ckCurrent', { date: day(current.day, locale) })}
+        </strong>
+        {!current.running && <p className="sub">{t('ckCurrentHint')}</p>}
+      </div>
+      <div className="dc-actions">
+        {again && <Button onClick={again}>{t('ckBuyFresh')}</Button>}
+        <Button variant="primary" onClick={() => show(current.number)}>
+          {t('ckOpenFree')}
+        </Button>
+      </div>
+    </>
+  )
+}
+
+function fundsOf(offer: Extract<CheckOffer, { state: 'offer' }> | undefined, terms: CheckTerms) {
+  const available = offer?.quote.availableCents ?? terms.availableCents
+  const wallet = offer?.payer === 'wallet'
+  const missing = offer && wallet && available !== null ? Math.max(0, offer.cents - available) : 0
+  const short = !!offer && !wallet && !offer.quote.affordable
+  return { available, wallet, missing, short }
 }
 
 // The last step before money leaves: every part with its price, one sum, one button.
@@ -87,38 +124,33 @@ export function OfferDialog({
   const dismiss = () => {
     if (!command.pending) close()
   }
-  const available = offer?.quote.availableCents ?? terms.availableCents
-  const wallet = offer?.payer === 'wallet'
-  const missing = offer && wallet ? Math.max(0, offer.cents - (available ?? 0)) : 0
-  // The limit of the own supplier account is used up. No top-up helps here.
-  const short = !!offer && !wallet && !offer.quote.affordable
+  const { available, wallet, missing, short } = fundsOf(offer, terms)
+  const smaller = [query.error, command.error].find(
+    (error) => error instanceof RequestError && error.reason === 'already_running',
+  )
   const nothing = query.error instanceof RequestError && query.error.code === 'conflict'
   return (
     <Dialog title={title} close={dismiss} closeLabel={t('close')}>
       <div className="dc-dialog">
         {children}
-        {nothing ? (
+        {smaller ? (
+          <div role="alert">
+            <p>{t('ckSmallerRunning')}</p>
+            <ProblemReference error={smaller} />
+            <Button onClick={dismiss}>{t('close')}</Button>
+          </div>
+        ) : nothing ? (
           <p className="sub">{t('ckNothing')}</p>
         ) : query.isError ? (
           <LoadProblem query={query} />
         ) : !query.data || query.isFetching ? (
           <Loading label={t('loading')} />
         ) : query.data.state === 'current' ? (
-          <>
-            <div>
-              <strong>{t('ckCurrent', { date: day(query.data.day, locale) })}</strong>
-              <p className="sub">{t('ckCurrentHint')}</p>
-            </div>
-            <div className="dc-actions">
-              <Button onClick={() => setAgain(true)}>{t('ckBuyFresh')}</Button>
-              <Button
-                variant="primary"
-                onClick={() => query.data.state === 'current' && show(query.data.number)}
-              >
-                {t('ckOpenFree')}
-              </Button>
-            </div>
-          </>
+          <ExistingCheck
+            current={query.data}
+            again={request.extends ? undefined : () => setAgain(true)}
+            show={show}
+          />
         ) : (
           offer && (
             <>
@@ -191,6 +223,11 @@ export function OfferDialog({
                   {t('ckLimitShort')}
                 </p>
               )}
+              {offer.quote.blocked !== null && (
+                <p role="alert" className="tl-bad">
+                  {t('ckClosedNote')}
+                </p>
+              )}
               {command.problem}
               <div className="dc-actions">
                 <Button onClick={dismiss}>{t(missing || short ? 'ckSmaller' : 'cancel')}</Button>
@@ -216,7 +253,7 @@ export function OfferDialog({
                   <Button
                     variant="primary"
                     icon={command.pending ? 'loading' : undefined}
-                    disabled={command.pending || short || offer.quote.blocked !== null}
+                    disabled={command.pending || !offer.quote.affordable || offer.quote.blocked !== null}
                     onClick={() => {
                       const { id, maximumCents, priceVersion } = offer.quote
                       command.run(
@@ -247,28 +284,29 @@ export function MoreDialog({
   entry,
   team,
   terms,
-  have,
   open,
   close,
 }: {
   entry: CheckEntry
   team: Organization
   terms: CheckTerms
-  have: number
   open: (number: number) => void
   close: () => void
 }) {
   const { t, locale } = useSessionPage()
+  const lists = longerLists(entry)
+  const have = Math.min(...lists.map((module) => entry.modules![module]!.rows))
   const options = linkAmounts.filter((amount) => amount > have)
   const [amount, setAmount] = useState<number>(options[0] ?? linkAmounts[0])
-  if (!entry.domain) return null
-  const modules = ['referrers', 'links'].map((module) => ({ module, rows: amount }))
+  if (!entry.domain || !lists.length) return null
+  const label = lists.length === 2 ? 'ckUpToBoth' : lists[0] === 'links' ? 'ckUpTo' : 'ckUpToDomains'
+  const modules = lists.map((module) => ({ module, rows: amount }))
   const cost = (rows: number) =>
     roundUp(
-      ['referrers', 'links'].reduce((sum, module) => {
+      lists.reduce((sum, module) => {
         const held = entry.modules?.[module]
         const rest = Math.max(0, Math.min(rows, held?.total ?? rows) - (held?.rows ?? 0))
-        return sum + (rest ? partCents(terms.prices, module, rest) : 0)
+        return sum + partCents(terms.prices, module, rest, held?.next)
       }, 0),
     )
   return (
@@ -279,7 +317,7 @@ export function MoreDialog({
       open={open}
       close={close}
       request={{
-        check: { kind: 'links', domain: entry.domain, modules } as CheckRequest['check'],
+        check: { kind: 'links', domain: entry.domain, modules },
         extends: entry.number,
       }}
     >
@@ -289,7 +327,7 @@ export function MoreDialog({
           <ChoiceCard
             key={rows}
             name="amount"
-            title={t('ckUpToBoth', { count: rows.toLocaleString(locale) })}
+            title={t(label, { count: rows.toLocaleString(locale) })}
             description={t('ckAtMost', { price: euro(cost(rows), locale) })}
             checked={rows === amount}
             change={() => setAmount(rows)}

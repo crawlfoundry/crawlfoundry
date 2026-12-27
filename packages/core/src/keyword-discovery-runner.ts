@@ -4,10 +4,10 @@ import { z } from 'zod'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
 import { runLimits, type ExpansionGroup } from '@crawlfoundry/contracts/keyword-discovery'
 import { AiProviderKind } from '@crawlfoundry/contracts/provider-settings'
-import { keywordDiscovery as store, type Database, type Tx } from '@crawlfoundry/database'
+import { keywordDiscovery as store, suggestions, type Database, type Tx } from '@crawlfoundry/database'
 import { decimal, eurOfUsd, units } from './amount.ts'
 import { apiRoot, products, reviewsResultRoot } from './providers/dataforseo-products.ts'
-import { dataAccount } from './providers/dataforseo-client.ts'
+import { dataAccount, refusalOf } from './providers/dataforseo-client.ts'
 import {
   discoveryOrder,
   discoveryReceipt,
@@ -34,7 +34,9 @@ import { metricInput } from './keyword-discovery-enrich.ts'
 import { candidateInput, storeDiscoveryRows } from './keyword-discovery-rows.ts'
 import { discoverySupplier } from './keyword-discovery-grant.ts'
 import { suggestionGap, type DiscoveryDeps } from './keyword-discovery.ts'
+import { suggestionTransport } from './suggestions.ts'
 import { logError, logEvent } from './log.ts'
+import { ideasFit } from './supplier-ideas.ts'
 import { storeBought } from './data-storage.ts'
 import { supplierPurchase } from './supplier-runner.ts'
 import { purchasing, untilStop, type Purchase } from './purchase-stop.ts'
@@ -175,6 +177,19 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     try {
       const { runId } = task
       if (task.kind.startsWith('supplier_')) {
+        if (
+          task.kind === 'supplier_ideas' &&
+          !task.sends.some((s) => s.state === 'sent') &&
+          !(await inLease((tx) => ideasFit(tx, task)))
+        ) {
+          await close(base, {
+            state: task.found ? 'partial' : 'failed',
+            found: task.found,
+            issue: 'limit',
+            progress: task.progress,
+          })
+          return true
+        }
         await supplierPurchase(db, deps, { ...base, close: (outcome) => close(base, outcome) })
         return true
       }
@@ -240,7 +255,8 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     const plan = z
       .object({ seeds: z.array(z.string()).max(100), groups: z.array(z.string()) })
       .parse(task.plan)
-    const config = deps.autocomplete()
+    const config = (await db.process(suggestions.state)).enabled ? deps.autocomplete() : undefined
+    let refusal: 'not_configured' | 'rate_limited' | undefined
     const language = run.language
     const items = plan.seeds
       .flatMap((seed) => expansions(seed, language, plan.groups as ExpansionGroup[]))
@@ -269,7 +285,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
           found: s.found,
           done: s.done,
           total: s.total,
-          issue: s.failed ? (s.failed >= s.total ? 'busy' : 'rate_limited') : null,
+          issue: s.failed ? (refusal ?? (s.failed >= s.total ? 'busy' : 'rate_limited')) : null,
         }
       }
       return out
@@ -289,6 +305,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     }
     let found = task.found
     let failuresInRow = 0
+    const send = suggestionTransport(db.process, config, deps.send?.autocomplete)
     let batch: Found[] = []
     const flush = async () => {
       const { inserted, changed } = await save(lease, batch)
@@ -313,13 +330,14 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       let list = await db.process((tx) => store.cached(tx, key, Date.now() - cacheDays * day))
       if (!list) {
         // After five failures in a row the supplier is treated as down.
-        if (failuresInRow >= 5) {
+        if (refusal || failuresInRow >= 5) {
           bucket.failed++
           bucket.done++
           continue
         }
         const wait = await db.process((tx) => store.takeSlot(tx, suggestionGap, lookupPatience))
         if (wait === null) {
+          refusal = (await db.process(suggestions.state)).enabled ? 'rate_limited' : 'not_configured'
           bucket.failed++
           bucket.done++
           continue
@@ -328,7 +346,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
         if (stop.aborted) throw new LeaseLost()
         try {
           const fresh = await untilStop(
-            lookupSuggestions(config, item.phrase, language, run.market, deps.send?.autocomplete),
+            lookupSuggestions(config, item.phrase, language, run.market, send),
             stop,
             null,
           )
@@ -339,6 +357,9 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
         } catch (error) {
           if (error instanceof LeaseLost) throw error
           // The error can carry a gateway address. Only the count is kept.
+          const state = await db.process(suggestions.state)
+          if (!state.enabled) refusal = 'not_configured'
+          else if (state.retryAfter) refusal = 'rate_limited'
           failuresInRow++
           bucket.failed++
           bucket.done++
@@ -401,9 +422,17 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     let succeeded = 0
     let refused = 0
     let held = 0
+    // Why the account of the supplier itself turned a request away.
+    let reason: 'balance' | 'refused' | undefined
+    const blame = (why: string) => {
+      if (why === 'balance' || why === 'account') reason = why === 'balance' ? 'balance' : 'refused'
+    }
     let found = task.found
     // A run holds a fixed number of candidates. Rows beyond it are not bought.
-    let room = runLimits.candidates - (('candidates' in run && run.candidates) || 0)
+    let room =
+      'id' in run
+        ? runLimits.candidates - (await lease.inLease((tx) => store.discoverySize(tx, run.id)))
+        : runLimits.candidates
     let full = false
     // Answers are stored one after the other, so the progress of the order adds up. One
     // account check at a time covers the requests that wait for it.
@@ -419,14 +448,18 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       if ((lease.sent.has(index) && !repeated) || lease.flags.revoked) return true
       // A stopping service buys nothing more. The next claim continues with this request.
       if (purchase.stop.aborted) throw new LeaseLost()
-      full = request.product !== 'metrics' && !asksMarket(request) && room <= 0
+      full = !repeated && request.product !== 'metrics' && !asksMarket(request) && room < request.limit
       if (full || Date.now() - startedAt > orderPatience) return false
       const sent = await send(lease, approved, { account, index, repeated, totalUsd, check })
-      if (sent === 'held') return ++held < checkPatience
-      held = 0
       if (sent === 'stopped') return true
+      if (typeof sent === 'string') {
+        blame(sent)
+        return ++held < checkPatience
+      }
+      held = 0
       const { reading } = sent
       if (!reading.ok && reading.costUsd === '0') {
+        if (reading.code) blame(refusalOf(reading.code))
         await inTurn(() => turnedDown(lease, request, index, reading, found))
         // Below 40500 the code is about the account or our speed, not about the term.
         return (reading.code ?? 0) >= 40500 && ++refused < refusalPatience
@@ -485,8 +518,14 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     ) => {
       const stored = await lease
         .inLease(async (tx) => {
-          const n = await apply(tx, lease, { index, request, reading, keys: plan.keys ?? [] }, at)
-          const next = Math.min(runLimits.candidates, found + n)
+          const { count, inserted } = await apply(
+            tx,
+            lease,
+            { index, request, reading, keys: plan.keys ?? [] },
+            Date.now(),
+            startedAt,
+          )
+          const next = Math.min(runLimits.candidates, found + count)
           const progress = {
             delivered: earlier + succeeded + 1,
             steps: [...steps, index],
@@ -494,7 +533,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
           }
           if (!(await answer(tx)) || !(await store.beat(tx, task.id, lease.id, progress, next)))
             throw new LeaseLost()
-          return { found: next, inserted: n }
+          return { found: next, inserted }
         })
         .catch((error: unknown) => unstored(error, answer, task.kind))
       if (stored === null) return false
@@ -535,7 +574,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       state: complete ? 'completed' : done ? 'partial' : 'failed',
       found,
       issue: lease.flags.revoked ? 'unavailable' : complete ? null : full ? 'limit' : 'busy',
-      progress: {},
+      progress: !complete && !lease.flags.revoked && reason ? { reason } : {},
     })
   }
   // Rechecks access, budget and account, writes the intent and sends one request.
@@ -551,7 +590,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       totalUsd,
       check,
     }: Sending & { repeated: boolean; totalUsd: string; check: ReturnType<typeof oneByOne> },
-  ): Promise<'held' | 'stopped' | Sent> {
+  ): Promise<'held' | 'account' | 'balance' | 'stopped' | Sent> {
     const { task, run, purchase } = lease
     const request = plan.requests[index]!
     const maximum = maximumUsd(request)
@@ -575,7 +614,8 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
           null,
         )
     if (purchase.stop.aborted) throw new LeaseLost()
-    if (typeof prepared !== 'function') return 'held'
+    if (typeof prepared !== 'function')
+      return prepared === 'account' || prepared === 'balance' ? prepared : 'held'
     const marketRef = { market: run.market as 'DE' }
     const order = discoveryOrder(request, marketRef, run.language, requestId(task.id, index))
     const sentAt = Date.now()
@@ -731,11 +771,13 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       keys: string[]
     },
     at: number,
+    startedAt: number,
   ) {
     const { task, run } = lease
     if (asksMarket(request)) {
       if (!reading.bought) throw new Error('Market data without content')
-      return storeBought(tx, task, { index, request, found: reading.bought }, Date.now())
+      const count = await storeBought(tx, task, { index, request, found: reading.bought }, Date.now())
+      return { count, inserted: 0 }
     }
     if (request.product === 'metrics') {
       const byKey = new Map(reading.rows.map((r) => [fold(r.phrase), r]))
@@ -744,7 +786,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
         const phrase = hit?.phrase ?? request.keywords[i] ?? key
         // A keyword without data is stored as measured, so it is never bought twice.
         return (
-          metricInput(key, phrase, hit?.stats ?? {}, at) ?? {
+          metricInput(key, phrase, hit?.stats ?? {}, hit?.measuredAt ?? at, at) ?? {
             key,
             phrase,
             volume: null,
@@ -760,7 +802,16 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       const changed = await store.upsertMetrics(tx, task.workspaceId, run.market, run.language, rows)
       if (changed && 'id' in run)
         await store.updateRun(tx, task.workspaceId, run.id, { resultsChanged: true }, at)
-      return 0
+      const count = rows.filter(
+        (r) =>
+          r.volume !== null ||
+          r.difficulty !== null ||
+          r.competition !== null ||
+          r.cpc !== null ||
+          r.intent !== null ||
+          r.trend.length > 0,
+      ).length
+      return { count, inserted: 0 }
     }
     // The purchase that delivered a row stays in its provenance (filter "order").
     const provenance: Found['provenance'] =
@@ -772,8 +823,17 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
             order: task.id,
           }
     if (!('id' in run)) throw new Error('Keywords without a research')
-    const result = await storeDiscoveryRows(tx, task.workspaceId, run, reading.rows, provenance, at)
-    return result.inserted
+    const result = await storeDiscoveryRows(
+      tx,
+      task.workspaceId,
+      run,
+      reading.rows,
+      provenance,
+      at,
+      at,
+      startedAt,
+    )
+    return { count: result.inserted, inserted: result.inserted }
   }
 
   // AI fanout: one step per prompt and model, in the order of the quote.

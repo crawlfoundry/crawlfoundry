@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { aiReceipt } from './receipt.ts'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
 import {
+  type StoredTariff,
+  type WithTariffs,
   ModelId,
   modelSettings,
   computeUsageUsd,
@@ -117,6 +119,7 @@ function readOutput(data: z.infer<typeof ResponseSchema>) {
 }
 
 function readUsage(
+  tariff: StoredTariff | undefined,
   usage: z.infer<typeof ResponseSchema>['usage'] = {},
   model: string,
   maxOutputTokens: number,
@@ -138,18 +141,23 @@ function readUsage(
   const costUsd =
     inputTokens === undefined || outputTokens === undefined
       ? null
-      : computeUsageUsd('openai', model, {
-          inputTokens,
-          cachedInputTokens,
-          cacheWriteTokens,
-          outputTokens,
-          searchCalls,
-        })
+      : computeUsageUsd(
+          'openai',
+          model,
+          {
+            inputTokens,
+            cachedInputTokens,
+            cacheWriteTokens,
+            outputTokens,
+            searchCalls,
+          },
+          tariff,
+        )
   return { searchCalls, inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens, costUsd }
 }
 
 export async function askOpenAiVisibility(
-  config: OpenAiVisibilityConfig,
+  config: OpenAiVisibilityConfig & WithTariffs,
   prompt: Prompt,
   requestId: string,
   authorize: () => Promise<boolean>,
@@ -172,11 +180,17 @@ export async function askOpenAiVisibility(
       followUps: [],
       brands: extractBrands(response, prompt.brand),
       actualUsd: spec.estimatedUsd,
-      receipt: { provider: 'openai', requestId, model, simulated: true, costUsd: spec.estimatedUsd },
+      receipt: {
+        provider: 'openai',
+        requestId,
+        model,
+        simulated: true,
+        costUsd: spec.estimatedUsd,
+      },
     }
   }
 
-  if (!openAiMaximumUsd(model, maxOutputTokens, webSearch)) {
+  if (!openAiMaximumUsd(model, maxOutputTokens, webSearch, config.tariffs?.[model])) {
     return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
   }
   const body = {
@@ -215,7 +229,11 @@ export async function askOpenAiVisibility(
   })
   if (!res.ok) return { kind: 'failed', ...res }
 
-  const receipt = { provider: 'openai', requestId, supplier: aiReceipt('openai', res.json) } as const
+  const receipt = {
+    provider: 'openai',
+    requestId,
+    supplier: aiReceipt('openai', res.json),
+  } as const
   const parsed = ResponseSchema.safeParse(res.json)
   if (!parsed.success) return invalidAnswer(receipt)
   const data = parsed.data
@@ -224,7 +242,14 @@ export async function askOpenAiVisibility(
 
   const output = readOutput(data)
   const usedModel = data.model ?? model
-  const usage = readUsage(data.usage, model, maxOutputTokens, webSearch, output.searchCalls)
+  const usage = readUsage(
+    config.tariffs?.[model],
+    data.usage,
+    model,
+    maxOutputTokens,
+    webSearch,
+    output.searchCalls,
+  )
   if (
     !usage ||
     (usedModel !== model &&

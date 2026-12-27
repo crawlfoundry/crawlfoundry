@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { areaAmounts } from '../../apps/web/src/area-quote-data.ts'
+import { areaAmounts, viaConnect } from '../../apps/web/src/area-quote-data.ts'
+
+await test('local checks through Connect charge per executed lookup', () => {
+  assert.equal(viaConnect('selfhost', true), true)
+  assert.equal(viaConnect('connect', false), true)
+  assert.equal(viaConnect('cloud', false), false)
+  assert.equal(viaConnect('selfhost', false), false)
+})
 
 const quote = {
   maximumRuns: 4,
@@ -22,4 +29,10 @@ await test('the own account sees exact dollars, a balance sees what it pays in e
   assert.deepEqual(areaAmounts(cloud, false, 'en'), { own: false, run: '€0.02', total: '€0.08' })
   // Bought at Crawl Foundry without a price in euros. Dollars must not stand in for it.
   assert.equal(areaAmounts({ ...quote, availability: undefined }, true, 'de').run, null)
+})
+
+await test('the remaining dates set the shown price without changing the offer', () => {
+  assert.equal(areaAmounts(quote, false, 'en', 2).total, '0.0108 USD')
+  assert.equal(areaAmounts(quote, true, 'en', 2).total, '€0.02')
+  assert.equal(quote.totalExternalUsd, '0.0216')
 })

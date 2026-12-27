@@ -18,7 +18,6 @@ import { useLocked } from './empty-state-owner.tsx'
 import { useSourceWindow } from './window-report.tsx'
 import { MonitorReport } from './monitor-report.tsx'
 import { SearchBeside, useBingBeside } from './search-beside.tsx'
-import { BingReturn } from './bing-connection.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { OverviewAi } from './overview-ai.tsx'
 import { Goals } from './goals.tsx'
@@ -26,11 +25,9 @@ import { useSource, useOverviewData } from './overview-sources.ts'
 import { OverviewCards } from './overview-cards.tsx'
 import { useOwnProfile } from './overview-profile.tsx'
 import { ResultPanel } from './feature-state.tsx'
-import { GooglePicker } from './google-picker.tsx'
-import { SourcePicker } from './source-picker.tsx'
+import { useConnect, windowOf } from './connect-visit.ts'
 import {
   InstallScript,
-  RemoveSource,
   SourceConnection,
   SourceStatus,
   sourceNeedsAttention,
@@ -116,34 +113,19 @@ function Board({ tabs }: { tabs: OverviewTabs }) {
     </div>
   )
 }
-type Popup =
-  | { kind: 'choose' | 'install' | 'connection'; state: SourceState }
-  | { kind: 'remove'; state: SourceState; source: Connection }
+type Popup = { kind: 'install' | 'connection'; state: SourceState }
 function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTabs }) {
-  const { t, site, search, go, locale } = usePage()
+  const { t, locale, go, path, search } = usePage()
   const google = kind === 'search'
   const query = useSource(google ? 'googleSearch' : 'monitoring')
   const [popup, set] = useState<Popup>()
-  // A refresh emits a new site revision before the connect request may return.
-  // Keep the dialog alive until the mutation settles, within this access grant.
-  const [returning, arrive] = useState<{ state: SourceState; consent: string }>()
-  // The consent return is taken from the address once. A reload, or a remount after
-  // the connection changed the access scope, then cannot open it again.
-  const consent = search.google
-  const data = query.data
-  useLayoutEffect(() => {
-    if (!consent || !data) return
-    if (data.canManage) arrive((open) => open ?? { state: data, consent })
-    go('/uebersicht', { site: site.workspaceId, tab: search.tab }, true)
-  }, [consent, data, go, site.workspaceId, search.tab])
-  const close = () => {
-    set(undefined)
-    arrive(undefined)
-  }
+  const connect = useConnect()
+  const close = () => set(undefined)
   const state = query.isSuccess ? query.data : undefined
   const {
     report,
     controls: periodTools,
+    loading,
     saved,
     alternate,
     partial,
@@ -158,8 +140,8 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
   const connected = state?.source
   const setup =
     state && !state.source && state.canManage && (google || state.providers.length > 0) ? (
-      <Button variant="primary" icon="link" onClick={() => set({ kind: 'choose', state })}>
-        {t(google ? (state.providers.length ? 'msSearchSetup' : 'gcSetup') : 'msMonitorSetup')}
+      <Button variant="primary" icon="link" onClick={() => connect(google ? 'google' : 'visitors')}>
+        {t(google ? (state.providers.length ? 'gcConnect' : 'gcSetup') : 'msMonitorSetup')}
       </Button>
     ) : undefined
   // The connection lives behind one icon: its tooltip names the source and its
@@ -178,7 +160,21 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
     ) : undefined
   // What stands there while a connected source has no report.
   function waiting(source: Connection) {
-    if (alternate) return <Loading label={t('loading')} />
+    if (alternate) {
+      if (periodTools) return null
+      if (loading) return <Loading label={t('loading')} />
+      return (
+        <Notice
+          title={t('vsWindowMissing')}
+          description={t('vsWindowHelp')}
+          action={
+            <Button onClick={() => go(path, { ...search, zeit: '30', page: undefined })}>
+              {t('vsMonth')}
+            </Button>
+          }
+        />
+      )
+    }
     if (source.loading) return <Loading label={t('scFirst')} />
     if (google && !source.snapshot && source.failure === 'empty')
       return <Notice icon="search" title={t('giReady')} description={t('giNoWeb')} />
@@ -205,7 +201,6 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
   return (
     <div className="stack">
       <Header actions={connection} tabs={tabs} {...(bing.connected ? { period: true } : {})} />
-      {google && <BingReturn />}
       {bing.query.isError && <LoadProblem query={bing.query} />}
       <ResultPanel query={query}>
         {(state) => {
@@ -220,6 +215,7 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
                 state={state}
                 source={source}
                 install={state.canManage ? () => set({ kind: 'install', state }) : undefined}
+                fix={state.canManage ? () => connect(...windowOf(source.provider)) : undefined}
               />
               {sync.problem}
               {periodTools}
@@ -245,40 +241,20 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
         }}
       </ResultPanel>
       {google && !bing.shown && <GoogleIndex state={state} compact />}
-      {returning && !popup && (
-        <GooglePicker
-          provider={google ? 'gsc' : 'ga4'}
-          close={close}
-          complete={close}
-          state={returning.state}
-          consent={returning.consent}
-        />
-      )}
       {popup?.kind === 'connection' && state?.source && (
         <SourceConnection
           state={state}
           source={state.source}
           sync={sync}
           show={() => set({ kind: 'install', state })}
-          renew={() => set({ kind: 'choose', state })}
-          remove={() => state.source && set({ kind: 'remove', state, source: state.source })}
-          close={close}
-        />
-      )}
-      {popup?.kind === 'choose' && (
-        <SourcePicker
-          state={popup.state}
-          close={close}
-          complete={(state) => {
-            if (state.install) set({ kind: 'install', state })
-            else close()
+          manage={() => {
+            close()
+            if (connected) connect(...windowOf(connected.provider))
           }}
+          close={close}
         />
       )}
       {popup?.kind === 'install' && <InstallScript initial={popup.state} close={close} />}
-      {popup?.kind === 'remove' && (
-        <RemoveSource state={popup.state} source={popup.source} close={close} />
-      )}
     </div>
   )
 }

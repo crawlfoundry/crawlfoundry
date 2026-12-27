@@ -28,7 +28,6 @@ import {
   keywordChanges,
   keywordMatches,
   keywordRow,
-  namesBrand,
   onPath,
   type CompareGap,
   type DomainKeywordFilter,
@@ -48,6 +47,7 @@ import {
   brandSplit,
   buckets,
   concentration,
+  domainTraffic,
   dailyMoves,
   difficultyBounds,
   difficultyLabels,
@@ -380,7 +380,7 @@ export function domainInsightService(db: Database, { file = false } = {}) {
       return read(actor, id, DomainChances, async (tx, s) => {
         const { docs, ranked, head } = await view(tx, s, query)
         const risk = trafficAtRisk(ranked)
-        const brand = brandSplit(ranked, (row) => namesBrand(row, query.domain))
+        const brand = brandSplit(ranked)
         const { rows, ...page } = cut(domainChances(ranked, query.domain, query), query)
         return {
           ...head,
@@ -404,7 +404,7 @@ export function domainInsightService(db: Database, { file = false } = {}) {
       const query = DomainQuery.parse(input)
       return read(actor, id, DomainRankings, async (tx, s) => {
         const { docs, ranked, pages, head } = await view(tx, s, query)
-        const spread = concentration(pages)
+        const spread = concentration(pages, domainTraffic(docs))
         return {
           ...head,
           ...covered(docs, ['figures', 'rankings', 'pages']),

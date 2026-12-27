@@ -1,3 +1,4 @@
+import type { ConnectAgentReceipt } from '@crawlfoundry/contracts/connect'
 import type { CreditTariff } from '@crawlfoundry/contracts/supplier-contract'
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
@@ -9,6 +10,8 @@ import {
   PairOutcome,
   PairRequest,
   StopReason,
+  type ConnectMail,
+  type ConnectMailReply,
   type DataRight,
   type DataUse,
   type LinkChange,
@@ -25,7 +28,9 @@ export type SaleView = {
   state: 'sent' | 'completed' | 'failed' | 'unresolved'
   product: string
   offer: {
+    priceVersion?: number
     ranking?: CreditTariff
+    agentHash?: string
     externalUsd: string
     eurPerUsd: string
     maximumCents: number
@@ -33,10 +38,13 @@ export type SaleView = {
   }
   maximumCents: number
   chargedCents: number | null
+  agentAccount?: string
+  agent?: ConnectAgentReceipt
   receipt: { chargedUsd: string } | null
   parts: {
     n: number
     state: 'sent' | 'answered' | 'failed' | 'lost'
+    requestHash?: string
     served: boolean
     maximumCredits?: number
     usedCredits?: number
@@ -113,6 +121,23 @@ export function relayStore(db: Database) {
     rotate: (c: Caller, key: string, publicKey: string) =>
       call<string>(sql`billing.connect_link_rotate(${c.link}::uuid,${c.key},${key},${publicKey})`),
     leave: (c: Caller) => call<string>(sql`billing.connect_link_leave(${c.link}::uuid,${c.key})`),
+    mailReady: (c: Caller) => call<boolean>(sql`billing.connect_mail_ready(${by(c)},${c.epoch}::uuid)`),
+    mailOpen: (c: Caller, notice: ConnectMail, tokenHash: string) =>
+      call<ConnectMailReply | { state: 'sending'; recipient: string }>(
+        sql`billing.connect_mail_open(${by(c)},${c.epoch}::uuid,${notice.event}::uuid,
+          ${notice.template}::integer,${notice.language},${tokenHash})`,
+      ),
+    mailFinish: (
+      c: Caller,
+      event: string,
+      outcome: 'sent' | 'failed' | 'retry' | 'exhausted',
+      receipt: string | null,
+    ) =>
+      call<'sent' | 'failed' | 'retry' | 'exhausted' | null>(
+        sql`billing.connect_mail_finish(${by(c)},${event}::uuid,${outcome},${receipt})`,
+      ),
+    mailPreference: (tokenHash: string, resume: boolean) =>
+      call<boolean>(sql`billing.connect_mail_preference(${tokenHash},${resume})`),
     status: (c: Caller, offers: object[]) =>
       call<LinkRow>(sql`billing.connect_link_status(${by(c)},${json(offers)})`),
     uses: (c: Caller, offers: object[]) =>
@@ -161,9 +186,12 @@ export function relayStore(db: Database) {
       costUsd: string | null,
       receipts: Receipt[],
       answer: string | null,
+      tokens?: { inputTokens: number; outputTokens: number },
     ) =>
       call<boolean>(
-        sql`billing.connect_part_close(${saleId}::uuid,${n}::integer,${state},${costUsd}::numeric,${json(receipts)},${answer}::text)`,
+        tokens
+          ? sql`billing.connect_agent_part_close(${saleId}::uuid,${n}::integer,${costUsd}::numeric,${json(receipts)},${answer}::text,${tokens.inputTokens}::integer,${tokens.outputTokens}::integer)`
+          : sql`billing.connect_part_close(${saleId}::uuid,${n}::integer,${state},${costUsd}::numeric,${json(receipts)},${answer}::text)`,
       ),
     partRead: (c: Caller, operation: string, n: number) =>
       call<PartView>(sql`billing.connect_part_read(${by(c)},${operation}::uuid,${n}::integer)`),

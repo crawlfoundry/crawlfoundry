@@ -46,6 +46,7 @@ import { confirmedOffer, priceCrawl, type CrawlConfirmation } from './crawl-pric
 import { selected } from './selected-work.ts'
 import { digest, Fault, resolveScope, workspaceCommand, workspaceQuery } from './access.ts'
 import { noCrawler } from './fault.ts'
+import { reservedHost } from './page-address.ts'
 import { personOrGrant } from './person-or-grant.ts'
 import { limitCode } from './spending.ts'
 
@@ -476,6 +477,10 @@ export function siteCrawlStatus(db: Database, actor: Principal, site: WorkspaceI
       .then((status) => (renderingEnabled() ? { ...status, rendering: true as const } : status)),
   )
 }
+export function requireCrawlDomain(domain: string) {
+  if (!PublicHttpsOrigin.safeParse('https://' + domain).success)
+    throw new Fault('invalid_request', { fields: [{ path: 'domain', issue: reservedHost }] })
+}
 // One click crawl of the website stored in the workspace (ADR 0008). A member with
 // write access needs no owner proof, operator step or per-run confirmation. The
 // database derives the origin, checks write authority, one active run per origin
@@ -493,7 +498,6 @@ export async function startSiteCrawl(
   const request = RequestKey.parse(key)
   const { pageLimit, scope, crawl, urls, rendering, subdomains, ...seen } = SiteCrawl.parse(body)
   // Rule set 11. Samples per template unless the member chose every page or none.
-  if (rendering === 'all' && !renderingEnabled()) throw new Fault('unavailable')
   const input = AuditJobInput.parse({
     mode: 'http',
     pageLimit,
@@ -519,7 +523,8 @@ export async function startSiteCrawl(
     if (prior?.conflict) throw new Fault('conflict')
     if (prior?.rejected) throw new Fault('limit_reached')
     if (prior?.operationId) return { prior: prior.operationId }
-    if (!PublicHttpsOrigin.safeParse('https://' + s.domain).success) throw new Fault('unavailable')
+    requireCrawlDomain(s.domain)
+    if (rendering === 'all' && !renderingEnabled()) throw new Fault('unavailable')
     const claim = await admissions.claimSiteCrawl(tx, s, request)
     if (claim === 'limit') throw new Fault('limit_reached')
     if (claim === 'busy') throw new Fault('conflict')

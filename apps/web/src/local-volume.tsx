@@ -20,6 +20,7 @@ import { placeName } from './place-names.ts'
 import { PurchasePreview } from './purchase-preview.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import { TopUpButton } from './top-up.tsx'
+import { SupplierLink } from './provider-link.tsx'
 
 // A town belongs to one country and language.
 export type Town = Pick<Market, 'market' | 'language'> & { place: Place | null }
@@ -432,6 +433,15 @@ export function LocalVolumeNotice({ order }: { order: LocalVolumeOrder }) {
       tone="red"
       title={t('lvFailed', { place })}
       description={[t(reasons[order.failure]), t('lvFailedHint'), reference].join(' ')}
+      action={
+        reasons[order.failure] === 'lvBalance' ? (
+          <SupplierLink supplier="dataforseo" need="credits" />
+        ) : (
+          (reasons[order.failure] === 'lvAccount' || reasons[order.failure] === 'lvTariff') && (
+            <SupplierLink supplier="dataforseo" need="access" />
+          )
+        )
+      }
     />
   )
 }

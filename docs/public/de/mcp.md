@@ -145,6 +145,7 @@ Hat eine Verbindung mehrere Websites, nenne Domain oder ID in `site`. Bei einer 
 ## Antworten lesen
 
 - `null` heißt, dass ein Wert unbekannt ist. `missing` nennt den Grund. Das ist nie dasselbe wie 0.
+- Steht unter `missing` bei `pages` oder `items.redirectTo` der Grund `no_right`, braucht deine Verbindung Leserechte für die Websiteprüfung. Damit bekommst du Vorschläge für Aufgabenseiten oder Weiterleitungen.
 - `not_measured`: Niemand hat es bisher gemessen oder gekauft. `not_shared`: Die Daten sind da, dürfen die App auf diesem Weg aber nicht verlassen. Du siehst sie in der App. Auf einer eigenen Installation gibt der Admin sie [für das eigene Konto frei](providers.md#verbundene-programme).
 - `asOf` ist der Stand des neuesten Werts, `source` sagt, woher er kommt, `link` öffnet die Seite in Crawl Foundry.
 - Ist ein zweiter Datenanbieter verbunden, nennt `origin`, wer die Antwort gemessen hat, `dataforseo` oder `seranking`. Ein Keyword, das davon abweicht, sagt es selbst. `scale` nennt, wessen Skala eine Schwierigkeit oder Linkstärke nutzt. Vergleiche diese Werte nie über zwei Skalen.

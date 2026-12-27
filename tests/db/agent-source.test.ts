@@ -11,7 +11,8 @@ import {
   revokeProposer,
   startTask,
 } from '@crawlfoundry/core/tasks'
-import { agents, listScopes, openDatabase } from '@crawlfoundry/database'
+import { agentReadiness } from '@crawlfoundry/core/agents'
+import { agents, listScopes, openDatabase, organizations } from '@crawlfoundry/database'
 import { pricing } from '../../apps/worker/src/agent/store.ts'
 import { directTaskFixture } from './agent-direct-fixture.ts'
 
@@ -28,6 +29,15 @@ await test('an installation on Connect keeps its own key and its own computers',
   await suite.test('no setting opens agent runs through Connect', async () => {
     const { rows } = await admin.query('SELECT billing.connect_agents_released() AS open')
     assert.deepEqual(rows, [{ open: false }])
+    await admin.query(
+      `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,evidence_hash,starts_at,created_at)
+       SELECT epoch,'connect','openrouter',repeat('a',64),ARRAY['agent'],ARRAY['wallet','connect','app','export'],
+         'agent-gate',repeat('b',64),1,billing.now_ms() FROM app.installation`,
+    )
+    const gate = await admin.query<{ reason: string | null }>(
+      "SELECT billing.purchase_block('connect','openrouter','agent',repeat('a',64)) AS reason",
+    )
+    assert.equal(gate.rows[0]!.reason, 'closed')
     const { source } = await facts()
     assert.deepEqual([source.kind, source.recommended], ['own_key', 'connect'])
     assert.deepEqual(source.options, [
@@ -37,6 +47,79 @@ await test('an installation on Connect keeps its own key and its own computers',
     assert.equal(await choose('connect', 0), 'conflict')
     assert.ok(StartQuote.parse(await t.post(start, { quote: true })).direct)
   })
+
+  await suite.test(
+    'a full service is ready, missing price terms refuse both the offer and readiness',
+    async () => {
+      const info = await app.read(owner, (tx) => organizations.info(tx, org))
+      const current = { ...owner, expectedAccess: info!.accessRevision }
+      const ready = () => agentReadiness(app, current, org)
+      const beat = { instance: randomUUID(), slots: 2, busy: 2, keyReady: true, stopping: false }
+      await assert.rejects(
+        app.write(owner, (tx) => agents.beat(tx, beat)),
+        { code: 'forbidden' },
+      )
+      await t.db.process((tx) => agents.beat(tx, beat))
+      const full = await ready()
+      assert.deepEqual([full.place.slots, full.place.busy, full.ready, full.reason], [2, 2, true, null])
+      assert.equal('modelRate' in full, false)
+      const privateReason = async (reason: string) => {
+        const state = await ready()
+        assert.deepEqual([state.ready, state.reason], [false, reason])
+        const member = await app.read(t.reader, (tx) => agents.readiness(tx, org))
+        const own = member.source.options.find((item) => item.kind === 'own_key')
+        assert.ok(own?.blockedBy.includes('payer'))
+        assert.ok(!JSON.stringify(member).includes(reason))
+      }
+      const clear = async (field: string, reason: string) => {
+        await admin.query(
+          "UPDATE app.provider_setting SET settings=settings-$1::text WHERE kind='openrouter'",
+          [field],
+        )
+        await privateReason(reason)
+        assert.partialDeepStrictEqual(await t.post(start, { quote: true }, 409), {
+          error: 'conflict',
+          reason,
+        })
+      }
+      await admin.query('UPDATE app.installation SET operator_id=$1', [t.reader.subject])
+      assert.equal((await ready()).reason, 'operator_not_owner')
+      assert.partialDeepStrictEqual(await t.post(start, { quote: true }, 409), {
+        reason: 'operator_not_owner',
+      })
+      await admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+      await admin.query('UPDATE billing.wallet SET balance=1 WHERE organization_id=$1', [org])
+      assert.equal((await ready()).reason, 'wallet_in_use')
+      assert.partialDeepStrictEqual(await t.post(start, { quote: true }, 409), {
+        reason: 'wallet_in_use',
+      })
+      await admin.query('UPDATE billing.wallet SET balance=0 WHERE organization_id=$1', [org])
+      for (const [result, reason] of [
+        ['invalid_key', 'provider_access'],
+        ['balance', 'provider_balance'],
+        ['key_limit', 'provider_limit'],
+      ] as const) {
+        await admin.query(
+          "UPDATE app.provider_setting SET setup_result=$1,test_outcome=NULL,tested_at=NULL WHERE kind='openrouter'",
+          [result],
+        )
+        await privateReason(reason)
+      }
+      await admin.query(
+        "UPDATE app.provider_setting SET setup_result='funded',test_outcome='ok',tested_at=updated_at WHERE kind='openrouter'",
+      )
+      await clear('eurPerUsd', 'rate_missing')
+      await admin.query(
+        'UPDATE app.provider_setting SET settings=settings||\'{"eurPerUsd":"1"}\' WHERE kind=\'openrouter\'',
+      )
+      await clear('monthlyLimitCents', 'limit_missing')
+      await admin.query(
+        "UPDATE app.provider_setting SET settings=settings||'{\"monthlyLimitCents\":10000}' WHERE kind='openrouter'",
+      )
+      assert.equal((await ready()).ready, true)
+      await t.db.process((tx) => agents.beat(tx, { ...beat, stopping: true }))
+    },
+  )
 
   await suite.test('a computer stays connected for the confirmed time and reports in', async () => {
     const origin = 'http://127.0.0.1:3100'

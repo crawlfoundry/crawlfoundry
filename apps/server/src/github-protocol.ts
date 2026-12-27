@@ -86,6 +86,7 @@ const Command = z.discriminatedUnion('op', [
     grant: z.uuid(),
     organizationId: connection.shape.organizationId,
     person: z.uuid(),
+    repositoryId: connection.shape.repositoryId.optional(),
     installations: z.array(connection.shape.installationId).min(1).max(5000),
   }),
   z.strictObject({ op: z.literal('bind'), connection }),

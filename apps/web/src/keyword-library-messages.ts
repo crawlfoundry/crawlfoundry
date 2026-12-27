@@ -73,6 +73,7 @@ export const keywordLibraryMessages = {
   klPosition: ['Position {rank}', 'Position {rank}'],
   klTargetChoice: ['Zielposition wählen', 'Choose a target position'],
   klClicks: ['Klicks im Monat', 'clicks per month'],
+  klCurrencyDefault: ['Alle Währungen', 'All currencies'],
   klDemand: ['Nachfrage im Jahresverlauf', 'Demand over the year'],
   klSimulation: ['Klickpotenzial nach Position', 'Click potential by position'],
   klSimulationHint: [
@@ -124,6 +125,10 @@ export const keywordLibraryMessages = {
     'Delete list “{name}”? Keywords in this list will remain in your database. You can restore the list from the trash for 30 days.',
   ],
   klListSaved: ['Liste gespeichert', 'List saved'],
+  klCompared: [
+    '{count, plural, one {1 Keyword verglichen} other {# Keywords verglichen}}',
+    '{count, plural, one {1 keyword compared} other {# keywords compared}}',
+  ],
   klListCount: [
     '{count, plural, =0 {0 Keywords} one {1 Keyword} other {# Keywords}}',
     '{count, plural, =0 {0 keywords} one {1 keyword} other {# keywords}}',
@@ -416,7 +421,6 @@ export const keywordLibraryMessages = {
   klQualityFresh: ['aktuell', 'current'],
   klQualityMissing: ['fehlt', 'missing'],
   klQualityStale: ['älter als 6 Monate', 'older than 6 months'],
-  klRuleEuro: ['Betrag in Euro', 'Amount in euros'],
   klStage: ['Status', 'Status'],
   klStageArchived: ['Archiviert', 'Archived'],
   klStageBacklog: ['Backlog', 'Backlog'],

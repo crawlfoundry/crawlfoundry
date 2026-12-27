@@ -10,7 +10,7 @@ import {
   type MarketOrder,
 } from '@crawlfoundry/contracts/market-orders'
 import { RequestError } from '../../apps/web/src/api-response.ts'
-import { buyAnalysis } from '../../apps/web/src/competitors-purchase.ts'
+import { acceptAnalysis, buyAnalysis } from '../../apps/web/src/competitors-purchase.ts'
 
 function matrix(simulated = true) {
   const domain = 'shop.example'
@@ -84,7 +84,8 @@ function matrix(simulated = true) {
     },
   }
   const submit = (active = () => true) => buyAnalysis(selection, client, active)
-  return { submit, selection, client, requests, quotes, confirmations }
+  const tracked = lines.map((line, i) => ({ ...line, orderId: quotes[i]!.id }))
+  return { submit, selection, client, requests, quotes, confirmations, tracked }
 }
 
 await test('a local revocation stops the next part before sending it', async () => {
@@ -94,7 +95,7 @@ await test('a local revocation stops the next part before sending it', async () 
     allowed: () => !m.confirmations.length,
   })
   assert.equal(m.confirmations.length, 1)
-  assert.deepEqual(result, { ordered: m.selection.lines.slice(0, 1), declined: true })
+  assert.deepEqual(result, { ordered: m.tracked.slice(0, 1), declined: true })
 })
 
 await test('competitors refuse a changed or unverified cell before any reservation, even under ten cents', async () => {
@@ -151,7 +152,7 @@ await test('competitors confirm only exact invoice ceilings and count already av
   Object.assign(m.quotes[1]!, { pending: true, maximumCents: 0, matchesPreview: undefined })
   const gap = m.quotes[2]!
   gap.availableCents = 3
-  assert.deepEqual(await m.submit(), { ordered: m.selection.lines })
+  assert.deepEqual(await m.submit(), { ordered: m.tracked })
   const bundle = OrderBundle.parse(m.confirmations[0]?.bundle)
   assert.equal(bundle.kind, 'competitors')
   assert.deepEqual(m.confirmations, [
@@ -193,6 +194,25 @@ await test('competitors track accepted or uncertain parts without continuing aft
     const result = await m.submit(() => blocked !== 'changed' || m.confirmations.length === 0)
     assert.equal(result.blocked, blocked)
     assert.equal(m.confirmations.length, blocked === 'changed' ? 1 : 2)
-    assert.deepEqual(result.ordered, m.selection.lines.slice(0, blocked === 'unclear' ? 2 : 1))
+    assert.deepEqual(result.ordered, m.tracked.slice(0, blocked === 'unclear' ? 2 : 1))
   }
+})
+
+await test('renewal requires an explicit second step even for a quiet three-cent gap', async () => {
+  const m = matrix()
+  m.selection.prices.items[2]!.refresh = true
+  const result = await buyAnalysis(m.selection, m.client, () => true, { cents: 9, allowed: () => true })
+  assert.deepEqual(
+    m.requests.map((r) => r.refresh),
+    [false, false, true],
+  )
+  assert.equal(m.confirmations.length, 0)
+  assert.ok(result.review)
+  assert.equal(result.review.maximumCents, 9)
+  await acceptAnalysis(m.selection.lines, result.review, m.client, () => true)
+  assert.deepEqual(
+    m.confirmations.map((c) => c.id),
+    m.quotes.map((q) => q.id),
+  )
+  assert.equal(m.requests.length, 3)
 })

@@ -4,9 +4,9 @@ import type { ModelSelection } from '@crawlfoundry/contracts/agent-model-catalog
 import { Button, Field, FileField, Icon, Notice, Segments, TextArea } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { useCommand } from './evidence.tsx'
-import { AgentProblem } from './agents-dialogs.tsx'
+import { AgentProblem } from './agent-problem.tsx'
 import type { SetupDraft } from './agents-draft.ts'
-import { euro } from './agents-labels.ts'
+import { connectTextPrice, euro, textConsent } from './agents-labels.ts'
 import { BriefFiles, useBriefFile } from './agents-setup-parts.tsx'
 import { useCompanyBrief, type BriefPaid, type BriefText } from './company-profile-api.ts'
 import type { Label } from './messages.ts'
@@ -19,7 +19,7 @@ const trouble = {
   little: 'abNothing',
   unreachable: 'abUnreachable',
   failed: 'abFailed',
-} as const satisfies Record<Exclude<BriefText['status'], 'ready'>, Label>
+} as const satisfies Record<Exclude<BriefText['status'], 'ready' | 'open'>, Label>
 
 // The text a person sees, wherever it comes from. Their own words win.
 export function useBrief({
@@ -86,18 +86,33 @@ export function CompanyBrief({
   const paid = now ?? brief.paid
   const [key, setKey] = useState(() => crypto.randomUUID() as string)
   const command = useCommand('company-brief')
-  const most = offer && t('abMaximum', { price: euro(locale, offer.maximumCents) })
+  const most = offer?.connect
+    ? connectTextPrice(t, locale, offer.connect)
+    : offer && t('abMaximum', { price: euro(locale, offer.maximumCents) })
   const short = offer?.balance === 'short'
   const price = short ? most + '. ' + t('abShort') : most
   const name = { site: site.domain }
+  const reload = () => void brief.refresh().catch(() => undefined)
   function fetchText(source: Parameters<Brief['write']>[0]['source']) {
     if (!offer) return
     setProblem(undefined)
     const { maximumCents } = offer
     command.run(
-      () => brief.write({ automatic: false, maximumCents, request: key, source }),
+      () =>
+        brief
+          .write({
+            automatic: false,
+            maximumCents,
+            request: key,
+            source,
+            ...(offer.connect && textConsent(offer.connect)),
+          })
+          .finally(() => {
+            if (offer.connect) reload()
+          }),
       (result) => {
         setKey(crypto.randomUUID())
+        if (result.status === 'open') return setPaid(undefined)
         setPaid(result.paid)
         if (result.status !== 'ready') return setProblem(trouble[result.status])
         brief.change([text.trim(), result.text].filter(Boolean).join('\n\n').slice(0, briefLength), true)
@@ -147,6 +162,7 @@ export function CompanyBrief({
         </div>
       </div>
     )
+  else if (brief.paid?.open && !filled) body = cost
   else if (filled)
     body = (
       <>
@@ -182,7 +198,7 @@ export function CompanyBrief({
               disabled={disabled || command.busy || short}
               onClick={() => fetchText({ kind: 'stored' })}
             >
-              {t('abFetch')}
+              {t(brief.offer?.connect ? 'abBuy' : 'abFetch')}
             </Button>
             <span className="sub">{price}</span>
           </div>
@@ -195,8 +211,10 @@ export function CompanyBrief({
   return (
     <section className="stack compact ab-brief">
       <h3 className="as-title">{t('abTitle')}</h3>
+      {brief.paid?.open && <p role="status">{t('abOpen')}</p>}
       {body}
       {problem && <Notice alert tone="amber" title={t(problem)} />}
+      <AgentProblem error={brief.error} retry={reload} />
       <AgentProblem error={command.error} />
     </section>
   )
@@ -262,7 +280,7 @@ function BriefSource({
             icon={busy ? 'loading' : 'search'}
             disabled={disabled || busy || short || !url.trim()}
           >
-            {t('abFetch')}
+            {t(brief.offer?.connect ? 'abBuy' : 'abFetch')}
           </Button>
           <span className="sub">{price}</span>
         </form>
@@ -291,7 +309,7 @@ function BriefSource({
                 disabled={disabled || busy || short}
                 onClick={() => read(waits.content)}
               >
-                {t('abFetch')}
+                {t(brief.offer?.connect ? 'abBuy' : 'abFetch')}
               </Button>
               <span className="sub">{price}</span>
             </div>

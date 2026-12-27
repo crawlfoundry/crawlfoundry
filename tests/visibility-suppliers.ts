@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import type { ProviderRequest } from '../packages/core/src/providers/provider-http.ts'
 
 // Two AI providers that only exist in memory. No request leaves the computer.
@@ -32,6 +34,63 @@ export const gemini: Reply = () =>
       usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 400 },
     }),
   )
+
+export function visibilityChat(model: string, count: number) {
+  return Promise.resolve(
+    JSON.stringify({
+      id: 'gen-' + String(count),
+      object: 'chat.completion',
+      created: 1795430642,
+      model,
+      choices: [
+        {
+          index: 0,
+          finish_reason: 'stop',
+          message: { role: 'assistant', content: 'GartenHaus baut Hochbeete.', annotations: [] },
+        },
+      ],
+      usage: {
+        prompt_tokens: 900,
+        completion_tokens: 80,
+        total_tokens: 980,
+        cost: 0.0041,
+        is_byok: false,
+      },
+    }),
+  )
+}
+
+const Live = z.array(z.looseObject({ keyword: z.string(), tag: z.string() })).length(1)
+
+export function visibilityOverview(body: unknown, paid: string[]) {
+  const [data] = Live.parse(body)
+  paid.push('google ' + data!.keyword)
+  return Promise.resolve(
+    JSON.stringify({
+      status_code: 20000,
+      cost: 0.004,
+      tasks: [
+        {
+          id: randomUUID(),
+          data,
+          status_code: 20000,
+          cost: 0.004,
+          result: [
+            {
+              items: [
+                {
+                  type: 'ai_overview',
+                  markdown: 'Beliebt ist **GartenHaus**.',
+                  references: [{ url: 'https://garten.example/ratgeber' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  )
+}
 
 export function simulatedSuppliers() {
   const calls: string[] = []

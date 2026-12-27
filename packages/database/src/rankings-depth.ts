@@ -450,16 +450,22 @@ export async function serpOverview(tx: Tx, s: Scope, q: RowsInput) {
       'unknown',count(*) FILTER (WHERE ${shows(column, bit)} AND ${ownerOf(column, column)}='unknown')) AS ${sql.raw(`"${column}"`)}`,
   )
   const result = await tx.execute(sql`WITH ${selected(s, q)}, ${current(s)}, ${featureOwners(s)},
-      flags AS (SELECT ${sql.join(features, sql`,`)} FROM cur c ${sql.join(ownerJoins, sql` `)})
-    SELECT (SELECT count(*) FROM cur WHERE serp IS NOT NULL) AS analyzed,
+      flags AS (SELECT ${sql.join(features, sql`,`)} FROM cur c ${sql.join(ownerJoins, sql` `)}),
+      events AS MATERIALIZED (
+        SELECT ch.* FROM ${changesSql(s, w.from, w.to, sql`SELECT id FROM cur`)} ch)
+    SELECT (SELECT count(*) FROM sel) AS keywords,
+      (SELECT count(*) FROM cur WHERE serp IS NOT NULL) AS analyzed,
       (SELECT count(*) FROM cur WHERE serp IS NULL) AS unknown,
       (SELECT count(*) FROM cur c LEFT JOIN fo o ON o.id=c.id AND o.feature='ai' WHERE c.ai='own' OR o.own)
         AS own_ai,
       (SELECT count(*) FROM cur c LEFT JOIN fo o ON o.id=c.id AND o.feature='snippet' WHERE c.snippet='own' OR o.own)
         AS own_snippets,
-      (SELECT coalesce(sum(bit_count((ch.serp#ch.prev)::bit(64))),0) FROM cur c
-        CROSS JOIN LATERAL ${changesSql(s, w.from, w.to, sql`c.id`)} ch)
-        AS changes,
+      (SELECT count(DISTINCT keyword_id) FROM events) AS changed,
+      (SELECT coalesce(sum(bit_count((serp#prev)::bit(64))),0) FROM events) AS changes,
+      (SELECT coalesce(sum(bit_count((serp & ~prev)::bit(64))),0) FROM events) AS added,
+      (SELECT coalesce(jsonb_agg(jsonb_build_array(e.keyword_id,c.phrase,e.day,e.serp::text,e.prev::text)
+        ORDER BY e.day DESC,e.keyword_id),'[]') FROM
+        (SELECT * FROM events ORDER BY day DESC,keyword_id LIMIT 8) e JOIN cur c ON c.id=e.keyword_id) AS latest,
       (SELECT coalesce(jsonb_agg(jsonb_build_array(t.i,t.cnt) ORDER BY t.i),'[]') FROM (
         SELECT u.i,count(*) AS cnt FROM cur c CROSS JOIN generate_series(0,62) u(i)
         WHERE c.serp IS NOT NULL AND c.serp&(1::bigint<<u.i)<>0 GROUP BY u.i) t) AS types,
@@ -479,7 +485,11 @@ export async function serpOverview(tx: Tx, s: Scope, q: RowsInput) {
       unknown: n,
       own_ai: n,
       own_snippets: n,
+      keywords: n,
+      changed: n,
       changes: n,
+      added: n,
+      latest: z.array(z.tuple([z.uuid(), z.string(), n, z.coerce.bigint(), z.coerce.bigint()])),
       types: z.array(z.tuple([n, n])),
       legacy: z.record(z.string(), Feature),
       hosts: z.array(z.tuple([z.string(), z.string(), n, z.enum(['own', 'competitor', 'other'])])),

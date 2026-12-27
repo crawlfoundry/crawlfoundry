@@ -305,6 +305,8 @@ export const RawRow = z.object({
   flags: z.array(z.string()),
   // Bits of data.rank_serp_names(). Null: element types not stored.
   serp: z.coerce.bigint().nullable().optional(),
+  absolute: n.nullish(),
+  above: z.array(z.string()).nullish(),
 })
 export type RawRow = z.infer<typeof RawRow>
 
@@ -421,11 +423,23 @@ export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean | 'measu
     ), r AS MATERIALIZED (SELECT r.*,${flagSql} AS flags FROM r0 r)
     SELECT r.* FROM r WHERE ${sql.join(where, sql` AND `)}`
 }
-// Page rows with the stored details of the current point.
-export function detailed(rows: SQL, s: Scope) {
-  return sql`SELECT r.*,p.url,p.ai,p.snippet,p.local,p.serp FROM (${rows}) r
+// Page rows with the stored details of the current point. Reports run as the worker, which
+// must not read whole result pages, and do not show what stands above a result.
+export function detailed(rows: SQL, s: Scope, withPage = true) {
+  const above = sql`,CASE WHEN page.items IS NOT NULL AND p.absolute IS NOT NULL THEN
+        ARRAY(SELECT item->>'type' FROM jsonb_array_elements(page.items) item
+          WHERE (item->>'absolute')::int<p.absolute ORDER BY (item->>'absolute')::int)
+      END AS above`
+  return sql`SELECT r.*,p.url,p.ai,p.snippet,p.local,p.serp,p.absolute${withPage ? above : sql``}
+    FROM (${rows}) r
     LEFT JOIN data.rank_point p ON p.workspace_id=${s.site} AND p.keyword_id=r.id AND p.day=r.day
-      AND p.profile=r.profile`
+      AND p.profile=r.profile AND p.observed_at=r.observed_at
+    ${
+      withPage
+        ? sql`LEFT JOIN data.rank_serp_page page ON page.workspace_id=p.workspace_id AND page.keyword_id=p.keyword_id
+      AND page.profile=p.profile AND page.observed_at=p.observed_at`
+        : sql``
+    }`
 }
 const facetCount = (column: SQL, skip: Facet, q: RowsInput) =>
   sql`(SELECT coalesce(jsonb_agg(jsonb_build_object('value',value,'count',cnt) ORDER BY cnt DESC,value),'[]')
@@ -491,7 +505,7 @@ export async function movers(tx: Tx, s: Scope, q: RowsInput) {
   const result = await tx.execute(sql`WITH all_rows AS MATERIALIZED (${all})
     SELECT (SELECT jsonb_object_agg(status,cnt) FROM (SELECT status,count(*) AS cnt FROM all_rows WHERE status IS NOT NULL GROUP BY status) c)
         AS counts,
-      (SELECT coalesce(jsonb_agg(to_jsonb(d) ORDER BY d.status,d.rn),'[]') FROM (${detailed(top, s)}) d) AS rows`)
+      (SELECT coalesce(jsonb_agg(to_jsonb(d) ORDER BY d.status,d.rn),'[]') FROM (${detailed(top, s, false)}) d) AS rows`)
   return z
     .object({ counts: z.record(z.string(), n).nullable(), rows: z.array(RawRow) })
     .parse(result.rows[0])

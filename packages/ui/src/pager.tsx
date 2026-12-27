@@ -48,6 +48,7 @@ export function Pager({
   auto,
   change,
   text,
+  compact = false,
 }: {
   page: number
   pageSize: number
@@ -58,6 +59,8 @@ export function Pager({
   auto?: { label: string; on: boolean } | undefined
   change: (next: { page: number; pageSize: number; auto?: boolean }) => void
   text: PagerText
+  // For a list of a fixed height: the number of the page in place of all numbers and sizes.
+  compact?: boolean
 }) {
   const pages = Math.max(1, Math.ceil(total / pageSize))
   const from = total ? (page - 1) * pageSize + 1 : 0
@@ -83,7 +86,12 @@ export function Pager({
           disabled={page <= 1}
           onClick={() => go(page - 1)}
         />
-        {numbers(page, pages).map((n, i) =>
+        {compact && (
+          <span className="pager-at">
+            {text.format(page)} / {text.format(pages)}
+          </span>
+        )}
+        {(compact ? [] : numbers(page, pages)).map((n, i) =>
           n === 'gap' ? (
             <span key={'gap' + i} className="pager-gap" aria-hidden="true">
               …
@@ -110,29 +118,31 @@ export function Pager({
           onClick={() => go(page + 1)}
         />
       </span>
-      <label className="select pager-size">
-        <span className="sr">{text.perPage}</span>
-        <select
-          value={auto?.on ? 'auto' : pageSize}
-          onChange={(e) => {
-            const value = e.currentTarget.value
-            if (value === 'auto') turn({ page: 1, pageSize, auto: true })
-            else turn({ page: 1, pageSize: Number(value) })
-          }}
-        >
-          {auto && (
-            <option value="auto">
-              {auto.label} · {text.perPage}
-            </option>
-          )}
-          {sizes.map((n) => (
-            <option key={n} value={n}>
-              {text.format(n)} · {text.perPage}
-            </option>
-          ))}
-        </select>
-        <Icon name="expand" />
-      </label>
+      {!compact && sizes.length > 0 && (
+        <label className="select pager-size">
+          <span className="sr">{text.perPage}</span>
+          <select
+            value={auto?.on ? 'auto' : pageSize}
+            onChange={(e) => {
+              const value = e.currentTarget.value
+              if (value === 'auto') turn({ page: 1, pageSize, auto: true })
+              else turn({ page: 1, pageSize: Number(value) })
+            }}
+          >
+            {auto && (
+              <option value="auto">
+                {auto.label} · {text.perPage}
+              </option>
+            )}
+            {sizes.map((n) => (
+              <option key={n} value={n}>
+                {text.format(n)} · {text.perPage}
+              </option>
+            ))}
+          </select>
+          <Icon name="expand" />
+        </label>
+      )}
     </nav>
   )
 }

@@ -26,7 +26,7 @@ export type Draft = {
   addNew: boolean
   chosen: string[]
   frequency: Frequency
-  weekday: number
+  weekdays: NonNullable<ScheduleRhythm['weekdays']>
   monthDay: number
   time: string
   // The last day with a run. Null follows the suggestion.
@@ -73,8 +73,13 @@ export function startDraft(
     chosen:
       scope?.prompts === 'selected' ? [...(scope.promptIds ?? [])] : questions.map((q) => q.prompt),
     frequency: rhythm && rhythm.frequency !== 'once' ? rhythm.frequency : 'weekly',
-    weekday: rhythm?.weekdays?.[0] ?? 1,
-    monthDay: rhythm?.monthDay ?? 1,
+    weekdays:
+      rhythm?.weekdays ??
+      ([
+        rhythm?.frequency === 'weekly' ? new Date(rhythm.startDate).getUTCDay() || 7 : 1,
+      ] as Draft['weekdays']),
+    monthDay:
+      rhythm?.monthDay ?? (rhythm?.frequency === 'monthly' ? Number(rhythm.startDate.slice(8)) : 1),
     time: rhythm?.timeOfDay ?? '06:00',
     endDate: schedule?.state === 'ended' ? null : (rhythm?.endDate ?? null),
     runCap: schedule?.capPerRunCents == null ? '' : amountText(schedule.capPerRunCents),
@@ -118,7 +123,16 @@ export function price(
   const cost = visibilityRunCents(lines, questions)
   const suggested = roundUp(cost.advised)
   const runCents = draft.runCap === '' ? suggested : parseEurCents(draft.runCap, maximumCents)
-  const runs = runsPerMonth[draft.frequency]
+  // A 31-day month has four full weeks and three consecutive extra days.
+  const runs =
+    draft.frequency === 'weekly'
+      ? 4 * draft.weekdays.length +
+        Math.max(
+          ...draft.weekdays.map(
+            (first) => draft.weekdays.filter((day) => (day - first + 7) % 7 < 3).length,
+          ),
+        )
+      : runsPerMonth[draft.frequency]
   const monthCents =
     draft.monthCap === '' ? (runCents ?? 0) * runs : parseEurCents(draft.monthCap, maximumCents * 31)
   const existing = page.schedule?.rhythm
@@ -170,7 +184,7 @@ export function toRhythm(
   return {
     frequency: draft.frequency,
     ...(draft.frequency === 'weekly' && {
-      weekdays: [draft.weekday] as NonNullable<ScheduleRhythm['weekdays']>,
+      weekdays: draft.weekdays,
     }),
     ...(draft.frequency === 'monthly' && { monthDay: draft.monthDay }),
     timeOfDay: draft.time,
@@ -181,11 +195,38 @@ export function toRhythm(
   }
 }
 
+export function priceChanged({ schedule, offers }: VisibilitySchedulePage) {
+  const agreed = visibilityScope(schedule)?.agreed
+  if (!schedule || !agreed) return false
+  if (
+    schedule.state === 'paused' &&
+    schedule.recentRuns.some((run) => run.reason === 'price_changed' && run.createdAt >= agreed.agreedAt)
+  )
+    return true
+  return agreed.lines.some((line) => {
+    const offer = offers.find((o) => o.provider === line.provider)
+    return offer && (offer.model !== line.model || offer.maximumMicros > line.maximumMicros)
+  })
+}
+
+// Use the current estimate only within the original approval.
+export function scheduledLines({ schedule, offers, payer }: VisibilitySchedulePage) {
+  const agreed = visibilityScope(schedule)?.agreed
+  if (!agreed || agreed.payer !== payer) return agreed?.lines ?? []
+  return agreed.lines.map((line) => {
+    const offer = offers.find((o) => o.provider === line.provider && o.model === line.model)
+    return line.profile && offer && offer.maximumMicros <= line.maximumMicros
+      ? { ...line, estimatedMicros: offer.estimatedMicros, maximumMicros: offer.maximumMicros }
+      : line
+  })
+}
+
 // Questions beyond the confirmed limit. Null while everything fits.
-export function waitingQuestions({ schedule, questions }: VisibilitySchedulePage) {
+export function waitingQuestions(page: VisibilitySchedulePage) {
+  const { schedule, questions } = page
   const scope = visibilityScope(schedule)
   if (!schedule || scope?.prompts !== 'tracked' || !scope.agreed || schedule.capPerRunCents === null)
     return null
-  const within = questionsWithin(scope.agreed.lines, schedule.capPerRunCents)
+  const within = questionsWithin(scheduledLines(page), schedule.capPerRunCents)
   return questions.length > within ? { within, waiting: questions.length - within } : null
 }

@@ -206,6 +206,36 @@ function useLink(text: string) {
   }
 }
 
+type SearchTown = { market: string; place: Place | null }
+function searchAt(
+  searches: readonly BusinessSearch[],
+  market: Market['market'],
+  language: Market['language'],
+  name: string,
+  town?: SearchTown,
+) {
+  const local = searches.filter((row) => row.market === market && row.language === language)
+  const matches = (row: BusinessSearch) => !name || normalize(row.phrase) === normalize(name)
+  const previous = local.find(matches) ?? local[0]
+  const place =
+    town?.market === market
+      ? town.place
+      : previous
+        ? {
+            code: previous.placeCode,
+            name: previous.place,
+            town: previous.place,
+            labelDe: null,
+            region: null,
+            kind: 'City' as const,
+          }
+        : null
+  const nearby = local.filter((row) => row.placeCode === place?.code && matches(row))
+  const latest = nearby[0]
+  const ready = nearby.find((row) => row.run.state === 'ready')
+  return { place, latest, ready }
+}
+
 const perPage = 3
 const letters = 'ABC'
 export function BusinessPane({
@@ -223,8 +253,9 @@ export function BusinessPane({
   choose: (choice: BusinessChoice | undefined) => void
   removed?: ((id: LocalBusiness['id']) => void) | undefined
 }) {
-  const { t } = usePage()
+  const { t, locale } = usePage()
   const query = useBusinesses()
+  const [town, setTown] = useState<SearchTown>()
   const [text, type] = useState('')
   const [page, turn] = useState(1)
   const link = useLink(text)
@@ -242,7 +273,7 @@ export function BusinessPane({
   return (
     <ResultPanel query={query}>
       {({ items, searches }) => {
-        const [latest] = searches
+        const { place, latest, ready } = searchAt(searches, market, language, name, town)
         const running = latest && active(latest)
         const match = (value: string | null) =>
           !name || (value ?? '').toLowerCase().includes(name.toLowerCase())
@@ -254,11 +285,7 @@ export function BusinessPane({
             const details = { cid, placeId, name: place.name, address, position }
             return [{ key, details, category, rating, reviews }]
           })
-        // The answer to the last search stays while its name stands in the field, or the field is empty.
-        const results =
-          latest?.run.state === 'ready' && (!name || normalize(name) === normalize(latest.phrase))
-            ? offered(latest.places)
-            : []
+        const results = ready ? offered(ready.places) : []
         const saved = items
           .filter((item) => match(item.name) || match(item.address))
           .map((item): BusinessChoice => ({ key: item.id, details: item, saved: item }))
@@ -272,10 +299,10 @@ export function BusinessPane({
         const pages = Math.max(1, Math.ceil(list.length / perPage))
         const at = Math.min(page, pages)
         const shown = found ? [choice ?? found] : list.slice((at - 1) * perPage, at * perPage)
-        const none =
-          latest?.run.state === 'ready' &&
-          !latest.places.length &&
-          normalize(name) === normalize(latest.phrase)
+        const none = ready && !ready.places.length && !!name
+        const date =
+          ready &&
+          t('lrAsOf', { date: new Intl.DateTimeFormat(locale).format(ready.run.at ?? ready.createdAt) })
         return (
           <div className="lr-business">
             <Field
@@ -290,11 +317,16 @@ export function BusinessPane({
                 choose(undefined)
               }}
             />
-            {name.length > 1 && !(running && normalize(latest.phrase) === normalize(name)) && (
+            {name.length > 1 && !running && (
               <NameSearch
                 key={market}
-                {...{ name, market, language, searches }}
-                again={results.length > 0 || none}
+                {...{ name, market, language, searches, place }}
+                setPlace={(place) => {
+                  setTown({ market, place })
+                  turn(1)
+                  choose(undefined)
+                }}
+                again={!!ready}
               />
             )}
             {link.state === 'bad' ? (
@@ -330,7 +362,12 @@ export function BusinessPane({
                     <>
                       <div className="lr-shop-head">
                         <b>
-                          {t(found ? 'lrLinkRead' : results.length ? 'lrWhichOne' : 'lrYourBusinesses')}
+                          <span>
+                            {t(
+                              found ? 'lrLinkRead' : results.length ? 'lrWhichOne' : 'lrYourBusinesses',
+                            )}
+                          </span>
+                          {!found && date && ' · ' + date}
                         </b>
                         {!found && pages > 1 && (
                           <span className="lr-pager">
@@ -386,8 +423,10 @@ export function BusinessPane({
                   ) : none ? (
                     <div className="lr-none" role="status">
                       <Icon name="search" />
-                      <h3>{t('lrNothingFor', { name: latest.phrase })}</h3>
-                      <p>{t('lrNothingForHelp', { place: latest.place })}</p>
+                      <h3>{t('lrNothingFor', { name: ready.phrase })}</h3>
+                      <p>
+                        {t('lrNothingForHelp', { place: ready.place })} · {date}
+                      </p>
                     </div>
                   ) : (
                     !running && <Ways />
@@ -573,26 +612,21 @@ function NameSearch({
   market,
   language,
   searches,
+  place,
+  setPlace,
   again,
 }: {
   name: string
   market: Market['market']
   language: Market['language']
   searches: readonly BusinessSearch[]
+  place: Place | null
+  setPlace: (place: Place | null) => void
   again: boolean
 }) {
   const { t, locale, client } = usePage()
   const cache = useQueryClient()
   const command = useCommand()
-  const [latest] = searches
-  const [place, setPlace] = useState<Place | null>(() =>
-    latest && latest.market === market
-      ? {
-          ...{ code: latest.placeCode, name: latest.place, town: latest.place },
-          ...{ labelDe: null, region: null, kind: 'City' },
-        }
-      : null,
-  )
   const config = BusinessSearchConfig.safeParse({
     ...{ surface: 'maps', grid: 'point', market, language, engine: 'google' },
     place: place && { code: place.code, name: placeName(place, locale) },

@@ -61,8 +61,7 @@
 .service-state[data-tone='good'] svg {
   color: var(--viz-good-text);
 }
-.service-state[data-tone='bad'],
-.service-trouble.btn.link {
+.service-state[data-tone='bad'] {
   color: var(--viz-bad-text);
 }
 .service-state:is([data-tone='quiet'], [data-tone='open']) {
@@ -83,11 +82,6 @@
 /* Only a phone names the services under the website. */
 .service-brief {
   display: none;
-}
-.service-trouble.btn.link {
-  min-height: 0;
-  padding: 0;
-  font-size: inherit;
 }
 .service-tools {
   display: flex;

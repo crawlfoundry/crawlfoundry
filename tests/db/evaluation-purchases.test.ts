@@ -130,6 +130,12 @@ for (const channel of ['api', 'mcp'] as const)
       assert.deepEqual(refused(await t.ask(program, kind, t.wish(kind, 1))), [403, 'not_shared'], kind)
       assert.equal((await t.price(other, kind, t.wish(kind, 1))).state, 'ready', kind)
     }
+    const withheld =
+      channel === 'mcp'
+        ? await t.server.call(program, 'local_businesses', { view: 'profiles', fields: ['all'] })
+        : await get('/local/profiles?fields=all')
+    assert.match(withheld.text, /not_shared/)
+    assert.doesNotMatch(withheld.text, /has_wheelchair_accessible_entrance|09:00|7\.5\b/)
     if (channel === 'mcp') return
     // The list of checks names what was asked. Only the figures are bought.
     for (const list of ['/search-trends', '/local/reviews'])

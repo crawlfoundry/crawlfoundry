@@ -17,10 +17,11 @@ import {
 import { useReadFailure } from './action-failure.tsx'
 import { ComputerPanel, useComputer } from './agent-computer.tsx'
 import { agentsWithoutModel, ModelPool, useModelSummary, type TeamModel } from './agent-models.tsx'
-import { AgentProblem } from './agents-dialogs.tsx'
+import { AgentProblem } from './agent-problem.tsx'
+import { placeReason, type AgentState } from './agent-reasons.ts'
 import { CompanyBrief, useBrief } from './company-brief.tsx'
 import { useCompany, useCompanyCommands } from './company-profile-api.ts'
-import { StartNow } from './task-dialogs.tsx'
+import { StartNow } from './task-start.tsx'
 import { taskTitle } from './task-card.tsx'
 import {
   keepDraft,
@@ -33,7 +34,7 @@ import {
 } from './agents-draft.ts'
 import type { DraftFile, Pool, SetupDraft } from './agents-draft.ts'
 import { environmentLabel, euro } from './agents-labels.ts'
-import { PlaceChoice, PlaceProblem, PlaceSummary, placeBlock } from './agents-place.tsx'
+import { PlaceChoice, PlaceProblem, PlaceSummary } from './agents-place.tsx'
 import {
   ModelNews,
   NextSteps,
@@ -77,6 +78,30 @@ function Head({ changing }: { changing: boolean }) {
   )
 }
 
+const setupState = (
+  reason: AgentState['reason'] | null,
+  readiness: Readiness | null | undefined,
+): AgentState | undefined =>
+  reason
+    ? { reason, ...(readiness?.place.lastSeenAt ? { at: readiness.place.lastSeenAt } : {}) }
+    : undefined
+
+function setupModels(
+  paid: boolean,
+  channel: AgentsView['channel'],
+  models: AgentModelsView | null | undefined,
+  draft: SetupDraft,
+) {
+  const local = paid && channel === 'selfhost'
+  const pool = paid ? modelPool(models, draft) : undefined
+  return {
+    local,
+    pool,
+    noModel: !!pool && draft.models === null,
+    selection: draft.models === null ? null : (pool?.selection ?? null),
+  }
+}
+
 // Three steps: where the team works, who joins at which cost, and one look at
 // everything before it is saved.
 export function AgentSetup() {
@@ -91,6 +116,8 @@ export function AgentSetup() {
     organizationId: site.organizationId,
   })
   const failure = useReadFailure(query.error, () => query.refetch().catch(() => undefined))
+  const team = view?.agents.some((agent) => agent.state !== 'removed')
+  const title = team ? 'agTeamLocked' : view ? 'agNoTeam' : 'acNotReady'
   if (view?.canManage && !checking)
     return <Setup view={view} readiness={readiness.data?.readiness} models={models.data?.models} />
   return (
@@ -98,11 +125,7 @@ export function AgentSetup() {
       <Head changing={false} />
       <EmptyState
         state={query.isPending || checking ? 'running' : query.isError ? 'failed' : 'locked'}
-        title={
-          query.isError
-            ? failure.title
-            : t(query.isPending || checking ? 'loading' : view ? 'agNoTeam' : 'acNotReady')
-        }
+        title={query.isError ? failure.title : t(query.isPending || checking ? 'loading' : title)}
         {...(query.isError && {
           action: failure.action,
           fine: failure.fine,
@@ -216,6 +239,10 @@ const notesOf = (draft: SetupDraft, title: string): DraftFile[] => {
   return [...(content ? [{ id: draft.goals.id, title, content, origin: null }] : []), ...draft.files]
 }
 
+// What the own computer says, or that there is none yet. Undefined as long as nobody knows.
+const reported = ({ computer }: ReturnType<typeof useComputer>) =>
+  computer ? (computer.computer?.state ?? 'none') : undefined
+
 function Setup({
   view,
   readiness,
@@ -234,10 +261,10 @@ function Setup({
   const change = (patch: Partial<SetupDraft>) => patchDraft(key, initial, patch)
   const place = draft.place ?? view.environment.kind
   const own = useComputer(place === 'own_computer')
-  const block = placeBlock(view, place, readiness, own)
   const paid = place === 'crawlfoundry'
-  // The own computer brings its models along.
-  const pool = paid ? modelPool(models, draft) : undefined
+  const { local, pool, noModel, selection } = setupModels(paid, view.channel, models, draft)
+  const missing = local && !models ? 'catalog_missing' : null
+  const state = setupState(placeReason(place, readiness, reported(own)) ?? missing, readiness)
   const modelSummary = useModelSummary()
   const rows = teamRows(view, draft, pool)
   const team = rows.filter((row) => row.on)
@@ -245,7 +272,6 @@ function Setup({
   const updates = teamChanges(rows, paid)
   const changing = rows.some((row) => row.saved)
   const step = Math.min(draft.step, steps.length - 1)
-  const noModel = !!pool && draft.models === null
   const noTotal = paid && draft.total === null
   const wrong = noModel || noTotal || (!!pool && stuck(pool, teamModels(t, team)))
   const [starting, begin] = useState<FirstTask>()
@@ -255,12 +281,12 @@ function Setup({
   }
   const knowledge = site.modules?.includes('knowledge') === true
   const notes = knowledge ? notesOf(draft, t('agGoalsTitle')) : []
-  const starts = !block && !changing
+  const starts = !state && !changing
   const company = useCompanyStep({
     shown: step === steps.length - 1,
     starts,
     changing,
-    selection: pool && !noModel ? pool.selection : null,
+    selection,
     draft,
     change,
   })
@@ -328,7 +354,7 @@ function Setup({
   return (
     <div className="stack ac-center ac-setup">
       <Head changing={changing} />
-      {block && <PlaceProblem block={block} />}
+      {state && <PlaceProblem state={state} act={{ setup: () => change({ step: 0 }) }} />}
       {pool && (
         <ModelNews pool={pool} rows={team} draft={draft} change={change} disabled={command.busy} />
       )}
@@ -381,13 +407,7 @@ function Setup({
             </>
           ) : (
             <Confirm
-              place={
-                <PlaceSummary
-                  place={place}
-                  block={block}
-                  {...(own.computer && { status: own.status.text })}
-                />
-              }
+              place={<PlaceSummary place={place} state={state} />}
               team={summary[1]}
               models={pool && (noModel ? t('amNone') : modelSummary(pool.view, pool.selection))}
               costs={costs}

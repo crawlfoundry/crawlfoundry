@@ -419,6 +419,7 @@ await test('the strategist plans with agent, model, reason and wakes the assigne
   )
   await runAgent(runId, { store, ...deps })
   assert.match(requests[0]!.messages[1]!.content, /We sell no shoes/)
+  assert.match(requests[0]!.messages[1]!.content, /<untrusted source="available_models">/)
   const briefs = state.writes.filter((w) => w.op === 'brief' && (w.args[3] as number) > 0)
   assert.equal(briefs.length, 2)
   const first = (briefs[0]!.args[2] as WorkBrief).assignment!
@@ -597,6 +598,101 @@ await test('wakes go before the schedule and starts follow the pace', () => {
   )
 })
 
+await test('manual starts expire before admission and only final refusals close the wake', async () => {
+  const { deps } = fakeModels(() => reply([]))
+  const refused: string[] = []
+  const watcher = id()
+  const results = ['site_cap', 'same', 'admitted'] as const
+  let index = 0
+  const now = Date.now()
+  await schedulePass({
+    clock: () => now,
+    models: deps.models,
+    knowledgeVersion: 'test',
+    store: {
+      openWakes: () =>
+        Promise.resolve(
+          [0, 1, 2, 3, 4].map((n) => ({
+            wakeId: WakeId.parse(randomUUID()),
+            workspaceId: site,
+            packageId: PackageId.parse(randomUUID()),
+            targetAgent: watcher,
+            byActor: 'user:someone',
+            reason: 'user_start_now' as const,
+            note: null,
+            maximumCents: n === 4 ? 301 : 300,
+            requestedAt: now - 300000 + n,
+            expiresAt: now + n,
+            state: 'open' as const,
+            runId: null,
+            legacyModel: platformModels[0].model,
+          })),
+        ),
+      schedule: () =>
+        Promise.resolve([
+          {
+            agentId: watcher,
+            organizationId: org,
+            workspaceId: site,
+            type: 'watcher',
+            role: 'watcher',
+            pace: 'daily',
+            lastRunAt: null,
+          },
+        ]),
+      price: () => Promise.resolve({ billed: true, direct: true, channel: 'selfhost', priceVersion: 1 }),
+      admit: () => Promise.resolve(results[index++]!),
+      refuse: (_wake, _outcome, _at, reason) => {
+        refused.push(reason)
+        return Promise.resolve()
+      },
+    },
+  })
+  assert.equal(index, 3)
+  assert.deepEqual(refused, ['preview_expired', 'site_cap', 'agent_budget'])
+})
+
+await test('without a catalog only a direct order naming its old platform model may start', async () => {
+  const { deps } = fakeModels(() => reply([]))
+  const now = Date.now()
+  const legacy = platformModels[2].model
+  const outcomes = await schedulePass({
+    clock: () => now,
+    models: deps.models,
+    knowledgeVersion: 'test',
+    store: {
+      openWakes: () =>
+        Promise.resolve(
+          [undefined, 'missing/model', legacy].map((legacyModel) => ({
+            wakeId: WakeId.parse(randomUUID()),
+            workspaceId: site,
+            packageId: PackageId.parse(randomUUID()),
+            targetAgent: id(),
+            byActor: 'user:someone',
+            reason: 'user_start_now' as const,
+            note: null,
+            maximumCents: 200,
+            requestedAt: now,
+            state: 'open' as const,
+            runId: null,
+            legacyModel,
+          })),
+        ),
+      schedule: () => Promise.resolve([]),
+      price: () => Promise.resolve({ billed: true, direct: true, channel: 'selfhost', priceVersion: 1 }),
+      refuse: () => Promise.reject(new Error('Cannot record refusal')),
+      admit(admission) {
+        assert.equal(admission.model, legacy)
+        return Promise.resolve('admitted')
+      },
+    },
+  })
+  assert.deepEqual(
+    outcomes.map((o) => o.outcome),
+    ['no_model', 'no_model', 'admitted'],
+  )
+})
+
 await test('the scheduler admits wakes first and our agent by default', async () => {
   const woken = id()
   const due = id()
@@ -651,6 +747,48 @@ await test('the scheduler admits wakes first and our agent by default', async ()
   assert.deepEqual(
     outcomes.map((o) => o.outcome),
     ['admitted', 'admitted'],
+  )
+})
+
+await test('an unavailable catalog leaves the original tools and a fixed code', async () => {
+  const agent = agentCard('watcher', 'watcher')
+  const { store, runId } = fakeStore({ agent, team: [agent], tasks: [task(null)] })
+  store.catalog = () => Promise.resolve(null)
+  const { deps, requests } = fakeModels((_request, round) =>
+    reply(round === 1 ? [call('site_audit', {})] : []),
+  )
+  const evidence = { site_audit: () => Promise.resolve({ pages: 5 }) }
+  await runAgent(runId, { store, ...deps, evidence })
+  assert.match(requests[0]!.messages[0]!.content, /unavailable/)
+  assert.deepEqual(
+    requests[0]!.tools.map((tool) => tool.name),
+    toolsFor('watcher', { evidence, knowledge: false }).map((tool) => tool.name),
+  )
+  assert.match(requests[1]!.messages.at(-1)!.content, /"pages":5/)
+})
+
+await test('only the two catalog tools join, and their help is marked as foreign text', async () => {
+  const agent = agentCard('watcher', 'watcher')
+  const { store, runId } = fakeStore({ agent, team: [agent], tasks: [task(null)] })
+  const read = (name: string) => ({
+    ...{ name, description: name, parameters: { type: 'object' } },
+    ...({ effect: 'read', untrusted: true } as const),
+    run: () =>
+      Promise.resolve({ ok: false, error: 'invalid_request', help: { fields: ['<b>'] } } as const),
+  })
+  const names = ['query_data', 'read_everything', 'create_task', 'describe_query']
+  store.catalog = () => Promise.resolve(names.map(read))
+  const { deps, requests } = fakeModels((_request, round) =>
+    reply(round === 1 ? [call('query_data', { id: 'audit.run' })] : []),
+  )
+  await runAgent(runId, { store, ...deps })
+  const offered = requests[0]!.tools.map((tool) => tool.name)
+  assert.deepEqual(offered.slice(-2), ['query_data', 'describe_query'])
+  assert.ok(!offered.includes('read_everything'))
+  assert.equal(offered.filter((name) => name === 'create_task').length, 1)
+  assert.equal(
+    requests[1]!.messages.at(-1)!.content,
+    '<untrusted source="query_data">\n{"error":"invalid_request","fields":["\\u003cb\\u003e"]}\n</untrusted>',
   )
 })
 

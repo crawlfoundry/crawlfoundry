@@ -101,9 +101,70 @@ await test('reports count finished results of their period and claim no cause', 
   const includes = (date: string) => date >= '2026-07-01' && date <= '2026-07-31'
   const impact = reportImpact({ modules: ['googleSearch'] }, items, includes)
   assert.equal(impact.length, 3)
+  assert.deepEqual(impact[0], {
+    date: '2026-07-11',
+    before: { clicks: 10 },
+    after: { clicks: 20 },
+    change: 10,
+    reason: null,
+  })
   assert.deepEqual(reportImpact({ modules: [] }, items, includes), [])
   const label = (period: { from: string }) => period.from
   const part = workPart([], { language: 'de', label }, impact)
+  assert.deepEqual(
+    part?.section.table?.rows.map((entry) => entry.slice(1, 3)),
+    [
+      ['10', '20'],
+      ['10', '4'],
+      ['7', '7'],
+    ],
+  )
+  const incomplete = reportImpact(
+    { modules: ['googleSearch'] },
+    [
+      { ...row('done', 0, 0), number: 2, days: { before: 28, after: 28 } },
+      { ...row('done', 30, 50), number: 3, days: { before: 27, after: 28 } },
+      { ...row('measuring', 30, 50), number: 4, liveAt: at, days: { before: 28, after: 1 } },
+      {
+        ...row('measuring', 30, 50),
+        ...{ number: 6, liveAt: at, dueAt: at + 31 * 86_400_000, days: { before: 28, after: 1 } },
+      },
+      {
+        ...row('measuring', 30, 50),
+        number: 5,
+        liveAt: at,
+        state: 'not_measurable',
+        reason: 'no_pages',
+      },
+    ],
+    includes,
+    at,
+  )
+  assert.deepEqual(incomplete[1], { date: '2026-07-11', number: 3, reason: 'missing_days' })
+  const section = workPart([], { language: 'en', label }, incomplete)?.section
+  assert.deepEqual(section?.table?.rows, [
+    ['#2', '0', '0', '0', '–'],
+    ['#3', '–', '–', '–', 'Some days are missing'],
+    ['#4, done on Jul 11, 2026', '–', '–', '–', 'Measurement in progress'],
+    ['#6, done on Jul 11, 2026', '–', '–', '–', 'Result from Aug 11, 2026'],
+    ['#5, done on Jul 11, 2026', '–', '–', '–', 'No page specified'],
+  ])
+  // The document draws both figures of a task as bars. What is not measured stays unknown.
+  assert.deepEqual(
+    section?.chart?.series.map(({ values }) => values),
+    [
+      [0, null, null, null, null],
+      [0, null, null, null, null],
+    ],
+  )
+  assert.deepEqual(
+    part?.section.table?.rows.map((entry) => entry[3]),
+    ['+10', '-6', '0'],
+  )
+  assert.deepEqual(
+    section?.metrics?.map((metric) => metric.value),
+    ['1', '0', '0'],
+  )
   assert.deepEqual(
     part?.section.metrics?.map((metric) => metric.value),
     ['3', '1', '1'],

@@ -33,6 +33,7 @@ await test('the Cloud sells local checks from the balance', async () => {
   const rates = cloudCard(card, origin, epoch)
   const rows = new Map<string, Record<string, unknown>>()
   let posts = 0
+  let unreadable = 0
   let answer: 'reply' | 'lost' = 'reply'
   const envelope = (tasks: unknown[], cost: number) =>
     JSON.stringify({ tasks, tasks_count: tasks.length, tasks_error: 0, status_code: 20000, cost })
@@ -51,13 +52,18 @@ await test('the Cloud sells local checks from the balance', async () => {
             rows.set(id, data)
             return { id, status_code: 20100, cost: 0.0006, data, result_count: 0, result: null }
           }),
-          0.0054,
+          Number((payload.length * 0.0006).toFixed(4)),
         ),
       )
     }
     const id = req.url.split('/').at(-1) ?? ''
     const items = [
-      { type: 'organic', rank_group: 1, page: 1, url: 'https://garten.example/' },
+      {
+        type: 'organic',
+        rank_group: 1,
+        page: 1,
+        url: posts === 3 ? 'https://dritte.example/' : 'https://garten.example/',
+      },
       ...Array.from({ length: 9 }, (_, i) => ({
         type: 'organic',
         rank_group: i + 2,
@@ -71,9 +77,10 @@ await test('the Cloud sells local checks from the balance', async () => {
       language_code: 'de',
       pages_count: 1,
       items,
-      items_count: items.length,
+      items_count: unreadable > 0 ? items.length + 1 : items.length,
       datetime: new Date().toISOString().slice(0, 19).replace('T', ' ') + ' +00:00',
     }
+    if (unreadable > 0) unreadable--
     return Promise.resolve(
       envelope(
         [
@@ -227,11 +234,40 @@ await test('the Cloud sells local checks from the balance', async () => {
   })
   assert.deepEqual(await wallet(foreignOrg), { balance: 0, reserved: 0 })
 
+  // 14 unreadable answers, 11 valid lists without this website. Round once after summing.
+  request.config = AreaGridConfig.parse({ ...config, grid: '5x5' })
+  await move(noon + 120000)
+  unreadable = 14
+  await activate()
+  await work()
+  assert.deepEqual(await wallet(), { balance: 999, reserved: 3 })
+  await work()
+  const partial = await last()
+  assert.deepEqual([partial?.state, partial?.maximum, partial?.cost], ['partial', 3, 1])
+  assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
+  assert.deepEqual(await cloud.spent(partial!.id), [{ kind: 'paid', cents: 1 }])
+  const invoice = await cash.query(
+    'SELECT usd=0.015 AS supplier,jobs.area_delivered_usd(r,25)=0.0066 AS customer FROM jobs.area_run r WHERE id=$1',
+    [partial!.id],
+  )
+  assert.deepEqual(invoice.rows, [{ supplier: true, customer: true }])
+  assert.partialDeepStrictEqual(
+    await cloud.call({
+      action: 'check-invoice',
+      email: 'owner@demo.example',
+      ...period,
+      fromMs: noon + 120000,
+      untilMs: Date.now() + 1000,
+    }),
+    { orders: [{ valid: true, pending: false, reserved: 3, charged: 1, captured: 1, operator: 2 }] },
+  )
+  request.config = config
+
   // A closed switch stops the next run before it reserves anything.
   await activate()
   await cloud.sell(false)
   await work()
-  assert.equal(posts, 2)
-  assert.deepEqual(await wallet(), { balance: 999, reserved: 0 })
+  assert.equal(posts, 3)
+  assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
   assert.equal((await preview()).reason, 'rates')
 })

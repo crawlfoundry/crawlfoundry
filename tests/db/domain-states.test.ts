@@ -202,6 +202,51 @@ await test('domain overview states, lists and surfaces', async (suite) => {
     },
   )
 
+  await suite.test('keyword pages sort the price amount and search the destination', async () => {
+    const domain = 'preise.example'
+    await save(t, a, 'domainSnapshot', 1, {
+      domain,
+      origin: 'snapshot',
+      depth: 100,
+      total: 2,
+      rows: ['alpha', 'beta'].map((phrase, i) => ({
+        phrase,
+        stats: { cpc: { currency: 'USD', minor: i + 1 } },
+        organic: [{ position: 1, url: 'https://preise.example/ziel-' + i }],
+      })),
+    })
+    const list = (search?: string) =>
+      profile.entities(owner, a, { domain, kind: 'keyword', sort: 'cpc', ...(search && { search }) })
+    assert.deepEqual(
+      (await list()).rows.map((r) => r.key),
+      ['beta', 'alpha'],
+    )
+    assert.deepEqual(
+      (await list('ZIEL-0')).rows.map((r) => r.key),
+      ['alpha'],
+    )
+  })
+
+  await suite.test('link pages sort the displayed first sighting with missing dates last', async () => {
+    const domain = 'daten.example'
+    await save(
+      t,
+      a,
+      'linkReport',
+      1,
+      anchors(domain, [
+        { anchor: 'a', links: 1 },
+        { anchor: 'b', links: 1, first: date(5) },
+        { anchor: 'c', links: 1, first: date(3) },
+      ]),
+    )
+    const result = await profile.entities(owner, a, { domain, kind: 'anchor', sort: 'first' })
+    assert.deepEqual(
+      result.rows.map((r) => r.key),
+      ['c', 'b', 'a'],
+    )
+  })
+
   await suite.test('lists page on the server, sorted and filtered', async () => {
     const rows = Array.from({ length: 45 }, (_, i) => ({
       anchor: 'anker ' + String(i).padStart(2, '0'),

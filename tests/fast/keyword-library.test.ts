@@ -53,6 +53,17 @@ await test('zero demand is measured, not a missing value, and missing months do 
   assert.equal(monthChange([start, january]), -80)
   assert.equal(monthChange([january, end]), -100)
   assert.equal(monthChange([start, end]), null)
+  for (const [volume, expected] of [
+    [199, -1],
+    [175, -13],
+  ] as const)
+    assert.equal(
+      monthChange([
+        { ...start, volume: 200 },
+        { ...january, volume },
+      ]),
+      expected,
+    )
   assert.equal(monthChange([{ ...january, volume: 0 }, end]), null)
   assert.equal(estimateClicks(null, 1), null)
   assert.equal(estimateClicks(0, 1), 0)

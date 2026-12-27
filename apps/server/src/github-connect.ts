@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import type { GithubGuest, GithubManifest } from '@crawlfoundry/contracts/repository'
+import type { GithubAccount, GithubGuest, GithubManifest } from '@crawlfoundry/contracts/repository'
 import { addresses, Fault } from '@crawlfoundry/core'
 import type { GithubConnection } from '@crawlfoundry/core/github-forge'
 import type { z } from 'zod'
@@ -37,6 +37,7 @@ type Guest = {
   digest: string
   created: number
   view: GithubGuest
+  pending?: { account: GithubAccount; grant: string; until: number }
 }
 const lifetime = 600_000
 // A customer may have to find the right GitHub login first.
@@ -57,13 +58,20 @@ export function createGithubConnect(config: {
   const steps = new Map<string, Step>()
   // Where a step started, kept a little longer to name the result there. It never
   // completes a step.
-  const destinations = new Map<string, { owner: string; place: Place; created: number }>()
+  const destinations = new Map<string, { owner: string; place: Place | null; created: number }>()
   const guests = new Map<string, Guest>()
   const at = (path: string) => addresses.appUrl(origin, path)
 
   function tidy() {
     for (const rows of [guests, destinations])
       for (const [key, row] of rows) if (now() - row.created >= guestLifetime) rows.delete(key)
+    for (const guest of guests.values()) {
+      if (guest.pending && now() >= guest.pending.until) {
+        delete guest.pending
+        const { organization, domain } = guest.view
+        guest.view = { organization, domain, account: null, state: 'failed' }
+      }
+    }
     for (const [key, row] of steps)
       if (now() - row.created >= (row.place || row.kind === 'register' ? lifetime : guestLifetime))
         steps.delete(key)
@@ -76,7 +84,7 @@ export function createGithubConnect(config: {
     const state = randomBytes(32).toString('base64url')
     const verifier = randomBytes(32).toString('base64url')
     steps.set(state, { ...row, kind, owner, created: now(), verifier })
-    if (row.place) {
+    if (row.place || kind === 'register') {
       if (destinations.size >= 1024) destinations.delete(destinations.keys().next().value!)
       destinations.set(state, { owner, place: row.place, created: now() })
     }
@@ -154,12 +162,13 @@ export function createGithubConnect(config: {
   }
 
   return {
-    // Only names the result where the person started, or last started without a state.
+    // Only names the result where the person started, or last started without a state. null is
+    // the window of the operator, undefined nothing that is known here.
     destination(args: URLSearchParams, session: Session) {
       tidy()
       const state = args.get('state')
       const own = [...destinations].filter(([, row]) => row.owner === personal(session))
-      return own.findLast(([key]) => state === null || state === key)?.[1].place ?? null
+      return own.findLast(([key]) => state === null || state === key)?.[1].place
     },
     async service() {
       return profile().then(
@@ -276,17 +285,57 @@ export function createGithubConnect(config: {
         find(kind, args, id) !== null,
       begin: ({ id }: Guest) => installUrl(id, null),
       installed: (args: URLSearchParams, { id }: Guest) => afterInstall(args, id),
-      async redeem(args: URLSearchParams, { id, actorId }: Guest) {
+      async redeem(args: URLSearchParams, guest: Guest) {
+        const { id, actorId } = guest
         const { code, verifier, hint } = take('authorize', args, id)
         const { accounts, grant } = await call({ op: 'choices', actorId, verifier, code })
+        const account = accounts.find((row) => row.installationId === hint)
+        if (account?.all && account.projects.length) {
+          guest.pending = { account, grant, until: now() + lifetime }
+          guest.view = {
+            ...guest.view,
+            state: 'all',
+            account: account.account,
+            projects: account.projects.map(({ repositoryId, repo, owner, updatedAt, homepageHost }) => ({
+              repositoryId,
+              repo,
+              owner,
+              updatedAt,
+              homepageHost,
+            })),
+          }
+          return null
+        }
         return {
-          account: accounts.find((row) => row.installationId === hint),
+          account,
           share: (organizationId: string, person: string, installations: number[]) =>
             call({ op: 'share', actorId, grant, organizationId, person, installations }),
         }
       },
+      choose(guest: Guest, repositoryId: number) {
+        const pending = guest.pending
+        if (!pending || now() >= pending.until) throw new Fault('not_found')
+        const { account, grant } = pending
+        const project = account.projects.find((row) => row.repositoryId === repositoryId)
+        if (!project) throw new Fault('forbidden')
+        return {
+          account: { ...account, projects: [project] },
+          share: (organizationId: string, person: string, installations: number[]) =>
+            call({
+              op: 'share',
+              actorId: guest.actorId,
+              grant,
+              organizationId,
+              person,
+              installations,
+              repositoryId,
+            }),
+        }
+      },
       finish(guest: Guest, state: GithubGuest['state'], account: string | null) {
-        guest.view = { ...guest.view, state, account }
+        delete guest.pending
+        const { organization, domain } = guest.view
+        guest.view = { organization, domain, state, account }
       },
     },
   }

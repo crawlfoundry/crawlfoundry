@@ -14,6 +14,7 @@ import type { MeasuredCell } from '@crawlfoundry/contracts/visibility-measured'
 import type { Measurements } from '@crawlfoundry/contracts/visibility-summary'
 import { useRivalStep } from './citations-parts.tsx'
 import { displayDate, usePage } from './context.ts'
+import { ResultPanel } from './feature-state.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { Delta } from './overview-ai-parts.tsx'
 import type { Asked } from './visibility-new.tsx'
@@ -29,6 +30,7 @@ import {
   Meters,
   nameOf,
   Rated,
+  relatedQuestions,
   share,
   speakerKey,
   speakerName,
@@ -36,6 +38,7 @@ import {
   toneWord,
   type MeterRow,
 } from './visibility-parts.tsx'
+import { AnswerLink } from './provider-link.tsx'
 
 export type Opening = 'schedule' | 'runs' | 'spell'
 type Props = {
@@ -291,7 +294,7 @@ function Course({ measured, now, chosen }: View) {
       <BrandCourse
         title={t('kvCourseTitle')}
         names={measured.names}
-        points={measured.points.map((point) => ({ at: point.at, brands: pick(point) }))}
+        points={measured.points.map((point) => ({ ...point, brands: pick(point) }))}
         brands={pick(now)}
       />
     </Panel>
@@ -525,6 +528,7 @@ function Assistants({
       {(!!why || (!first && !!retry.count)) && (
         <footer className="kv-foot">
           <span className="kv-warn">{why ? t(gaps[why]) : t('kvMissing', { count: retry.count })}</span>
+          <AnswerLink providers={[(silent[0] ?? mute)?.provider ?? null]} reason={why} />
           {!first && retry.button}
         </footer>
       )}
@@ -718,13 +722,18 @@ function Moves({
 }
 
 // What the assistants typed into a search engine for the only question.
-function Searched() {
+export function Searched() {
   const { t } = usePage()
   const query = useQuestions({ size: 10, sort: 'share' }, 'first')
-  const ids = query.data?.rows[0]?.cells.flatMap((cell) => cell.answer?.id ?? []) ?? []
   return (
     <Panel className="kv-card" title={t('kvSearched')}>
-      <SearchList ids={ids.slice(0, 6)} />
+      <ResultPanel query={query}>
+        {({ rows }) => (
+          <SearchList
+            ids={(rows[0]?.cells.flatMap((cell) => cell.answer?.id ?? []) ?? []).slice(0, 6)}
+          />
+        )}
+      </ResultPanel>
     </Panel>
   )
 }
@@ -739,13 +748,17 @@ function SearchList({ ids }: { ids: DocumentId[] }) {
     useAnswer(ids[4]),
     useAnswer(ids[5]),
   ]
-  const words = [...new Set(found.flatMap((row) => row.data?.record.body.followUps ?? []))]
-  if (!words.length)
-    return found.some((row) => row.isLoading) ? (
-      <Loading label={t('loading')} />
-    ) : (
-      <CardEmpty text={t('kvNoSearches')} />
-    )
+  const requested = found.slice(0, ids.length)
+  const waiting = requested.find((row) => row.isError) ?? requested.find((row) => !row.data)
+  if (waiting) return <ResultPanel query={waiting}>{() => null}</ResultPanel>
+  const words = [
+    ...new Set(
+      requested.flatMap(({ data }) =>
+        data && !relatedQuestions(data.provider) ? data.record.body.followUps : [],
+      ),
+    ),
+  ]
+  if (!words.length) return <CardEmpty text={t('kvNoSearches')} />
   return (
     <ul className="kv-words">
       {words.slice(0, 5).map((word) => (

@@ -431,6 +431,7 @@ export const ContentBriefBody = z.strictObject({
         )
         .max(20),
       types: z.array(SerpType).max(64),
+      lookupId: z.uuid().optional(),
       ...measured,
     })
     .nullable(),
@@ -441,7 +442,7 @@ export const ContentBriefBody = z.strictObject({
         documentId: DocumentId,
         title: text(200),
         category: text(40),
-        text: text(3000),
+        text: text(90_000),
         origin: text(240).nullable(),
         ...dated,
       }),
@@ -482,7 +483,11 @@ const brief = { briefId: BriefId, workspaceId: WorkspaceId, createdAt: time }
 export const ContentBrief = z.strictObject({ ...brief, body: ContentBriefBody })
 export type ContentBrief = z.infer<typeof ContentBrief>
 export const BriefPreview = z.strictObject({ workspaceId: WorkspaceId, body: ContentBriefBody })
-export const BriefsQuery = z.strictObject({ keyword: searchTerm(200).optional(), ...paging })
+export const BriefsQuery = z.strictObject({
+  keyword: searchTerm(200).optional(),
+  latest: z.boolean().optional(),
+  ...paging,
+})
 export type BriefsQuery = z.input<typeof BriefsQuery>
 export const ContentBriefs = z.strictObject({
   workspaceId: WorkspaceId,

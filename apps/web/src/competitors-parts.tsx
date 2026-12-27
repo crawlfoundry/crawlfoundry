@@ -15,7 +15,8 @@ import {
   type formats,
   priceOf,
   shortHost,
-  useAnalysisScope,
+  rangeOf,
+  type SavedGap,
   type Figures,
   type KeywordGap,
   type Line,
@@ -35,16 +36,20 @@ export type Shared = {
   // Market figures per domain from key figures, organic competitors or the history.
   markets: Map<string, MarketRow>
   // Saved link and keyword gaps of gapDomain, newest per rival.
-  gaps: Map<string, { date: string; report: LinkGap }>
-  keywordGaps: Map<string, { date: string; report: KeywordGap }>
+  gaps: Map<string, SavedGap<LinkGap>>
+  keywordGaps: Map<string, SavedGap<KeywordGap>>
   gapDomain: string | undefined
+  gapProblem: ReactNode
+  linkProblem: ReactNode
   // The own rankings measurement has at least one keyword. Without it market data stands alone.
   measured: boolean
   prices: AnalysisPrices | undefined
   buy: (lines: Line[]) => void
   busy: boolean
   stored: Stored
+  due: (line: Line) => boolean
   // Still missing market data (competitors and history) and link data (figures and history).
+  renewals: Line[]
   marketLines: Line[]
   linkLines: Line[]
   timeline: CompetitorTimeline | undefined
@@ -54,6 +59,19 @@ export type Shared = {
   detail: (host: string) => void
 }
 
+export function useGapSummary(shared: Shared) {
+  const { t } = usePage()
+  return (gap: SavedGap<KeywordGap | LinkGap>) => {
+    const rows = shared.fmt.int(gap.report.rows.length)
+    if (!gap.partial) return rows
+    if (gap.total == null) return t('caUnknownPart', { rows })
+    return t(gap.report.type === 'gap' ? 'caGapPart' : 'caLinksPart', {
+      rows,
+      total: shared.fmt.int(gap.total),
+    })
+  }
+}
+
 export function usePriceText(shared: Shared, lines: Line[]) {
   const { locale } = usePage()
   const cents = priceOf(shared.prices, lines)
@@ -61,9 +79,8 @@ export function usePriceText(shared: Shared, lines: Line[]) {
 }
 
 export function useSpan() {
-  const { t } = usePage()
-  const r = useAnalysisScope()
-  return rangeShort(t, r.range)
+  const { t, search } = usePage()
+  return rangeShort(t, rangeOf(search.zeit))
 }
 
 // Latest timeline values of a host: visibility, top 10 and average position.
@@ -102,7 +119,7 @@ export function seriesOf(
 // First and last measured value of the period and their difference.
 export function changeOf(values: (number | null)[]) {
   const known = values.filter((v): v is number => v !== null)
-  const first = known[0]
+  const first = known.length > 1 ? known[0] : undefined
   const last = known.at(-1)
   return { last, change: first === undefined || last === undefined ? undefined : last - first }
 }
@@ -208,21 +225,25 @@ export function FetchButton({
 }) {
   const { t } = usePage()
   const price = usePriceText(shared, lines)
-  if (!lines.length) return null
+  if (!lines.some(shared.due)) return null
   if (!shared.prices?.canBuy || !price)
     return (
       <span className="sub ca-muted">{t(noFetchText(shared.prices, domain, shared.market, lines))}</span>
     )
+  const text = small
+    ? price
+    : `${lines.some(shared.stored) ? t('caRefresh') : (label ?? t('caFetch'))} · ${price}`
+  const name = t('caFetchFor', { domain })
   return (
     <Button
       variant="ghost"
       icon="download"
       className={small ? 'ca-fetch small' : 'ca-fetch'}
       disabled={shared.busy}
-      aria-label={t('caFetchFor', { domain })}
+      aria-label={label ? text + ' · ' + name : name}
       onClick={() => shared.buy(lines)}
     >
-      {small ? price : `${label ?? t('caFetch')} · ${price}`}
+      {text}
     </Button>
   )
 }

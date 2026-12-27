@@ -178,7 +178,7 @@ export async function resolveMcpActor(
   return bearer(request, 'mcp', origin)
 }
 
-function guardKey(actor: Exclude<Principal, { kind: 'session' }>) {
+function guardKey(actor: Extract<Principal, { kind: 'api' | 'mcp' }>) {
   if (!actor.digest.startsWith('oauth:')) return actor.digest
   const grantId = actor.digest.split(':')[1]
   return grantId ? `oauth:${grantId}` : actor.digest
@@ -193,6 +193,7 @@ export function readerGuard(
 ) {
   const keys = new Map<string, { start: number; count: number; touched: number }>()
   return async (actor: Principal) => {
+    if (actor.kind === 'own_agent') throw new Fault('forbidden')
     if (actor.kind === 'session') return actor
     const key = guardKey(actor)
     const time = now()

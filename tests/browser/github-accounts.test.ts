@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { AxeBuilder } from '@axe-core/playwright'
+import { GithubSetup } from '@crawlfoundry/contracts/provider-settings'
 import {
   GithubAccounts,
   GithubGuest,
@@ -13,7 +14,7 @@ import {
 } from '@crawlfoundry/contracts/repository'
 import { build } from 'esbuild'
 import type { Page } from 'playwright'
-import { verifyLayout } from './checks.ts'
+import { verifyLayout, windowEverywhere } from './checks.ts'
 import { withComponent } from './component-page.ts'
 
 const ids = Array.from({ length: 4 }, () => randomUUID())
@@ -118,6 +119,21 @@ async function served(
         : route.fulfill({ status: 404, json: { error: 'not_found', requestId: randomUUID() } })
     if (pathname.endsWith('/remove'))
       return route.fulfill({ json: GithubRemoved.parse({ state: 'ended' }) })
+    if (pathname === '/api/v1/operator/github/setup')
+      return route.fulfill({
+        json: GithubSetup.parse({
+          provider: 'github',
+          steps: [
+            {
+              id: 'app',
+              state: 'open',
+              reason: GithubAccounts.parse(state.view).service === 'off' ? 'unavailable' : null,
+              checkedAt: null,
+              copy: [],
+            },
+          ],
+        }),
+      })
     if (pathname.endsWith('/github')) return route.fulfill({ json: GithubAccounts.parse(state.view) })
     if (pathname.endsWith('/authorize') || pathname.endsWith('/start'))
       return route.fulfill({ json: { url: 'https://github.example/next' } })
@@ -232,8 +248,13 @@ await test('the settings show every account, what it needs and which website use
     await says('Auswahl bei GitHub gespeichert')
     await mounted({ ...empty, service: 'setup', canSetUp: true })
     await page.getByRole('button', { name: 'Konto hinzufügen' }).click()
-    await button('Mein Kunde').click()
-    assert.equal(await button('Mein Kunde').getAttribute('aria-pressed'), 'true')
+    // The app comes first. Whoever shares the project is chosen before.
+    await dialog.getByRole('heading', { name: 'Wer kann das Projekt freigeben?' }).waitFor()
+    await dialog.getByRole('radio', { name: 'Mein Kunde' }).check()
+    await button('Weiter').click()
+    await button('Bei GitHub anlegen').waitFor()
+    await button('Später weiter').click()
+    await dialog.waitFor({ state: 'detached' })
     await mounted(empty, { github: 'invite' })
     await button('Link erstellen').waitFor()
     assert.equal(await dialog.getByText('Wer kann das Projekt freigeben?').count(), 0)
@@ -264,6 +285,10 @@ await test('the settings show every account, what it needs and which website use
     await menu('studio-nord', 'Konto entfernen')
     await says('GitHub-Konto studio-nord entfernen?')
     await dialog.getByText('alpenrad.example').waitFor()
+    // Ending the access itself only works at GitHub.
+    const grants = dialog.getByRole('link', { name: 'Freigaben bei GitHub verwalten' })
+    assert.equal(await grants.getAttribute('href'), 'https://github.com/settings/installations')
+    await windowEverywhere(page, 'github-entfernen')
     await screens(page, 'remove')
     await button('Konto entfernen').click()
     await dialog.waitFor({ state: 'detached' })
@@ -286,7 +311,7 @@ await test('the settings show every account, what it needs and which website use
     // The project of a website is chosen without leaving the settings.
     await page.getByRole('button', { name: 'Verbinden · blumen.example' }).click()
     await says('Welches Projekt gehört zu blumen.example?')
-    await dialog.getByRole('radio', { name: /blumen/ }).check()
+    assert.equal(await dialog.getByRole('radio', { name: /blumen/ }).isChecked(), true)
     await button('Verbinden').click()
     await dialog.waitFor({ state: 'detached' })
     assert.deepEqual(state.sent.at(-1), [
@@ -328,7 +353,7 @@ await test('the settings show every account, what it needs and which website use
     await dialog.getByRole('button', { name: 'Schließen' }).last().click()
     await mounted({ ...filled, accounts: [lost], links: [], service: 'setup', canSetUp: true })
     await page.getByRole('button', { name: 'Neu einrichten' }).click()
-    await says('GitHub einmalig einrichten')
+    await says('Wer kann das Projekt freigeben?')
     await mounted({ ...empty, service: 'setup' })
     await says('GitHub ist noch nicht eingerichtet')
     await mounted({ ...empty, service: 'off' })
@@ -345,6 +370,36 @@ await test('the settings show every account, what it needs and which website use
     await mounted(filled, { locale: 'en' })
     await says('GitHub accounts')
     assert.equal(await page.evaluate(() => Reflect.get(window, 'restarted') as unknown), undefined)
+
+    // An older all-projects account needs a fresh proof of the person's rights.
+    await mounted({ ...filled, accounts: [filled.accounts[1]], projects: [] })
+    await page.getByRole('button', { name: 'Verbinden · blumen.example' }).click()
+    await button('Projekte laden').click()
+    await page.waitForURL('https://github.example/next')
+    assert.deepEqual(state.sent.at(-1), [
+      '/workspaces/' + shop + '/repository/authorize',
+      { action: 'start', from: 'settings' },
+    ])
+    // Back from GitHub the window of this website opens again with its project chosen.
+    const loaded = {
+      ...filled,
+      accounts: [filled.accounts[1]],
+      projects: [
+        project(2, 21, 'blumen-kunde', 'intern'),
+        project(2, 22, 'blumen-kunde', 'BlumenExample'),
+      ],
+    }
+    await enter('')
+    await mount()
+    await mounted(loaded, { github: 'choose' })
+    await says('Welches Projekt gehört zu blumen.example?')
+    assert.equal(await dialog.getByRole('radio', { name: 'BlumenExample' }).isChecked(), true)
+    // Closed once, it stays closed.
+    await button('Abbrechen').click()
+    await dialog.waitFor({ state: 'detached' })
+    await mounted(loaded, { github: 'choose' })
+    await says('GitHub-Konto verbunden')
+    assert.equal(await dialog.count(), 0)
   })
 })
 
@@ -378,9 +433,26 @@ await test('a customer sees who asks, for which website and what happens next', 
     await page.getByRole('button', { name: 'Weiter zu GitHub' }).click()
     await page.waitForURL('https://github.example/next')
 
+    await page.goto('about:blank')
+    await shown('', {
+      ...guest,
+      state: 'all',
+      account: 'ofen-gmbh',
+      projects: [
+        { repositoryId: 21, owner: 'ofen-gmbh', repo: 'shop' },
+        { repositoryId: 22, owner: 'ofen-gmbh', repo: 'ofen' },
+      ],
+    })
+    await page.getByRole('heading', { name: 'Welches Projekt gehört zu ofen.example?' }).waitFor()
+    assert.equal(await page.getByRole('radio', { name: 'ofen', exact: true }).isChecked(), true)
+    await screens(page, 'share-all')
+    state.guest = { ...guest, state: 'shared', account: 'ofen-gmbh' }
+    await page.getByRole('button', { name: 'Projekt freigeben' }).click()
+    await page.getByRole('heading', { name: 'Freigabe erteilt' }).waitFor()
+    assert.deepEqual(state.sent.at(-1), ['/public/github', { repositoryId: 22 }])
+
     const answers = [
       ['shared', 'Freigabe erteilt'],
-      ['all', 'Bitte nur ein Projekt freigeben'],
       ['empty', 'Es fehlt noch ein Projekt'],
       ['taken', 'Dieses GitHub-Konto ist schon vergeben'],
       ['failed', 'Die Verbindung mit GitHub ist nicht zustande gekommen'],

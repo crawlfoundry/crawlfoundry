@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { LinkReport, linkReportScope } from '@crawlfoundry/contracts/link-report'
+import {
+  followShare,
+  linkOrigins,
+  LinkReport,
+  linkReportScope,
+} from '@crawlfoundry/contracts/link-report'
 import {
   linkReportParams,
   readLinkReport,
@@ -174,4 +179,28 @@ await test('a nofollow count above its total on a small domain stays unknown and
     2,
   )
   assert.deepEqual(rows.report.rows, [{ date: '2024-03-04', links: 10, domains: 3, rank: 40 }])
+})
+
+await test('origin groups leave a remainder of the total links', () => {
+  assert.deepEqual(linkOrigins([{ name: 'de', count: 40 }], 100), [
+    { name: 'de', count: 40 },
+    { name: null, count: 60 },
+  ])
+})
+
+await test('only supplied attributes establish zero nofollow links', () => {
+  const read = (extra: object) => {
+    const { report } = readLinkReport(
+      'linkTotals',
+      selection,
+      { target, backlinks: 3, ...extra },
+      day,
+      1,
+    )
+    assert.ok(report.type === 'linkTotals' && report.rows[0])
+    return followShare(report.rows[0])
+  }
+  assert.equal(read({}), null)
+  assert.equal(read({ referring_links_attributes: { nofollow: null } }), null)
+  assert.equal(read({ referring_links_attributes: { ugc: 2 } }), 100)
 })

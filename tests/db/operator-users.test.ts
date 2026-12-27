@@ -6,9 +6,23 @@ import {
   operatorCreditMaximumCents,
   type OperatorUserChange,
 } from '@crawlfoundry/contracts/operator-users'
-import { Fault, organizationService, spendingService, startAudit } from '@crawlfoundry/core'
+import {
+  policy,
+  signupService,
+  Fault,
+  organizationService,
+  spendingService,
+  startAudit,
+} from '@crawlfoundry/core'
 import { operatorUserService } from '@crawlfoundry/core/operator-users'
-import { listScopes, organizations, type Principal } from '@crawlfoundry/database'
+import {
+  installation,
+  openDatabase,
+  signup,
+  listScopes,
+  organizations,
+  type Principal,
+} from '@crawlfoundry/database'
 import { euro, setup, standard, type TestSystem } from '../setup.ts'
 import { beforeMigration } from './before-migration.ts'
 
@@ -338,9 +352,14 @@ await test('a mailed link sets a new password once', async () => {
   await assert.rejects(change(editor.subject, { action: 'resetPassword' }), refused('mail_unavailable'))
   assert.equal((await service.user(owner, editor.subject)).revision, 0)
   await t.admin.query(mailServer)
+  await t.admin.query("INSERT INTO app.appearance(user_id,locale,theme) VALUES($1,'de','dark')", [
+    editor.subject,
+  ])
   const answer = await change(editor.subject, { action: 'resetPassword' })
   const [mail] = await mails()
   assert.equal(mail?.recipient, 'editor@demo.example')
+  assert.match(mail.text_body, /Öffne den Link/)
+  assert.doesNotMatch(mail.text_body, /Open the link/)
   const token = /https:\/\/seo\.example\/reset#([A-Za-z0-9_-]{43})/.exec(mail.text_body)?.[1]
   assert.ok(token)
   // The operator's answer and the stored row do not lead to the link.
@@ -455,9 +474,11 @@ await test('the operator invites by mail and never lets themselves in', async ()
     service.invite(owner, { ...input, email: 'other@demo.example' }),
     refused('duplicate'),
   )
-  await service.invite(owner, { ...input, spending: { mode: 'limited', maximumCents: 700 } })
+  await service.invite(owner, { ...input, spending: { mode: 'limited', maximumCents: 700 } }, 'de')
   await assert.rejects(service.invite(owner, input), refused('duplicate'))
   const [mail] = await mails()
+  assert.match(mail!.text_body, /Du wurdest eingeladen/)
+  assert.doesNotMatch(mail!.text_body, /You have been invited/)
   const token = /https:\/\/seo\.example\/invite#([A-Za-z0-9_-]{43})/.exec(mail!.text_body)?.[1]
   assert.ok(token)
   // The organization sees the invitation and who sent it.
@@ -573,4 +594,61 @@ await test('the upgrade takes the last sign-in from open sessions and changes no
     { at: Date.UTC(2026, 11, 1, 8), revision: 0, blocked_at: null, open: true },
     { at: null, revision: null, blocked_at: null, open: true },
   ])
+})
+
+await test('a change of the installation never starts with a shared lock on it', async () => {
+  await using t = await setup()
+  const { rows } = await t.admin.query<{ name: string }>(
+    `SELECT oid::regprocedure::text AS name FROM pg_proc
+     WHERE prosrc ~ 'app\\.operator_actor\\(\\)' AND prosrc ~ 'UPDATE app\\.installation'`,
+  )
+  assert.deepEqual(rows, [])
+})
+
+await test('existing installations keep automatic registration and start with a completed guide', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { db, f, epoch, urls, upgrade } = await beforeMigration(resources, '0111_guided_setup.sql')
+  await db.query(
+    'UPDATE app.installation SET operator_id=$1, allow_organizations=true, allow_registration=true',
+    [f.owner.subject],
+  )
+  await db.query('COMMIT')
+  await upgrade('all')
+  const app = await openDatabase({ url: urls.app, role: 'app', epoch, policy })
+  resources.defer(() => app.close())
+  assert.equal((await app.read(f.owner, (tx) => installation.progress(tx)))?.finished, true)
+  assert.equal(await app.entry(signup.registration), 'approval')
+  await db.query(mailServer)
+  assert.equal(await app.entry(signup.registration), 'code')
+  await assert.rejects(
+    app.write(f.editor, (tx) => installation.defaults(tx, { version: 0, enabled: [] })),
+    { code: 'forbidden' },
+  )
+})
+
+await test('signup codes use the selected language and known addresses use their own choice', async () => {
+  await using t = await setup()
+  const { mails } = await operator(t)
+  await t.admin.query(mailServer)
+  const { owner, editor } = t.fixture
+  const service = signupService(t.app, randomBytes(32), origin)
+  await t.admin.query('UPDATE app.installation SET allow_organizations=true')
+  await service.setRegistration(owner, { chosen: 'code' })
+  await t.admin.query("INSERT INTO app.appearance(user_id,locale,theme) VALUES($1,'en','dark')", [
+    editor.subject,
+  ])
+  const send = (email: string) =>
+    service.start(
+      { email, language: 'de', password: 'a'.repeat(16), proof: 'checked' },
+      '127.0.0.1',
+      () => Promise.resolve('b'.repeat(96)),
+      'en',
+    )
+  assert.equal((await send('neu@demo.example')).step, 'code')
+  assert.equal((await send('editor@demo.example')).step, 'code')
+  const [first, known] = await mails()
+  assert.match(first!.text_body, /Dein Code [0-9]{6}/)
+  assert.doesNotMatch(first!.text_body, /Your code/)
+  assert.match(known!.text_body, /Someone tried to sign up/)
+  assert.doesNotMatch(known!.text_body, /Jemand wollte/)
 })

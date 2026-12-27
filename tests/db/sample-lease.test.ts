@@ -2,12 +2,31 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
-import { cancelAudit, startAudit } from '@crawlfoundry/core'
+import { cancelAudit, startAudit, Fault } from '@crawlfoundry/core'
 import { prepare, processAudit } from '@crawlfoundry/core/worker'
 import { work } from '@crawlfoundry/database'
-import { auditSlots } from '@crawlfoundry/worker/run'
+import { auditSlots, cleanupSteps } from '@crawlfoundry/worker/run'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { euro, setup, standard, type TestSystem } from '../setup.ts'
+
+await test('a full outbox and a second cleanup failure leave later steps running', async () => {
+  const events: unknown[] = []
+  const full = new Fault('limit_reached')
+  await cleanupSteps(
+    [
+      () => Promise.reject(full),
+      () => Promise.resolve(events.push('briefs')),
+      () => {
+        throw full
+      },
+      () => Promise.resolve(events.push('reports')),
+    ],
+    (error) => {
+      events.push(error)
+    },
+  )
+  assert.deepEqual(events, [full, 'briefs', full, 'reports'])
+})
 
 async function operation(t: TestSystem, id: string) {
   const { rows } = await t.admin.query<{

@@ -1,11 +1,13 @@
 import type { LinkCall, PartReply, RefusalReason } from '@crawlfoundry/contracts/connect-link'
+import { agentLine, agentModel, agentPath, profileHash } from './agents.ts'
+import { relayModels } from '../platform-catalog.ts'
 import { creditCents } from '../ranking-sale.ts'
 import { euroCents } from '../supplier-plan.ts'
 import { decimal, units } from '../amount.ts'
 import { digest } from '../digest.ts'
 import { logError, logEvent } from '../log.ts'
 import { usdCostCents } from '../pricing.ts'
-import { purchasing } from '../purchase-stop.ts'
+import { purchasing, serviceStop, untilStop } from '../purchase-stop.ts'
 import { channelCents, markupPercent, purchaseCharge } from '../wallet-purchase.ts'
 import { checkRequest, isSold, sold, type Product } from './catalogue.ts'
 import type { RelayConfig } from './config.ts'
@@ -24,14 +26,19 @@ const hash = (value: unknown) => digest(JSON.stringify(value))
 const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms).unref())
 const add = (amounts: (string | null)[]) =>
   decimal(amounts.reduce((sum, usd) => sum + units(usd ?? '0'), 0n))
-const lookupMs = 86_400_000
+const lookupMs = (path: string) =>
+  path === agentPath || path.startsWith('text/') ? 240_000 : 86_400_000
 
 // What an order costs in the end. Only delivered answers count for the customer.
 // An answer nobody collected before the order ran out is free.
 export function settlement(sale: SaleView, expired: boolean) {
   const rate = sale.offer.supplier === 'seranking' ? sale.offer.ranking : undefined
   // Credits count only once the installation has collected the answer, also when it gave up early.
-  const paid = sale.parts.filter((p) => p.state === 'answered' && (p.served || !(expired || rate)))
+  const paid = sale.parts.filter(
+    (p) =>
+      p.state === 'answered' &&
+      (p.served || !(expired || rate || sale.product === 'text' || sale.product === 'agent')),
+  )
   const chargedUsd = add(paid.map((p) => p.costUsd))
   const lost = sale.parts.some((p) => p.state === 'lost')
   // Without a receipt our own maximum keeps counting against our limit.
@@ -92,7 +99,12 @@ export function purchases({
   parallel?: [all: number, each: number]
 }) {
   const enter = gate(...parallel)
+  const stop = serviceStop(db)
   const running = new Map<string, Promise<void>>()
+
+  // Keep the database open for a reservation or settlement that has already started.
+  const record = <T>(write: () => Promise<T>) =>
+    purchasing(db, async ({ leave }) => (leave() ? write() : undefined))
 
   function price(call: Call<'price'>) {
     if (config.rateUntil <= Date.now()) return no('blocked')
@@ -113,7 +125,19 @@ export function purchases({
     const creditSale = seller === 'seranking'
     const credits = call.credits
     if (creditSale ? !credits || usd !== '0' : credits !== undefined) return no('invalid')
-    const body = hash([product, seller, credits ?? usd, maximumCents, priceVersion])
+    const agentHash = call.agent && profileHash(call.agent)
+    if (product === 'agent') {
+      if (!call.agent || maximumCents > 500 || seller !== 'openrouter') return no('blocked')
+      if (!agentModel(call.agent, await relayModels(db), config.eurPerUsd)) return no('price')
+    } else if (call.agent) return no('invalid')
+    const body = hash([
+      product,
+      seller,
+      credits ?? usd,
+      maximumCents,
+      priceVersion,
+      ...(agentHash ? [agentHash] : []),
+    ])
     if (state !== 'active') return no('link')
     const account = config.accounts[seller]
     if (!isSold(product, seller) || !account || (!creditSale && config.rateUntil <= Date.now()))
@@ -129,7 +153,7 @@ export function purchases({
         : priceVersion === config.priceVersion &&
           maximumCents === channelCents('connect', usd, config.eurPerUsd)
     if (!known && !(await store.sale(caller, operation))) return no('price')
-    const reply = await store.open(caller, {
+    const reservation = {
       operation,
       hash: body,
       product,
@@ -144,11 +168,14 @@ export function purchases({
         channel: 'connect',
         supplier: seller,
         externalUsd: usd,
+        ...(agentHash && { agentHash }),
         ...(rate ? { ranking: rate, maximumCredits: credits } : { eurPerUsd: config.eurPerUsd }),
         maximumCents,
         priceVersion,
       },
-    })
+    }
+    const reply = await record(() => store.open(caller, reservation))
+    if (!reply) return no('busy')
     if (reply.state !== 'refused') return { state: 'open' as const }
     if (reply.reason === 'supply') logEvent('warn', 'connect.supply_limit_reached')
     if (reply.reason === 'limit' || reply.reason === 'balance' || reply.reason === 'link')
@@ -172,6 +199,7 @@ export function purchases({
               : outcome.costUsd,
           outcome.state === 'lost' ? [] : outcome.receipts,
           outcome.state === 'answered' ? outcome.answer : null,
+          outcome.state === 'answered' ? outcome.tokens : undefined,
         )
       } catch (error) {
         if (attempt >= 6) throw error
@@ -200,16 +228,44 @@ export function purchases({
     return view(caller, operation, part)
   }
 
-  async function send(caller: Caller, state: LinkState, call: Call<'send'>): Promise<PartReply> {
+  function turn(caller: Caller, state: LinkState, call: Call<'agent-turn'>) {
+    return send(
+      caller,
+      state,
+      {
+        action: 'send',
+        operation: call.operation,
+        part: call.round,
+        path: agentPath,
+        body: call,
+      },
+      call,
+    )
+  }
+
+  async function send(
+    caller: Caller,
+    state: LinkState,
+    call: Call<'send'>,
+    agent?: Call<'agent-turn'>,
+  ): Promise<PartReply> {
     const { operation, part: n, path, body } = call
     const sale = await store.sale(caller, operation)
     if (!sale) return no('unknown')
+    // Knowledge checks the buyer again before a separate, billable fetch.
+    const result = async (): Promise<PartReply> => {
+      if (path !== 'text/knowledge') return fetch(caller, { operation, part: n })
+      const job = running.get(id(sale.saleId, n))
+      if (job) await Promise.race([job, pause(patience)])
+      return { state: 'pending' }
+    }
+    if ((sale.product === 'agent') !== !!agent) return no('invalid')
     const request = { operation, n, hash: hash([path, body]), path }
     // A repetition only compares and collects. It needs no place in the queue, and
     // it still finds its result after the catalogue has changed.
     if (sale.parts.some((p) => p.n === n)) {
       await store.partOpen(caller, { ...request, tags: [], maximumUsd: '0' })
-      return fetch(caller, { operation, part: n })
+      return result()
     }
     const rate = sale.offer.ranking
     if (
@@ -217,7 +273,21 @@ export function purchases({
       (!rate || rate.priceVersion !== (await ranking())?.priceVersion)
     )
       return no('price')
-    const line = checkRequest(sale.product, sale.offer.supplier, path, body, rate)
+    const text = sale.product === 'text' || !!agent
+    if (agent && sale.agentAccount !== config.accounts.openrouter) return no('blocked')
+    if (agent && sale.offer.eurPerUsd !== config.eurPerUsd) return no('price')
+    if (text && (sale.offer.priceVersion !== config.priceVersion || config.rateUntil <= Date.now()))
+      return no('price')
+    const catalog = text ? await relayModels(db) : null
+    const line = agent
+      ? await agentLine(
+          sale,
+          agent,
+          catalog,
+          async () => (await store.partRead(caller, operation, n - 1)).answer,
+        )
+      : checkRequest(sale.product, sale.offer.supplier, path, body, rate, catalog)
+    if (line === 'budget') return no('budget')
     if (!line) return no('invalid')
     const entry = { ...request, tags: line.tags, maximumUsd: line.maximumUsd }
     if (sale.state !== 'sent') return no('closed')
@@ -226,12 +296,13 @@ export function purchases({
     if (!leave) return no('busy')
     let handed = false
     try {
-      const covered = await supplier
-        .covers(sale.offer.supplier, path, line.maximumUsd)
-        .catch((error: unknown) => {
-          logError('connect.supplier_check_failed', error)
-          return false
-        })
+      if (stop.aborted) return no('busy')
+      const check = supplier.covers(sale.offer.supplier, path, line.maximumUsd, stop)
+      const covered = await untilStop(check, stop, false).catch((error: unknown) => {
+        if (!stop.aborted) logError('connect.supplier_check_failed', error)
+        return false
+      })
+      if (stop.aborted) return no('busy')
       if (!covered) return no('supplier')
       // From here on the intent is stored, before the supplier hears of it.
       // A stopping relay waits until the answer is stored and starts nothing new.
@@ -250,6 +321,7 @@ export function purchases({
             body,
             () => store.ready(saleId),
             rate,
+            line.text,
           )
           if (outcome) await keep(saleId, n, outcome)
           else logEvent('warn', 'connect.answer_missing')
@@ -269,7 +341,7 @@ export function purchases({
     } finally {
       if (!handed) leave()
     }
-    return fetch(caller, { operation, part: n })
+    return result()
   }
 
   async function read(caller: Caller, call: Call<'read'>): Promise<PartReply> {
@@ -278,7 +350,7 @@ export function purchases({
     const leave = await enter(caller.link, patience)
     if (!leave) return no('busy')
     try {
-      const raw = await supplier.read(call.task)
+      const raw = await supplier.read(call.task, stop)
       return answered(ownTags(raw, { ...part, n: call.part }))
     } catch {
       return { state: 'pending' }
@@ -290,20 +362,27 @@ export function purchases({
   async function settle(sale: SaleView, expired: boolean) {
     const result = settlement(sale, expired)
     const { state, chargedUsd, chargedCents, supplierCents } = result
-    return store.close(sale.saleId, state, chargedCents, supplierCents, chargedUsd, expired, {
-      chargedUsd,
-      ...('credits' in result && { credits: result.credits }),
-      parts: sale.parts.length,
-      expired,
-      settledBy: 'connect-link/v1',
-    })
+    return record(() =>
+      store.close(sale.saleId, state, chargedCents, supplierCents, chargedUsd, expired, {
+        chargedUsd,
+        ...('credits' in result && { credits: result.credits }),
+        parts: sale.parts.length,
+        expired,
+        settledBy: 'connect-link/v1',
+      }),
+    )
   }
   async function close(caller: Caller, { operation }: Call<'close'>) {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 3 && !stop.aborted; attempt++) {
       const sale = await store.sale(caller, operation)
       if (!sale) return no('unknown')
       if (sale.state !== 'sent')
-        return { state: sale.state, chargedCents: sale.chargedCents!, saleId: sale.saleId }
+        return {
+          state: sale.state,
+          chargedCents: sale.chargedCents!,
+          saleId: sale.saleId,
+          ...(sale.agent && { agent: sale.agent }),
+        }
       if (sale.parts.some((p) => p.state === 'sent')) return { state: 'pending' as const }
       await settle(sale, false).catch((error: unknown) => {
         // Another caller closed it first. The next look returns that result.
@@ -317,17 +396,24 @@ export function purchases({
   // reply or a vanished installation left behind. It never buys anything.
   async function sweep(now = Date.now()) {
     for (const part of await store.partsDue()) {
+      if (stop.aborted) return
       if (running.has(id(part.saleId, part.n))) continue
       try {
-        const outcome = await supplier.lookup(part)
-        if (outcome) await keep(part.saleId, part.n, outcome)
-        else if (part.sentAt < now - lookupMs) await keep(part.saleId, part.n, { state: 'lost' })
+        const outcome = await untilStop(supplier.lookup(part, stop), stop, null)
+        // An interrupted lookup is not evidence that a receipt is lost.
+        if (stop.aborted) return
+        if (outcome || part.sentAt <= now - lookupMs(part.path))
+          await record(() => keep(part.saleId, part.n, outcome ?? { state: 'lost' }))
       } catch (error) {
+        if (stop.aborted) return
         logError('connect.receipt_check_failed', error)
       }
     }
-    for (const sale of await store.salesDue())
+    if (stop.aborted) return
+    for (const sale of await store.salesDue()) {
+      if (stop.aborted) return
       await settle(sale, true).catch((error: unknown) => logError('connect.expiry_failed', error))
+    }
   }
   // The margin inside the rate. Rounding an order up once gives channelCents.
   const tariff = () =>
@@ -362,6 +448,7 @@ export function purchases({
     ranking,
     open,
     send,
+    turn,
     fetch,
     read,
     close,

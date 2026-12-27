@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { AuditStatsQuery, chartBounds, RunStats, runHealth } from '@crawlfoundry/contracts/audit-stats'
+import {
+  AuditStatsQuery,
+  comparedFindings,
+  healthBreak,
+  chartBounds,
+  RunStats,
+  runHealth,
+} from '@crawlfoundry/contracts/audit-stats'
 
 await test('the health score weighs error pages and pages with any finding, 100 only without findings', () => {
   assert.equal(runHealth(null), null)
@@ -146,4 +153,29 @@ await test('page lists of a comparison are paged and need a known state', () => 
     }).success,
     false,
   )
+})
+
+await test('the comparison excludes newly checked rules from changes and sums', () => {
+  const old = {
+    ruleVersion: 4,
+    stats: { rules: { title_missing: 1 } },
+    findingCount: 1,
+    warningCount: 0,
+  }
+  const next = {
+    ...old,
+    ruleVersion: 5,
+    stats: { rules: { title_missing: 1, title_short: 2 } },
+    findingCount: 3,
+    warningCount: 2,
+  }
+  const pair = comparedFindings(old, next)
+  assert.equal(pair.keep('title_short'), false)
+  assert.deepEqual(pair.after, pair.before)
+  assert.equal(pair.after.asFindings, 1)
+})
+
+await test('a change of rule set breaks a health trend even without new findings', () => {
+  assert.ok(healthBreak({ ruleVersion: 12 }, { ruleVersion: 13 }))
+  assert.equal(healthBreak({ ruleVersion: 13 }, { ruleVersion: 13 }), undefined)
 })

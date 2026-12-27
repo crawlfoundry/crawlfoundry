@@ -54,6 +54,8 @@ export const repositoryProjects = app
       owner: text().notNull(),
       repo: text().notNull(),
       baseBranch: text('base_branch').notNull(),
+      homepageHost: text('homepage_host'),
+      updatedAt: millis('updated_at'),
     },
     (t) => [
       primaryKey({ columns: [t.installationId, t.repositoryId] }),

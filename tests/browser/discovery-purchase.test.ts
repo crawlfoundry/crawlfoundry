@@ -57,6 +57,7 @@ await test('Discovery charges only the reviewed price after an explicit click', 
     let remaining = 100,
       changed = false,
       free = false,
+      pending = false,
       lost = false
     let paused: Promise<void> | undefined
     let refused = false
@@ -67,7 +68,8 @@ await test('Discovery charges only the reviewed price after an explicit click', 
     let kind: QuoteDiscovery['kind'] = 'metrics'
     const selections: QuoteDiscovery[] = []
     function preview() {
-      const cost = free ? 0 : cents
+      const paid = !free && !pending
+      const cost = paid ? cents : 0
       const externalUsd = String(cost / 100)
       const short = remaining < cost
       const daily = {
@@ -83,19 +85,19 @@ await test('Discovery charges only the reviewed price after an explicit click', 
         run: 7,
         kind,
         reused: free ? 1 : 0,
-        purchased: free ? 0 : 1,
+        purchased: paid ? 1 : 0,
         subjects: kind === 'related' ? ['Rosen'] : [],
-        lines: free ? [] : [{ id: kind, quantity: 1, unitPrice: externalUsd, currency: 'USD' }],
+        lines: paid ? [{ id: kind, quantity: 1, unitPrice: externalUsd, currency: 'USD' }] : [],
         maximumCents: cost,
         payer: 'operator',
         walletCents: 0,
-        externalUsd: free ? null : externalUsd,
-        eurPerUsd: free ? null : '1',
+        externalUsd: paid ? externalUsd : null,
+        eurPerUsd: paid ? '1' : null,
         priceVersion: 1,
         createdAt: Date.now(),
         expiresAt: Date.now() + 600000,
         budget: { remainingCents: remaining, limits: [daily] },
-        blocked: short ? 'budget' : null,
+        blocked: pending ? 'pending' : short ? 'budget' : null,
         blocking: short ? daily : null,
       })
     }
@@ -184,7 +186,7 @@ await test('Discovery charges only the reviewed price after an explicit click', 
       orders.length = 0
       selections.length = 0
       remaining = 100
-      changed = free = lost = refused = false
+      changed = free = pending = lost = refused = false
       refusal = undefined
       paused = undefined
       cents = 3
@@ -213,6 +215,17 @@ await test('Discovery charges only the reviewed price after an explicit click', 
         orders.map((o) => o.cents),
         [4],
       )
+    })
+    await t.test('a competing purchase replaces the stale price with a loading message', async () => {
+      await setup('metrics', false)
+      await start.click()
+      await confirm.waitFor()
+      pending = true
+      await confirm.click()
+      await dialog.getByText('Kennzahlen werden bereits geladen').waitFor()
+      assert.equal(await confirm.count(), 0)
+      assert.equal(await dialog.getByRole('button', { name: 'Kostenlos laden' }).count(), 0)
+      assert.deepEqual([quotes, orders.length], [1, 0])
     })
     await t.test('unchanged metrics and related keywords still start directly', async () => {
       for (const product of ['metrics', 'related'] as const) {

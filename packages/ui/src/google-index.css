@@ -114,6 +114,11 @@
 .gp-body {
   min-height: 16rem;
 }
+/* What Google answered lines up with the rest of the window. */
+.gp-flow > .notice {
+  min-height: 0;
+  padding: 0;
+}
 .gp-body {
   display: grid;
   grid-template-rows: 1fr auto;

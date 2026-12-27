@@ -60,6 +60,8 @@ import {
   type Inspect,
   type GoogleChange,
   type GoogleFind,
+  GoogleChoices,
+  type GoogleChoicesRequest,
   type GoogleRequest,
   type GoogleProvider,
   type Forget,
@@ -248,9 +250,12 @@ import {
 import {
   Capabilities,
   SessionState,
+  SetupChecked,
   type DemoProfile,
   type SetupInput,
   OperatorDiagnostics,
+  AutomaticBackup,
+  BackupRequested,
 } from '@crawlfoundry/contracts/session'
 
 import type { ExportQuery } from '@crawlfoundry/contracts/audit-export'
@@ -299,6 +304,8 @@ export const api = {
   changeAccount: (session: string, json: AccountChange) =>
     read(account.$post({ json }, { headers: { 'X-Crawl-Session': session } }), AccountResult),
   confirmEmail: (token: string) => read(emailChange.$post({ json: { token } }), EmailConfirmed),
+  // Asks for the code alone, so nobody fills in an account that the code cannot open.
+  checkSetup: (code: string) => read(sessions.setup.check.$post({ json: { code } }), SetupChecked),
   setup: (json: SetupInput) => read(sessions.setup.$post({ json }), SessionState),
   status: (session: string, signal: AbortSignal) =>
     read(
@@ -307,6 +314,16 @@ export const api = {
         { init: { signal }, headers: { 'X-Crawl-Session': session, 'X-Crawl-Diagnostics': '1' } },
       ),
       OperatorDiagnostics,
+    ),
+  backup: (session: string, signal: AbortSignal) =>
+    read(
+      sessions.operator.backup.$get({}, { init: { signal }, headers: { 'X-Crawl-Session': session } }),
+      AutomaticBackup,
+    ),
+  backUp: (session: string) =>
+    read(
+      sessions.operator.backup.$post({}, { headers: { ...bare.headers, 'X-Crawl-Session': session } }),
+      BackupRequested,
     ),
   capabilities: () => read(sessions.capabilities.$get(), Capabilities),
   login: (email: string, password: string) =>
@@ -459,6 +476,8 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
     googleBegin: (json: GoogleRequest) => read(google.begin.$post({ param, json }), OAuthStart),
     googleFind: (json: GoogleFind, signal: AbortSignal) =>
       read(google.find.$post({ param, json }, { init: { signal } }), GoogleFound),
+    googleChoices: (json: GoogleChoicesRequest, signal: AbortSignal) =>
+      read(google.choices.$post({ param, json }, { init: { signal } }), GoogleChoices),
     googleChange: (json: GoogleChange) => read(google.change.$post({ param, json }), AccountList),
     googleForget: (json: Forget) => read(google.forget.$post({ param, json }), AccountList),
     inspectionHistory: async (json: HistoryRequest, signal: AbortSignal) => {
@@ -663,10 +682,10 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       read(settings.overview.$post({ param, json }), ArrangedOverview),
     compare: (json: ComparisonQuery, signal: AbortSignal) =>
       read(terms.compare.$post({ param, json }, { init: { signal } }), Comparison),
-    contentRankings: (auditId: AuditId, urlId: UrlId, signal: AbortSignal) =>
+    contentRankings: (auditId: AuditId, urlId: UrlId, since: number, signal: AbortSignal) =>
       read(
         terms.content[':auditId'][':urlId'].$get(
-          { param: { workspaceId, auditId, urlId } },
+          { param: { workspaceId, auditId, urlId }, query: { since: String(since) } },
           { init: { signal } },
         ),
         ContentRankings,

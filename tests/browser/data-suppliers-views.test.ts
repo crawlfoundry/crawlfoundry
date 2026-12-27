@@ -21,6 +21,7 @@ import { backlinkWorkspace, seedBacklinks } from './backlinks-seed.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { discovery } from './keyword-discovery-fixture.ts'
 import { profileDocs, seedProfiles, type Profile } from './domain-view-seed.ts'
+import { supplied } from './guide.ts'
 import { product } from './product.ts'
 
 // No name is looked up and no connection opens here. Only the free price question gets an answer.
@@ -104,7 +105,7 @@ async function world(resources: AsyncDisposableStack) {
   const rates = exampleRates({ channel: 'selfhost', eurPerUsd: '0.9' })
   const second: { send?: ReturnType<typeof secondAnswers>['send'] } = {}
   const p = resources.use(
-    await product({ keywordRates: rates }, undefined, undefined, {
+    await product({ keywordRates: rates, externalSend: seRankingStub().check }, undefined, undefined, {
       marketPurchases: true,
       discovery: { send: { seranking: (request) => second.send!(request) } },
     }),
@@ -148,38 +149,9 @@ async function world(resources: AsyncDisposableStack) {
     }
   }
   const connect = async () => {
-    const main = page.getByRole('main')
-    const dialog = page.getByRole('dialog')
-    await page.goto(site.origin + '/admin/providers')
-    await main.getByRole('row').filter({ hasText: 'DataForSEO' }).getByRole('button').first().click()
-    await dialog.getByLabel('API-Login').fill('betrieb@garten.example')
-    await dialog.getByLabel('API-Passwort').fill('nur-fuer-den-test')
-    await dialog.getByRole('button', { name: 'Speichern' }).click()
-    await dialog.getByText('Gespeichert. Die Änderung gilt sofort.').waitFor()
-    await page.keyboard.press('Escape')
-    await main.locator('details.ad-more > summary').click()
-    await main.getByRole('listitem').filter({ hasText: 'SE Ranking' }).getByRole('button').click()
-    await dialog.getByLabel('API-Schlüssel').fill(seRankingKey)
-    await dialog.getByRole('button', { name: /Speichern|Verbinden/ }).click()
-    await dialog.getByText('Verbindung funktioniert').waitFor()
-    await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'hidden' })
+    await supplied(page, site.origin, { login: 'betrieb@garten.example', key: 'nur-fuer-den-test' })
+    await supplied(page, site.origin, { key: seRankingKey })
   }
-  // The free check would leave the machine, so the test answers it.
-  await page.route('**/api/v1/operator/providers/test', async (route) => {
-    const { 'x-crawl-session': session = '' } = route.request().headers()
-    const reply = await page.request.get(site.origin + '/api/v1/operator/providers', {
-      headers: { 'X-Crawl-Session': session },
-    })
-    const view = (await reply.json()) as { items: { kind: string }[] }
-    const items = view.items.map((item) =>
-      item.kind === 'seranking' ? { ...item, testOutcome: 'ok', testedAt: Date.now() } : item,
-    )
-    await route.fulfill({
-      response: reply,
-      json: { outcome: 'ok', settings: { ...view, items } },
-    })
-  })
   return { ...p, site, page, own, ws: site.fixture.a, db: t.db, stub, deliver, connect }
 }
 
@@ -274,7 +246,12 @@ await test('one source, a comparison bought once and the choice between both', a
   })
 
   await suite.test('the domain overview offers further values at one maximum', async () => {
+    await page.route('**/api/v1/workspaces/*/domains/data?*', (route) => route.abort(), { times: 1 })
     await page.goto(domainPage)
+    await main
+      .locator('.dv-hero')
+      .getByRole('button', { name: /Erneut versuchen|Neu laden/i })
+      .click()
     await compare.waitFor()
     await main.locator('.kl-price:not(.pending)').first().waitFor()
     await shots(page, 'domain-einer')

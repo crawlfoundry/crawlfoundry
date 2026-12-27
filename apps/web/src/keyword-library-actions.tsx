@@ -97,7 +97,12 @@ export function SelectionActions({
       () =>
         client.bulkKeywords({
           selection: all
-            ? { kind: 'filter', filter, ...(except.length ? { except } : {}) }
+            ? {
+                kind: 'filter',
+                filter,
+                ...(change.type === 'delete' && { expectedCount: count }),
+                ...(except.length ? { except } : {}),
+              }
             : { kind: 'ids', ids: rows.map((r) => r.id) },
           change,
         }),

@@ -1,3 +1,4 @@
+import { AgentStartReason } from '../agent-start-reasons.ts'
 import { z } from 'zod'
 import {
   AgentName,
@@ -118,6 +119,7 @@ export const TaskStatus = z.enum([
 ])
 export type TaskStatus = z.infer<typeof TaskStatus>
 export const TaskRow = z.strictObject({
+  startReason: AgentStartReason.optional(),
   id: Id,
   number: count,
   // The goal, else the finding, search term or page. Null when the evidence stays in the app.
@@ -624,6 +626,7 @@ const Run = z.strictObject({
   state: AgentRunState,
   model: text,
   failure: text.nullable(),
+  reason: AgentStartReason.optional(),
   maximum: Amount.nullable(),
   charged: Amount.nullable(),
   createdAt: Instant,
@@ -648,6 +651,7 @@ const TeamAgent = z.strictObject({
   website: Word.nullable(),
   state: AgentState,
   pausedBy: PausedBy.nullable(),
+  budgetPauseUntil: Instant.nullable(),
   pace: Pace,
   // Monthly limit and what it used this month. Null without the right to see costs.
   budget: Amount.nullable(),
@@ -672,6 +676,7 @@ export const AgentDetails = z.strictObject({
 })
 export const StartsInput = z.strictObject({})
 export const Starts = z.strictObject({
+  reason: AgentStartReason.nullable().optional(),
   // A person confirmed the regular work with its monthly maximum.
   active: z.boolean(),
   approvedAt: Instant.nullable(),
@@ -682,13 +687,23 @@ export const Starts = z.strictObject({
       website: Word.nullable(),
       nextStartAt: Instant.nullable(),
       blockedBy: StartBlock.nullable(),
+      reason: AgentStartReason.nullable().optional(),
       last: z
-        .strictObject({ at: Instant, outcome: StartOutcome, task: Id.nullable(), run: Id.nullable() })
+        .strictObject({
+          at: Instant,
+          checkedAt: Instant.optional(),
+          outcome: StartOutcome,
+          reason: AgentStartReason.nullable().optional(),
+          task: Id.nullable(),
+          run: Id.nullable(),
+        })
         .nullable(),
     }),
   ),
 })
 export const ModelList = z.strictObject({
+  checkedAt: Instant.nullable().optional(),
+  stale: z.boolean().optional(),
   // The most one scheduled run may cost, by role.
   runMaximum: z.record(AgentRole, Amount),
   items: z.array(z.strictObject({ id: text, name: text })),

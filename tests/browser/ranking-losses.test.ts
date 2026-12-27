@@ -103,6 +103,27 @@ await test('losses: list, time axis, reasons, next step and empty states', async
   await accessibility(page)
   await theme(page, false)
 
+  // Hold a different keyword in flight while the story still occupies the card.
+  const gate = Promise.withResolvers<void>()
+  await page.route(
+    '**/rankings/losses/detail',
+    async (route) => {
+      await gate.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await rows.nth(3).click()
+  try {
+    await page.locator('.rl-detail.rl-stale').waitFor()
+    const actions = detail.locator('.rl-actions button')
+    assert.equal(await actions.count(), 2)
+    assert.equal(await detail.locator('.rl-actions button:enabled').count(), 0)
+  } finally {
+    gate.resolve()
+  }
+  await page.locator('.rl-detail.rl-stale').waitFor({ state: 'detached' })
+
   // Every kind of keyword: out of the list, without any list of results, without any hint.
   for (const phrase of [
     'gießkanne',
@@ -162,6 +183,19 @@ await test('losses: list, time axis, reasons, next step and empty states', async
     .click()
   await opened(story)
 
+  await page.goto(rankings + '/losses/' + encodeURIComponent(story) + '?q=unrelated')
+  await opened(story)
+  type Lookup = { filter?: { ids?: string[] } } | null
+  const lookup = page.waitForRequest(
+    (req) => req.url().endsWith('/rankings/keywords') && !!(req.postDataJSON() as Lookup)?.filter?.ids,
+  )
+  await detail.getByRole('button', { name: 'Verlauf öffnen' }).click()
+  assert.equal(((await lookup).postDataJSON() as Lookup)?.filter?.ids?.length, 1)
+  await page.getByRole('dialog').getByRole('heading', { name: story }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.goto(rankings + '/losses/' + encodeURIComponent(story))
+  await opened(story)
+
   // English.
   await page.getByRole('button', { name: /· EN$/ }).click()
   await detail.getByRole('heading', { name: 'Next step' }).waitFor()
@@ -206,5 +240,8 @@ await test('losses: list, time axis, reasons, next step and empty states', async
   await page.goto(steady)
   await page.getByText('Kein Keyword ist gefallen').waitFor()
   await shot(page, 'nichts-gefallen-1440-hell')
+  await page.goto(steady + '/fahrradkorb')
+  await detail.getByRole('heading', { name: 'fahrradkorb' }).waitFor()
+  assert.equal(await detail.getByRole('button', { name: 'Als Aufgabe anlegen' }).count(), 0)
   p.clean()
 })

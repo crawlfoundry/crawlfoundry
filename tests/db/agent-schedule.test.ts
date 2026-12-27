@@ -1,15 +1,85 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { digest } from '@crawlfoundry/core'
-import { platformModels, schedulePass, type ModelGateway } from '@crawlfoundry/core/agent-loop'
-import { startPass } from '@crawlfoundry/core/agent-starts'
+import { sql } from 'drizzle-orm'
+import { automationService, digest } from '@crawlfoundry/core'
+import { schedulePass, type ModelGateway } from '@crawlfoundry/core/agent-loop'
+import { startPass, scheduleOf } from '@crawlfoundry/core/agent-starts'
 import { issueProposer, pullTask } from '@crawlfoundry/core/tasks'
 import { AgentRunId } from '@crawlfoundry/contracts/agents'
+import { Cents, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { StopResult } from '@crawlfoundry/contracts/task-work'
-import { agents } from '@crawlfoundry/database'
+import { agents, bind, listScopes } from '@crawlfoundry/database'
 import { pricing, schedulerStore, startStore } from '../../apps/worker/src/agent/store.ts'
 import { directTaskFixture } from './agent-direct-fixture.ts'
+import { agentServer } from '../agent.ts'
+import { setSetupModules, setup } from '../setup.ts'
+import { admission, agent } from './action-agent-fixture.ts'
+
+await test('new sites inherit restrictions on schedules and team agents independently', async () => {
+  await using t = await setup()
+  await using server = await agentServer(t)
+  const { a, customerA, org, owner } = t.fixture
+  const lead = agent('strategist', 500)
+  await t.app.write(owner, (tx) => agents.configureAgent(tx, org, lead))
+  await setSetupModules(t, owner, ['agents', 'keywords', 'content'], false)
+  const site = WorkspaceId.parse(randomUUID())
+  await t.admin.query(
+    "INSERT INTO app.workspace(id,organization_id,customer_id,domain) VALUES($1,$2,$3,'neu.example')",
+    [site, org, customerA],
+  )
+  await setSetupModules(t, owner, [], false)
+  const contentReadable = () =>
+    t.app.read(owner, async (tx) => {
+      const [scope] = await listScopes(tx, site)
+      assert.ok(scope)
+      await bind(tx, scope, 'read')
+      const result = await tx.execute(sql`SELECT 'content'=ANY(app.measurement_features(${site})) AS ok`)
+      return result.rows[0]?.ok
+    })
+  assert.equal(await contentReadable(), false)
+  const worker = await t.worker()
+  await using cleanup = new AsyncDisposableStack()
+  cleanup.defer(() => worker.close())
+  const scheduled = async () =>
+    (await worker.process((tx) => agents.schedule(tx))).map((row) => row.workspaceId)
+  const sites = await scheduled()
+  assert.ok(sites.includes(a))
+  assert.ok(!sites.includes(site))
+  const run = admission(lead, site, 100)
+  assert.equal(await worker.process((tx) => agents.admitRun(tx, run)), 'disabled')
+
+  await assert.rejects(
+    automationService(t.app).createSchedule(owner, site, {
+      toolKind: 'tracking',
+      name: 'Rankings',
+      scope: { kind: 'tracking', depth: 10, filter: 'all', protect: true },
+      rhythm: {
+        frequency: 'daily',
+        timeOfDay: '07:00',
+        timezone: 'Europe/Berlin',
+        startDate: '2026-01-01',
+      },
+      capPerRunCents: Cents.parse(50),
+      capPerMonthCents: Cents.parse(500),
+    }),
+    { code: 'forbidden' },
+  )
+  const input = { kind: 'rankings', limits: { perMonthCents: 500 } }
+  const api = await server.connect('api', { sites: [site] })
+  const mcp = await server.connect('mcp', { sites: [site] })
+  const rest = await server.rest(api, 'POST', `/api/v1/sites/${site}/schedules/preview`, input)
+  const tool = await server.call(mcp, 'schedules_preview', { site, ...input })
+  for (const reply of [rest, tool]) assert.equal(reply.status, 403, reply.text)
+  for (const table of ['automation_schedule', 'agent_run', 'keyword_order'])
+    assert.equal(
+      (await t.admin.query(`SELECT FROM jobs.${table} WHERE workspace_id=$1`, [site])).rowCount,
+      0,
+    )
+  await setSetupModules(t, owner, [])
+  assert.equal(await contentReadable(), true)
+  assert.ok((await scheduled()).includes(site))
+})
 
 // Own key and own computer. No model is ever called here.
 await test('a confirmed schedule starts agents on an own key and on a customer computer', async (suite) => {
@@ -22,13 +92,12 @@ await test('a confirmed schedule starts agents on an own key and on a customer c
       agents.setSchedule(tx, org, active ? { active, revision, stamp } : { active, revision }),
     )
   const models: ModelGateway = {
-    available: () => [
-      { ...platformModels.find((m) => m.model === t.model)!, provider: 'crawlfoundry', available: true },
-    ],
+    available: () => [],
+    eurPerUsd: () => '1',
     open: () => assert.fail('No model call'),
   }
   const starts = () =>
-    startPass({ store: startStore(db), own: false, models: () => models.available(), clock: Date.now })
+    startPass({ store: startStore(db), own: false, eurPerUsd: () => '1', clock: Date.now })
   const pass = () =>
     schedulePass({
       store: schedulerStore(db, pricing(db, () => 'selfhost').price),
@@ -66,6 +135,17 @@ await test('a confirmed schedule starts agents on an own key and on a customer c
     assert.equal(await set(true, 0, before.stamp), 'conflict')
   })
 
+  await suite.test('disabling agents for every site prevents a confirmed start', async () => {
+    const scheduled = () => db.process((tx) => agents.schedule(tx))
+    assert.ok((await scheduled()).some((row) => row.workspaceId === a))
+    await setSetupModules(t, owner, ['agents'])
+    assert.deepEqual(await scheduled(), [])
+    assert.deepEqual(await starts(), [])
+    assert.deepEqual(await pass(), [])
+    assert.equal((await admin.query('SELECT FROM jobs.agent_run')).rowCount, 0)
+    await setSetupModules(t, owner, [])
+  })
+
   await suite.test('one planned time is one approved run with one reservation', async () => {
     assert.deepEqual((await starts()).toSorted(), ['nothing_to_do', 'started'])
     assert.deepEqual(await starts(), [])
@@ -78,6 +158,14 @@ await test('a confirmed schedule starts agents on an own key and on a customer c
        FROM jobs.agent_run r JOIN jobs.task_wake k ON k.id=r.wake_id WHERE k.reason='schedule'`,
     )
     assert.equal(rows.length, 1)
+    const planned = scheduleOf(await view(), Date.now()).starts.find(
+      (row) => row.agentId === t.lead.agentId,
+    )!
+    assert.equal(planned.last?.runId, rows[0]!.id)
+    assert.equal(planned.last?.reason, null)
+    assert.ok(
+      planned.last?.checkedAt && planned.nextStartAt && planned.nextStartAt > planned.last.checkedAt,
+    )
     // The organization has two budgets, the person who confirmed has one.
     // Each holds the maximum once.
     assert.deepEqual(
@@ -142,6 +230,11 @@ await test('a confirmed schedule starts agents on an own key and on a customer c
     // Turning the schedule off also ends a start nobody picked up yet.
     await again(null, 'started')
     assert.equal(await set(false, 1), 'changed')
+    const stopped = scheduleOf(await view(), Date.now()).starts.find(
+      (row) => row.agentId === t.lead.agentId,
+    )!
+    assert.equal(stopped.nextStartAt, null)
+    assert.equal(stopped.reason, 'off')
     assert.deepEqual(
       (await pass()).filter((o) => o.outcome === 'admitted'),
       [],

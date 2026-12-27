@@ -9,6 +9,7 @@ import { OrderCursor, OrderKind, OrderOrigin } from '@crawlfoundry/contracts/ord
 import { JobCursor, OperationState } from '@crawlfoundry/contracts/audit'
 import {
   Criterion,
+  ClickCurrency,
   KeywordStatus,
   ListName,
   Market,
@@ -41,12 +42,15 @@ import {
   Relation,
   SerpType,
 } from '@crawlfoundry/contracts/rankings'
+import { GoogleReason } from '@crawlfoundry/contracts/provider-settings'
 import { BingOutcome } from '@crawlfoundry/contracts/bing'
+import { GoogleProvider } from '@crawlfoundry/contracts/google'
 import { SpeedPageShow } from '@crawlfoundry/contracts/chrome-speed'
 import { IndexAge, IndexMove } from '@crawlfoundry/contracts/index-monitor'
 import { goalMeasures } from '@crawlfoundry/contracts/visitor-goals'
 import { coreMetrics } from '@crawlfoundry/contracts/vitals'
 import { formerRange, rankingRanges } from './period-range.ts'
+import { allSetups } from './setup-words.ts'
 import type { WorkspaceOverview, Dashboard } from '@crawlfoundry/contracts/audit'
 import type { Tone } from '@crawlfoundry/ui'
 import type { workspaceApi } from './api.ts'
@@ -158,6 +162,8 @@ export const searchSchema = z.object({
   doShow: z.enum(['top3', 'top10', 'new', 'up', 'down']).optional().catch(undefined),
   cpA: z.string().max(253).optional().catch(undefined),
   cpB: z.string().max(253).optional().catch(undefined),
+  // The opened keyword of the gap.
+  cpOpen: z.string().max(200).optional().catch(undefined),
   cpRel: z.enum(['gap', 'shared', 'weaker', 'stronger']).optional().catch(undefined),
   cpMetric: z
     .enum(['visibility', 'top10', 'position', 'traffic', 'keywords', 'paid', 'domains'])
@@ -269,6 +275,12 @@ export const searchSchema = z.object({
         'organizations',
         'connect',
         'registration',
+        'mode',
+        'services',
+        'sources',
+        'legal',
+        'website',
+        'finish',
       ])
       .optional()
       .catch(undefined),
@@ -296,11 +308,14 @@ export const searchSchema = z.object({
   position: z.union([JobCursor, OrderCursor]).optional().catch(undefined),
   job: z.string().optional().catch('invalid'),
   tab: z.enum(['besucher', 'ziele', 'google', 'ki', 'agenten']).optional().catch(undefined),
+  // The return from Google (connect-visit.ts).
+  reason: GoogleReason.optional().catch(undefined),
   google: z
-    .union([z.uuid(), z.literal('cancelled'), z.literal('failed')])
+    .union([z.uuid(), z.enum(['partial', 'cancelled', 'failed'])])
     .optional()
     .catch(undefined),
-  // The return from Bing (bing-connection.tsx).
+  missing: GoogleProvider.optional().catch(undefined),
+  // The return from Bing (connect-visit.ts).
   bing: BingOutcome.optional().catch(undefined),
   // The return from GitHub (repository-connect.tsx).
   github: z
@@ -310,6 +325,9 @@ export const searchSchema = z.object({
   entry: z.string().max(64).optional().catch('invalid'),
   // The program whose guide is open in the settings of an organization.
   guide: z.enum(guideWords).optional().catch(undefined),
+  // The guided setup the operator has open, and the page inside its first open step.
+  setup: z.enum(allSetups).optional().catch(undefined),
+  sheet: z.coerce.number().int().min(2).max(9).optional().catch(undefined),
   // The number of a connected program in the settings of its organization.
   agent: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
   term: z.string().optional().catch('invalid'),
@@ -395,6 +413,11 @@ export const searchSchema = z.object({
   kwText: z.string().max(400).optional().catch(undefined),
   // Ranges "from-to" with either side open, lists comma separated.
   kwOut: z.string().max(400).optional().catch(undefined),
+  kwTrend: z
+    .string()
+    .regex(/^(?:-?\d{1,15})?\.\.(?:-?\d{1,15})?$/)
+    .optional()
+    .catch(undefined),
   kwVolume: z
     .string()
     .regex(/^\d{0,11}-\d{0,11}$/)
@@ -432,7 +455,10 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   kwWord: z.string().max(20).optional().catch(undefined),
-  kwShow: z.enum(['new', 'questions', 'ai', 'easy', 'volume', 'hidden']).optional().catch(undefined),
+  kwShow: z
+    .enum(['chances', 'new', 'questions', 'ai', 'easy', 'volume', 'hidden'])
+    .optional()
+    .catch(undefined),
   // How kwText compares: the phrase begins with it or equals it. Else it contains it.
   kwMatch: z.enum(['starts', 'exact']).optional().catch(undefined),
   // Only the rows one purchase delivered.
@@ -577,6 +603,7 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   // In cents.
+  kbCurrency: ClickCurrency.optional().catch(undefined),
   kbCpc: z
     .string()
     .regex(/^\d{0,9}-\d{0,9}$/)
@@ -612,7 +639,10 @@ export const searchSchema = z.object({
   // A check of any domain by its number inside the paying organization (path).
   check: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
   tool: z.enum(['keywords', 'prompts', 'links', 'check', 'checker']).optional().catch(undefined),
-  from: z.enum(['jobs', 'history', 'organization', 'action', 'activity']).optional().catch(undefined),
+  from: z
+    .enum(['jobs', 'history', 'organization', 'action', 'activity', 'finish', 'overview'])
+    .optional()
+    .catch(undefined),
   // Trash: people, agents or one of them by the key the server names. The area uses filter.
   binWho: TrashWho.optional().catch(undefined),
   // Coming back from the page of a payment provider: the purchase, or that it was left.
@@ -641,6 +671,7 @@ export const routes = [
   '/org/berichte',
   '/betreiber',
   '/start',
+  '/einrichtung',
   '/einladung',
   '/passwort',
   '/adresse',
@@ -690,6 +721,7 @@ export const pageTitles = {
   '/org/berichte': 'orgCustomerReports',
   '/betreiber': 'adArea',
   '/start': 'osTitle',
+  '/einrichtung': 'fsTitle',
   '/einladung': 'orgInvitation',
   '/passwort': 'rsTitle',
   '/adresse': 'emTitle',
@@ -787,6 +819,16 @@ export function useSessionPage() {
   return area ?? page!
 }
 export const PageContext = createContext<Page | null>(null)
+// A page without a dashboard, such as the one that connects a program, hands over its language.
+export const WordsContext = createContext<Pick<Shell, 't' | 'locale'> | null>(null)
+export function useWords() {
+  const own = useContext(WordsContext)
+  const area = useContext(SessionContext)
+  const page = useContext(PageContext)
+  const words = own ?? area ?? page
+  if (!words) throw new Error('Missing words')
+  return words
+}
 export function usePage() {
   const value = useContext(PageContext)
   if (!value) throw new Error('Missing page context')

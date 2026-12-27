@@ -1,3 +1,6 @@
+import { openRouterChat } from '../providers/agent-models.ts'
+import type { AgentLine } from './agents.ts'
+import type { TextLine } from './texts.ts'
 import { z } from 'zod'
 import type { CreditTariff } from '@crawlfoundry/contracts/supplier-contract'
 import { ExportRequest, exportPath, exportReceipt } from '../ranking-sale.ts'
@@ -19,7 +22,14 @@ type Receipt = connectLinks.Receipt
 type Supplier = Part['supplier']
 const chatUrl = 'https://openrouter.ai/api/v1/chat/completions'
 export type Outcome =
-  | { state: 'answered'; costUsd: string; credits?: number; receipts: Receipt[]; answer: string }
+  | {
+      state: 'answered'
+      costUsd: string
+      credits?: number
+      receipts: Receipt[]
+      answer: string
+      tokens?: { inputTokens: number; outputTokens: number }
+    }
   | { state: 'failed'; costUsd: string; receipts: Receipt[] }
 
 // The supplier sees our own tags. Those of an installation could repeat, and a
@@ -171,8 +181,12 @@ export function supplierAccount(config: RelayConfig, override?: Transport) {
   // one answer for five minutes, reduced by what was sent since.
   let account: { until: number; left: bigint; price: Prices } | undefined
   let asking: Promise<void> | undefined
-  async function refresh() {
-    const raw = await connect('dataforseo')({ method: 'GET', url: apiRoot + 'appendix/user_data' })
+  async function refresh(signal?: AbortSignal) {
+    const raw = await connect('dataforseo')({
+      method: 'GET',
+      url: apiRoot + 'appendix/user_data',
+      signal,
+    })
     const { money, price } = Account.parse(
       receiptJson(raw, (key, value, source) =>
         (key === 'cost' || key === 'balance') && typeof value === 'number' ? source : value,
@@ -180,17 +194,50 @@ export function supplierAccount(config: RelayConfig, override?: Transport) {
     ).tasks[0].result[0]
     account = { until: Date.now() + accountMs, left: units(money.balance), price }
   }
-  async function covers(supplier: Supplier, path: string, maximumUsd: string) {
+  async function covers(supplier: Supplier, path: string, maximumUsd: string, signal?: AbortSignal) {
     // A chat request carries its own price cap.
     if (supplier === 'seranking') return !!config.seranking
     if (supplier === 'openrouter') return !!config.openrouter
     if (!account || account.until < Date.now())
-      await (asking ??= refresh().finally(() => {
+      await (asking ??= refresh(signal).finally(() => {
         asking = undefined
       }))
     if (!account || !pricedAs(account.price, path) || account.left < units(maximumUsd)) return false
     account.left -= units(maximumUsd)
     return true
+  }
+
+  async function sendText(
+    task: TextLine | AgentLine,
+    ready: () => Promise<boolean>,
+  ): Promise<Outcome | null> {
+    if (!config.openrouter) return null
+    let raw: string | undefined
+    const transport = override ?? providerHttp(undefined, 100_000, false, ready)
+    const chat = openRouterChat(
+      { apiKey: config.openrouter.apiKey, price: task.price },
+      async (input) => (raw = await transport(input)),
+    )
+    const result = await chat.chat(task.request, ready)
+    if (!raw)
+      return !result.ok && result.confirmedUnbilled
+        ? { state: 'failed', costUsd: '0', receipts: [] }
+        : null
+    const invoice = readInvoice('openrouter', raw, [])
+    if (!invoice) return null
+    const proof = { costUsd: invoice.costUsd, receipts: withBase('text', invoice.receipts) }
+    const answer = invoice.receipts.every((row) => row.id) ? task.accept(result) : null
+    return answer === null
+      ? { state: 'failed', ...proof }
+      : {
+          state: 'answered',
+          ...proof,
+          answer: JSON.stringify(answer),
+          ...(typeof answer === 'object' &&
+            'inputTokens' in answer && {
+              tokens: { inputTokens: answer.inputTokens, outputTokens: answer.outputTokens },
+            }),
+        }
   }
 
   // Resolves with null when nobody can tell whether the supplier charged us.
@@ -199,7 +246,10 @@ export function supplierAccount(config: RelayConfig, override?: Transport) {
     body: unknown,
     ready: () => Promise<boolean>,
     rate?: CreditTariff,
+    text?: TextLine | AgentLine,
   ): Promise<Outcome | null> {
+    if (text && part.supplier === 'openrouter') return sendText(text, ready)
+    if (part.path.startsWith('text/')) return null
     if (part.supplier === 'seranking') {
       const request = ExportRequest.safeParse(body).data
       const failed = { state: 'failed' as const, costUsd: '0', receipts: [] }
@@ -259,11 +309,12 @@ export function supplierAccount(config: RelayConfig, override?: Transport) {
   }
 
   // Free. Finds out what became of a request whose reply was lost.
-  async function lookup(part: Part): Promise<Outcome | null> {
+  async function lookup(part: Part, signal?: AbortSignal): Promise<Outcome | null> {
     if (part.supplier !== 'dataforseo' || !productAt(part.path)) return null
     const path = part.path as PurchasePath
+    const read = connect('dataforseo')
     const rows = await findReceipts(
-      connect('dataforseo'),
+      (request) => read({ ...request, signal }),
       path,
       relayTags(part.saleId, part.n, part.tags),
       part.sentAt,
@@ -280,7 +331,8 @@ export function supplierAccount(config: RelayConfig, override?: Transport) {
     // A live reply exists only once. We pay for it, the customer does not.
     return { state: 'failed', ...found }
   }
-  const read = (task: string) => connect('dataforseo')({ method: 'GET', url: resultRoot + task })
+  const read = (task: string, signal?: AbortSignal) =>
+    connect('dataforseo')({ method: 'GET', url: resultRoot + task, signal })
   return { covers, send, lookup, read }
 }
 export type SupplierAccount = ReturnType<typeof supplierAccount>

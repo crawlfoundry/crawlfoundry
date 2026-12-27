@@ -14,10 +14,11 @@ import {
   yearOverYear,
   type HistoryPoint,
 } from '@crawlfoundry/contracts/domain-view'
-import { TimeChart, type Plot } from './domain-view-charts.tsx'
+import { Swatch, TimeChart, type Plot } from './domain-view-charts.tsx'
 import { Card, Legend, Missing, Num, Renew, Row, useMonthNote } from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
 import { BandsOverTime } from './domain-view-overview.tsx'
+import type { Label } from './messages.ts'
 
 type Metric = 'traffic' | 'keywords' | 'value'
 
@@ -47,29 +48,7 @@ export function HistoryTab({ shared }: { shared: Shared }) {
         <Rhythm shared={shared} points={points} />
       </Row>
       <Row>
-        <Line
-          shared={shared}
-          points={points}
-          title={t('dvNetBalance')}
-          info={t('dvNetBalanceInfo')}
-          bars={[
-            {
-              key: 'g',
-              label: t('dvKwGained'),
-              color: 'var(--viz-up)',
-              values: points.map((p) => p.gained),
-              bar: true,
-            },
-            {
-              key: 'l',
-              label: t('dvLostShort'),
-              color: 'var(--viz-down)',
-              values: points.map((p) => (p.lost === null ? null : -p.lost)),
-              bar: true,
-            },
-          ]}
-          format={(v) => shared.fmt.signed(v)}
-        />
+        <Balance shared={shared} points={points} />
         <Line
           shared={shared}
           points={points}
@@ -150,6 +129,62 @@ export function HistoryTab({ shared }: { shared: Shared }) {
       <LinkRow shared={shared} />
       <DailyRow shared={shared} />
     </>
+  )
+}
+
+// How many keywords rose, came, fell and went, month by month on both sides of zero.
+const moves = [
+  { key: 'up', label: 'dvUp', color: 'var(--viz-up)', sign: 1 },
+  { key: 'gained', label: 'dvNew', color: 'var(--viz-up)', sign: 1, hatched: true },
+  { key: 'down', label: 'dvDown', color: 'var(--viz-down)', sign: -1 },
+  { key: 'lost', label: 'dvLostShort', color: 'var(--viz-down)', sign: -1, hatched: true },
+] as const satisfies (Pick<Plot, 'color' | 'hatched'> & {
+  key: keyof HistoryPoint
+  label: Label
+  sign: number
+})[]
+function Balance({ shared, points }: { shared: Shared; points: HistoryPoint[] }) {
+  const { t } = usePage()
+  const dayText = useDayText()
+  const note = useMonthNote(shared)
+  const known = points.filter((p) => moves.some(({ key }) => p[key] !== null))
+  const last = known.at(-1)
+  if (!last || known.length < 2)
+    return <Missing shared={shared} block="figures" title={t('dvNetBalance')} span={4} />
+  return (
+    <Card
+      title={t('dvNetBalance')}
+      info={t('dvNetBalanceInfo')}
+      span={4}
+      tools={<span className="dv-month">{dayText(last.day, true)}</span>}
+    >
+      <dl className="dv-moves">
+        {moves.map(({ key, label, color, ...rest }) => (
+          <div key={key}>
+            <dt>
+              <Swatch color={color} hatched={'hatched' in rest} />
+              {t(label)}
+            </dt>
+            <dd title={last[key] === null ? t('dvMoveUnknown') : undefined}>
+              {last[key] === null ? '–' : shared.fmt.int(last[key])}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <TimeChart
+        piled
+        label={t('dvNetBalance')}
+        days={points.map((p) => p.day)}
+        plots={moves.map(({ key, label, color, sign, ...rest }) => ({
+          ...{ key, color, bar: true, label: t(label), hatched: 'hatched' in rest },
+          values: points.map((p) => (p[key] === null ? null : p[key] * sign)),
+        }))}
+        format={(v) => shared.fmt.signed(v)}
+        dayText={dayText}
+        note={note}
+        height={150}
+      />
+    </Card>
   )
 }
 
@@ -486,7 +521,7 @@ function DailyRow({ shared }: { shared: Shared }) {
                 label: t('dvNet'),
                 color: 'var(--viz-up)',
                 values: changes.map((r) =>
-                  byDomain ? (r.newDomains ?? 0) - (r.lostDomains ?? 0) : r.newLinks - r.lostLinks,
+                  byDomain ? r.newDomains! - r.lostDomains! : r.newLinks - r.lostLinks,
                 ),
                 bar: true,
                 colorOf: (v) => (v < 0 ? 'var(--viz-down)' : 'var(--viz-up)'),

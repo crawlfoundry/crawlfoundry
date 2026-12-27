@@ -43,5 +43,20 @@ export function useLanguage(locale: Locale | undefined) {
 
 export const stored = (name: string, data?: Dashboard) =>
   (data && localStorage.getItem(name + '.' + data.identity.subject)) ?? localStorage.getItem(name)
-export const chosenLocale = (data?: Dashboard): Locale =>
-  data?.appearance?.choice?.locale ?? (stored('cf.lang', data) === 'en' ? 'en' : 'de')
+// Until the session says which look the person chose, the last page decides. first-look.mjs
+// reads the same entry before the first picture.
+export const shownTheme = (data?: Dashboard) =>
+  data
+    ? (data.appearance?.choice?.theme ?? stored('cf.theme', data))
+    : (localStorage.getItem('cf.look') ??
+      stored('cf.theme') ??
+      (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
+// Of the two languages the one the browser asks for first. Everybody else reads English.
+export const firstLocale = (wanted: readonly string[]): Locale =>
+  wanted
+    .map((entry) => entry.slice(0, 2).toLowerCase())
+    .find((entry): entry is Locale => entry === 'de' || entry === 'en') ?? 'en'
+export const chosenLocale = (data?: Dashboard): Locale => {
+  const kept = data?.appearance?.choice?.locale ?? stored('cf.lang', data)
+  return kept === 'de' || kept === 'en' ? kept : firstLocale(navigator.languages)
+}

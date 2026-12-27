@@ -20,9 +20,9 @@ export function duration(value: number | null | undefined, locale: string) {
 }
 export function size(value: number | null | undefined, locale: string) {
   if (value == null) return '–'
-  return value < 1024 * 1024
-    ? Math.round(value / 1024).toLocaleString(locale) + ' KB'
-    : (value / 1024 / 1024).toLocaleString(locale, { maximumFractionDigits: 1 }) + ' MB'
+  return value < 1000 * 1000
+    ? Math.round(value / 1000).toLocaleString(locale) + ' KB'
+    : (value / 1000 / 1000).toLocaleString(locale, { maximumFractionDigits: 1 }) + ' MB'
 }
 
 // Good, needs improvement and poor from the first two bounds of a lab metric.

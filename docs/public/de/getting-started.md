@@ -4,11 +4,11 @@ Crawl Foundry prüft Websites, bewahrt jeden Befund mit seinem Beleg auf und zei
 
 ## Bevor du beginnst
 
-Installiere Crawl Foundry nach der [Installationsanleitung](installation.md) oder melde dich an einer bestehenden Installation an. Wer sie eingerichtet hat, schaltet Crawls öffentlicher Websites einmal mit `node dist/cf.mjs crawler --contact ADRESSE` ein. Ohne diesen Schritt kannst du [exportierte HTML-Dateien prüfen](#exportierte-html-dateien-prüfen).
+[Installiere Crawl Foundry](installation.md) oder melde dich an einer bestehenden Installation an. Wenn du es online auf deinem Server neu installierst, sind öffentliche Crawls eingeschaltet. Eine Kontaktadresse ist freiwillig. Sind Crawls beim Start der ersten Prüfung aus, zeigt dir die Einrichtung als Betreiber den Befehl `crawler --enable` zum [Einschalten](installation.md#öffentliche-websites-crawlen). Du kannst jederzeit [exportierte HTML-Dateien prüfen](#exportierte-html-dateien-prüfen).
 
 ## Den ersten Crawl starten
 
-Ein neues Konto beginnt mit der Seite **Deine erste Website**. Gib die Domain ein und wähle **Prüfung starten**. Die Prüfung liest bis zu 2.000 Seiten und nennt vorher den Höchstpreis. Für jede weitere Website:
+Wer eine neue Installation betreibt, legt die erste Website am Ende der [Einrichtung](installation.md#deine-installation-einrichten) an. Jedes andere neue Konto beginnt mit der Seite **Deine erste Website**. Gib die Domain ein und wähle **Prüfung starten**. Die Prüfung liest bis zu 2.000 Seiten und nennt vorher den Höchstpreis. Für jede weitere Website:
 
 1. Wähle im Dashboard **Website hinzufügen** und gib die Domain ein. Wähle den Kunden, falls die Website zu einem gehört.
 2. Öffne **Site Audit** und wähle **Neuer Crawl**. Prüfe das Seitenlimit und wähle **Crawl starten**. Vorher läuft nichts.
@@ -37,11 +37,15 @@ Verwende für die Nachprüfung dieselbe Auswahl.
 
 ## Daten verbinden
 
-- **Übersicht → Suche** verbindet die Search Console. Melde dich bei Google an und bestätige die passende Property.
-- **Übersicht → Besucher** startet das eingebaute Tracking oder verbindet Umami, Google Analytics, Matomo, Plausible oder Cloudflare Web Analytics.
-- **Organisation → Einstellungen → Verbindungen** zeigt alle Konten mit dem letzten erfolgreichen Abruf.
+- **Übersicht → Suche** verbindet die Search Console und Google Analytics. Wähle **Mit Google verbinden** und melde dich einmal an. Danach zeigt das Fenster für beide Dienste die passende Property, und du übernimmst sie mit **Verbinden**. Fehlt ein Haken, sagt es das und holt nur diesen nach. Du kannst einen Dienst weglassen oder eine andere Property wählen.
+- **Übersicht → Besucher** startet das eingebaute Tracking oder verbindet Umami, Google Analytics, Matomo, Plausible oder Cloudflare Web Analytics. Der Knopf im Fenster öffnet beim Anbieter genau die Seite, auf der du den Zugang anlegst. Verbunden ist erst, wenn die Zahlen deiner Website wirklich ankommen.
+- **Organisation → Einstellungen → Verbindungen** zeigt alle Konten mit dem letzten erfolgreichen Abruf. **Verbinden** und **Beheben** öffnen das Fenster des Dienstes an Ort und Stelle. Kommen mehrere Websites infrage, fragt es zuerst, welche.
 
-Eine Seite öffnen oder [den Zeitraum](periods.md) wechseln liest nur gespeicherte Daten. Fehlende Werte holst du mit **Verlauf abrufen**. **Tagesabruf** wiederholt den Abruf auf dem Server, ohne dass ein Browser offen ist. Er ist aus, bis du ihn einschaltest, und braucht nach einem Kontowechsel oder einer Wiederherstellung eine neue Bestätigung.
+Hakt eine Verbindung, nennt das Fenster den Grund in einem Satz. **Nochmal prüfen** fragt den Anbieter sofort, **Neu verbinden** nimmt einen neuen Zugang an. Der bisherige gilt, bis der neue geprüft ist, und deine Besucherdaten bleiben erhalten.
+
+Eine Seite öffnen oder [den Zeitraum](periods.md) wechseln liest nur gespeicherte Daten. Fehlende Werte holst du mit **Verlauf abrufen**. **Tagesabruf** wiederholt den Abruf auf dem Server, ohne dass ein Browser offen ist. Nach dem Verbinden im Fenster ist er eingeschaltet, beim eingebauten Tracking schaltest du ihn selbst ein. Nach einem Wechsel des Google-Kontos oder einer Wiederherstellung braucht er eine neue Bestätigung.
+
+**Weggefallen** in der Tabelle der Google-Suche zeigt Suchanfragen oder Seiten, die im Zeitraum davor Klicks brachten und jetzt keine mehr. Unter der Tabelle steht, wie viele deiner Klicks die gelisteten Suchanfragen erklären, denn seltene nennt Google nicht.
 
 **Google-Index** im **Site Audit** überwacht bis zu 50.000 Seiten der Website. Ein Verwalter wählt dafür zuerst **Überwachung starten**. Das ist kostenlos und zeigt, welche Seiten im Index sind, warum andere fehlen und was sich verändert hat. Google erlaubt 2.000 Prüfungen je Property und Tag, ein voller Durchgang über 50.000 Seiten dauert deshalb etwa einen Monat. Neue Seiten kommen zuerst, Seiten mit Klicks werden jede Woche geprüft. Eine Seite gilt erst nach einer zweiten Prüfung an einem anderen Tag als herausgefallen. **Sofort prüfen** fragt Google nach bis zu 25 Seiten auf einmal. Ein Hinweis meldet herausgefallene Seiten.
 
@@ -55,9 +59,13 @@ Bezahlte Daten brauchen ein Konto der Installation oder dein Guthaben. Jeder Kau
 - [Jede Domain, Marke oder Frage prüfen](tools.md), ohne eine Website anzulegen.
 - [Antworten von KI-Systemen verfolgen](visibility.md).
 
+## Eine Aufgabe selbst anlegen
+
+Wähle im **Action Center** **Aufgabe anlegen** oder dort unter **Agenten**, wenn ein Agent nichts zu tun hat. Sag, was passieren soll, auf welcher Seite und wer es macht. Titel, Klicks, Position und offene Funde der Seite kommen von allein dazu. Ein Agent startet erst nach deiner Freigabe.
+
 ## Kunden berichten
 
-Wähle unter **Berichte** zuerst **Messstand prüfen**. Jede Quelle endet an ihrem letzten gemessenen Tag. Erstelle danach den Bericht, prüfe ihn und gib ihn frei. Gespeicherte Berichte behalten ihre Werte und Zeiträume. **Erledigte Arbeiten** zählt bestätigte Korrekturen und ihre jüngste Nachprüfung.
+Wähle unter **Berichte** zuerst **Messstand prüfen**. Jede Quelle endet an ihrem letzten gemessenen Tag. Erstelle danach den Bericht, prüfe ihn und gib ihn frei. Gespeicherte Berichte behalten ihre Werte und Zeiträume. **Erledigte Arbeiten** zählt bestätigte Korrekturen und ihre jüngste Nachprüfung. Das Kapitel vergleicht auch die Google-Klicks 28 Tage vor und nach jeder Korrektur oder nennt den Grund, warum ein Wert noch fehlt.
 
 - Speichere Kapitel, Reihenfolge und Design als **Vorlage** und beginne den nächsten Bericht damit. Alle Websites der Organisation können sie nutzen.
 - Lade einen fertigen Bericht als HTML, CSV, Excel oder JSON herunter, und als PDF, wenn der Betreiber den [Renderer](renderer.md) eingeschaltet hat.

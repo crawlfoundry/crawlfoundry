@@ -4,18 +4,26 @@ Jedes Mitglied mit Schreibrecht startet über **Site Audit → Neuer Crawl** ein
 
 ## Netz des Abrufdienstes
 
-Der Abrufdienst startet ohne Netzzugang. `node dist/cf.mjs crawler --contact ADRESSE` schaltet ihn für die ganze Installation ein, `crawler --disable` wieder aus. Die Kontaktadresse steht im User-Agent. Nutze deshalb ein betreutes Funktionspostfach und keine private Anmeldeadresse.
+Bei einer neuen Online-Installation auf deinem Server sind Crawls ohne Kontaktadresse eingeschaltet. Updates behalten deine Wahl bei. Nach einer Offline-Installation oder Wiederherstellung sind Crawls aus. Mit `crawler --disable` und `crawler --enable` [änderst du das für die ganze Installation](installation.md#öffentliche-websites-crawlen).
 
-- Ziele: Jede DNS-Antwort muss öffentlich sein und außerhalb der Installation liegen, sonst lehnt der Dienst den ganzen Namen ab. Er verbindet sich nur mit der geprüften IPv4-Adresse. Weiterleitungen von Seiten bleiben auf derselben Adresse, höchstens fünf nacheinander.
+Die Kennung beginnt mit einem Android- oder Desktop-Browser und enthält `CrawlFoundry/0.1`. Ohne Kontaktadresse steht darin `user-requested site audit`. Für beide Geräte gelten die Regeln für `CrawlFoundry` in der robots.txt.
+
+Mit `crawler --contact ADRESSE` schaltest du Crawls ein und zeigst besuchten Websites ein öffentliches Postfach. Mit `crawler --enable` entfernst du die Adresse wieder. Deine Anmeldeadresse wird nie automatisch übernommen.
+
+Der Dienst nutzt ein eigenes Netz ohne IPv6. Bei HTTPS prüft er immer das Zertifikat und den Namen der Website und verlangt mindestens TLS 1.2.
+
+- Ziele: Jede DNS-Antwort muss öffentlich sein. Eine einzige private oder reservierte Adresse sperrt den ganzen Namen. Der Dienst verbindet sich nur mit einer geprüften IPv4-Adresse. Er prüft jede Weiterleitung erneut und folgt höchstens fünf auf derselben Website.
 - Tempo: bis zu drei Verbindungen je Website und drei bis fünf Anfragen pro Sekunde. Ein langsamer Server, eine Wartezeit in der robots.txt oder die Antworten 429 und 503 bremsen oder pausieren den Crawl.
 - Ausschluss: `User-agent: CrawlFoundry` mit `Disallow: /` in der robots.txt nimmt eine Website aus.
 - Größe: HTML bis 8 MiB je Seite, 30 Sekunden je Anfrage. Sitemaps bis 50 MiB je Datei, auch mit gzip komprimiert, und bis zu 500 Dateien aus einem Index. Das Lesen der Sitemaps dauert höchstens fünf Minuten.
 - Zeit: fünf Minuten plus drei Sekunden je Seite. 5.000 Seiten haben 4 Stunden und 15 Minuten.
 - Prozess: Der Dienst läuft ohne Root-Rechte, behält keine Linux-Capabilities und prüft seine Einschränkungen beim Start und vor jeder Verbindung. Er hat keine Zugangsdaten und keinen Zugriff auf die Datenbank.
 
-Sperre als zweite Schutzschicht private, link-lokale, Metadaten- und eigene Adressen für das Containernetz `crawl-egress` in der Firewall des Hosts. Der Installer ändert die Firewall nicht.
+Deine Website und deine Installation können dieselbe öffentliche IP-Adresse nutzen. Der Crawler sperrt diese Adresse ab Werk nicht. Sperre für `crawl-egress` in der Firewall deines Servers private und link-lokale Adressen sowie Metadatendienste. Schütze auch die Installation vor Zugriffen des Crawlers. Bei geteilter IP-Adresse kannst du im vorgeschalteten Webserver den Zugriff auf den Namen der Installation sperren. Der Installer ändert deine Firewall nicht.
 
 ## Eine eigene Website freigeben
+
+Schalte öffentliche Website-Crawls mit `crawler --disable` aus, bevor du `approve-public-https` oder `approve-https-lab` nutzt. Der Abrufdienst kann jeweils nur ein Profil nutzen.
 
 Eine Freigabe ist freiwillig. Nötig ist sie für [Crawls mit mehr als 5.000 Seiten](#5001-bis-10000-seiten-im-eigenbetrieb-prüfen) und für [eine begrenzte Serie](#eine-begrenzte-serie-planen). Die öffentliche Prüfung mit Freigabe nutzt einen eigenen, isolierten Browserdienst auf einem dafür eingerichteten Linux-Rechner. Lass ihn vom Netz getrennt, bis du [das Netz geprüft](#das-netz-für-eine-freigegebene-website-isolieren) hast.
 
@@ -116,7 +124,7 @@ Stoppe den isolierten Browserdienst und entferne beide Variablen und die veröff
 
 ## Statische Dateien ohne Internet prüfen
 
-Der Upload in der App prüft Dateien direkt. Für einen Test über HTTP kann der Betreiber einen öffentlichen HTML-Export in einem isolierten Vorschaunetz bereitstellen. Verwende einen Hostnamen unter `.test` oder `.example`.
+Der Upload in der App prüft Dateien direkt. Schalte öffentliche Website-Crawls mit `crawler --disable` aus, bevor du `site` nutzt. Für einen Test über HTTP kann der Betreiber einen öffentlichen HTML-Export in einem isolierten Vorschaunetz bereitstellen. Verwende einen Hostnamen unter `.test` oder `.example`.
 
 ```sh
 node dist/cf.mjs site --home "$HOME/crawl/instance" --origin http://preview.test \
@@ -124,3 +132,10 @@ node dist/cf.mjs site --home "$HOME/crawl/instance" --origin http://preview.test
 ```
 
 Der Betreiber muss aktiver Inhaber der Organisation mit vollem Zugriff sein. Der Auftragspreis muss null sein.
+
+Nach `site` kannst du öffentliche Crawls erst wieder einschalten, wenn du die Vorschau entfernt hast. Deine HTML-Dateien und dein Workspace bleiben erhalten.
+
+```sh
+node dist/cf.mjs site --home "$HOME/crawl/instance" --disable
+node dist/cf.mjs crawler --home "$HOME/crawl/instance" --enable
+```

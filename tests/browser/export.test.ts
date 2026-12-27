@@ -68,6 +68,7 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
       code,
       email: 'owner@blumen.test',
       password: secret(),
+      language: 'de',
       organization: 'Studio',
       domain: 'blumen.test',
     },

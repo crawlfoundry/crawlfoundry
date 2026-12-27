@@ -11,6 +11,8 @@ Ein [verbundenes Programm](mcp.md) liest die gemessenen Positionen deiner beobac
 
 ## Werkzeuge
 
+Bei `rankings_keywords` zeigt `absolute` den Platz unter allen Ergebnissen. In `above` siehst du der Reihe nach, was auf der ersten Seite darüber stand. Eine leere Liste heißt, dass nichts darüber stand. Fehlt die Seite oder der Platz, bleibt der Wert `null`.
+
 | Werkzeug              | Was es tut                                                                                                                                                                                                                                                       | Recht   |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | `rankings_get`        | `summary` Stand, `timeline` Verlauf, `movers` Gewinner und Verlierer, `groups` nach Seite, Verzeichnis, Thema, Liste oder Tag, `cannibalization` konkurrierende eigene Seiten, Wettbewerber in vier Ansichten, `heatmap`, `scatter`, Elemente der Ergebnisseiten | `read`  |

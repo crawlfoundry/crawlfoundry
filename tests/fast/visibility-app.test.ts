@@ -151,6 +151,10 @@ await test('an answer is read, cut to the limits and never invented', async () =
   assert.deepEqual(long.answer.receipt.shortened, ['response', 'citations'])
   s.state.answer = (row) => ({ ...row, markdown: null })
   assert.partialDeepStrictEqual(await read(), { state: 'complete', issue: 'empty' })
+  for (const result of [{ broken: true }, { markdown: 42 }]) {
+    s.state.answer = () => result
+    assert.partialDeepStrictEqual(await read(), { state: 'complete', issue: 'invalid' })
+  }
 })
 
 await test('a lost order is found by its own tag only', async () => {

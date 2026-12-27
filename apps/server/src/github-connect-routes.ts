@@ -95,15 +95,18 @@ export function githubConnectRoutes({ db, actor }: Services, connect: GithubConn
       connect.guest.finish(customer, 'empty', null)
       return guestPage
     }
-    const { account, share } = await connect.guest.redeem(args, customer)
+    const result = await connect.guest.redeem(args, customer)
+    if (!result) return guestPage
+    const { account, share } = result
     const state = await accounts.acceptInvite(db, customer.digest, account, share)
     connect.guest.finish(customer, state, account?.account ?? null)
     return guestPage
   }
   // The dashboard only without a place or for a person who lost it meanwhile.
-  async function back(person: Person, place: Place | null, state: string) {
+  async function back(person: Person, place: Place | null | undefined, state: string) {
     const target = '?github=' + state
-    if (!place) return home + target
+    if (place === undefined) return home + target
+    if (!place) return addresses.appPaths.operatorGithub() + target
     const path = place.from
       ? await addresses.organizationPath(db, person, place.workspaceId, '/settings/github' + target)
       : await addresses.workspacePath(db, person, place.workspaceId, page + target)
@@ -206,7 +209,16 @@ export function githubConnectRoutes({ db, actor }: Services, connect: GithubConn
         '/api/v1/public/github',
         validator('json', (raw) => input(GithubGuestTicket, raw)),
         async (c) => {
-          const { secret } = c.req.valid('json')
+          const ticket = c.req.valid('json')
+          if ('repositoryId' in ticket) {
+            const customer = guest(c)
+            if (!customer) throw new Fault('not_found')
+            const { account, share } = connect.guest.choose(customer, ticket.repositoryId)
+            const state = await accounts.acceptInvite(db, customer.digest, account, share)
+            connect.guest.finish(customer, state, account.account)
+            return respond(c, GithubGuest, customer.view, 200)
+          }
+          const { secret } = ticket
           if (secret === undefined) {
             const known = guest(c)
             if (!known) throw new Fault('not_found')

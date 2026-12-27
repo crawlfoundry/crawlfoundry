@@ -1,10 +1,11 @@
 import { useMemo } from 'react'
-import { useQueries, useQuery, keepPreviousData } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import {
   profileBodies,
   readFigures,
   readGaps,
   type GapReport,
+  type SavedGap,
 } from '@crawlfoundry/contracts/competitor-figures'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import type {
@@ -33,7 +34,7 @@ export function rangeOf(zeit: Search['zeit']): Range {
 }
 
 // The rankings selection of the page: tracked keywords of one device.
-export function useAnalysisScope(): Rankings {
+export function useAnalysisScope(market: Market): Rankings {
   const { data, site, generation, search } = usePage()
   const session = data.identity.session
   const { workspaceId, accessRevision } = site
@@ -42,8 +43,14 @@ export function useAnalysisScope(): Rankings {
   const today = new Date().toISOString().slice(0, 10)
   const period = useMemo(() => periodOf(range), [range, today])
   const previous = useMemo(() => previousOf(period), [period])
-  const device = search.kwDevice === 'mobile' ? 'mobile' : 'desktop'
-  const filter: RankingFilter = { device, tracked: true }
+  const { device, location } = market
+  const filter: RankingFilter = {
+    device,
+    tracked: true,
+    market: market.market,
+    language: market.language,
+    ...(location !== null && { location }),
+  }
   return {
     api,
     scope: ['rankings', generation, workspaceId, accessRevision] as const,
@@ -66,7 +73,7 @@ export function usePoolApi() {
   )
 }
 
-const read = { retry: false, placeholderData: keepPreviousData } as const
+const read = { retry: false } as const
 export function useAnalysis(r: Rankings) {
   const api = usePoolApi()
   return useQuery({
@@ -153,6 +160,7 @@ export function useFigures(
   period: { from: string },
   enabled = true,
   own?: string,
+  watch: Line[] = [],
 ) {
   const { site, generation } = usePage()
   const api = useProfileApi()
@@ -174,9 +182,10 @@ export function useFigures(
       enabled: enabled && !!site.modules?.includes(group),
       retry: false,
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const answer = await api.modules({ domains: [domain], group, market }, signal)
+        const ids = watch.flatMap((l) => (l.domain === domain && l.orderId ? [l.orderId] : []))
+        const answer = await api.modules({ domains: [domain], group, market, watch: ids }, signal)
         if (answer.workspaceId !== site.workspaceId) throw new RequestError('proxy')
-        return profileBodies(answer.documents, domain, market)
+        return { bodies: profileBodies(answer.documents, domain, market), failures: answer.failures }
       },
     })),
   })
@@ -184,26 +193,34 @@ export function useFigures(
     domains.map((domain) => [
       domain,
       readFigures(
-        jobs.flatMap((job, i) => (job.domain === domain ? (results[i]?.data ?? []) : [])),
+        jobs.flatMap((job, i) => (job.domain === domain ? (results[i]?.data?.bodies ?? []) : [])),
         domain === own,
       ),
     ]),
   )
   return {
     figures,
+    failures: results.flatMap((r) => r.data?.failures ?? []),
+    problem: results.find((r) => r.isError),
     loading: results.some((r) => r.isPending && r.fetchStatus !== 'idle'),
-    refetch: () => Promise.all(results.map((r) => r.refetch())),
+    refetch: () => Promise.all(results.filter((r) => r.isEnabled).map((r) => r.refetch())),
   }
 }
 
 // One market module to buy. A link gap also names the rival whose links the domain lacks.
-export type Line = { domain: string; module: AnalysisModule; rival?: string | undefined }
+export type Line = {
+  orderId?: string
+  domain: string
+  module: AnalysisModule
+  rival?: string | undefined
+}
 export type Gap = { domain: string; rival: string; module: 'gap' | 'linkGap' }
 
 // Binding maximum per module, previewed without an offer.
 export function usePrices(
   domains: string[],
   gaps: Gap[],
+  refresh: Line[],
   market: Market,
   period: { from: string },
   enabled = true,
@@ -219,12 +236,13 @@ export function usePrices(
       site.accessRevision,
       domains,
       gaps,
+      refresh,
       market,
       from,
       to,
     ],
     queryFn: async ({ signal }) => {
-      const prices = await api.prices({ domains, gaps, market, from, to }, signal)
+      const prices = await api.prices({ domains, gaps, refresh, market, from, to }, signal)
       if (prices.workspaceId !== site.workspaceId) throw new RequestError('proxy')
       return prices
     },
@@ -259,6 +277,7 @@ export function priceOf(
 
 export function useGaps<T extends 'gap' | 'linkGap'>(
   type: T,
+  rivals: string[],
   domain: string | undefined,
   market: Market,
   period: { from: string },
@@ -282,16 +301,23 @@ export function useGaps<T extends 'gap' | 'linkGap'>(
     enabled: enabled && !!domain && !!site.modules?.includes(type === 'gap' ? 'keywords' : 'backlinks'),
     retry: false,
     queryFn: async ({ signal }) => {
-      if (!domain) return new Map<string, { date: string; report: GapReport<T> }>()
+      if (!domain) return new Map<string, SavedGap<GapReport<T>>>()
       const answer = await api.modules(
-        { domains: [domain], group: type === 'gap' ? 'keywords' : 'backlinks', market },
+        {
+          competitionGaps: true,
+          domains: [domain],
+          group: type === 'gap' ? 'keywords' : 'backlinks',
+          market,
+        },
         signal,
       )
       if (answer.workspaceId !== site.workspaceId) throw new RequestError('proxy')
       return readGaps(profileBodies(answer.documents, domain, market), type)
     },
   })
-  return { gaps: query.data ?? new Map<string, { date: string; report: GapReport<T> }>(), query }
+  const gaps = new Map(query.data)
+  for (const host of gaps.keys()) if (!rivals.includes(host)) gaps.delete(host)
+  return { gaps, query }
 }
 
 // Numbers in the language of the interface.

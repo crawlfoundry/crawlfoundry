@@ -50,7 +50,7 @@ Mögliche Klicks sind eine Schätzung zusätzlicher Klicks. Sie ergeben sich aus
 
 Sortiere nach jeder Spalte oder wechsle zur **Karte**. Sie zeigt Bewertung und mögliche Klicks auf einen Blick. Ein Klick auf eine Zeile öffnet die Einzelheiten neben der Liste. Ein Strich heißt, dass ein Wert unbekannt ist. Fahre darüber und du liest, warum.
 
-Wähle Seiten aus und übernimm sie in die Planung. Aus jeder wird eine kostenlose Aufgabe im Action Center. **So lassen** nimmt eine Seite aus der Liste, bis du sie zurückholst. Du findest sie unter **Alle Seiten**.
+Wähle Seiten aus und übernimm sie in die Planung. Für jede Seite mit offenen Schritten entsteht eine kostenlose Aufgabe im Action Center. Bestehende Aufgaben zählen getrennt. Nur Seiten mit Fehlern bleiben ausgewählt. **So lassen** nimmt eine Seite aus der Liste, bis du sie zurückholst. Du findest sie unter **Alle Seiten**.
 
 Vor der ersten Prüfung siehst du die Seiten, die Google kennt. Die Prüfung ergänzt Bewertung und nächste Schritte.
 
@@ -59,21 +59,21 @@ Vor der ersten Prüfung siehst du die Seiten, die Google kennt. Die Prüfung erg
 1. **Bewertung** zeigt die sieben Teile. Wähle einen und du siehst, was gefunden und was erwartet wurde. Die nächsten Schritte nennen die Punkte, die jeder bringen kann. Hake an, was du willst.
 2. **Themen vergleichen** liest die ersten zehn Treffer zur stärksten Suche der Seite und zeigt, welche Themen dort stehen und bei dir fehlen. Der Höchstpreis steht am Knopf. Gespeicherte Ergebnisse sind kostenlos.
 3. **Agent beauftragen** macht aus den gewählten Schritten eine Aufgabe und zeigt den Höchstbetrag vor dem Start. Eine Bestätigung genügt. Für deinen eigenen Agenten kopierst du den Auftrag kostenlos.
-4. **Suchanfragen** zeigt, wofür Google die Seite anzeigt und ob der Text darauf antwortet. Klicke eine an und du siehst, wie oft Google andere deiner Seiten für dieselbe Suche zeigt. **Suchchance einplanen** hält die Zahlen als Beleg in einem Arbeitspaket fest. Den Knopf siehst du nur bei einem aktuellen, belegbaren Verlust.
-5. **Verlauf** zeigt die Klicks je Woche, die Teile der Bewertung davor und heute und was sich seit der Prüfung davor geändert hat. Fehlen die wöchentlichen Klicks der Seite noch, werden sie einmal kostenlos aus der Search Console geladen.
+4. **Suchanfragen** zeigt, wofür Google die Seite anzeigt und ob der Text darauf antwortet. Ein Strich bedeutet, dass sich die Wörter nicht prüfen ließen. Diese Anfragen zählen in beiden Summen nicht mit. Klicke eine an und du siehst, wie oft Google andere deiner Seiten für dieselbe Suche zeigt. **Suchchance einplanen** hält die Zahlen als Beleg in einem Arbeitspaket fest. Den Knopf siehst du nur bei einem aktuellen, belegbaren Verlust.
+5. **Verlauf** zeigt die Klicks je Woche, die Teile der Bewertung davor und heute und was sich seit der Prüfung davor geändert hat. Die Summe enthält auch die erste angebrochene Woche, wenn sie im Diagramm fehlt. Fehlen die wöchentlichen Klicks der Seite noch, werden sie einmal kostenlos aus der Search Console geladen.
 
 **Mit Website-Wissen abgleichen** steht unter **Belege**. Du siehst das Profil und die geprüften Einträge, die diese Seite als Quelle nennen und heute gelten.
 
 ## Eine fehlende Seite planen
 
-**Planung** zeigt gespeicherte Keywords ohne Seite und Themen, die du selbst hinzufügst. Zu jedem gehört ein Briefing mit vier Teilen.
+**Planung** zeigt gespeicherte Keywords ohne Seite und Themen, die du selbst hinzufügst. Du kannst alle fehlenden Keywords nach Suchvolumen oder Schwierigkeit sortieren. Nach den ersten 500 lädst du über **Mehr** weitere nach. Zu jedem Thema gehört ein Briefing mit vier Teilen.
 
-- **Ziel** nennt Suchen im Monat, Schwierigkeit, Suchabsicht und die Monate mit den meisten Suchen.
-- **Aufbau** schlägt Überschriften aus den Fragen vor, die Google zu dieser Suche zeigt. Hast du die erste Seite schon verglichen, steht dabei, wie viele der gelesenen Seiten über einen Punkt schreiben.
+- **Ziel** nennt Suchen im Monat, Schwierigkeit, Suchabsicht und die Monate mit den meisten Suchen. Hier siehst du auch deine Notizen.
+- **Aufbau** behält deine eigenen Überschriften. Sonst kommen Vorschläge aus den neuesten gespeicherten Suchergebnissen. Dazu zählen auch die hier gekauften Ergebnisse. Hast du die erste Seite schon verglichen, siehst du, wie viele Seiten jeden Punkt behandeln. Das gilt auch bei einer leeren Trefferliste.
 - **Fakten** zeigt, was dein Wissen zum Thema hergibt und was fehlt. Trage die Antwort gleich dort ein. Sie steht danach auch unter **Wissen**. Darfst du Einträge nicht bestätigen, übernimmt das jemand aus dem Team.
 - **Links** nennt eigene Seiten, auf die die neue Seite verlinken sollte.
 
-Ein gelöschtes Briefing bleibt 30 Tage im Papierkorb.
+Kopie und Agentenauftrag übernehmen deine Notizen und deine Gliederung. Öffnest du ein unverändertes Briefing erneut, bleibt die Aufgabe dieselbe. Löschst du ein Thema in der Planung, landen alle Fassungen des Briefings für 30 Tage im Papierkorb. Mit **Rückgängig** holst du sie gemeinsam zurück.
 
 ## Einen Text prüfen
 

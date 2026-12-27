@@ -204,11 +204,6 @@
     width: 100%;
   }
 }
-/* One row below the other, also where the theme sets lists in columns. */
-.gh .ac-rows {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 /* Several accounts (repository-dialogs.tsx, github-settings.tsx, github-share.tsx). */
 .gk-list {
   border: 1px solid var(--line);
@@ -259,16 +254,6 @@
 .gk-group label .sub {
   display: block;
   font-weight: 400;
-}
-.gh .gk-warn {
-  padding: 4px 14px 12px;
-  font-size: 0.9rem;
-  color: var(--viz-warn-text);
-}
-.gk-warn .btn {
-  display: flex;
-  min-height: 0;
-  padding: 4px 0 0;
 }
 .gh .gk-none {
   padding: 14px;

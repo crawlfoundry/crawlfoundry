@@ -247,6 +247,15 @@ async function check(
   return seen
 }
 
+// A guest confirms only the project picked from the broker's own list.
+function sharedProjects(accounts: GithubAccount[], repositoryId: number | undefined) {
+  if (repositoryId === undefined) return accounts
+  const account = accounts[0]
+  const project = account?.projects.find((row) => row.repositoryId === repositoryId)
+  if (!account || accounts.length !== 1 || !project) throw new Fault('forbidden')
+  return [{ ...account, projects: [project] }]
+}
+
 // The operator registers the app in the browser, people connect their own
 // repositories. Nobody edits a file and no secret leaves this process.
 async function storeBroker(
@@ -311,7 +320,11 @@ async function storeBroker(
             accounts?.length !== new Set(command.installations).size
           )
             throw new Fault('forbidden')
-          await store.share(command.organizationId, command.person, accounts)
+          await store.share(
+            command.organizationId,
+            command.person,
+            sharedProjects(accounts, command.repositoryId),
+          )
           return true
         }
         case 'bind': {

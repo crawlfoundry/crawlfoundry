@@ -1,6 +1,6 @@
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
-import { evidence, ownNames, Topic } from '@crawlfoundry/contracts/visibility'
+import { answerPages, evidence, ownNames, Topic } from '@crawlfoundry/contracts/visibility'
 import {
   answerDifferences,
   AnswerChanges,
@@ -170,7 +170,7 @@ export function readAnswerDetail(
     const record = await documents.find(tx, s, 'answer', id)
     const source = await results.source(tx, s, id)
     if (record?.body.kind !== 'answer' || !source) return undefined
-    const { body } = record
+    const body = answerPages(record.body, source.origin)
     const [question] = await visibilityBrand.questions(tx, s, [body.prompt])
     if (!question) return undefined
     const own = ownNames(question.body.brand, await visibilityBrand.spelling(tx, s))

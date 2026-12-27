@@ -3,6 +3,7 @@ import { Button, Dialog } from '@crawlfoundry/ui'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import type { BundleOrder } from '@crawlfoundry/contracts/orders'
 import { displayDate, usePage } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import { useFailureLabel } from './failure-reasons.ts'
 import { BuyReports, useAttention } from './order-attention.tsx'
 import {
@@ -59,7 +60,14 @@ export function BundleDetails({
           <strong>{t('odBundleDone', { done: delivered, total: ordered })}</strong>
           <OrderCost order={order} />
         </div>
-        {[...reasons].map(([reason]) => reason && <p key={reason}>{t(reason)}</p>)}
+        {[...reasons].map(
+          ([reason, items]) =>
+            reason && (
+              <p key={reason}>
+                {t(reason)} <MarketLink issue={items.find((item) => item.detail.supplier)?.detail} />
+              </p>
+            ),
+        )}
         <dl className="confirmation">
           {parts.map((part) => (
             <div key={part.operationId}>

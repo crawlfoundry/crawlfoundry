@@ -40,6 +40,7 @@ import {
   Results,
   rivalLimit,
   SaveStagesInput,
+  MetricDetails,
   Statistics,
 } from '../keywords.ts'
 import { WebsiteDomain } from '../settings.ts'
@@ -145,6 +146,7 @@ export const KeywordItem = z.strictObject({
   competition: number,
   cpc: Price,
   intent: Intent.nullable(),
+  ...MetricDetails,
   measuredAt: Instant.nullable(),
   ...measuredBy,
   // Organic position. Null with a depth: not among the first depth results.

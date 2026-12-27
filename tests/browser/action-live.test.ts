@@ -75,23 +75,25 @@ await test('finished changes wait in their own column until they are live on the
   const finding = WorkPackage.parse(await (await created).json())
   await visible('Wer daran arbeitet')
 
-  // Without GitHub the column stays and says how to connect it.
+  // Without GitHub the group says how to connect it.
   await page.goto(root)
   const board = page.locator('.ac-board')
   const column = board.locator('[data-lane="live"]')
+  const lanes = page.getByRole('group', { name: 'Bereich im Plan' }).getByRole('button')
+  await lanes.nth(5).waitFor()
+  assert.deepEqual(
+    (await lanes.allInnerTexts()).map((text) => text.replace(/ \d+$/, '')),
+    ['Alle', 'Zu prüfen', 'Geplant', 'In Arbeit', 'Live schalten', 'Erledigt'],
+  )
+  // Groups without a task stay out of the list until somebody picks them.
+  assert.equal(await column.count(), 0)
+  await click('Live schalten 0')
   await column.getByRole('heading', { name: 'Live schalten', exact: true }).waitFor()
   await column
     .getByText('Verbinde GitHub, damit fertige Änderungen hier auf deine Freigabe warten.')
     .waitFor()
   const connect = column.getByRole('button', { name: 'Mit GitHub verbinden', exact: true })
   await connect.waitFor()
-  assert.deepEqual(await board.getByRole('heading').allInnerTexts(), [
-    'Zu prüfen',
-    'Geplant',
-    'In Arbeit',
-    'Live schalten',
-    'Erledigt',
-  ])
   await screens('action-live-connect')
   await connect.click()
   await dialog.waitFor()
@@ -290,12 +292,12 @@ await test('finished changes wait in their own column until they are live on the
   await done.getByText('Live und nachgeprüft', { exact: true }).waitFor()
   await page.getByRole('button', { name: '2 Freigaben prüfen', exact: true }).waitFor()
   await screens('action-live')
-  // Five columns fit without a sideways scroll.
+  // One list of full-width groups, without a sideways scroll.
   for (const width of [1440, 1280]) {
     await page.setViewportSize({ width, height: 900 })
     const size = await board.evaluate((node) => [
       node.scrollWidth - node.clientWidth,
-      new Set([...node.children].map((child) => child.getBoundingClientRect().top)).size,
+      new Set([...node.children].map((child) => child.getBoundingClientRect().left)).size,
       document.documentElement.scrollWidth - innerWidth,
     ])
     assert.deepEqual([size[0], size[1], Math.max(0, size[2]!)], [0, 1, 0], String(width))

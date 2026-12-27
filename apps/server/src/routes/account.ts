@@ -18,6 +18,7 @@ import {
   personalAccount,
   personalSessions,
 } from '@crawlfoundry/core'
+import { requestLanguage } from '../language.ts'
 import type { Services } from '../services.ts'
 import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
 
@@ -46,6 +47,7 @@ export function accountRoutes({ actor, db }: Services, demo: boolean, origin: st
               demo,
               { hashPassword, verifyPassword },
               origin,
+              requestLanguage(c.req.raw),
             ),
             200,
           ),
@@ -57,7 +59,12 @@ export function accountRoutes({ actor, db }: Services, demo: boolean, origin: st
         async (c) => {
           if (new URL(c.req.url).search || c.req.raw.headers.has('Authorization'))
             throw new Fault('invalid_request')
-          return respond(c, EmailConfirmed, await confirmEmail(db, c.req.valid('json')), 200)
+          return respond(
+            c,
+            EmailConfirmed,
+            await confirmEmail(db, c.req.valid('json'), requestLanguage(c.req.raw)),
+            200,
+          )
         },
       )
   )

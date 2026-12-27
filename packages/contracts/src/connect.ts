@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PlatformCatalog } from './agent-model-catalog.ts'
 import { Market, Phrase, Statistics, normalize } from './keywords.ts'
 import { OrderId } from './keyword-orders.ts'
 import { DecimalAmount } from './order-money.ts'
@@ -70,6 +71,7 @@ export const ConnectAgentProfile = z.strictObject({
   // Names the price this run was ordered at. The relay never takes a price from
   // here, it only checks that it sells at the same one.
   priceHash: hash,
+  tariff: hash.optional(),
   playbookVersion: z.string().min(1).max(100),
   role: AgentRole,
   type: AgentType,
@@ -129,6 +131,7 @@ export const ConnectCall = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('balance') }),
   z.strictObject({ action: z.literal('balance-status') }),
   z.strictObject({ action: z.literal('keyword-access') }),
+  z.strictObject({ action: z.literal('agent-models') }),
   z.strictObject({ action: z.literal('status'), operation: OrderId }),
   MetricsRequest,
   ...ConnectAgentCall.options,
@@ -213,6 +216,7 @@ export const ConnectReply = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('revoked') }),
   z.strictObject({ kind: z.literal('pending') }),
   z.strictObject({ kind: z.literal('settled'), receipt: ConnectProof, values: Values.nullable() }),
+  z.strictObject({ kind: z.literal('agent-models'), catalog: PlatformCatalog.nullable() }),
   ...ConnectAgentReply.options,
 ])
 export type ConnectReply = z.infer<typeof ConnectReply>

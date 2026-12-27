@@ -10,12 +10,14 @@ import {
   type LocalDay,
   type LocalOverviewRow,
 } from '@crawlfoundry/contracts/documents'
+import { collectPages } from '../../apps/web/src/collect-pages.ts'
 import { addWords } from '../../apps/web/src/area-data.ts'
 import {
   configOf,
   draftOf,
   firstDate,
   newDraft,
+  planOf,
   resumeDate,
   townOf,
 } from '../../apps/web/src/area-draft.ts'
@@ -25,6 +27,7 @@ import {
   comparePoints,
   countPoints,
   courseDays,
+  comparableStart,
   frontOf,
   gridPoint,
   liveReadings,
@@ -180,10 +183,19 @@ await test('a measurement stands until the next one, but not for ever', () => {
   assert.equal(on('2026-10-11')?.state?.day, '2026-10-05')
   // No clicks and unknown clicks are different things.
   assert.deepEqual([on('2026-10-06')?.clicks, on('2026-10-07')?.clicks], [0, null])
-  const last = new Date(Date.parse('2026-10-12') + localHoldDays * day).toISOString().slice(0, 10)
+  const last = new Date(Date.parse('2026-10-12') + (localHoldDays - 1) * day).toISOString().slice(0, 10)
   const after = new Date(Date.parse(last) + day).toISOString().slice(0, 10)
   assert.equal(on(last)?.state?.day, '2026-10-12')
   assert.equal(on(after)?.state, null)
+  const expiring = { ...state('2026-10-12'), renewed: 0, validThrough: '2026-10-13' }
+  const short = courseDays(window, [expiring], { days: [] })
+  assert.equal(short[11]?.fresh, false)
+  assert.equal(short[12]?.state, expiring)
+  assert.equal(short[13]?.state, null)
+  const changed = { ...state('2026-10-15'), keywordsChanged: true }
+  const moved = { ...state('2026-10-18'), gridChanged: true }
+  assert.equal(comparableStart([expiring, changed, state('2026-10-16')]), changed)
+  assert.equal(comparableStart([expiring, changed, moved]), moved)
 })
 
 await test('words are added once, up to the limit, and never a search command', () => {
@@ -255,4 +267,42 @@ await test('a business is named after its town and is only measured once it is s
   const id = '5b0f7a52-6c1d-4f7e-9a53-0d1c2b3a4f5e' as never
   const config = configOf({ ...draft, business: { ...draft.business, saved: { id } } }, 'maps')
   assert.deepEqual([config?.surface, config?.depth, config?.business?.cid], ['maps', 20, '31'])
+})
+
+await test('monthly plans clamp February and keep the original day in March', () => {
+  for (const date of [29, 30, 31]) {
+    const firstAt = Date.parse(`2027-01-${date}T08:30:00Z`)
+    const plan = schedule({ firstAt, cadence: 'monthly' })
+    const feb = Date.parse('2027-02-28T08:30:00Z')
+    assert.equal(resumeDate(plan, firstAt), feb)
+    assert.equal(firstDate(schedule({}), 'monthly', firstAt, firstAt), feb)
+    const march = Date.parse(`2027-03-${date}T08:30:00Z`)
+    assert.equal(resumeDate(plan, feb), march)
+    const active = { ...plan, nextAt: feb }
+    const edit = planOf(draftOf(active), 'organic', active, firstAt, firstAt + day)
+    assert.equal(edit.terms?.firstAt, feb)
+    assert.equal(firstDate({ ...plan, state: 'paused' }, 'monthly', feb, feb + day), march)
+    assert.equal(resumeDate(plan, march), Date.UTC(2027, 3, Math.min(date, 30), 8, 30))
+  }
+})
+
+await test('a review export restarts on a duplicate and refuses repeated drift', async () => {
+  let calls = 0
+  const rows = await collectPages(
+    (page) =>
+      Promise.resolve({
+        total: 2,
+        rows: [{ id: ++calls === 2 ? 1 : page }],
+      }),
+    (row) => String(row.id),
+  )
+  assert.equal(calls, 4)
+  assert.deepEqual(rows, [{ id: 1 }, { id: 2 }])
+  await assert.rejects(
+    collectPages(
+      () => Promise.resolve({ total: 2, rows: ['same'] }),
+      (id) => id,
+    ),
+    /conflict/,
+  )
 })

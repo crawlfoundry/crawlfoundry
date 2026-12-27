@@ -5,7 +5,13 @@ import { test } from 'node:test'
 import { DocumentId, type AreaMeasurement } from '@crawlfoundry/contracts/documents'
 import type { KeywordId, Results } from '@crawlfoundry/contracts/keywords'
 import { shiftDay, windowEnding } from '@crawlfoundry/contracts/monitoring'
-import { buildChapters, reportParts, reportSections } from '@crawlfoundry/contracts/shared-reports'
+import {
+  buildChapters,
+  reportParts,
+  reportSections,
+  reportText,
+  reportTitle,
+} from '@crawlfoundry/contracts/shared-reports'
 import { addReading, importKeywords, reports, storeDocument } from '@crawlfoundry/core'
 import { agentServer, type Reply } from '../agent.ts'
 import { areaFixture } from '../area-fixture.ts'
@@ -454,9 +460,10 @@ await test('only the server says where the links of a report come from', async (
     body: object,
     id = DocumentId.parse(randomUUID()),
     version: number | null = null,
+    title = 'Bericht',
   ) => {
     const { version: next } = await storeDocument(t.app, owner, a, {
-      ...{ id, title: 'Bericht', version, maximumCents: 0 as const },
+      ...{ id, title, version, maximumCents: 0 as const },
       body: { kind: 'report', period, intro: 'Monat', draft: true, ...body } as Body,
     })
     return { id, version: next }
@@ -520,11 +527,20 @@ await test('only the server says where the links of a report come from', async (
         ...reportSections(parts, period, language),
         ...chapters.map((chapter) => chapter.section),
       ].filter((s) => s.part === 'backlinks' || s.chapter === 'links')) {
-        const { id, version } = await saved({ language, sections: [section] })
+        const title = reportTitle(language, undefined, period)
+        const intro = reportText(language)('rpDefaultIntro', { domain: site.domain })
+        const custom = await saved({ language, sections: [section] })
+        assert.equal(await leaves(custom.id), false)
+        const { id, version } = await saved(
+          { language, intro, sections: [section] },
+          undefined,
+          null,
+          title,
+        )
         assert.equal(await leaves(id), true, JSON.stringify(section))
         // The same section with a figure of the bought list.
         const metrics = section.metrics?.map((metric, i) => (i ? metric : { ...metric, value: '44' }))
-        await saved({ language, sections: [{ ...section, metrics }] }, id, version)
+        await saved({ language, intro, sections: [{ ...section, metrics }] }, id, version, title)
         assert.equal(await leaves(id), false)
       }
     }

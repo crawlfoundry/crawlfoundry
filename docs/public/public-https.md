@@ -4,18 +4,26 @@ Every member with write access starts a crawl of the workspace website with **Si
 
 ## Network of the fetch service
 
-The fetch service starts without network access. `node dist/cf.mjs crawler --contact ADDRESS` enables it for the whole installation, `crawler --disable` turns it off. The contact appears in the user agent, so use a monitored role mailbox and never a private login.
+New online self-hosted installations enable crawls without a contact. Updates preserve your choice. Offline installations and restores start with crawls off. [Manage crawls](installation.md#crawl-public-websites) with `crawler --disable` or `crawler --enable` for the whole installation.
 
-- Targets: every DNS answer must be public and outside the installation, otherwise the whole name is refused. The service connects to the verified IPv4 address only. Page redirects stay on the same origin, up to five in a row.
+The user agent starts with an Android or desktop browser and identifies the crawler as `CrawlFoundry/0.1`. Without a contact it says `user-requested site audit`. Both devices follow the `CrawlFoundry` rules in robots.txt.
+
+To publish a monitored mailbox to visited websites, use `crawler --contact ADDRESS`. This also enables crawls. To remove the address, use `crawler --enable`. Your login address is never added automatically.
+
+The fetch service uses a separate network without IPv6. HTTPS always checks the certificate and hostname and requires TLS 1.2 or later.
+
+- Targets: every DNS answer must be public. A single private or reserved address blocks the whole name. The service connects only to a checked IPv4 address. It checks each redirect again and follows up to five on the same origin.
 - Pace: up to three connections per website and three to five requests per second. A slower server, a crawl delay in robots.txt or the responses 429 and 503 slow the crawl down or pause it.
 - Opt-out: `User-agent: CrawlFoundry` with `Disallow: /` in robots.txt excludes a website.
 - Size: HTML up to 8 MiB per page, 30 seconds per request. Sitemaps up to 50 MiB per file, also compressed with gzip, and up to 500 files from an index. Reading sitemaps takes at most five minutes.
 - Time: five minutes plus three seconds per page. 5,000 pages get 4 hours and 15 minutes.
 - Process: the service runs without root rights, keeps no Linux capabilities and checks its restrictions at startup and before every connection. It has no credentials and no access to the database.
 
-As a second line of defense, block private, link-local, metadata and installation addresses for the container network `crawl-egress` in the host firewall. The installer does not change the firewall.
+A website can share the same public IP address as your installation. The default crawler does not block this address automatically. Block private, link-local and metadata addresses for `crawl-egress` in the host firewall. Block access to the installation there too. If the IP is shared, use the reverse proxy to deny crawler traffic to the installation by hostname. The installer leaves your firewall unchanged.
 
 ## Approve a site you own
+
+Run `crawler --disable` before `approve-public-https` or `approve-https-lab`. Only one fetch profile can run at a time.
 
 An approval is optional. It is required for [crawls of more than 5,000 pages](#check-5001-to-10000-pages-in-self-hosting) and for [a limited series](#schedule-a-limited-series). The public audit with approval uses a separate, isolated browser on a dedicated Linux host. Keep it disconnected until you have [checked the network](#isolate-the-network-for-an-approved-site).
 
@@ -116,7 +124,7 @@ Stop the isolated browser, remove both variables and the published file. A reque
 
 ## Test static files without the internet
 
-The upload in the app checks files directly. To test over HTTP, the operator can mount a public HTML export in an isolated preview network. Use a hostname under `.test` or `.example`.
+The upload in the app checks files directly. Before using `site`, turn off public website crawls with `crawler --disable`. To test over HTTP, the operator can mount a public HTML export in an isolated preview network. Use a hostname under `.test` or `.example`.
 
 ```sh
 node dist/cf.mjs site --home "$HOME/crawl/instance" --origin http://preview.test \
@@ -124,3 +132,10 @@ node dist/cf.mjs site --home "$HOME/crawl/instance" --origin http://preview.test
 ```
 
 The operator must be the active owner of the organization with full access, and the job price must be zero.
+
+After `site`, remove the preview before enabling public crawls again. Your HTML files and workspace stay in place.
+
+```sh
+node dist/cf.mjs site --home "$HOME/crawl/instance" --disable
+node dist/cf.mjs crawler --home "$HOME/crawl/instance" --enable
+```

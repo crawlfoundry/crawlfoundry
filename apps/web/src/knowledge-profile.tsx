@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { DocumentId, Profile, type Stored } from '@crawlfoundry/contracts/documents'
 import { Button, Field, Loading, Notice, TextArea } from '@crawlfoundry/ui'
-import { AgentProblem } from './agents-dialogs.tsx'
+import { AgentProblem } from './agent-problem.tsx'
 import { RequestError } from './api.ts'
 import {
   useCompany,

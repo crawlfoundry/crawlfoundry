@@ -12,7 +12,8 @@ import { shop } from './domain-checks-shop.ts'
 
 await test('a purchase stops other purchases and removals, never a row that refers to its payer', async (suite) => {
   await using resources = new AsyncDisposableStack()
-  const { t, quote, accept, send, receive, settle, wallet, offer, admin, day } = await shop(resources)
+  const { t, quote, accept, send, receive, settle, wallet, offer, input, admin, day } =
+    await shop(resources)
   const { owner, reader, org } = t.fixture
   const worker = await t.worker()
   resources.defer(() => worker.close())
@@ -81,7 +82,7 @@ await test('a purchase stops other purchases and removals, never a row that refe
     const dear = offer({ externalUsd: '5', maximumCents: 690 })
     for (const second of [reader, owner]) {
       const one = await quote(owner, undefined, dear)
-      const two = await quote(second, undefined, dear)
+      const two = await quote(second, input({ fresh: true }), dear)
       assert.deepEqual([one.affordable, two.affordable], [true, true])
       const open = await hold(one.id)
       const first = accept(one.id, owner, 690)
@@ -139,7 +140,7 @@ await test('a purchase stops other purchases and removals, never a row that refe
         assert.equal((await accept(id)).state, 'ok')
         assert.equal(await receive((await send(id, 1)).id), true)
         // Another check, or a second click on the one that is being settled.
-        const wanted = again ? id : (await quote()).id
+        const wanted = again ? id : (await quote(owner, input({ fresh: true }))).id
         let [settlements, purchases] = [0, 0]
         const work = [
           () =>

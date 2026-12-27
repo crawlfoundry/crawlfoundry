@@ -2,22 +2,12 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ResourceNotFoundError, ResourceTemplate, type McpServer } from '@modelcontextprotocol/server'
-import { z } from 'zod'
+import { Built, type Display } from '@crawlfoundry/core/capabilities/displays'
 
 // Displays inside chat programs by the MCP Apps standard (docs/adr/0021-displays.md). The web
 // build writes them, see apps/web/displays.mjs. A display is a page without rights: it gets
 // the answer of its tool from the program and asks the program to call further tools.
 const mimeType = 'text/html;profile=mcp-app'
-// Beside an answer: the called tool and the tools its display may call.
-export const allowanceKey = 'crawl-foundry/display'
-// Stands for every tool that names a price and buys nothing.
-export const previews = 'previews'
-const names = z.array(z.string().min(1).max(40)).max(40)
-const Built = z.array(
-  z.strictObject({ name: z.string().regex(/^[a-z][a-z-]{0,39}$/), shows: names, calls: names }),
-)
-export type Display = z.infer<typeof Built>[number] & { uri: string; html: string }
-
 // Without a web build there are none, and every answer stays complete as text.
 export async function loadDisplays(webRoot?: string): Promise<Display[]> {
   if (!webRoot) return []
@@ -33,10 +23,6 @@ export async function loadDisplays(webRoot?: string): Promise<Display[]> {
     }),
   )
 }
-export const displayOf = (displays: Display[], tool: { name: string; prices: boolean }) =>
-  displays.find(({ shows }) => shows.includes(tool.name)) ??
-  (tool.prices ? displays.find(({ shows }) => shows.includes(previews)) : undefined)
-
 export function registerDisplays(server: McpServer, displays: Display[]) {
   if (!displays.length) return
   // An older conversation names an older version and gets the current page.

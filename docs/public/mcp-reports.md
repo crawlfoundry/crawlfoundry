@@ -12,6 +12,8 @@ Creating, sharing and sending a report is free. A report never buys data.
 
 ## Tools
 
+The work chapter compares Google clicks for each task over 28 days before and after the change. It shows a reason if either period is incomplete. Final results belong to the period when they became available. Clicks are never added across tasks because the same page can appear more than once.
+
 | Tool            | What it does                                                                                                                                                                                                                                                                                                    | Right   |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | `reports_get`   | `list`, `templates` and `recipients`. One report with its words and figures (`content`), its `links`, `deliveries` and client access (`release`), one `template`. Before a new one `options` shows which chapters have data in a period, `preview` every figure with the usual recipients, `brand` the branding | `read`  |
@@ -35,6 +37,10 @@ Where the installation has no print service, a PDF is refused with `not_configur
 
 Without a period the report covers the last full month. Your branding is applied by itself. The default branding of all clients stays with people, a program only changes the one of its website.
 
+Long charts show daily averages over measured days. Missing visit counts leave gaps. If the entire period lacks visits, the chart shows page views instead. Shortened tables show the number of rows displayed and the total. Copies retain branding and settings.
+
+Scheduled editions keep the selected competitor. If it is gone, the chapter explains the switch to the most recently edited competitor.
+
 ## Sending needs two steps
 
 `reports_save` manages addresses with `propose_recipients` and `remove_recipient`. The first call of `reports_send` with `send` for approved addresses sends nothing. It shows recipients, subject and report and returns a code in `confirm`. The program shows this to you and repeats the call with the code only after you agree. The code ends as soon as the report, the recipients or the text change.
@@ -43,13 +49,25 @@ Only confirmed addresses get mail. A new address waits until a person allows it 
 
 If you name nobody, the report goes to the recipients of the last mail. Before the first mail it goes to the confirmed addresses, if there are at most five.
 
+Report managers create links, send individual emails and choose recipients for recurring reports. Editors can set the schedule. Delivery stops if the person who saved the schedule loses editing access. No email goes out without a valid link.
+
+If purchased data is restricted for the period, a summary can only repeat figures from visible chapters. Custom text, notes and next steps in the summary block sharing. The automatic summary can be shared when its figures and text can be verified against visible chapters.
+
+**Editions** shows the delivery status and any reason for refusal. If email is not configured, an edition waits up to one day. If the outbox is full, scheduled emails retry automatically. Delivery history identifies pending and failed addresses. After a connection failure, retry in the same window. Reusing the confirmation returns the reason for a refusal and never sends a second email.
+
 ## Links
+
+Active links come first. Older links still show the original tables without row totals. If a link fails to load, retry on the page. After too many password attempts the page shows how long to wait.
 
 A public link ends after 90 days unless you choose another time. Its address appears once, in the answer that creates it. Crawl Foundry does not store it and cannot show it again. Create a new link if it is lost. Only a person can open the client access of a report.
 
 ## Purchased data
 
 A report may hold purchased data, such as measured rankings or backlinks. A program only sees it if your agreement with the data supplier covers connected programs. Without it these chapters are named in `missing` with the reason `not_shared`. They are also left out of new reports and files that a program creates, and it cannot create a public link for a report with such chapters. Reports made in the app stay complete.
+
+With a valid supplier agreement for client reports, you can share paid rankings with the client of that website. New links are issued for that client. Share them only with that client. Each email address must also be approved and belong to someone with client access to the website. Access is checked again on opening. Older unassigned links to purchased data stay blocked. Summary figures must match the included chapters.
+
+An edited introduction, an edited chapter or an **Own text** section may contain purchased figures. Custom titles and email notes also count as your own text, as does older text unless the saved report shows it was generated unchanged. If the report could use purchased data from that website during the reporting period, all of it must be covered by an agreement for that client. Anonymous links and email to other recipients are then blocked. Without such data you can share your own text freely. You can see refused deliveries in the delivery history, including immediate requests. The rules for signed-in clients stay the same.
 
 Purchased backlinks only enter a report once the operator of the installation has cleared them for reports to clients, in the app too. Until then the reason is `not_shared`, and buying more changes nothing. After that the chapter shows the referring domains on the newest saved day of the period against the state before, with the biggest loss first.
 

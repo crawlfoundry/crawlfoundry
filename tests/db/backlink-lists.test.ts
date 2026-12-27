@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import type { BacklinkTableQuery } from '@crawlfoundry/contracts/backlinks'
+import { windowEnding } from '@crawlfoundry/contracts/monitoring'
 import { policy } from '@crawlfoundry/core'
 import { backlinkService } from '@crawlfoundry/core/backlinks'
 import { competitorInsightService } from '@crawlfoundry/core/competitor-insights'
@@ -13,8 +14,10 @@ import { linkInsightService } from '@crawlfoundry/core/link-insights'
 import { openDatabase, work } from '@crawlfoundry/database'
 import { agentServer, toQuery } from '../agent.ts'
 import { setup, type TestSystem } from '../setup.ts'
+import { connectSearch } from './index-fixture.ts'
 import { playedSupplier } from './market-channel-fixture.ts'
 import { buy, date, linking, save } from './market-lists-fixture.ts'
+import { result, savePeriod, searchOn, searchSeries, storeReport, through } from './measured-fixture.ts'
 
 const domain = 'garten.example'
 const link = (from: string, extra: object = {}) => ({
@@ -50,6 +53,104 @@ async function connected(t: TestSystem, end: AsyncDisposableStack) {
     (db) => db.close(),
   )
 }
+
+await test('an own-domain-only import leaves the day open for preview and saving', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const service = backlinkService(t.app)
+  const entry = { date: date(1), preview: false, links: [], pages: [] }
+  const site = (domain: string) => ({ domain, pages: 2, targets: 1 })
+  const empty = await service.importSearch(owner, a, { ...entry, sites: [site(domain)] })
+  assert.equal(empty.domains, 0)
+  const sites = [site('quelle.example')]
+  for (const preview of [true, false]) {
+    const receipt = await service.importSearch(owner, a, { ...entry, sites, preview })
+    assert.equal(receipt.saved, !preview)
+    assert.equal(receipt.added, 1)
+    assert.deepEqual(receipt.sample, [{ ...sites[0], known: [] }])
+  }
+  const next = await service.importSearch(owner, a, {
+    ...entry,
+    preview: true,
+    sites: [],
+    pages: [{ url: 'https://' + domain + '/rosen', links: 1, domains: 1 }],
+  })
+  assert.equal(next.known, 1)
+  assert.equal(next.sample[0]?.domain, 'quelle.example')
+})
+
+await test('an import in the trash must be restored before replacing that day', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const service = backlinkService(t.app)
+  const entry = {
+    date: date(1),
+    preview: false,
+    sites: [{ domain: 'quelle.example', pages: 1, targets: 1 }],
+    links: [],
+    pages: [],
+  }
+  await service.importSearch(owner, a, entry)
+  await linkInsightService(t.app).removeImport(owner, a, { day: entry.date })
+  for (const preview of [true, false])
+    await assert.rejects(service.importSearch(owner, a, { ...entry, preview }), { code: 'conflict' })
+  const kept = await t.admin.query(
+    "SELECT item FROM app.trash_entry WHERE owner=$1 AND kind='backlinks.import' AND item=$2",
+    [a, entry.date],
+  )
+  assert.equal(kept.rowCount, 1)
+})
+
+await test('pages with clicks are matched against older saved targets too', async () => {
+  await using t = await setup()
+  await list(t, 3, [link('eins.example/a', { to: 'https://www.garten.example/alt/' })])
+  await list(t, 1, [link('zwei.example/b')])
+  const service = backlinkService(t.app)
+  await service.importSearch(t.fixture.owner, t.fixture.a, {
+    date: date(2),
+    preview: false,
+    sites: [],
+    links: [],
+    pages: [{ url: 'https://garten.example/import', links: 1, domains: null }],
+  })
+  const result = await service.view(t.fixture.owner, t.fixture.a, {
+    domain,
+    span: 30,
+    clicked: [domain + '/alt', domain + '/rosen', domain + '/import', domain + '/neu'],
+  })
+  assert.deepEqual(result.unlinked, [domain + '/neu'])
+  assert.equal(result.partialTargets, true)
+})
+
+await test('stored clicks use only the current website and the selected period', async () => {
+  await using t = await setup()
+  const { a, owner, other } = t.fixture
+  await list(t, 1, [link('eins.example/a')])
+  const source = await connectSearch(t, a, owner.subject)
+  const report = searchOn(domain)
+  report.groups.page?.push(result('https://' + domain + '/ohne-klick', [0, 3, 5]))
+  await storeReport(t, source, report)
+  const service = backlinkService(t.app)
+  const query = { domain, span: 30, clicked: 'stored' } as const
+  const view = await service.view(owner, a, query)
+  assert.deepEqual(view.unlinked, [domain + '/scheren'])
+  const week = () => service.view(owner, a, { ...query, span: 7 })
+  assert.deepEqual((await week()).unlinked, [])
+  const path = 'öl'.repeat(450)
+  const page = [result('https://www.' + domain + '/' + path + '/', [1, 2, 3])]
+  await savePeriod(t, source, 7, {
+    kind: 'search',
+    current: searchSeries(windowEnding(Date.parse(through), 7).current, 1),
+    previous: null,
+    breakdown: { groups: { page }, partial: true },
+  })
+  assert.deepEqual((await week()).unlinked, [domain + '/' + encodeURIComponent(path)])
+  await assert.rejects(service.view(other, a, query), { code: 'not_found' })
+  await assert.rejects(service.view(owner, a, { ...query, at: date(1) }), { code: 'invalid_request' })
+  await assert.rejects(service.view(owner, a, { ...query, domain: 'fremd.example' }), {
+    code: 'invalid_request',
+  })
+})
 
 await test('a selection of links neither hides nor invents a loss', async () => {
   await using t = await setup()

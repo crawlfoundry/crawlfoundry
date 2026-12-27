@@ -163,6 +163,13 @@ export function unlink(tx: Tx, s: Scope, task: PackageId, id: string) {
     sql`data.task_disconnect(${s.site},${task},${id}::uuid)`,
   )
 }
+export function freePage(tx: Tx, s: Scope, offset: number) {
+  return value(
+    tx,
+    z.array(FreeTask).max(301),
+    sql`data.free_work_page(${s.site},NULL,${offset}::integer)`,
+  )
+}
 export function free(tx: Tx, s: Scope, task?: PackageId) {
   return value(tx, z.array(FreeTask), sql`data.free_work(${s.site},${task ?? null}::uuid)`)
 }

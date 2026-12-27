@@ -77,6 +77,8 @@ type LocalOptions = {
   discovery?: ServerOptions['discovery']
   // The public model list. Only the developer installation asks the real one.
   models?: ServerOptions['models']
+  // The private directory of the GitHub service. Without it GitHub is off.
+  github?: string
 }
 type StartOptions = LocalOptions & {
   marketLibrary?: MarketLibrary
@@ -86,8 +88,6 @@ type StartOptions = LocalOptions & {
   // Starts the site crawl service in-process (ADR 0008). Only for the loopback
   // developer installation, without the operating system isolation of the service.
   siteCrawl?: { contact?: string | undefined }
-  // The private directory of the GitHub service. Only the developer installation has one.
-  github?: string
 }
 // A local restart should retain the cache without exposing a hash of the gateway token.
 export function localSuggestionSet(signing: string, epoch: string, config: AutocompleteConfig) {
@@ -335,6 +335,7 @@ async function start<T>(
     urls: Connections
     epoch: string
     signing: string
+    prepareBackup?: (password?: string) => Promise<void>
     pruneCheckpoints?: () => Promise<void>
   }>,
   prefix: 'cf' | 'cfdev' = 'cf',
@@ -363,7 +364,7 @@ async function start<T>(
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('No loopback port available')
     const origin = 'http://127.0.0.1:' + address.port
-    const { urls, epoch, signing, pruneCheckpoints } = await database(resources)
+    const { urls, epoch, signing, pruneCheckpoints, prepareBackup } = await database(resources)
     const fixture = await prepare(urls.migrate, epoch, origin)
     const db = await openDatabase({ url: urls.app, role: 'app', epoch, policy })
     resources.defer(() => db.close())
@@ -394,6 +395,7 @@ async function start<T>(
         ? undefined
         : await localGithub({ origin, epoch, connectionKey: key }, options.github, resources)
     const service = await createApp({
+      mail: options.mail,
       mapProfile: options.mapProfile ?? { provider: demo ? 'off' : 'openfreemap' },
       ...(fetchSocket && { imagePreview: localFetch(fetchSocket) }),
       ...(demo && options.simulatePayments && { simulatePayments: true }),
@@ -510,7 +512,10 @@ async function start<T>(
     // leaves them out, CF_AGENT_WORKER=1 adds them to the disposable demo.
     if ((process.env.CF_AGENT_WORKER ?? (prefix === 'cfdev' ? '1' : '0')) === '1') {
       const { installationAgent } = await import('@crawlfoundry/worker/agent')
-      resources.defer(await installationAgent(limitDb, agentKey(key)))
+      const { agentCatalog } = await import('@crawlfoundry/server/agent-catalog')
+      resources.defer(
+        await installationAgent(limitDb, agentKey(key), undefined, agentCatalog(db, origin)),
+      )
     }
     answer = service.app.fetch
     // Requests end before the services they use are closed.
@@ -521,6 +526,7 @@ async function start<T>(
       origin,
       password,
       fixture,
+      prepareBackup,
       urls,
       epoch,
       db,

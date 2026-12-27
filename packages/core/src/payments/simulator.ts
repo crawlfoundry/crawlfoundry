@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
+import { ProviderError } from '../fault.ts'
 import { ProviderResponse, type ProviderRequest, type Transport } from '../providers/provider-http.ts'
 import { polar } from './polar.ts'
 import type { PaymentProvider } from './provider.ts'
@@ -22,9 +23,22 @@ export function withPage(real: PaymentProvider, page?: (checkout: string) => str
       (await real.resume(account, session)) === undefined ? undefined : page(session),
   }
 }
+// A lost answer leaves the remote change in place.
+export function setupFaults() {
+  const faults = new Map<'product' | 'read' | 'hook' | 'delete', number | 'lost'>()
+  function run(step: Parameters<typeof faults.get>[0], change: () => unknown) {
+    const fault = faults.get(step)
+    faults.delete(step)
+    if (typeof fault === 'number') throw new ProviderResponse(fault)
+    const result = change()
+    if (fault === 'lost') throw new ProviderError('unavailable')
+    return result
+  }
+  return { faults, run }
+}
 export type PolarSimulator = ReturnType<typeof polarSimulator>
 
-export function polarSimulator({ taxRate = 19 }: { taxRate?: number } = {}) {
+export function polarSimulator({ taxRate = 19, defaultCurrency = 'eur' } = {}) {
   const organization = uuid()
   const product = uuid()
   const key = 'polar_oat_simulated_' + randomBytes(12).toString('hex')
@@ -39,6 +53,11 @@ export function polarSimulator({ taxRate = 19 }: { taxRate?: number } = {}) {
   // Set by a test: the next refunds start in this state instead of succeeding.
   const refundStates: string[] = []
   const stamp = () => new Date().toISOString()
+  const setup = setupFaults()
+  const products = new Map<string, Row>()
+  const endpoints = new Map<string, Row>()
+  const base = { organization_id: organization, is_recurring: false, is_archived: false }
+  products.set(product, { ...base, id: product, name: 'Balance', created_at: stamp() })
   const list = (rows: Iterable<Row>, args: URLSearchParams) => {
     const items = [...rows].filter((row) =>
       ['checkout_id', 'order_id'].every((name) => !args.has(name) || row[name] === args.get(name)),
@@ -52,8 +71,9 @@ export function polarSimulator({ taxRate = 19 }: { taxRate?: number } = {}) {
   }
   function create(body: Record<string, unknown>) {
     const prices = body.prices as Record<string, { price_amount: number; price_currency: string }[]>
-    const price = prices[product]?.[0]
-    if (!price || (body.products as string[])[0] !== product) throw new ProviderResponse(422)
+    const selected = (body.products as string[])[0] ?? ''
+    const price = prices[selected]?.find((p) => p.price_currency === body.currency)
+    if (!price || !products.has(selected)) throw new ProviderResponse(422)
     if (typeof body.customer_tax_id === 'string' && body.customer_tax_id.startsWith('XX'))
       throw new ProviderResponse(422)
     const id = uuid()
@@ -88,6 +108,7 @@ export function polarSimulator({ taxRate = 19 }: { taxRate?: number } = {}) {
     const order = found(orders, String(body.order_id))
     const net = Number(body.amount)
     const { net: netLeft, tax: taxLeft } = left(order)
+    if (netLeft <= 0) throw new ProviderResponse(403)
     if (!(net > 0) || net > netLeft) throw new ProviderResponse(422)
     const share = Math.round((net * Number(order.tax_amount)) / Number(order.net_amount))
     const row = {
@@ -103,6 +124,55 @@ export function polarSimulator({ taxRate = 19 }: { taxRate?: number } = {}) {
     refunds.set(row.id, row)
     return row
   }
+  function registerProduct(body: Record<string, unknown>) {
+    const prices = body.prices as Record<string, unknown>[] | undefined
+    if (
+      !body.name ||
+      body.recurring_interval !== null ||
+      !body.metadata ||
+      !prices?.some((p) => p.price_currency === defaultCurrency) ||
+      !prices.some((p) => p.price_currency === 'eur') ||
+      prices.some((p) => p.amount_type !== 'fixed' || p.price_amount !== 1000)
+    )
+      throw new ProviderResponse(422)
+    const row = { ...body, ...base, id: uuid(), created_at: stamp() }
+    products.set(row.id, row)
+    return row
+  }
+  const newSecret = () => 'whsec_' + randomBytes(24).toString('base64')
+  const hidden = (row: Row) => ({ ...row, secret: '' })
+  function endpoint(
+    verb: string,
+    id: string | undefined,
+    body: Record<string, unknown>,
+    args: URLSearchParams,
+  ) {
+    if (verb === 'GET')
+      return setup.run('read', () =>
+        id ? hidden(found(endpoints, id)) : list([...endpoints.values()].map(hidden), args),
+      )
+    return setup.run('hook', () => {
+      if (
+        'secret' in body ||
+        ('enabled' in body && typeof body.enabled !== 'boolean') ||
+        ((verb === 'POST' || 'format' in body) && body.format !== 'raw') ||
+        ((verb === 'POST' || 'events' in body) && !Array.isArray(body.events))
+      )
+        throw new ProviderResponse(422)
+      if (verb === 'PATCH') return hidden(Object.assign(found(endpoints, id), body))
+      if (verb !== 'POST' || !body.url || [...endpoints.values()].some((row) => row.url === body.url))
+        throw new ProviderResponse(422)
+      const row = {
+        ...body,
+        id: uuid(),
+        created_at: stamp(),
+        enabled: true,
+        secret: newSecret(),
+      }
+      endpoints.set(row.id, row)
+      return row
+    })
+  }
   function answer({ url, method, body, headers }: ProviderRequest): unknown {
     const { origin, pathname, searchParams } = new URL(url)
     const verb = method ?? (body === undefined ? 'GET' : 'POST')
@@ -111,15 +181,25 @@ export function polarSimulator({ taxRate = 19 }: { taxRate?: number } = {}) {
     if (fault) throw new ProviderResponse(fault)
     if (origin !== 'https://sandbox-api.polar.sh') throw new ProviderResponse(404)
     if (headers?.authorization !== 'Bearer ' + key) throw new ProviderResponse(401)
-    const [, , kind, id, more] = pathname.split('/')
+    const [, , kind, id, more, action] = pathname.split('/')
     const json = body === undefined ? {} : (JSON.parse(body) as Record<string, unknown>)
     if (kind === 'organizations')
-      return { items: [{ id: organization, status: 'active' }], pagination: { max_page: 1 } }
+      return {
+        items: [{ id: organization, status: 'active', default_presentment_currency: defaultCurrency }],
+        pagination: { max_page: 1 },
+      }
     if (kind === 'products') {
-      if (!id) return { items: [{ id: product }], pagination: { max_page: 1 } }
-      if (id !== product) throw new ProviderResponse(404)
-      return { id, organization_id: organization, is_recurring: false, is_archived: false }
+      if (verb === 'POST') return setup.run('product', () => registerProduct(json))
+      return id ? found(products, id) : list(products.values(), searchParams)
     }
+    if (kind === 'webhooks' && id === 'endpoints') {
+      if (action === 'secret') {
+        if (verb !== 'PATCH' || body !== undefined) throw new ProviderResponse(422)
+        return setup.run('hook', () => Object.assign(found(endpoints, more), { secret: newSecret() }))
+      }
+      return endpoint(verb, more, json, searchParams)
+    }
+    if (kind === 'webhooks' && id === 'endpoints') return endpoint(verb, more, json, searchParams)
     if (kind === 'checkouts')
       return verb === 'POST'
         ? create(json)
@@ -236,6 +316,9 @@ export function polarSimulator({ taxRate = 19 }: { taxRate?: number } = {}) {
     key,
     organization,
     product,
+    products,
+    endpoints,
+    setupFaults: setup.faults,
     hookSecret: 'whsec_' + randomBytes(24).toString('base64'),
     send,
     providers: (page?: (checkout: string) => string) => ({ polar: withPage(polar(send), page) }),

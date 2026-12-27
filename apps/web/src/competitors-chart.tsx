@@ -148,6 +148,7 @@ export function LineChart({
   lines,
   format,
   dayText,
+  dayHint = dayText,
   invert = false,
   log = false,
   height = 120,
@@ -163,9 +164,10 @@ export function LineChart({
   lines: Line[]
   format: (value: number) => string
   dayText: (day: string) => string
+  dayHint?: (day: string) => string
   // Positions: smaller is better and sits on top.
   invert?: boolean
-  // Logarithmic axis for values of very different size, above zero only.
+  // Logarithmic axis for values of very different size, zero sits one step below the positive range.
   log?: boolean
   height?: number
   // First guess of the drawn width before it is measured.
@@ -185,11 +187,14 @@ export function LineChart({
   const [at, setAt] = useState<number>()
   const [ref, width] = useWidth(initial)
   const all = lines.flatMap((l) => l.values.filter((v): v is number => v !== null))
-  const useLog = log && all.length > 0 && all.every((v) => v > 0)
+  const useLog = log && all.length > 0
+  const zero = useLog && all.includes(0)
+  const positive = all.filter((v) => v > 0)
+  const start = positive.length ? Math.floor(Math.log10(Math.min(...positive))) : 0
   const [low, high] = axis
     ? [axis.low, axis.high]
     : useLog
-      ? [10 ** Math.floor(Math.log10(Math.min(...all))), 10 ** Math.ceil(Math.log10(Math.max(...all)))]
+      ? [10 ** start, 10 ** Math.max(start, Math.ceil(Math.log10(Math.max(...all))))]
       : niceRange(all, invert)
   const left = Math.min(
     64,
@@ -203,16 +208,21 @@ export function LineChart({
   const x = (i: number) => left + ((width - left - right) * (days.length > 1 ? i : 0.5)) / n
   const scale = (v: number) =>
     useLog
-      ? (Math.log10(v) - Math.log10(low)) / (Math.log10(high) - Math.log10(low) || 1)
+      ? v === 0
+        ? 0
+        : (Math.log10(v) - start + Number(zero)) / (Math.log10(high) - start + Number(zero) || 1)
       : (v - low) / (high - low || 1)
   const y = (v: number) => top + (height - top - bottom) * (invert ? scale(v) : 1 - scale(v))
   const ticks =
     axis?.ticks ??
     (useLog
-      ? Array.from(
-          { length: Math.round(Math.log10(high) - Math.log10(low)) + 1 },
-          (_, i) => low * 10 ** i,
-        )
+      ? [
+          ...(zero ? [0] : []),
+          ...Array.from(
+            { length: Math.round(Math.log10(high) - Math.log10(low)) + 1 },
+            (_, i) => low * 10 ** i,
+          ),
+        ]
       : [low, low + (high - low) / 4, (low + high) / 2, low + ((high - low) * 3) / 4, high])
   const path = (values: (number | null)[]) => {
     let d = ''
@@ -371,7 +381,7 @@ export function LineChart({
       </svg>
       {at !== undefined && days[at] && (
         <div className={'ca-tip ' + (x(at) > width / 2 ? 'start' : 'end')} role="status">
-          <b>{dayText(days[at])}</b>
+          <b>{dayHint(days[at])}</b>
           {blank?.days[at] && <span>{blank.text}</span>}
           {!blank?.days[at] &&
             reading.map((l) => (

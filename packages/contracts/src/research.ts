@@ -21,7 +21,16 @@ import {
   type Topic,
 } from './keyword-discovery.ts'
 import { NewPhrase } from './keyword-filters.ts'
-import { Intent, KeywordLocal, Market, normalize, Phrase, Statistics } from './keywords.ts'
+import {
+  Intent,
+  KeywordLocal,
+  Market,
+  MetricDetails,
+  metricDetails,
+  normalize,
+  Phrase,
+  Statistics,
+} from './keywords.ts'
 import type { Preferences } from './settings.ts'
 
 // Keyword research for the page and for programs: the calculations both share, and
@@ -78,12 +87,24 @@ export function aiModels(provenance: Candidate['provenance']): AiModel[] {
 export const aiPrompts = (provenance: Candidate['provenance']) =>
   provenance.filter((p) => (p.source === 'fanout' || p.source === 'fanout_stated') && p.prompt)
 
-// Monthly change between the first and last trend month, in percent.
-export function trendChange(trend: readonly { volume: number }[]) {
-  const first = trend[0]?.volume
-  const last = trend.at(-1)?.volume
-  if (first === undefined || last === undefined || trend.length < 2 || first === 0) return null
-  return Math.round(((last - first) / first) * 100)
+type TrendPoint = { month: string; volume: number }
+
+// The same month last year. Suppliers often send twelve months, then the month after it is the closest.
+export function trendStart(trend: readonly TrendPoint[]) {
+  const end = trend.at(-1)
+  if (!end) return null
+  const back = (months: number) => {
+    const at = new Date(end.month)
+    at.setUTCMonth(at.getUTCMonth() - months)
+    const month = at.toISOString().slice(0, 10)
+    return trend.find((point) => point.month === month)
+  }
+  return back(12) ?? back(11) ?? null
+}
+
+export function trendChange(trend: readonly TrendPoint[]) {
+  const first = trendStart(trend)?.volume
+  return first ? Math.round(((trend.at(-1)!.volume - first) / first) * 100) : null
 }
 export const DifficultyBand = z.enum(['easy', 'medium', 'hard'])
 export type DifficultyBand = z.infer<typeof DifficultyBand>
@@ -212,13 +233,14 @@ export const ResearchKeyword = z.strictObject({
   saved: z.boolean(),
   hidden: z.literal(true).optional(),
   volume: Statistics.shape.volume,
-  // Percent between the first and the last month of the stored trend.
+  // Year-over-year change of the latest month, with at least 13 distinct months.
   change: z.int().nullable(),
   difficulty: Statistics.shape.difficulty,
   level: DifficultyBand.nullable(),
   cpc: Statistics.shape.cpc,
   competition: Statistics.shape.competition,
   intent: Intent.nullable(),
+  ...MetricDetails,
   position: OwnPosition.nullable(),
   opportunity: score.nullable(),
   measuredAt: instant.nullable(),
@@ -238,7 +260,7 @@ export const researchKeyword = (
   saved: row.saved,
   ...(row.hidden && { hidden: row.hidden }),
   volume: row.metrics?.volume ?? null,
-  change: row.metrics ? trendChange(row.metrics.trend) : null,
+  change: trendChange(row.local?.trend ?? row.metrics?.trend ?? []),
   difficulty: row.metrics?.difficulty ?? null,
   level:
     row.metrics?.difficulty === null || row.metrics?.difficulty === undefined
@@ -247,6 +269,7 @@ export const researchKeyword = (
   cpc: row.metrics?.cpc ?? null,
   competition: row.metrics?.competition ?? null,
   intent: row.metrics?.intent ?? null,
+  ...metricDetails(row.metrics),
   position: row.position,
   opportunity: row.opportunity,
   measuredAt: row.metrics?.measuredAt ?? null,
@@ -415,6 +438,7 @@ export const StoredFigures = z.strictObject({
         cpc: Statistics.shape.cpc,
         competition: Statistics.shape.competition,
         intent: Intent.nullable(),
+        ...MetricDetails,
         trend: Statistics.shape.trend,
         measuredAt: instant.nullable(),
         // The figures exist but may not leave the app on this way.

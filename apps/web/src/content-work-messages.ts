@@ -216,7 +216,6 @@ export const contentWorkMessages = {
     'Bitte die Verwaltung deines Teams, die Search Console zu verbinden.',
     'Ask an admin of your team to connect Search Console.',
   ],
-  coConnect: ['Search Console verbinden', 'Connect Search Console'],
   coStoppedTitle: ['Neue Klicks fehlen.', 'New clicks are missing.'],
   coStoppedText: ['Google hat den Zugriff beendet.', 'Google ended the access.'],
   coStandsFrom: ['Du siehst den Stand vom {date}.', 'You see the data from {date}.'],
@@ -342,10 +341,21 @@ export const contentWorkMessages = {
     'Google knows these pages. The audit reads them and shows what is worth it.',
   ],
   // Planning
+  coNotes: ['Notizen', 'Notes'],
+  coFromResearch: ['Recherche', 'Research'],
+  coFromKeyword: ['Gespeichertes Keyword', 'Saved keyword'],
   coWhichMissing: ['Welche Seiten fehlen dir?', 'Which pages are you missing?'],
   coNothingMissing: [
     'Gerade hat jedes gespeicherte Keyword eine Seite. Trage ein eigenes Thema ein.',
     'Every saved keyword has a page right now. Add a topic of your own.',
+  ],
+  coAskKeywords: [
+    'Bitte die Verwaltung um Zugriff auf Keywords. Du kannst auch ein eigenes Thema eintragen.',
+    'Ask your administrator for keyword access. You can also add your own topic.',
+  ],
+  coAuditExpired: [
+    'Prüfe deine Website erneut, um fehlende Seiten zu sehen. Oder trage ein eigenes Thema ein.',
+    'Audit your website again to see missing pages. Or add your own topic.',
   ],
   coNeedKeywords: [
     'Speichere Keywords, dann siehst du hier die ohne Seite. Oder trage ein Thema ein.',
@@ -413,6 +423,10 @@ export const contentWorkMessages = {
   coOutlineText: [
     'Die Suchergebnisse zeigen, welche Fragen Menschen dazu stellen.',
     'The search results show which questions people ask about it.',
+  ],
+  coEmptyResults: [
+    'Google zeigt dafür keine Ergebnisse. Geprüft am {date}.',
+    'Google shows no results for this search. Checked on {date}.',
   ],
   coNoQuestions: [
     'Google zeigt zu dieser Suche keine Fragen. Der Agent gliedert selbst.',

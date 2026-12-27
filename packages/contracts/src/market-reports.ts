@@ -120,6 +120,8 @@ export const reportSource = {
   targetLinks: 'Links to a part',
 } as const satisfies Record<MarketReportType, string>
 
+export const defaultHistoryMonths = { history: 18, linkHistory: 12 } as const
+
 // Completed calendar months up to the month before `day`.
 export function completedMonths(type: 'history' | 'linkHistory', day: string) {
   const [year, month] = Day.parse(day).split('-').map(Number) as [number, number]

@@ -191,20 +191,21 @@ export async function rows(
           'previous',avg(o.rank) FILTER (WHERE p.rank IS NOT NULL),'points',${moved(depth)})
         FROM ${readings(sql`d`)} p JOIN data.document b ON b.workspace_id=d.workspace_id AND b.id=n.base
           JOIN LATERAL ${readings(sql`b`)} o ON o.lat=p.lat AND o.lon=p.lon) END AS change,
-      (SELECT jsonb_build_object('name',${
-        surface === 'maps' ? sql`d.body->'places'->name::integer->>'name'` : sql`name`
-      },'own',own,'points',points) FROM (
-        SELECT name,bool_or(rank=1) IS TRUE AS own,count(*)::integer AS points FROM (
+      (SELECT jsonb_build_object('name',name,'own',own,'points',points) FROM (
+        SELECT min(name) AS name,bool_or(rank=1) IS TRUE AS own,count(*)::integer AS points FROM (
           SELECT ${
             surface === 'maps'
-              ? sql`p#>>'{result,places,0}' AS name,(p#>>'{result,rank}')::integer AS rank`
+              ? sql`entry->>'name' AS name,coalesce('c'||(entry->>'cid'),'p'||(entry->>'placeId'),
+                  'i'||(p#>>'{result,places,0}')) AS identity,(p#>>'{result,rank}')::integer AS rank`
               : sql`regexp_replace(host,'^www\\.','') AS name,
                 CASE WHEN host=d.body->>'domain' OR right(host,length(d.body->>'domain')+1)='.'||(d.body->>'domain')
                   THEN 1 END AS rank`
           } FROM jsonb_array_elements(d.body->'points') p ${
-            surface === 'maps' ? sql`` : sql`CROSS JOIN LATERAL split_part(p->'urls'->>0,'/',3) host`
+            surface === 'maps'
+              ? sql`CROSS JOIN LATERAL (SELECT d.body->'places'->((p#>>'{result,places,0}')::int) AS entry) listing`
+              : sql`CROSS JOIN LATERAL split_part(p->'urls'->>0,'/',3) host`
           }) first
-        WHERE name IS NOT NULL GROUP BY name ORDER BY points DESC,own DESC,name LIMIT 1) most) AS leader,
+        WHERE name IS NOT NULL GROUP BY ${surface === 'maps' ? sql`identity` : sql`name`} ORDER BY points DESC,own DESC,name LIMIT 1) most) AS leader,
       (SELECT jsonb_agg(jsonb_build_object('day',day,'average',average) ORDER BY day) FROM (
         SELECT DISTINCT ON (k.day) k.day,(k.ranks::numeric/nullif(k.found,0))::float8 AS average FROM kept k
         WHERE k.term=n.term AND k.place=n.place AND k.grid=n.grid ORDER BY k.day DESC,k.turn

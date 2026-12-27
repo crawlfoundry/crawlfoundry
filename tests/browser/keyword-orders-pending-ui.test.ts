@@ -56,7 +56,15 @@ await test('the quote excludes running lookups, confirms only the remainder and 
       posts.push(request.postDataJSON())
   })
   await page.goto(site.origin + '/#/datenbank?site=' + workspace)
+  // The page and the selection preview the same rows on the dialog's endpoint.
+  await page.locator('.kl-enrich .kl-price').filter({ visible: true }).first().waitFor()
   await page.getByRole('checkbox', { name: 'Seite auswählen' }).check()
+  await page
+    .getByRole('region', { name: 'Auswahl' })
+    .locator('.kl-price')
+    .filter({ visible: true })
+    .first()
+    .waitFor()
   await click('Daten abrufen')
   const price = async () => {
     const preview = page.waitForResponse(base + 'quotes')
@@ -95,6 +103,7 @@ await test('the quote excludes running lookups, confirms only the remainder and 
   assert.deepEqual(posts, [confirmation(quote)])
 
   await page.goto(site.origin + '/#/keyword?site=' + workspace + '&term=' + roses)
+  await page.locator('.kl-price').filter({ visible: true }).first().waitFor()
   await click('Sprache wechseln · EN')
   await click('Get data')
   await dialog.getByRole('checkbox', { name: /Refresh all/ }).check()

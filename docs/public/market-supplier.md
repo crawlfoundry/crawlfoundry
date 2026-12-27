@@ -4,6 +4,10 @@ Rankings, search results, keyword metrics, domain analyses and backlinks come fr
 
 Before you start, make sure that you may store the results for the customer. Compare the [rates of your account](https://docs.dataforseo.com/v3/appendix/user_data/) with the first quote.
 
+## When a data request fails
+
+If the supplier refuses access or the account has too little credit, the operator can open the supplier from the message. Hover over the link to see its name. The link follows the original order even after a change of supplier. Only the signed-in operator of the installation sees it, and only for purchases on their own account.
+
 ## SE Ranking keyword metrics in Cloud and Connect
 
 The operator uses a separate account and key for each channel. Keep the private file and agreement on the operator's host. Cloud needs the Cloud market worker. For Connect set `seranking` with `account` and `apiKey` in the operator's `connect-relay` secret and set the monthly limit with `limit-connect`. Customer installations receive only the signed tariff and the requested figures.
@@ -26,7 +30,7 @@ Close sales with `close-sales` before changing the key, account or tariff. Repea
 Look at stored results and [licensed data](market-library.md) first, because every refresh costs the full amount, even if nothing has changed. A quote reserves no money. It shows base fee, unit price, quantity, estimate and payer and is valid for up to five minutes.
 
 - The amount in euros is the estimate in US dollars at your exchange rate, rounded up to a full cent. Your account pays the actual amount. The provider knows no price cap per request.
-- Row limits are upper bounds. Ranking keywords order 500 rows by default, other lists 100, a history twelve months. Nothing is ever loaded beyond that automatically.
+- Row limits are upper bounds. Ranking keywords order 500 rows by default, other lists 100, domain history 18 months and backlink history 12 months. Nothing is ever loaded beyond that automatically.
 - Right before sending, Crawl Foundry checks rates and credit of the account. If something does not match, the order stops before it costs anything.
 - The daily limit follows the UTC day. Keyword orders also have a limit over the last 24 hours, so a new order can be blocked although the day still has budget.
 - A schedule runs weekly or monthly with 2 to 12 runs. It needs its own approval with a maximum per run and in total. You can pause or end it at any time. Requests already sent are still invoiced.

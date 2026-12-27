@@ -2,6 +2,8 @@
 
 A [connected program](mcp.md) starts a [keyword research](keyword-discovery.md), reads what it finds and takes good keywords into the keyword table. It also reads the stored search results. Reading and starting are free. Buying more data needs a right of its own. Result pages of any phrase, their course and the comparison with the first ten results are described in [result pages](mcp-serps.md).
 
+In `research_get`, choose `keyword` to see the competitor’s `position` and public `page` in `origins`. The top-level position of the keyword still belongs to your website. The `keyword` and `keywords` views and `research_metrics` can include `serpLinks` and `additionalIntents`. See [keyword figures](mcp-keywords.md). These fields follow the same sharing permissions as the figures they accompany.
+
 ## Ask like this
 
 - "Find topics around _garden shed_ and suggest a page for each."
@@ -25,6 +27,8 @@ Use `research_ideas` with `towns` for stored search volume location codes. For s
 A research started twice within ten minutes with the same phrases is the same research. A research with search queries of your own also needs the right to read Search Console.
 
 ## Organize a research
+
+For keywords, `change` is the percentage change from the same month last year. If the series only covers twelve months, the month after it counts. It is `null` if both are missing or the baseline is zero. Use `trend` or `-trend` to sort and `trendMin` and `trendMax` to filter. Selecting a town uses its local figures.
 
 - **Hide:** `research_save` with `action: mark` and `hidden: true` takes what does not fit out of lists, counts, files and purchases of this research. The filter `hidden` shows it, and `hidden: false` brings it back.
 - **Own topics:** Beside the computed topics a research can have up to 200 of its own. They stay when the research grows. A deleted topic stays in the trash for 30 days. Until it comes back its keywords have their computed topic again.

@@ -56,7 +56,15 @@ function candidate(i: number) {
           { source: 'fanout', provider: 'openai', model: 'openai/gpt-5-mini' },
           ...(i % 2 ? [] : [{ source: 'fanout_stated', provider: 'google', model: 'gemini-2.5-flash' }]),
         ]
-      : [{ source: sources[0], seed }],
+      : [
+          // Every other one was seen often and clicked rarely.
+          sources[0] === 'search_console'
+            ? {
+                ...{ source: sources[0], seed, clicks: i % 2 ? 12 : 180 },
+                ...{ impressions: 1840, position: 3 + (i % 30) },
+              }
+            : { source: sources[0], seed },
+        ],
     saved: i % 13 === 0,
     metrics: measured
       ? {
@@ -158,6 +166,7 @@ export function discovery(workspaceId: string, release: string) {
     new: (r) => !r.saved,
     easy: (r) => !!r.metrics && r.metrics.difficulty < 30,
     volume: (r) => !!r.metrics && r.metrics.volume >= 100,
+    chances: (r) => !!r.position && r.position.position >= 4 && r.position.position <= 20,
   }
   function page(body: Record<string, unknown>) {
     let list = rows.filter((r) => hidden.has(r.key) === (body.hidden === true))
@@ -203,9 +212,11 @@ export function discovery(workspaceId: string, release: string) {
         ? r.phrase
         : sort === 'difficulty'
           ? (r.metrics?.difficulty ?? null)
-          : sort === 'cpc'
-            ? (r.metrics?.cpc.minor ?? null)
-            : (r.metrics?.volume ?? null)
+          : sort === 'clicks'
+            ? ((r.provenance[0] as { clicks?: number } | undefined)?.clicks ?? null)
+            : sort === 'cpc'
+              ? (r.metrics?.cpc.minor ?? null)
+              : (r.metrics?.volume ?? null)
     list = list.toSorted((a, b) => {
       const x = value(a)
       const y = value(b)

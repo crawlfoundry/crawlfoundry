@@ -19,9 +19,9 @@ export const discoveryHolds = `
   UNION SELECT task_id FROM billing.discovery_hold WHERE NOT settled`
 // A tagged Connect sale needs its invoice even after a refund. Old sales
 // predate supplier_tag and do not have a later receipt to match.
-export const connectSales = `
-  FROM billing.connect_sale s
-  WHERE s.state='sent' OR (s.state='unresolved' AND to_jsonb(s)->>'supplier_tag' IS NOT NULL)`
+const unresolved = "s.state='unresolved' AND to_jsonb(s)->>'supplier_tag' IS NOT NULL"
+const sent = "s.state='sent'"
+export const connectSales = `FROM billing.connect_sale s WHERE ${sent} OR (${unresolved})`
 
 export const walletReservations = 'SELECT FROM billing.wallet WHERE reserved<>0'
 export const blockingOperations = `
@@ -44,11 +44,15 @@ export const recoveryCheckSql = `SELECT CASE
   WHEN EXISTS(${discoveryOrders}${discoveryHolds}) THEN 'discovery'
   WHEN ${openChecks} THEN 'check'
   WHEN ${openVolume} THEN 'volume'
-  WHEN EXISTS(SELECT ${connectSales}) THEN 'connect'
-  WHEN EXISTS(SELECT FROM billing.agent_hold WHERE NOT settled)
-    OR EXISTS(SELECT FROM jobs.agent_run WHERE runner='platform' AND maximum_cents>0 AND settled_at IS NULL)
+  WHEN EXISTS(SELECT FROM billing.connect_sale s WHERE ${unresolved}) THEN 'connect'
+  WHEN EXISTS(SELECT FROM billing.connect_sale s WHERE ${sent}) THEN 'connect_sent'
+  WHEN EXISTS(SELECT FROM billing.agent_hold h JOIN jobs.agent_run r ON r.id=h.run_id
+              WHERE NOT h.settled AND r.failure IS DISTINCT FROM 'acceptance_unknown')
+    OR EXISTS(SELECT FROM jobs.agent_run WHERE runner='platform' AND maximum_cents>0 AND settled_at IS NULL
+              AND failure IS DISTINCT FROM 'acceptance_unknown')
     OR EXISTS(SELECT FROM billing.agent_dispatch d JOIN app.provider_usage u ON u.id=d.ref
-              WHERE u.cost_cents IS NULL) THEN 'agent'
-  WHEN EXISTS(${walletReservations}) THEN 'wallet'
+              JOIN jobs.agent_run r ON r.id=d.run_id
+              WHERE u.cost_cents IS NULL AND r.failure IS DISTINCT FROM 'acceptance_unknown') THEN 'agent'
   WHEN EXISTS(${blockingOperations}) THEN 'operation'
+  WHEN EXISTS(${walletReservations}) THEN 'wallet'
   ELSE 'ok' END AS recovery`

@@ -1,6 +1,12 @@
 import type { z } from 'zod'
 import { Problem, type ErrorCode } from '@crawlfoundry/contracts/access'
-import { errorRules, type ConflictReason, type Retry } from '@crawlfoundry/contracts/errors'
+import {
+  errorRules,
+  type ConflictReason,
+  type FieldIssue,
+  type Retry,
+} from '@crawlfoundry/contracts/errors'
+import type { StartDetails } from '@crawlfoundry/contracts/reasons'
 import type { Label } from './messages.ts'
 import { buildChanged } from './build-hint.ts'
 
@@ -12,7 +18,11 @@ export class RequestError extends Error {
   readonly id: string | undefined
   // Only with conflict, e.g. already_sent when a paid request reached the supplier.
   readonly reason: ConflictReason | undefined
+  // Only with a refused start of an agent: which agent, run or time it is about.
+  readonly start: StartDetails | undefined
   readonly crawlerMissing: boolean
+  // Only with invalid_request: the refused entries and why.
+  readonly fields: readonly FieldIssue[]
   readonly retry: Retry
   // Seconds to wait with retry "later".
   readonly retryAfter: number | undefined
@@ -21,16 +31,20 @@ export class RequestError extends Error {
     id?: string,
     detail: {
       reason?: ConflictReason
+      start?: StartDetails
       retry?: Retry
       retryAfter?: number
       crawlerMissing?: boolean
+      fields?: readonly FieldIssue[]
     } = {},
   ) {
     super(code)
     this.code = code
     this.id = id
     this.reason = detail.reason
+    this.start = detail.start
     this.crawlerMissing = detail.crawlerMissing ?? false
+    this.fields = detail.fields ?? []
     this.retry =
       detail.retry ??
       (code === 'network' || code === 'proxy'
@@ -100,6 +114,7 @@ export function errorLabel(e: unknown): Label {
     case 'spending_limit':
       return 'spendingLimit'
     case 'not_shared':
+      if (e.reason === 'report_private') return 'rpReportPrivate'
       return e.reason === 'consent_missing' ? 'notAllowedYet' : 'notShared'
     case 'mail_unavailable':
       return 'mailUnavailable'
@@ -114,8 +129,13 @@ export function errorLabel(e: unknown): Label {
     case 'service_stopped':
       return 'serviceStopped'
     case 'too_large':
-    case 'invalid_request':
       return 'invalid'
+    case 'invalid_request':
+      return e.fields.some(
+        (field) => field.path === 'domain' && field.issue === 'host_is_not_a_public_domain',
+      )
+        ? 'osUnreachable'
+        : 'invalid'
     case 'conflict':
       return e.reason === 'sale_closed' ? 'visSaleClosed' : 'conflict'
     case 'unsupported_version':
@@ -160,12 +180,14 @@ export async function read<S extends z.ZodType>(
   if (!response.ok) {
     const problem = Problem.safeParse(value)
     if (!problem.success) return proxy(response)
-    const { error, requestId, reason, retry, retryAfter } = problem.data
+    const { error, requestId, reason, start, retry, retryAfter, fields = [] } = problem.data
     throw new RequestError(error, requestId, {
       crawlerMissing:
         error === 'not_configured' &&
-        !!problem.data.fields?.some(({ path, issue }) => path === 'crawler' && issue === 'not_running'),
+        fields.some(({ path, issue }) => path === 'crawler' && issue === 'not_running'),
+      fields,
       ...(reason ? { reason } : {}),
+      ...(start ? { start } : {}),
       ...(retry ? { retry } : {}),
       ...(retryAfter ? { retryAfter } : {}),
     })

@@ -4,10 +4,16 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { accessibility, verifyLayout } from './checks.ts'
+import { fakeSmtp } from '../smtp.ts'
+import { modelProbe } from '../visibility-model.ts'
+import { guided } from './guide.ts'
 import { product } from './product.ts'
 
 await test('the operator finds the installation at the top of the settings and sees its state', async () => {
-  await using app = await product()
+  await using smtp = await fakeSmtp()
+  await using app = await product({ externalSend: modelProbe }, undefined, undefined, {
+    mail: { resolve: () => Promise.resolve('127.0.0.1'), plaintext: true },
+  })
   const { site, page, dialog, accept, click, clean } = app
   const pg = new Client({ connectionString: site.urls.migrate })
   await pg.connect()
@@ -133,8 +139,9 @@ await test('the operator finds the installation at the top of the settings and s
     // With every service confirmed the page says so.
     await page.route('**/api/v1/operator', async (route) => {
       const response = await route.fetch()
-      const status = (await response.json()) as Record<string, unknown>
-      await route.fulfill({ response, json: { ...status, worker: true, browser: true } })
+      const status = (await response.json()) as { diagnostics: object }
+      const diagnostics = { ...status.diagnostics, crawl: true }
+      await route.fulfill({ response, json: { ...status, worker: true, browser: true, diagnostics } })
     })
     await click('Neu prüfen')
     await main.getByText('Alles läuft', { exact: true }).waitFor()
@@ -145,15 +152,27 @@ await test('the operator finds the installation at the top of the settings and s
     await opened('Anbieter')
     await main
       .getByRole('listitem')
-      .filter({ hasText: 'OpenRouter' })
+      .filter({ has: page.getByText('OpenRouter', { exact: true }) })
       .getByRole('button', { name: 'Einrichten' })
       .click()
-    await dialog.getByLabel('API-Schlüssel').fill('sk-or-v1-test-0123456789abcdef')
-    await accept('Speichern')
-    await dialog.getByText('Gespeichert. Die Änderung gilt sofort.').waitFor()
-    await page.keyboard.press('Escape')
+    const router = guided(page, 'openrouter')
+    await router.title('Schlüssel bei OpenRouter anlegen')
+    await router.next()
+    await router.paste('key', 'sk-or-v1-test-0123456789abcdef') // gitleaks:allow, made up
+    await router.says('Passt.')
+    await router.next()
+    const month = dialog.getByLabel('Höchstens im Monat, in Euro')
+    const warning = dialog.getByText(/^Der Höchstbetrag für eine Antwort übersteigt/)
+    await month.fill('0,44')
+    await warning.waitFor()
+    await month.fill('0,45')
+    await warning.waitFor({ state: 'detached' })
+    await month.fill('20')
+    await router.press('Einschalten')
+    await router.title('OpenRouter antwortet')
+    await router.press('Fertig')
     const row = main.getByRole('row').filter({ hasText: 'OpenRouter' })
-    await row.getByText('Noch nicht getestet').waitFor()
+    await row.getByText('Funktioniert').waitFor()
     await main.getByText(/weitere Anbieter$/).click()
     await main.getByRole('listitem').filter({ hasText: 'Perplexity' }).waitFor()
 
@@ -174,21 +193,21 @@ await test('the operator finds the installation at the top of the settings and s
       .filter({ hasText: 'DataForSEO' })
       .getByRole('button', { name: 'Einrichten' })
       .click()
-    await dialog.getByLabel('API-Login').fill('betrieb@garten.example')
-    await dialog.getByLabel('API-Passwort').fill('nur-fuer-den-test')
-    await accept('Speichern')
-    await dialog.getByText(/^Gespeichert. Kaufen geht erst/).waitFor()
+    const data = guided(page, 'dataforseo')
+    await data.next()
+    await data.paste('login', 'betrieb@garten.example')
+    await data.paste('key', 'nur-fuer-den-test')
+    await data.says('Passt.')
+    for (const title of ['Was darf Daten holen?', 'Dürfen Programme mitlesen?', 'Wie viel höchstens?']) {
+      await data.next()
+      await data.title(title)
+    }
+    await data.press('Einschalten')
+    await data.title('DataForSEO liefert noch nichts')
+    // The end already says that the service is missing, with the command that starts it.
     await dialog.getByText(down).waitFor()
-    assert.ok(
-      await dialog.getByText(down).evaluate((node) => {
-        const { bottom } = node.getBoundingClientRect()
-        return bottom < (node.closest('dialog')?.getBoundingClientRect().bottom ?? 0)
-      }),
-      'the notice is in view after saving',
-    )
-    await dialog.getByText('node dist/cf.mjs start --home "$HOME/crawl/instance"').waitFor()
-    await accessibility(page)
-    await page.screenshot({ path: '.agent-work/staging/browser/admin-dialog-market.png' })
+    await dialog.getByRole('button', { name: 'Startbefehl kopieren' }).waitFor()
+    await data.looks('dienst')
     await page.keyboard.press('Escape')
     await seo.getByText('Dienst läuft nicht').waitFor()
     market = 'missing'
@@ -210,7 +229,7 @@ await test('the operator finds the installation at the top of the settings and s
     await at('/admin/providers')
     market = 'ready'
     await main.getByRole('button', { name: 'Neu prüfen' }).click()
-    await seo.getByText('Noch nicht getestet').waitFor()
+    await seo.getByText('Funktioniert').waitFor()
     assert.equal(await main.getByText(down).count(), 0)
     await page.unroute('**/api/v1/operator/providers')
     await main.getByText(/weitere Anbieter$/).click()
@@ -220,15 +239,23 @@ await test('the operator finds the installation at the top of the settings and s
       .filter({ hasText: 'E-Mail-Versand' })
       .getByRole('button', { name: 'Einrichten: E-Mail-Versand' })
       .click()
-    await dialog.getByLabel('SMTP-Server').fill('smtp.garten.example')
-    await dialog.getByLabel('Absenderadresse').fill('post@garten.example')
-    await accept('Speichern')
-    await dialog.getByText('Gespeichert', { exact: true }).waitFor()
-    await accessibility(page)
-    await page.keyboard.press('Escape')
+    // The window itself is tested in operator-guide.test.ts.
+    const mail = guided(page, 'mail')
+    await mail.title('Mailserver eintragen')
+    await mail.field('port').fill(String(smtp.port))
+    await mail.field('host').fill('smtp.garten.example')
+    await mail.says('Der Server antwortet, verschlüsselt.')
+    await mail.next()
+    await mail.field('user').fill('post@garten.example')
+    await mail.field('password').fill('nur-fuer-den-test')
+    await mail.says('Angemeldet.')
+    await mail.next()
+    await mail.next()
+    await mail.title('Testmail an dich')
+    await mail.press('Später weiter')
     await main.getByText('smtp.garten.example', { exact: true }).waitFor()
 
-    // System starts folded when all is well. A module changes after one confirmation.
+    // A module changes after one confirmation.
     await rail.getByRole('link', { name: 'System', exact: true }).click()
     await at('/admin/system')
     await opened('System')
@@ -263,7 +290,7 @@ await test('the operator finds the installation at the top of the settings and s
           if (width === 1440 || width === 375) await accessibility(page)
           if (name === 'providers')
             assert.ok(
-              await main.getByRole('button', { name: 'Bearbeiten: OpenRouter' }).isVisible(),
+              await main.getByRole('button', { name: 'Ansehen: OpenRouter' }).isVisible(),
               'providers stay within reach at ' + width,
             )
         }

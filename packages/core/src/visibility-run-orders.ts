@@ -95,7 +95,7 @@ export function visibilityRunOrders(
       const { all, offers } = await buildOffers(tx, s)
       // A new question that was not stored, or one deleted since, has no state of its own.
       const state =
-        (await visibilityRuns.status(tx, s, input.prompts[0]!.prompt, all)) ??
+        (await visibilityRuns.status(tx, s, input.prompts[0]!.prompt, registry.planOffers(all))) ??
         (await visibilityRuns.explorerStatus(tx, s))
       if (!state) return undefined
       return { ...state, offer: offers[0] ?? null, offers, ...(issue && { issue }) }

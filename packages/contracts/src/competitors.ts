@@ -187,6 +187,9 @@ export const CompetitorDuel = z.strictObject({
   day: z.iso.date().nullable(),
   // Keywords of the newest result lists on which at least one side ranks.
   total: count,
+  winsA: count,
+  winsB: count,
+  shared: count,
   // The keywords with most search volume first, at most duelPointLimit.
   points: z
     .array(
@@ -248,6 +251,16 @@ export const AnalysisModule = z.enum([
 ])
 export type AnalysisModule = z.infer<typeof AnalysisModule>
 export const PriceQuery = z.strictObject({
+  refresh: z
+    .array(
+      z.strictObject({
+        domain: MarketDomain,
+        module: AnalysisModule,
+        rival: MarketDomain.optional(),
+      }),
+    )
+    .max((poolLimit + 1) * 8)
+    .optional(),
   domains: z
     .array(MarketDomain)
     .min(1)
@@ -282,6 +295,7 @@ export const AnalysisPrices = z.strictObject({
         rival: WebsiteDomain.optional(),
         maximumCents: count,
         previewId: MarketPreviewId.optional(),
+        refresh: z.literal(true).optional(),
       }),
     )
     .max((poolLimit + 1) * AnalysisModule.options.length + poolLimit * 4),

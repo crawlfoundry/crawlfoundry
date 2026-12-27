@@ -12,7 +12,7 @@ cd crawlfoundry
 node deploy/start.mjs
 ```
 
-Der Befehl prüft Docker, baut das Paket, richtet die Dienste ein und öffnet `http://127.0.0.1:3100`. Gib dort innerhalb von 15 Minuten den Einmalcode aus dem Terminal, deine E-Mail-Adresse und ein Passwort ein. Damit bist du Betreiber, und die nächste Seite legt deine erste Website an. Halte den Code geheim. Einen neuen erzeugt `node dist/cf.mjs code`.
+Der Befehl prüft Docker, baut das Paket, richtet die Dienste ein und öffnet `http://127.0.0.1:3100`. Gib dort innerhalb von 15 Minuten den Einmalcode aus dem Terminal ein, danach deinen Namen, deine E-Mail-Adresse und ein Passwort. Damit bist du Betreiber, und die [Einrichtung](#deine-installation-einrichten) führt dich durch alles Weitere. Halte den Code geheim. Einen neuen erzeugt `node dist/cf.mjs code`.
 
 - Port 3100 ist belegt: `node deploy/start.mjs --port 3200`. Nach der Installation steht der Port fest.
 - Anderes Datenverzeichnis: Ergänze `--home DIR` hier und bei allen späteren Befehlen. Vorgabe ist `.local/crawlfoundry` im Quellordner. Der Wiederherstellungsschlüssel liegt daneben in `.local/recovery`.
@@ -20,7 +20,7 @@ Der Befehl prüft Docker, baut das Paket, richtet die Dienste ein und öffnet `h
 
 Unter Windows führt `deploy/start.ps1` dieselben Schritte aus. Ist Docker Desktop installiert und geschlossen, öffnen beide Varianten es.
 
-Danach kannst du [Crawls öffentlicher Websites einschalten](#öffentliche-websites-crawlen) und [eine Sicherung anlegen](#sichern-und-aktualisieren).
+Danach kannst du [die Einstellungen für Website-Crawls prüfen](#öffentliche-websites-crawlen) und [eine Sicherung anlegen](#sichern-und-aktualisieren).
 
 ## Fertige Images installieren
 
@@ -35,8 +35,35 @@ Der Installer lädt die Images, startet die Dienste und zeigt Adresse und Einmal
 - Weitere Befehle nutzen denselben Aufruf, zum Beispiel `status`, `stop`, `start` oder `code`.
 - SEO-Daten aus deinem Guthaben bei Crawl Foundry kaufen: Ergänze `--connect CODE` bei `install`. Woher der Code kommt, steht unter [Connect](connect.md#beim-installieren-verbinden).
 - Andere Adresse: Ergänze `--origin http://127.0.0.1:3200` bei `install`. Eine zweite Installation braucht bei jedem Befehl einen eigenen `--name NAME`.
-- Kopiere den Wiederherstellungsschlüssel aus dem Volume, bevor du Daten speicherst. Binde dafür vor dem Image-Namen mit `-v "$HOME/crawl-backups:/backups"` einen privaten Ordner ein und führe `recovery-key --directory /backups` aus. Sicherungen legst du genauso mit `backup --archive /backups/DATUM.cfb` an. Einen Pfad ohne eingebundenen Ordner lehnt der Installer ab, weil sein Container nach jedem Befehl gelöscht wird.
+- Kopiere den Wiederherstellungsschlüssel aus dem Volume, bevor du Daten speicherst. Binde dafür vor dem Image-Namen mit `-v "$HOME/crawl-keys:/keys"` einen privaten Ordner ein und führe `recovery-key --directory /keys` aus. Binde für Archive einen getrennten Ordner unter `/backups` ein und lege sie mit `backup --archive /backups/DATUM.cfb` an. Einen Pfad ohne eingebundenen Ordner lehnt der Installer ab, weil sein Container nach jedem Befehl gelöscht wird.
 - Umami, JavaScript-Rendering und der Bau aus dem Quellcode brauchen derzeit x64.
+
+## Deine Installation einrichten
+
+Die Einrichtung stellt auf jeder Seite eine Frage und zeigt rechts, was deine Antwort verändert. Pflicht ist nur das Betreiberkonto. Jede andere Seite hat **Später** oder behält die Vorauswahl.
+
+1. **Konto:** der Einmalcode, danach dein Name, deine E-Mail-Adresse und ein Passwort. Oben auf jeder Seite wechselst du zwischen Deutsch und Englisch. Dein Konto übernimmt das helle oder dunkle Aussehen, das du gewählt hast. Ohne Auswahl gilt die Einstellung deines Geräts.
+2. **Plattform:** wofür du Crawl Foundry nutzt, welche Module alle sehen und wer ein Konto anlegen darf.
+3. **Dienste:** was schon läuft, woher SEO-Daten, KI und E-Mail kommen und welche weiteren Zugänge du verbindest, zum Beispiel Google, Bing oder GitHub. Jeder öffnet sein geführtes Fenster an Ort und Stelle. Nach einer Anmeldung beim Anbieter bist du wieder auf derselben Seite. Bei einer Plattform kommt eine Seite dazu, wie deine Kunden bezahlen.
+4. **Start:** Links zu deinen rechtlichen Seiten, die danach unter der Anmeldung stehen, und deine erste Website mit der ersten Prüfung.
+
+Bei einer reservierten Adresse wie `studio.example` legt die Einrichtung die Website an und erklärt, warum keine öffentliche Prüfung möglich ist. Du kannst direkt weitermachen und [exportierte Dateien prüfen](getting-started.md#exportierte-html-dateien-prüfen).
+
+Bietet deine Installation Crawl Foundry Connect an, ist es für die gelieferten Teile vorausgewählt. Mit **Lieber eigene Zugänge nutzen** richtest du jede Quelle selbst ein. Das Verbinden stimmt keinem Kauf zu.
+
+Mit **Pause** verlässt du die Einrichtung auf jeder Seite. Das Dashboard zeigt dann **Weiter einrichten** und öffnet dieselbe Seite wieder. Keine andere Seite wartet darauf. Später findest du alles unter **Einstellungen → Betreiber → Übersicht** mit einer Kachel je Thema. Ein Klick ändert genau diese Seite.
+
+Du kannst den Einmalcode vorab prüfen. Er bleibt gültig, bis er abläuft oder du dein Konto anlegst. Du kannst deinen Namen angeben und Deutsch oder Englisch wählen. Ohne Auswahl übernimmt der Server die Sprache deines Browsers, falls er sie unterstützt. Sonst verwendet er Englisch. Kann deine Installation Besucher anhand ihrer Adresse unterscheiden, hast du für die Prüfung und das Anlegen des Kontos zusammen 30 Versuche pro Stunde. Bei einer gemeinsamen Adresse sperren fremde Fehlversuche dich nicht aus.
+
+Nur als angemeldeter Betreiber kannst du Schritte überspringen, deinen Stand speichern, später weitermachen und Module vorgeben. Die Wahl zwischen Team, Agentur und Plattform öffnet weder die Registrierung noch den Verkauf und löst keine Käufe aus. Bestehende Installationen gelten als eingerichtet.
+
+Neue Websites übernehmen deine Modulauswahl. Übernimmst du sie für alle Websites, ersetzt sie frühere Vorgaben. Ausgeblendete Module behalten ihre Daten. Ihre Zeitpläne ruhen. Auf den betroffenen Websites starten dafür keine neuen Käufe oder Agentenläufe. Solange du Berichte ausblendest, lassen sie sich auch über öffentliche Links nicht öffnen. Eigene Einschränkungen jeder Organisation bleiben erhalten.
+
+Du kannst Crawls, Suchvorschläge, Hintergrundarbeit und automatische Sicherungen während der Einrichtung erneut prüfen. Du kannst weitermachen, während du auf die erste geprüfte Sicherung wartest. Ist die Sicherung nicht verfügbar oder ausgeschaltet, prüfe die [Einstellungen zur Sicherung](#sichern-und-aktualisieren). Ist sie überfällig, prüfe, ob der Dienst läuft. Ist sie fehlgeschlagen, folge dem Hinweis zur Sicherung.
+
+Schon vor dem Verbinden zeigt die Einrichtung, welche SEO-Daten und Anbieter für KI-Antworten Connect anbietet. SE Ranking hat dort eine eigene Zeile, sobald Connect seine Keyword-Kennzahlen verkauft. Danach gelten die Produkte und Rechte deiner Verbindung. Für Gemini, Texte, Agenten und E-Mails brauchst du derzeit eigene Zugänge. Die Einrichtung meldet auch, ob dein Zugang für Texte bereit ist. Beim Prüfen kaufst du nichts.
+
+Hinweise zu Agentenläufen und Sicherungen erhältst du in der Sprache deines Betreiberkontos. Ohne gespeicherte Sprachwahl erhältst du beide Sprachen in einer E-Mail.
 
 ## Starten, stoppen und prüfen
 
@@ -46,9 +73,15 @@ node dist/cf.mjs start
 node dist/cf.mjs status
 ```
 
-Standardmäßig laufen Caddy, Anwendung, PostgreSQL, Worker, Mail-Worker, Abrufdienst, der Dienst für den Datenkauf und Valkey. Nur der lokale Anwendungsport wird veröffentlicht. Nach einem Neustart von Docker oder des Rechners laufen sie wieder an, sofern du sie nicht gestoppt hast. `status` liefert bei Handlungsbedarf Code 2. Das gilt auch für eine neue Installation ohne geprüfte Sicherung.
+Standardmäßig laufen Caddy, Anwendung, PostgreSQL, Sicherungsdienst, Worker, Mail-Worker, Abrufdienst, der Dienst für den Datenkauf und Valkey. Nur der lokale Anwendungsport wird veröffentlicht. Nach einem Neustart von Docker oder des Rechners laufen sie wieder an, sofern du sie nicht gestoppt hast. `status` liefert bei Handlungsbedarf Code 2. Das gilt auch für eine neue Installation ohne geprüfte Sicherung.
 
-In der App zeigt **Einstellungen → Betreiber → System** denselben Zustand. Öffnen kann ihn nur das Betreiberkonto. Ein Dienst gilt als bereit, wenn er sich in den letzten 45 Sekunden gemeldet hat.
+Bei einer neuen regulären Online-Installation startet zusätzlich der getrennte Dienst `suggestions` mit Google Web. Du brauchst dafür kein Konto. Die Keyword-Recherche sendet beim Tippen oder beim Start einer Recherche Suchbegriff, Land und Sprache an Google. Bei Updates, Wiederherstellungen, Offline-Installationen, Cloud und Connect schaltet sich der Dienst nicht von selbst ein. Fällt er aus, startet die App trotzdem. Prüfe mit `status` den Eintrag `services.suggestions` und führe `start` erneut aus. [Vorschläge abschalten oder Quelle wechseln](providers.md#keyword-vorschläge).
+
+In der App zeigt **Einstellungen → Betreiber → System**, ob Aufträge, Crawls und die Seitenvorschau laufen und was du tun kannst, wenn nicht. Dort schaltest du auch Suchvorschläge ein und aus. Öffnen kann die Seite nur das Betreiberkonto. Für Aufträge und Crawls zählt eine Meldung innerhalb der letzten 45 Sekunden. Einrichtung und System prüfen auch, ob der Dienst für Suchvorschläge verbunden ist. `status` zeigt den Sicherungsdienst unter `services.backup`. Wenn du ihn ausgeschaltet hast, steht dort `disabled`.
+
+### Abgebrochene Erstinstallation
+
+Prüfe, ob Docker läuft, und gib PostgreSQL Zeit zum Starten. Wiederhole `install` mit demselben Paket, Verzeichnis und denselben Einstellungen. Nur vor der ersten Einrichtung der Tabellen darf die Installation ihr eigenes unvollständiges Volume neu anlegen. Dafür muss PostgreSQL bestätigen, dass die Datenbank `crawl` fehlt. Eine Zeitüberschreitung löst das nie aus. Scheitert die Prüfung, bewahre Verzeichnis und Volume auf. Prüfe das Protokoll von PostgreSQL. Bei einer leeren Erstinstallation beende die alte mit `stop`, damit PostgreSQL nicht weiter neu startet, und wähle ein neues Verzeichnis. Bei vorhandenen Daten [spiele eine geprüfte Sicherung](recovery.md) in ein neues Verzeichnis ein.
 
 ### Wenn eine Verbindung scheitert
 
@@ -90,13 +123,29 @@ Bei fertigen Images führst du `remove --confirm` über den Installer aus. Im Vo
 
 ## Öffentliche Websites crawlen
 
-Der Abrufdienst startet ohne Netzzugang. Prüfungen hochgeladener HTML-Dateien funktionieren sofort. Crawls öffentlicher Websites schaltest du einmal für die ganze Installation ein.
+Wenn du Crawl Foundry online auf deinem Server neu installierst, sind Crawls öffentlicher Websites ohne Kontaktadresse eingeschaltet. Mit Schreibrecht startest du unter **Site Audit → Neuer Crawl** die Prüfung der Website deines Workspace. Updates und Neustarts behalten deine Wahl bei. Nach einer Offline-Installation oder Wiederherstellung sind Crawls aus. Hochgeladene HTML-Dateien kannst du immer prüfen.
+
+Wähle einen Befehl für die ganze Installation. `--disable` schaltet Crawls aus. `--enable` schaltet sie ohne Kontaktadresse ein. Mit `--contact` aktivierst du Crawls und gibst eine öffentliche Adresse an.
 
 ```sh
+node dist/cf.mjs crawler --home "$HOME/crawl/instance" --disable
+node dist/cf.mjs crawler --home "$HOME/crawl/instance" --enable
 node dist/cf.mjs crawler --home "$HOME/crawl/instance" --contact crawler@deine-domain.example
 ```
 
-Danach startet jedes Mitglied mit Schreibrecht unter **Site Audit → Neuer Crawl** die Prüfung der Website seines Workspace. Besuchte Websites sehen die Kontaktadresse im User-Agent. Der Dienst verbindet sich nur mit öffentlichen Adressen und beachtet die robots.txt. Grenzen und die zusätzliche Firewall auf dem Host beschreibt [Netz des Abrufdienstes](public-https.md#netz-des-abrufdienstes). Mit `--disable` schaltest du ihn ab. Eine wiederhergestellte Installation startet ohne ihn.
+Bei [fertigen Images](#fertige-images-installieren) ersetzt du `install` im Docker-Befehl durch `crawler --disable`, `crawler --enable` oder `crawler --contact ADRESSE`. Falls du bei der Installation `--name` angegeben hast, verwende wieder denselben Namen.
+
+Kann der Abrufdienst seine Abschirmung nicht bestätigen, läuft die Installation durch und `diagnostics.crawl` bleibt `false`. Prüfe die Schutzvorgaben für den Container, auch seccomp. Starte den Abrufdienst nach der Korrektur neu. Hast du `site` genutzt, [entferne die Vorschau](public-https.md#statische-dateien-ohne-internet-prüfen) mit `site --disable`, bevor du `crawler --enable` ausführst.
+
+Besuchte Websites sehen nur die Adresse, die du dafür angibst. Der Dienst verbindet sich nur mit öffentlichen Adressen und beachtet die robots.txt. Mehr zu [Grenzen und Firewall](public-https.md#netz-des-abrufdienstes).
+
+## JavaScript-Darstellung
+
+Das veröffentlichte Paket für Linux auf x64 enthält die [JavaScript-Darstellung](renderer.md). Sobald die anderen Dienste laufen, prüft die Installation, ob zwei Prozessorkerne und 1 GiB Arbeitsspeicher frei sind. Für den Download brauchst du 4 GiB freien Speicherplatz einschließlich der Reserve für die Grundinstallation. Erst dann lädt die Installation den im signierten Paket festgelegten Browser herunter (etwa 500 MB). Ohne Internet nutzt sie nur eine vorhandene Kopie. Auf ARM64 oder bei Platzmangel läuft die Installation mit HTML-Prüfungen weiter.
+
+Der Browser läuft abgeschirmt und ohne Netzzugang. Unter **System → Dienste** siehst du das Ergebnis der letzten Prüfung. Sie findet etwa einmal pro Minute statt. Mit `status` prüfst du den Dienst sofort. Der Browser startet mit Docker neu. Scheitert er beim Einrichten, Starten oder Aktualisieren dreimal, hält die Installation ihn an und speichert den Grund. Behebe die Ursache und führe `start` aus. Auch das nächste Update versucht es erneut.
+
+Mit `node dist/cf.mjs renderer --home DIR --disable` schaltest du den Dienst auch für spätere Starts und Updates aus. Mit `--enable` statt `--disable` prüfst du den Rechner erneut. Beim veröffentlichten Paket ersetzt du `install` durch `renderer --disable` oder `renderer --enable`. Dein selbst gewähltes Abbild bleibt bei Updates erhalten, bis ein Paket ein eigenes mitbringt. Ältere Versionen haben das Abschalten nicht gespeichert. Soll der Dienst aus bleiben, schalte ihn nach dem Update noch einmal aus.
 
 ## Karten für lokale Rankings
 
@@ -126,9 +175,9 @@ Der Befehl ersetzt die gesamte Auswahl optionaler Quellen. Gib deshalb alle Quel
 
 ## E-Mail-Versand
 
-Der Versand bleibt ausgeschaltet, bis das Betreiberkonto unter **Einstellungen → Betreiber → Anbieter** einen SMTP-Server einrichtet. Trage einen öffentlichen SMTP-Host, Port, `STARTTLS` oder `TLS`, optionale Zugangsdaten und die Absenderadresse ein, speichere und nutze **Testmail senden**. Passwörter werden verschlüsselt und nie an den Browser zurückgegeben. Über **SMTP-Konfiguration entfernen** schaltest du den Versand wieder ab.
+Der Versand bleibt ausgeschaltet, bis das Betreiberkonto unter **Einstellungen → Betreiber → Anbieter** beim E-Mail-Versand **Einrichten** wählt. Das Fenster prüft jeden Schritt beim Mailserver selbst: Server und Port, die Anmeldung, den Absender und zuletzt eine Testmail an dich. Die Verschlüsselung findet es allein, `STARTTLS` oder `TLS`. Meldet es immer, dass der Server nicht antwortet, fehlt einer Installation aus einer früheren Version vielleicht noch der [Zugang nach außen](#optionales-dataforseo-konto). Passwörter werden verschlüsselt und nie an den Browser zurückgegeben. Später ist dasselbe Fenster die Übersicht. Dort änderst du einzelne Angaben oder schaltest den Versand mit **Entfernen** ab.
 
-Für Resend trägst du `smtp.resend.com` ein, Port 465 mit `TLS` oder 587 mit `STARTTLS`, den Benutzernamen `resend`, einen API-Schlüssel als Passwort und einen Absender auf einer in Resend bestätigten Domain.
+Für Resend trägst du `smtp.resend.com` ein, Port 465 oder 587, den Benutzernamen `resend`, einen API-Schlüssel als Passwort und einen Absender auf einer in Resend bestätigten Domain.
 
 **Problem melden** in der oberen Leiste schickt einen Fehler oder eine Hilfeanfrage an die E-Mail-Adresse des Betreiberkontos. Bis SMTP eingerichtet ist, öffnet sich die Meldung im E-Mail-Programm der Person. Sie enthält Beschreibung, Name und E-Mail der meldenden Person, Organisation, Workspace, Pfad der Seite, Version und die letzten drei Fehler mit Code und Referenz. Sitzungen, Schlüssel, Cookies und Eingaben sind nie dabei. Jede Person kann zehn Meldungen pro Stunde senden.
 
@@ -136,17 +185,27 @@ Für Resend trägst du `smtp.resend.com` ein, Port 465 mit `TLS` oder 587 mit `S
 
 Neue Personen brauchen zuerst eine Einladung. Unter **Einstellungen → Betreiber → Registrierung** kannst du erlauben, dass jeder ein Konto anlegt.
 
-- Mit [Mailserver](#e-mail-versand) bestätigt eine neue Person ihre Adresse mit einem Code aus sechs Ziffern. Er gilt 15 Minuten und fünf Versuche.
-- Ohne Mailserver gibst du jedes Konto frei. Die Adresse ist dann nicht nachgewiesen, frag die Person also vorher.
+- Du kannst die Registrierung schließen, jedes Konto selbst freigeben oder einen Code per E-Mail verlangen. Einladungen in eine Organisation bleiben davon unabhängig. Für eine offene Registrierung musst du auch das Anlegen von Organisationen erlauben.
+- Mit [E-Mail-Versand](#e-mail-versand) gilt der sechsstellige Code 15 Minuten und fünf Versuche. Fehlt der Versand, gibst du Konten selbst frei, bis er bereit ist. Prüfe die Adresse vorher selbst. Wählst du ausdrücklich die eigene Freigabe, bleibt sie auch mit Versand aktiv. Wenn du die Registrierung schließt und wieder öffnest, bleibt deine letzte Wahl erhalten. Nur ohne bisherige Wahl entscheidet der Mailversand automatisch. Offene Anfragen bleiben auf deiner Liste. Codes für die öffentliche Registrierung gelten nur, solange du die Registrierung per Code erlaubst.
+- Codes, Einladungen, Passwortlinks und Betreiberhinweise folgen der Sprache des Kontos. Neue Personen erhalten die Sprache der Anfrage.
 - Eine kleine Aufgabe, die der Browser selbst löst, schützt das Formular. Ein fremder Dienst ist nicht beteiligt.
 - Nach mehreren Versuchen von einer Adresse oder für ein Konto pausieren Anmeldung und Registrierung eine Weile.
-- Unter **Rechtliche Seiten** trägst du die Links zu deinen Nutzungsbedingungen und deiner Datenschutzerklärung ein. Ohne sie zeigt das Formular keinen solchen Hinweis.
+- Links zu Nutzungsbedingungen, Datenschutzerklärung und Impressum sind freiwillig. Verwende für jeden Link HTTPS.
 
 Hinter einem eigenen Proxy scheinen alle Besucher von derselben Adresse zu kommen. Lass den Proxy im Header `X-Crawl-Address` die Adresse des Besuchers eintragen und setze `CF_PROXY_ADDRESS=1`. Er muss einen Header ersetzen, den der Besucher selbst mitschickt. Installationen mit den mitgelieferten Proxy-Dateien machen das schon.
 
 ## Google Search Console und Google Analytics
 
-Lege in der Google Cloud Console einen OAuth-Webclient mit der Rücksprungadresse `https://DEINE-ADRESSE/api/v1/google/callback` an. Hinterlege `clientId`, `clientSecret` und `testing` in der privaten Anbieterdatei, siehe [Datenanbieter](providers.md). Danach melden sich Mitglieder in der App bei Google an und wählen ihre Property. Die App verlangt nur Leserechte.
+Wähle unter **Einstellungen → Betreiber → Anbieter** bei Google **Einrichten**. Das Fenster führt dich in dieser Reihenfolge:
+
+1. **Dienste:** Schalte die drei Schnittstellen unten ein.
+2. **App:** Trage Crawl Foundry als App ein, öffne sie für alle Google-Konten und veröffentliche sie. Im Testmodus lässt Google nur eingetragene Testkonten hinein, und jeder Zugang endet nach sieben Tagen.
+3. **Zugang:** Lege in der [Google Auth Platform](https://console.cloud.google.com/auth/clients) eine Webanwendung mit der angezeigten Rückgabeadresse an. Nutze HTTPS oder eine lokale Adresse auf deinem Rechner. Kopiere Kennung und Geheimnis zurück ins Fenster.
+4. **Probe:** Melde dich einmal selbst an. Erst damit ist der Zugang belegt.
+
+Scheitert die Anmeldung, folge dem Hinweis nach deiner Rückkehr. Bleibst du bei Google, meldet die Einrichtung nach einer Minute die fehlende Rückkehr. Prüfe die Rückgabeadresse, die Kennung und die Liste der Testkonten. Solange die Anmeldung gültig ist, kannst du sie auch später abschließen.
+
+Schalte für Suchdaten die [Search Console API](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com) ein. Für Analytics brauchst du die [Admin API](https://console.cloud.google.com/apis/library/analyticsadmin.googleapis.com) und die [Data API](https://console.cloud.google.com/apis/library/analyticsdata.googleapis.com). Du kannst bei einer Anmeldung beiden Diensten Leserechte geben. Erlaubst du nur einen Dienst, kannst du für ihn trotzdem eine Property auswählen. Erneuerst du beide Rechte, bleiben die Websites verbunden. Nimm dafür dasselbe Google-Konto. Sieht ein Konto die verbundene Property nicht, wird es abgelehnt und der bisherige Zugang bleibt. Trennst du ein Konto, bleibt das andere aktiv. Google beendet immer alle Zugänge einer Person zu dieser Installation auf einmal. Deshalb bittet Crawl Foundry erst dann um den Widerruf, wenn in der ganzen Installation kein Google-Konto mehr verbunden ist. Vorher kannst du den Zugriff in deinem Google-Konto entfernen. Das trennt hier alle Konten dieser Person. Unter [Datenanbieter](providers.md) erfährst du, wann eine vorhandene Datei gilt.
 
 ## Optionale Besucheranalyse
 
@@ -173,6 +232,40 @@ Weitere Zusatzdienste haben eigene Seiten: [JavaScript-Rendering](renderer.md), 
 
 ## Sichern und aktualisieren
 
+Docker startet die Sicherung bei der Installation und nach dem Update automatisch. Wenn du sie ausschaltest, bleibt sie auch nach Updates aus. Die erste Sicherung folgt kurz nach der Einrichtung, danach täglich um 02:00 Uhr UTC. Verpasste Läufe holt der Dienst beim Start nach. Jede verschlüsselte `.cfb` enthält die Datenbank, die Dateien der Oberfläche und bei eingerichteter Besucherzählung auch deren Datenbank. Der Dienst spielt jede Sicherung zur Prüfung getrennt ein. Er behält sieben Tagesstände und vier ältere Wochenstände im eigenen Speicher `backups`. Nach einem Fehler bleiben ältere Sicherungen erhalten. Je nach Größe deiner Datenbanken hat ein Lauf zwei bis 19 Stunden Zeit. Der Dienst rechnet mit 5 MiB pro Sekunde, weil er die Daten mehrfach liest, schreibt und prüft. Nach einem Abbruch beginnt der nächste Versuch nach 15 Minuten. Bei weiteren Fehlern verdoppelt sich die Wartezeit bis auf sechs Stunden. Nach 36 Stunden ohne geprüfte Sicherung erhältst du einmal einen Hinweis, auch wenn der Sicherungsdienst stillsteht. Dafür muss die Auftragsverarbeitung laufen. Nach einem Neustart bleiben höchstens zwei Stunden zum Nachholen. Die Frist beginnt mit der ersten Feststellung und läuft bei weiteren Neustarts weiter. Der Sicherungsdienst prüft alle 20 Sekunden, ob du eine Sicherung angefordert hast, auch nach einem Verbindungsfehler.
+
+Unter **Einstellungen → Betreiber → System** siehst du, wann zuletzt gesichert und geprüft wurde, wann die nächste Sicherung folgt und wie viele Stände es gibt. **Jetzt sichern** startet sofort eine Sicherung. Schlägt eine fehl, stehen dort der Grund und der nächste Schritt. Für den zweiten Ort zeigt dir die Seite den passenden Befehl.
+
+Braucht die Sicherung rechnerisch mehr als 19 Stunden (ab rund 334 GiB insgesamt), meldet der Dienst das vor dem Export. Richte eine eigene Sicherung ein. Mit `backup-export` kopierst du vorhandene Archive auf ein anderes Laufwerk. Erstelle neue Stände mit `snapshot` nach eigenem Zeitplan oder nutze die [Sicherung mit WAL](wal.md).
+
+Der Dienst prüft offene Aufträge vor dem Entschlüsseln und erneut im Datenstand der Sicherung. Er wartet jeweils 15 Minuten und meldet sich nach sechs Stunden. Warte bei laufenden Connect-Verkäufen auf den Beleg. Bleibt ein Verkauf ungeklärt, starte `check-recovery` auf der ursprünglichen Installation und [prüfe die Rechnung](connect.md#offene-verkäufe). Beide Fälle sperren die Sicherung. Bei bezahlten Website-Prüfungen wartet der Dienst nach dem Versand bis zu 24 Stunden auf den Beleg. Fehlt einem gestoppten Agentenlauf der Beleg, ist eine Sicherung möglich, sofern kein Guthaben reserviert ist. Nach der Wiederherstellung bleibt der Lauf gestoppt und der Betrag im Budget reserviert, bis du den Beleg mit `reconcile-agent` abgleichst.
+
+Ist das letzte Archiv beschädigt, behält der Dienst bei diesem Lauf alle älteren Stände. Prüfe den Schlüssel. Vor der Platzprüfung entfernt der Dienst Reste abgebrochener Exporte. Bei einem Datum in der Zukunft erhältst du einmal je Dateiname einen Hinweis. Prüfe die Uhrzeit und lege die Datei getrennt ab. Der Dienst lässt sie an beiden Orten unangetastet. Auch wenn das Datum erreicht ist, zählt sie nicht als Tagesstand. Die lokale Sicherung gilt schon vor der zweiten Kopie als geprüft. Fehlt am zweiten Ort Platz oder Zugriff, versucht der Dienst nur die Kopie erneut. Fehlte das Laufwerk beim Start, schließe es an und führe `start` erneut aus. Ein Fehler der Automatik hindert dich nicht am Start oder am Update. Für das Update brauchst du weiterhin eine eigene geprüfte Sicherung und einen gültigen Schlüssel.
+
+Die Sicherung hilft bei Fehlern, beschädigten Daten und misslungenen Updates. Geht der ganze Rechner verloren, geht auch die lokale Sicherung verloren. Nutze dafür einen zweiten Ablageort auf einem anderen Gerät oder kopiere die Archive dorthin. Bewahre den Wiederherstellungsschlüssel getrennt auf. Wenn du die Installation entfernst, gehen auch die lokalen Sicherungen verloren. Du kannst weiterhin das ganze gestoppte System separat sichern.
+
+Wähle einen Befehl, um alle Archive zu kopieren, einen zweiten Ort für künftige Sicherungen festzulegen, die Sicherung auszuschalten oder nur lokal wieder einzuschalten. Lege den privaten Zielordner vorher auf dem Rechner mit Docker an. Benutzer 1000 braucht Schreibzugriff. Das Laufwerk muss harte Verknüpfungen unterstützen. Beim Export werden gleiche Archive übersprungen. Bei gleichem Namen und anderem Inhalt bleibt die vorhandene Datei erhalten und der Export stoppt. Lass das zweite Laufwerk angeschlossen.
+
+```sh
+node dist/cf.mjs backup-export --home "$HOME/crawl/instance" --directory /mnt/usb/export
+node dist/cf.mjs backup-auto --home "$HOME/crawl/instance" --directory /mnt/usb/daily
+node dist/cf.mjs backup-auto --home "$HOME/crawl/instance" --disable
+node dist/cf.mjs backup-auto --home "$HOME/crawl/instance"
+```
+
+Bei fertigen Images setzt du `IMAGE` auf das Installationsbild und bindest den Zielordner direkt ein. Verwende denselben Installationsnamen wie bisher. Wähle einen der beiden Befehle.
+
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /mnt/usb/export:/copies "$IMAGE" backup-export --directory /copies
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /mnt/usb/daily:/copies "$IMAGE" backup-auto --directory /copies
+```
+
+Der Dienst darf 768 MiB Arbeitsspeicher nutzen. Vor dem Entschlüsseln schätzt er die Archivgröße B anhand der letzten Sicherung. Fehlt sie oder ist sie unlesbar, gilt B = Größe aller Datenbanken D + Dateien der Oberfläche. Beim Aufbau großer Indizes können vorübergehend weitere Dateien entstehen. Die Reserve R ist der größte dieser drei Werte – 512 MiB, 10 % von D oder die geschätzte Größe des größten Index der Hauptdatenbank. Auf einem gemeinsamen Laufwerk brauchst du 2 × B + D + R, auf getrennten Laufwerken B für die Ablage und B + D + R für die Prüfung. Rechne zusätzlich mit 64 MiB je Laufwerk. Am zweiten Ort brauchst du die tatsächliche Archivgröße und 64 MiB Reserve. Der Dienst vergleicht für jede Tabelle die Zeilenzahl mit dem Stand zum Zeitpunkt der Sicherung.
+
+Die lokale Entwicklungsversion prüft, ob `pg_dump` und `pg_restore` für PostgreSQL 18 vorhanden sind. Dann liegen die Sicherungen in `backups` neben `postgres` und der Schlüssel in `recovery/developer.key`. Sonst lautet der Zustand „In dieser Version nicht verfügbar“.
+
+### Zusätzliche Sicherungen von Hand
+
 Schütze die Installation und den getrennten Schlüssel im benachbarten Ordner `recovery`. Verwahre eine weitere Kopie des Schlüssels getrennt von den Archiven. Ein Snapshot schreibt ein verschlüsseltes Archiv und prüft es mit einer vorübergehenden Wiederherstellung.
 
 ```sh
@@ -181,12 +274,14 @@ node dist/cf.mjs verify-backup --home "$HOME/crawl/instance" --archive "$ARCHIVE
 node dist/cf.mjs check-recovery --home "$HOME/crawl/instance"
 ```
 
-- `backup` prüft die Quelle vor dem Export. Nur `snapshot` und `verify-backup` prüfen auch den eingespielten Stand.
+- `backup` prüft die Quelle vor dem Export. Bei den manuellen Befehlen prüfen nur `snapshot` und `verify-backup` auch den eingespielten Stand.
 - `check-recovery` meldet `clear`, wenn kein offener Vorgang eine Wiederherstellung sperrt. `blocked` nennt den ersten Grund und den nächsten Schritt. `unknown` bedeutet, dass der Nachweis fehlt oder widersprüchlich ist. Beide enden mit Code 2. Der Befehl liest nur.
 - Ersetze ein mehr als 24 Stunden altes Archiv auch dann, wenn du es gerade geprüft hast.
 - Beispiele für tägliche Sicherungen mit systemd liegen im Paket unter `templates/`. Bei signierten Installationen setzt du dort `CF_RELEASE_PUBLIC_KEY` und `CF_RELEASE_EVIDENCE`. Ändert ein Update Schema oder Protokoll, stelle den Zeitplan auf die installierte Version um.
 
 Wähle vor einem Update einen unbenutzten Archivpfad außerhalb der Installation und bewahre das bisherige Paket auf. Starte das Update mit dem neuen Controller.
+
+Das Update ersetzt die mitgelieferten Dateien für die Grundinstallation und die eingeschalteten Dienste für öffentliche Prüfungen, JavaScript und getrennt laufende Agenten. Hast du eine dieser Dateien selbst geändert, hält das Update an. Prüfe dann deine Änderungen.
 
 ```sh
 node dist/cf.mjs update --home "$HOME/crawl/instance" --archive "$NEW_ARCHIVE"

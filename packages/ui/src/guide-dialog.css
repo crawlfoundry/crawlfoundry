@@ -1,0 +1,747 @@
+/* A guided setup (GuideDialog): on the left what to do, on the right where to find it. Size and
+   place are the same on every page, so nothing moves on the way through. */
+dialog.guide {
+  --x: 32px;
+  --edge: color-mix(in srgb, var(--primary) 20%, var(--line));
+  width: min(1040px, calc(100vw - 28px));
+  height: min(560px, calc(100dvh - 28px));
+  max-height: none;
+  overflow: hidden;
+}
+.guide-view {
+  position: relative;
+  display: grid;
+  height: 100%;
+  grid-template:
+    'top stage' 52px
+    'way stage' auto
+    'say stage' auto
+    'do stage' minmax(0, 1fr)
+    'foot stage' auto / minmax(0, 1fr) minmax(0, 1.04fr);
+}
+.guide-view > * {
+  min-width: 0;
+}
+.guide-top {
+  grid-area: top;
+  align-self: center;
+  margin: 0;
+  padding: 0 calc(var(--x) + 34px) 0 var(--x);
+  color: var(--sub);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.btn.guide-close {
+  position: absolute;
+  z-index: 2;
+  top: 9px;
+  right: 12px;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  color: var(--sub);
+}
+
+/* The way through: one bar per big step, the current one divided into its pages. */
+.guide-way {
+  grid-area: way;
+  display: flex;
+  gap: 10px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 var(--x);
+  list-style: none;
+}
+.guide-way li {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.guide-way li > * {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.guide-way button {
+  cursor: pointer;
+}
+.guide-bars {
+  display: flex;
+  gap: 3px;
+}
+.guide-bars i {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--strong) 55%, transparent);
+}
+.guide-bars .full {
+  background: color-mix(in srgb, var(--primary) 55%, var(--line));
+}
+.guide-bars .now {
+  background: var(--primary);
+}
+.guide-name {
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guide-way [aria-current] .guide-name {
+  color: var(--fg);
+  font-weight: 600;
+}
+.guide-way button:hover .guide-name {
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.guide-say {
+  grid-area: say;
+  padding: 28px var(--x) 8px;
+}
+.guide-say h2 {
+  margin: 0;
+  font-size: 27px;
+  font-weight: 620;
+  line-height: 1.18;
+  letter-spacing: -0.028em;
+  text-wrap: balance;
+}
+.guide-say h2:focus {
+  outline: 0;
+}
+.guide-say p {
+  margin: 8px 0 0;
+  color: var(--sub);
+  font-size: 15px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.guide b {
+  color: var(--fg);
+  font-weight: 640;
+}
+.guide-do {
+  grid-area: do;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 18px;
+  min-height: 0;
+  padding: 18px var(--x);
+}
+
+/* The instructions. */
+.guide-todo {
+  display: grid;
+  gap: 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guide-todo > li {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 13px;
+  font-size: 16px;
+  line-height: 26px;
+}
+.guide-todo > li > i {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--teal-bg);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--primary) 60%, transparent);
+  color: var(--teal);
+  font-size: 13px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  line-height: 1;
+}
+.guide-todo > .with-button > i {
+  margin-top: 7px;
+}
+.btn.guide-go {
+  gap: 9px;
+  min-height: 40px;
+  padding-inline: 16px 14px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.guide a.guide-link-to {
+  color: var(--teal);
+  font-weight: 560;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.guide-link-to svg {
+  width: 13px;
+  height: 13px;
+  margin-left: 4px;
+  vertical-align: -1px;
+}
+/* One click copies the value. */
+.guide-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--inset);
+  color: var(--fg);
+  font:
+    500 13px/20px 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  text-align: start;
+  cursor: pointer;
+}
+.guide-copy.word {
+  font:
+    560 13.5px/20px Geist,
+    sans-serif;
+}
+.guide-copy > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.guide-copy svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--sub);
+}
+.guide-copy:hover {
+  border-color: var(--strong);
+}
+.guide-copy:hover svg {
+  color: var(--fg);
+}
+
+/* The field: value and button in one frame. */
+.guide-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.guide-fields.pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.guide-field {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 560;
+}
+.guide-put {
+  display: flex;
+  align-items: center;
+  position: relative;
+  gap: 6px;
+  min-height: 50px;
+  padding: 5px;
+  border: 1.5px solid var(--strong);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.guide-put:focus-within {
+  border-color: var(--primary);
+}
+.guide .guide-put input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--fg);
+  font:
+    500 14px 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  text-overflow: ellipsis;
+  outline: 0;
+}
+.guide .guide-put input::placeholder {
+  color: var(--sub);
+  font-family: Geist, sans-serif;
+  font-weight: 450;
+  opacity: 1;
+}
+/* A name or a choice is read, a key is compared. */
+.guide-field.named .guide-put {
+  min-height: 44px;
+  padding: 2px;
+}
+.guide .guide-field.named .guide-put input {
+  font-family: Geist, sans-serif;
+  font-size: 14.5px;
+}
+.guide-put .select {
+  flex: 1;
+  min-width: 0;
+}
+.guide .guide-put select {
+  min-height: 36px;
+  padding-left: 10px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 14.5px;
+}
+/* A hidden value shows its end once it is checked. */
+.guide-mask {
+  position: absolute;
+  left: 16px;
+  max-width: calc(100% - 180px);
+  overflow: hidden;
+  font:
+    500 14px 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.guide .guide-put:has(.guide-mask) input {
+  color: transparent;
+}
+.guide-put .btn {
+  flex: none;
+  min-height: 38px;
+  padding-inline: 15px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.guide-field.ok .guide-put {
+  border-color: color-mix(in srgb, var(--viz-good-text) 60%, var(--line));
+}
+.guide-field.bad .guide-put {
+  border-color: var(--viz-bad-text);
+}
+.guide-sign {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: 5px;
+  border-radius: 50%;
+  color: var(--sub);
+}
+.guide-sign.ok {
+  background: var(--viz-good-soft);
+  color: var(--viz-good-text);
+}
+.guide-sign.bad {
+  background: var(--viz-bad-soft);
+  color: var(--viz-bad-text);
+}
+.guide-sign.late {
+  background: var(--viz-warn-soft);
+  color: var(--viz-warn-text);
+}
+/* Its line is always there, so a result moves nothing. */
+.guide-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 22px;
+  margin: 0;
+  color: var(--sub);
+  font-size: 14px;
+  line-height: 22px;
+}
+.guide-fields + .guide-result {
+  margin-top: -6px;
+}
+.guide-result > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
+.guide-result > span {
+  min-width: 0;
+  text-wrap: pretty;
+}
+.guide-result:is(.ok, .bad, .late) {
+  color: var(--fg);
+}
+.guide-result.ok > svg {
+  color: var(--viz-good-text);
+}
+.guide-result.late > svg {
+  color: var(--viz-warn-text);
+}
+.guide-result.bad > svg,
+.guide-result.bad strong,
+.guide-result.bad strong b {
+  color: var(--viz-bad-text);
+}
+.guide-result strong {
+  font-weight: 620;
+}
+
+.guide-foot {
+  grid-area: foot;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 68px;
+  padding: 0 var(--x);
+  border-top: 1px solid var(--line);
+}
+.guide-foot .btn {
+  min-height: 40px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.btn.guide-quiet {
+  color: var(--sub);
+  font-weight: 500;
+}
+.btn.guide-quiet:hover {
+  color: var(--fg);
+}
+.guide-left {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+}
+.guide-left > .btn:first-child {
+  margin-left: -9px;
+}
+.btn.guide-main {
+  min-width: 168px;
+  justify-content: center;
+  font-weight: 620;
+}
+
+/* What we create ourselves, row by row. */
+.guide-make {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guide-make li {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 78px;
+  padding: 14px 20px 14px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+}
+.guide-make li > div {
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.guide-make strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.guide-make small {
+  color: var(--sub);
+  font-size: 13.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.guide-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  border-radius: 13px;
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+.guide-tile svg {
+  width: 22px;
+  height: 22px;
+}
+.guide-make .open {
+  border: 1px dashed color-mix(in srgb, var(--primary) 45%, var(--line));
+}
+.guide-make .ok {
+  border-color: var(--viz-good-text);
+}
+.guide-make .ok .guide-tile {
+  background: var(--viz-good-soft);
+  color: var(--viz-good-text);
+}
+.guide-make .bad {
+  border-color: var(--viz-bad-text);
+}
+.guide-make .late {
+  border-color: var(--viz-warn-text);
+}
+
+/* What stands already. */
+.guide-recap {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guide-recap li {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+.guide-recap .guide-sign {
+  width: 32px;
+  height: 32px;
+  margin: 0;
+}
+.guide-recap div {
+  display: grid;
+  min-width: 0;
+}
+.guide-recap strong {
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.guide-recap small {
+  color: var(--sub);
+  font-size: 13.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.guide-facts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guide-facts li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding-block: 7px;
+}
+.guide-facts li + li {
+  border-top: 1px solid var(--line);
+}
+.guide-facts li > div {
+  flex: 1;
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.guide-facts strong {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.guide-facts li > div > span {
+  color: var(--sub);
+  font-size: 13.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.guide-facts .bad > div > span {
+  color: var(--viz-bad-text);
+}
+.guide-facts .btn {
+  margin-right: -9px;
+  color: var(--teal);
+  font-size: 13.5px;
+}
+
+/* The right side. */
+.guide-stage {
+  grid-area: stage;
+  position: relative;
+  display: grid;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--edge);
+  background: color-mix(in srgb, var(--primary) 9%, var(--surface));
+}
+.guide-view[data-list='true'] > .guide-stage {
+  padding-top: 52px;
+  background: none;
+}
+.guide-view[data-list='true'] {
+  grid-template:
+    'top stage' 52px
+    'way stage' auto
+    'say stage' auto
+    'do stage' auto
+    'below stage' minmax(0, 1fr)
+    'foot stage' auto / minmax(0, 1fr) minmax(0, 1.04fr);
+}
+.guide-below {
+  grid-area: below;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 16px;
+  padding: 0 var(--x);
+}
+
+@media (max-width: 690px) {
+  dialog.guide {
+    --x: 20px;
+    width: calc(100vw - 20px);
+    max-width: none;
+    height: min(760px, calc(100dvh - 20px));
+  }
+  /* The picture stands on top and is always the same height, so the heading keeps its place. */
+  .guide-view {
+    grid-template:
+      'top' 52px
+      'way' auto
+      'stage' 265px
+      'say' auto
+      'do' minmax(0, 1fr)
+      'foot' auto / minmax(0, 1fr);
+  }
+  /* Named fields, more than one field, three tasks above a field, a list of facts with switches and a long one
+     need the room more than their picture. */
+  .guide-view:has(.guide-fields .named, .guide-fields > :nth-child(2), .guide-amounts, .guide-switches),
+  .guide-view:has(:is(.guide-facts, .guide-recap) > li:nth-child(4)),
+  .guide-view:has(.guide-todo > li:nth-child(3)):has(.guide-fields) {
+    grid-template-rows: 52px auto 205px auto minmax(0, 1fr) auto;
+  }
+  .guide-stage {
+    margin-top: 12px;
+    border-width: 1px 0;
+    border-style: solid;
+    border-color: var(--edge);
+  }
+  /* A list to choose from stands between its tools and its settings. */
+  .guide-view[data-list='true'] {
+    grid-template:
+      'top' 52px
+      'way' auto
+      'say' auto
+      'do' auto
+      'stage' minmax(0, 1fr)
+      'below' auto
+      'foot' auto / minmax(0, 1fr);
+  }
+  .guide-view[data-list='true'] > .guide-stage {
+    margin: 0 var(--x);
+    padding-top: 0;
+    border-width: 1px;
+    border-color: var(--line);
+    border-radius: 12px;
+  }
+  .guide-below {
+    gap: 10px;
+    padding-block: 10px;
+  }
+  .guide-way {
+    gap: 6px;
+  }
+  .guide-way li[aria-current] {
+    flex-grow: 2.4;
+  }
+  .guide-way:has([aria-current]) li:not([aria-current]) .guide-name {
+    visibility: hidden;
+  }
+  .guide-say {
+    min-height: 88px;
+    padding-block: 15px 6px;
+  }
+  .guide-say h2 {
+    font-size: 21px;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+  }
+  .guide-say p {
+    margin-top: 4px;
+    font-size: 14px;
+    line-height: 20px;
+  }
+  .guide-do {
+    gap: 11px;
+    padding-block: 10px 8px;
+  }
+  .guide-todo {
+    gap: 11px;
+  }
+  .guide-todo > li {
+    gap: 12px;
+    font-size: 15px;
+    line-height: 24px;
+  }
+  .guide-foot {
+    gap: 2px;
+  }
+  .btn.guide-main {
+    min-width: 132px;
+    padding-inline: 12px;
+  }
+  .btn.guide-quiet {
+    padding-inline: 10px;
+  }
+  .guide-left > .btn:first-child {
+    margin-left: -10px;
+  }
+  .guide-put {
+    min-height: 46px;
+    padding: 3px;
+  }
+  /* Smaller text would make the phone zoom in. */
+  .guide .guide-put input {
+    font-size: 16px;
+  }
+  .guide-field {
+    gap: 4px;
+  }
+  .guide-fields {
+    gap: 10px;
+  }
+  .guide-make {
+    gap: 10px;
+  }
+  .guide-make li {
+    gap: 13px;
+    min-height: 66px;
+    padding: 9px 14px 9px 12px;
+  }
+  .guide-make strong {
+    font-size: 15px;
+  }
+  .guide-make small {
+    font-size: 13px;
+  }
+  .guide-tile {
+    width: 44px;
+    height: 44px;
+  }
+  .guide-recap {
+    gap: 9px;
+  }
+  .guide-facts li {
+    min-height: 52px;
+  }
+}

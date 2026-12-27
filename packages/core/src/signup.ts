@@ -3,16 +3,17 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { z } from 'zod'
 import type {
   InvitedSignup,
+  RegistrationSetting,
   SignupConfirm,
   SignupInput,
   SignupStarted,
 } from '@crawlfoundry/contracts/signup'
-import type { RegistrationLinks } from '@crawlfoundry/contracts/session'
+import type { Language, RegistrationLinks } from '@crawlfoundry/contracts/session'
 import { signup as records, type Database, type Principal, type Tx } from '@crawlfoundry/database'
 import { digest } from './access.ts'
 import { Fault } from './fault.ts'
 import { enqueueMail } from './mail.ts'
-import { codeText, knownText, link, resetText } from './person-mail.ts'
+import { link, personMail } from './person-mail.ts'
 
 // The address of a visitor is only ever stored as a hash that changes daily.
 // IPv6 counts per /64, because one household owns the whole network.
@@ -40,6 +41,7 @@ export const addressKey = (key: Buffer, email: string) =>
 // of one proxy, and a limit on that address would lock out the whole installation.
 export function signupService(db: Database, key: Buffer, origin: string, named = false) {
   async function limit(area: records.AttemptArea, subject: string) {
+    if (area === 'setup_ip' && !named) return
     // Callers pass the plain address of a visitor, the database only ever sees its hash.
     const counted = area.endsWith('_ip') ? visitorKey(key, subject) : subject
     const retryAfter = await records.count(db, area, counted)
@@ -57,14 +59,24 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
   })
   // The code alone would be guessable from the database, the ticket is not in it.
   const codeHash = (ticket: string, code: string) => digest(ticket + ':' + code)
-  async function sendCode(tx: Tx, email: string, known: boolean, code: string, ticket: string) {
+  async function sendCode(
+    tx: Tx,
+    email: string,
+    known: boolean,
+    code: string,
+    ticket: string,
+    language: Language,
+  ) {
     const queued = await enqueueMail(tx, db.queue, {
       key: 'signup:' + codeHash(ticket, code),
       to: email,
-      subject: known
-        ? 'Crawl Foundry: Du hast schon ein Konto / account exists'
-        : `Crawl Foundry: ${code}`,
-      text: known ? knownText(new URL('/', origin).href) : codeText(code),
+      ...(await personMail(
+        tx,
+        email,
+        known ? 'known' : 'code',
+        known ? new URL('/', origin).href : code,
+        language,
+      )),
     })
     if (!queued) throw new Fault('mail_unavailable')
   }
@@ -82,6 +94,7 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
       body: z.infer<typeof SignupInput>,
       visitor: string,
       hash: (password: string) => Promise<string>,
+      fallback: Language = 'en',
     ) =>
       even(async (): Promise<z.infer<typeof SignupStarted>> => {
         const way = await db.entry((tx) => records.registration(tx))
@@ -100,7 +113,8 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
             codeHash(ticket, code),
           )
           if ('error' in made) throw new Fault(made.error)
-          if (made.step === 'code') await sendCode(tx, body.email, made.known, code, ticket)
+          if (made.step === 'code')
+            await sendCode(tx, body.email, made.known, code, ticket, body.language ?? fallback)
           const state = await records.state(tx, digest(ticket))
           if (!state) throw new Fault('unavailable')
           return { ...state, ticket }
@@ -111,9 +125,10 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
     invitationWay: () => db.entry((tx) => records.invitationWay(tx)),
     // The invitation stands in for the puzzle. Only its own address gets a code.
     invited: (
-      { token, name, password }: z.infer<typeof InvitedSignup>,
+      { token, name, password, language }: z.infer<typeof InvitedSignup>,
       visitor: string,
       hash: (password: string) => Promise<string>,
+      fallback: Language = 'en',
     ) =>
       even(async (): Promise<z.infer<typeof SignupStarted>> => {
         await limit('code_ip', visitor)
@@ -130,7 +145,7 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
             codeHash(ticket, code),
           )
           if ('error' in made) throw new Fault(made.error)
-          await sendCode(tx, made.email, made.known, code, ticket)
+          await sendCode(tx, made.email, made.known, code, ticket, language ?? fallback)
           const state = await records.state(tx, digest(ticket))
           if (!state) throw new Fault('unavailable')
           return { ...state, ticket }
@@ -141,7 +156,7 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
       if (!state) throw new Fault('not_found')
       return state
     },
-    renew: (ticket: string, visitor: string) =>
+    renew: (ticket: string, visitor: string, language: Language = 'en') =>
       even(async () => {
         const open = await db.entry((tx) => records.state(tx, digest(ticket)))
         if (open?.step !== 'code') throw new Fault('not_found')
@@ -150,7 +165,7 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
         return db.entry(async (tx) => {
           const made = await records.renew(tx, digest(ticket), codeHash(ticket, code))
           if ('error' in made) throw new Fault(made.error)
-          await sendCode(tx, made.email, made.known, code, ticket)
+          await sendCode(tx, made.email, made.known, code, ticket, language)
           const state = await records.state(tx, digest(ticket))
           if (!state) throw new Fault('not_found')
           return state
@@ -162,7 +177,7 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
         await limit('code_ip', visitor)
         return db.entry((tx) => records.confirm(tx, digest(ticket), codeHash(ticket, code)))
       }),
-    forgot: (email: string, visitor: string) =>
+    forgot: (email: string, visitor: string, language: Language = 'en') =>
       even(async () => {
         await mailLimits(visitor, email)
         const token = randomBytes(32).toString('base64url')
@@ -172,8 +187,7 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
           await enqueueMail(tx, db.queue, {
             key: 'password-reset:' + digest(token),
             to,
-            subject: 'Crawl Foundry: Neues Passwort / new password',
-            text: resetText(link(origin, '/reset', token)),
+            ...(await personMail(tx, to, 'reset', link(origin, '/reset', token), language)),
           })
         })
         return { accepted: true as const }
@@ -192,9 +206,9 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
       if (!list) throw new Fault('forbidden')
       return list
     },
-    setRegistration: (actor: Principal, allowed: boolean) =>
+    setRegistration: (actor: Principal, setting: RegistrationSetting) =>
       db.write(session(actor), async (tx) => {
-        await records.setRegistration(tx, allowed)
+        await records.setRegistration(tx, setting)
         const list = await records.requests(tx)
         if (!list) throw new Fault('forbidden')
         return list

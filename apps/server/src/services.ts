@@ -1,7 +1,9 @@
+import type { ReadPlatformCatalog } from '@crawlfoundry/contracts/agent-model-catalog'
 import type { RepositoryReader } from '@crawlfoundry/core/repository-change'
 import type { Database, Principal } from '@crawlfoundry/database'
 export type Services = {
   db: Database
+  agentCatalog?: ReadPlatformCatalog
   actor: (request: Request) => Promise<Principal>
   // Files of connected repositories, for agents that hold a task.
   repository?: RepositoryReader

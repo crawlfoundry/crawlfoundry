@@ -88,8 +88,8 @@ await test('an inquiry holds nothing', () => {
   assert.deepEqual(keys(paid({ disputes: [inquiry] })), ['pay:pi_1'])
 })
 
-function shop() {
-  const sim = polarSimulator()
+function shop(defaultCurrency = 'eur') {
+  const sim = polarSimulator({ defaultCurrency })
   const account: Account = {
     id: randomUUID(),
     provider: 'polar',
@@ -122,6 +122,114 @@ await test('Polar: the check names what is wrong and creates nothing', async () 
   sim.faults.push(503)
   assert.equal(await api.probe(account), 'unavailable')
 })
+await test('Polar: the default currency is required only for the catalog', async () => {
+  for (const currency of ['eur', 'usd']) {
+    const { sim, account, api, order } = shop(currency)
+    account.product = null
+    const check = await api.inspect(account)
+    assert.equal(check.defaultCurrency, currency)
+    const made = await api.ensureProduct!(account, 'Credit', check.defaultCurrency)
+    assert.ok(made.value)
+    account.product = made.value
+    const fixed = (price_currency: string) => ({
+      amount_type: 'fixed',
+      price_amount: 1000,
+      price_currency,
+    })
+    assert.deepEqual(
+      sim.products.get(made.value)?.prices,
+      currency === 'eur' ? [fixed('eur')] : [fixed('eur'), fixed(currency)],
+    )
+    const { reference, url } = await api.open(account, order({ country: 'DE', vatId: 'XX1' }))
+    assert.equal(await api.resume(account, reference), url)
+    assert.partialDeepStrictEqual(sim.checkout(reference), { currency: 'eur', net: 2000 })
+    sim.pay(reference)
+    assert.partialDeepStrictEqual((await api.read(account, reference))?.payment, {
+      currency: 'EUR',
+      money: { netCents: 2000 },
+    })
+  }
+})
+
+await test('Polar: a lost creation response requires a bodyless reset after the update', async () => {
+  const { sim, account, api } = shop()
+  const url = 'https://shop.example/notify'
+  const events = ['order.paid']
+  sim.setupFaults.set('hook', 'lost')
+  assert.equal((await api.ensureHook(account, url, events)).reason, 'unavailable')
+  const [endpoint] = sim.endpoints.values()
+  assert.ok(endpoint)
+  const lost = endpoint.secret
+  const hook = await api.ensureHook(account, url, events)
+  assert.ok(hook.value && hook.value !== lost && hook.value === endpoint.secret)
+  const path = '/v1/webhooks/endpoints'
+  assert.deepEqual(sim.requests, [
+    { method: 'GET', path },
+    { method: 'POST', path },
+    { method: 'GET', path },
+    { method: 'PATCH', path: path + '/' + endpoint.id },
+    { method: 'PATCH', path: path + '/' + endpoint.id + '/secret' },
+  ])
+})
+
+await test('Polar: a disabled manual endpoint must be enabled before rotating its secret', async () => {
+  const { sim, account, api } = shop()
+  const url = 'https://shop.example/notify'
+  const id = randomUUID()
+  const manual = {
+    id,
+    created_at: new Date().toISOString(),
+    url,
+    format: 'raw',
+    enabled: false,
+    events: ['order.created'],
+    secret: sim.hookSecret,
+  }
+  const other = { ...manual, id: randomUUID(), url: url + '/' }
+  sim.endpoints.set(other.id, other)
+  sim.endpoints.set(id, manual)
+  const refused = polar(async (request) => {
+    const reply = await sim.send(request)
+    if (request.method !== 'PATCH') return reply
+    manual.enabled = false
+    return JSON.stringify({ ...(JSON.parse(reply) as object), enabled: false })
+  })
+  const events = ['order.paid']
+  assert.equal((await refused.ensureHook(account, url, events)).reason, 'invalid_response')
+  assert.ok(sim.requests.every((r) => !r.path.endsWith('/secret')))
+  const hook = await api.ensureHook(account, url, events)
+  assert.ok(hook.value && hook.value === manual.secret && hook.value !== sim.hookSecret)
+  assert.equal(manual.enabled, true)
+  assert.deepEqual(manual.events, ['order.created', 'order.paid'])
+  assert.equal(sim.endpoints.size, 2)
+  assert.equal(other.enabled, false)
+  assert.ok(other.secret === sim.hookSecret)
+})
+
+await test('Polar simulator hides secrets on reads and updates and rejects supplied secrets', async () => {
+  const { sim, account, api } = shop()
+  const settings = { format: 'raw', events: ['order.paid'] }
+  const hook = await api.ensureHook(account, 'https://shop.example/notify', settings.events)
+  const [endpoint] = sim.endpoints.values()
+  assert.ok(endpoint && hook.value && endpoint.secret === hook.value)
+  assert.equal(sim.requests.length, 2)
+  const url = 'https://sandbox-api.polar.sh/v1/webhooks/endpoints'
+  const headers = { authorization: 'Bearer ' + sim.key }
+  const list = JSON.parse(await sim.send({ url, headers })) as { items: { secret: string }[] }
+  assert.equal(list.items[0]?.secret, '')
+  const one = { url: url + '/' + endpoint.id, headers }
+  const patch = { ...one, method: 'PATCH', body: JSON.stringify({ enabled: false }) } as const
+  for (const request of [one, patch]) {
+    const reply = JSON.parse(await sim.send(request)) as { secret: string }
+    assert.equal(reply.secret, '')
+  }
+  assert.equal(endpoint.enabled, false)
+  const body = JSON.stringify({ ...settings, secret: sim.hookSecret })
+  await assert.rejects(sim.send({ ...patch, body }), { status: 422 })
+  await assert.rejects(sim.send({ ...patch, url: one.url + '/secret' }), { status: 422 })
+  assert.ok(endpoint.secret === hook.value)
+})
+
 await test('Polar: price, tax and business purchase are fixed by the request', async () => {
   const bodies: Record<string, unknown>[] = []
   const { sim, account, order } = shop()
@@ -137,6 +245,7 @@ await test('Polar: price, tax and business purchase are fixed by the request', a
     [true, false],
   )
   for (const body of bodies) {
+    assert.equal(body.currency, 'eur')
     assert.deepEqual(body.prices, {
       [sim.product]: [
         { amount_type: 'fixed', price_amount: 2000, price_currency: 'eur', tax_behavior: 'exclusive' },
@@ -165,7 +274,7 @@ await test('Polar: a purchase, its refunds and its dispute are read completely',
   // A lost answer is repeated with the same request and returns the money once.
   const requestId = randomUUID()
   const refund = { requestId, paymentId: id, netCents: 500, grossCents: 595 }
-  assert.equal(await api.refund(account, refund, firstRound), 'found')
+  assert.equal(await api.refund(account, refund, firstRound), 'created')
   assert.equal(await api.refund(account, refund, firstRound), 'found')
   sim.refund(id, 100)
   const dispute = sim.dispute(id, 'early_warning')
@@ -284,7 +393,7 @@ await test('Stripe: a purchase, its refunds and its dispute are read completely'
   assert.equal(first?.payment?.feeCents, 61)
   const requestId = randomUUID()
   const refund = { requestId, paymentId: id, netCents: 500, grossCents: 595 }
-  assert.equal(await api.refund(account, refund, firstRound), 'found')
+  assert.equal(await api.refund(account, refund, firstRound), 'created')
   assert.equal(await api.refund(account, refund, firstRound), 'found')
   sim.refund(id, 100)
   const dispute = sim.dispute(id, 'warning_needs_response')
@@ -330,11 +439,15 @@ await test('Stripe: an answer to a refund is a refusal, no attempt or unknown', 
     sim.refundFaults.push({ status })
     assert.equal(await answer(), 'refused')
   }
-  for (const status of [401, 429]) {
+  for (const [status, reason] of [
+    [401, 'invalid_key'],
+    [403, 'missing_refunds_write'],
+    [429, 'skipped'],
+  ] as const) {
     sim.refundFaults.push({ status })
-    assert.equal(await answer(), 'skipped')
+    assert.equal(await answer(), reason)
   }
-  for (const status of [403, 409, 500, 503]) {
+  for (const status of [409, 500, 503]) {
     sim.refundFaults.push({ status })
     await assert.rejects(answer(), String(status))
   }
@@ -344,7 +457,7 @@ await test('Stripe: an answer to a refund is a refusal, no attempt or unknown', 
   sim.refundFaults.push({ status: 402 })
   assert.equal(await answer(asked), 'refused')
   assert.equal(await answer(asked), 'refused')
-  assert.equal(await answer(asked, 1), 'found')
+  assert.equal(await answer(asked, 1), 'created')
   // The same key with another amount says nothing about the first order.
   const other = request()
   sim.refundFaults.push({ status: 500 })

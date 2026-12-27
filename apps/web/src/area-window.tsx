@@ -13,6 +13,7 @@ import { addWords } from './area-data.ts'
 import { placeTitle, shortDay } from './area-places.tsx'
 import { MoreMoney, Refusal, ShortLine } from './area-measure.tsx'
 import { AreaQuoteView } from './area-quote.tsx'
+import { viaConnect } from './area-quote-data.ts'
 import { isGrid, storeGrid } from './area-store.ts'
 import { draftOf, newDraft, planOf, townOf, type PlanDraft, type Repeat } from './area-draft.ts'
 import { consentOf, usePlanOffer, type PlanOffer } from './area-offer.ts'
@@ -549,8 +550,8 @@ function PriceLine({
   later: boolean
   first: string | null
 }) {
-  const { t } = usePage()
-  const { state, quote, run, total, runs } = offer
+  const { t, linked } = usePage()
+  const { state, quote, run, total, runs, own } = offer
   if (state === 'error')
     return (
       <div className="lr-price-line" role="alert">
@@ -608,6 +609,7 @@ function PriceLine({
           <div className="lr-price-details">
             <AreaQuoteView
               quote={quote}
+              runs={runs}
               icon="place"
               title={title}
               detail={t('lrLookups', { count: quote.unitCount })}
@@ -615,11 +617,12 @@ function PriceLine({
           </div>
         </Popover>
         <small>
+          {!stored && repeats && t('lrRunsFor', { count: runs, price: total ?? '–' }) + ' '}
           {stored
             ? t('lrStoredOnly')
-            : repeats
-              ? t('lrRunsFor', { count: runs, price: total ?? '–' })
-              : t('lrChargedOnly')}
+            : viaConnect(quote.channel, linked)
+              ? t('lrConnectCharge')
+              : t(own ? 'lrOwnCharge' : 'lrChargedOnly')}
           {first && ' ' + t('lrFirstOn', { date: first })}
         </small>
       </span>

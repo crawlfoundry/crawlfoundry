@@ -1,4 +1,5 @@
 import { hkdfSync, randomBytes } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { lookup } from 'node:dns/promises'
 import { BlockList, connect as tcp, isIP, type Socket } from 'node:net'
 import { networkInterfaces } from 'node:os'
@@ -7,6 +8,8 @@ import {
   MailMessage,
   MailSettingsInput,
   RemoveMailSettings,
+  type MailCheckReason,
+  type MailSetup,
   type MailFailure,
   type MailResult,
 } from '@crawlfoundry/contracts/mail'
@@ -30,17 +33,119 @@ function session(actor: Principal) {
 export async function mailSettings(db: Database, actor: Principal) {
   return mail.settings(db, session(actor))
 }
+type Step = MailSetup['steps'][number]
+const failureReason: Record<MailFailure, MailCheckReason> = {
+  connection: 'connect',
+  unavailable: 'connect',
+  setup: 'dns',
+  timeout: 'timeout',
+  tls: 'tls',
+  auth: 'auth',
+  rejected: 'sender',
+}
+function steps(
+  username: string | null | undefined,
+  checkedAt: number | null,
+  failure: MailCheckReason | null,
+) {
+  const entries: Step[] = []
+  let reached = checkedAt !== null
+  for (const id of ['server', 'login', 'sender'] as const) {
+    const reason =
+      failure &&
+      (failure === 'auth' ? id === 'login' : failure === 'sender' ? id === 'sender' : id === 'server')
+        ? failure
+        : null
+    const skip = id === 'login' && username === null
+    entries.push({
+      id,
+      state: skip ? 'skipped' : reason ? 'failed' : reached ? 'done' : 'open',
+      checkedAt: reached && !skip ? checkedAt : null,
+      reason,
+      copy: [],
+    })
+    if (reason) reached = false
+  }
+  return entries
+}
+export async function mailSetup(db: Database, actor: Principal): Promise<MailSetup> {
+  const { settings, checkedAt } = await mail.setup(db, session(actor))
+  const { test, username } = settings
+  const entries = steps(
+    settings.configured ? username : undefined,
+    checkedAt ?? (test?.state === 'sent' ? test.finishedAt : null),
+    null,
+  )
+  entries.push({
+    id: 'attempt',
+    copy: [],
+    checkedAt: test?.finishedAt ?? null,
+    state: test?.state === 'sent' ? 'done' : test?.state === 'failed' ? 'failed' : 'open',
+    reason: test?.failure ? failureReason[test.failure] : null,
+  })
+  return { provider: 'mail', steps: entries }
+}
+
+const checks = new WeakMap<Database, number[]>()
+async function candidate(db: Database, actor: Principal, key: Buffer, input: MailSettingsInput) {
+  const current = await mailSettings(db, actor)
+  if (current.version !== input.version) return 'conflict'
+  const now = Date.now()
+  const recent = (checks.get(db) ?? []).filter((at) => at > now - 60_000)
+  if (recent.length >= 12) throw new Fault('rate_limited')
+  checks.set(db, [...recent, now])
+  if (input.username === null) return { ...input, password: null }
+  if (input.password !== undefined) return { ...input, password: input.password }
+  const stored = await mail.candidate(db, actor, input)
+  if (stored === null) return 'password_required'
+  try {
+    return { ...input, password: String(openSealed(key, stored, passwordContext)) }
+  } catch {
+    return 'password_required'
+  }
+}
+export async function checkMailSettings(
+  db: Database,
+  actor: Principal,
+  key: Buffer,
+  raw: unknown,
+  options?: SmtpOptions,
+): Promise<MailSetup> {
+  const input = MailSettingsInput.parse(raw)
+  const config = await candidate(db, actor, key, input)
+  if (config === 'conflict') throw new Fault('conflict')
+  if (config === 'password_required')
+    throw new Fault('invalid_request', { fields: [{ path: 'password', issue: config }] })
+  const failure = await checkSmtp(config, options)
+  return {
+    provider: 'mail',
+    steps: [
+      ...steps(input.username, Date.now(), failure),
+      { id: 'attempt', state: 'open', checkedAt: null, reason: null, copy: [] },
+    ],
+  }
+}
 export async function saveMailSettings(
   db: Database,
   actor: Principal,
   key: Buffer,
   raw: unknown,
+  options?: SmtpOptions,
 ): Promise<MailResult> {
   const input = MailSettingsInput.parse(raw)
-  const sealed =
-    input.username !== null && input.password !== undefined
-      ? seal(key, input.password, passwordContext)
-      : null
+  const config = await candidate(db, actor, key, input)
+  if (typeof config === 'string') return { ok: false, issue: config }
+  const failure = await checkSmtp(config, options)
+  if (failure)
+    throw new Fault('invalid_request', {
+      fields: [
+        {
+          path: failure === 'auth' ? 'password' : failure === 'sender' ? 'sender' : 'host',
+          issue: failure,
+        },
+      ],
+    })
+  const sealed = config.password === null ? null : seal(key, config.password, passwordContext)
   const { issue, settings } = await mail.save(db, session(actor), { ...input, sealed })
   return issue === 'ok' ? { ok: true, settings } : { ok: false, issue }
 }
@@ -57,19 +162,29 @@ const handoverPrefix = 'cf-handover-v1:'
 const handoverContext = (address: string) => Buffer.from('crawl-foundry/handover/v1/' + address)
 
 // Only the delivery worker needs the link while the invitation waits in the outbox.
-export function handoverMail(key: Buffer, to: string, url: string): MailMessage {
+export function handoverMail(
+  key: Buffer,
+  to: string,
+  url: string,
+  language: 'de' | 'en' = 'en',
+): MailMessage {
   const text = [
-    'Öffne den Link innerhalb von 24 Stunden und wähle den Kunden für die Website.',
-    'Die bisherige Organisation bestätigt die Übergabe danach.',
-    '',
-    'Open the link within 24 hours and choose a client for the website.',
-    'The current organization then confirms the transfer.',
+    ...(language === 'de'
+      ? [
+          'Öffne den Link innerhalb von 24 Stunden und wähle den Kunden für die Website.',
+          'Die bisherige Organisation bestätigt die Übergabe danach.',
+        ]
+      : [
+          'Open the link within 24 hours and choose a client for the website.',
+          'The current organization then confirms the transfer.',
+        ]),
     '',
     url,
   ].join('\r\n')
   return {
     key: 'handover:' + randomBytes(16).toString('hex'),
-    subject: 'Crawl Foundry · Website übernehmen / Receive a website',
+    subject:
+      language === 'de' ? 'Crawl Foundry · Website übernehmen' : 'Crawl Foundry · Receive a website',
     to,
     text: handoverPrefix + seal(mailKey(key), text, handoverContext(to)),
   }
@@ -126,9 +241,11 @@ export async function enqueueMail(tx: Tx, queue: Database['queue'], message: Mai
 
 export class MailError extends Error {
   readonly failure: MailFailure
-  constructor(failure: MailFailure) {
+  readonly uncertain: boolean
+  constructor(failure: MailFailure, uncertain = false) {
     super(failure)
     this.failure = failure
+    this.uncertain = uncertain
   }
 }
 export type SmtpConfig = {
@@ -140,6 +257,7 @@ export type SmtpConfig = {
   sender: string
 }
 export type SmtpMessage = {
+  unsubscribe?: string
   id: string
   to: string
   subject: string
@@ -155,6 +273,7 @@ export type SmtpOptions = {
   resolve?: (host: string) => Promise<string>
   // Plain SMTP is accepted only for a loopback relay.
   plaintext?: boolean
+  receipt?: (id: string) => void
   timeout?: number
 }
 
@@ -199,6 +318,12 @@ export function composeMail(sender: string, m: SmtpMessage, now = Date.now()) {
       sender +
       '>',
     ...(m.replyTo ? ['Reply-To: <' + header(m.replyTo) + '>'] : []),
+    ...(m.unsubscribe
+      ? [
+          'List-Unsubscribe: <' + header(m.unsubscribe) + '>',
+          'List-Unsubscribe-Post: List-Unsubscribe=One-Click',
+        ]
+      : []),
     'To: <' + header(m.to) + '>',
     'Subject: ' + encodeWord(m.subject),
     'Date: ' + new Date(now).toUTCString(),
@@ -294,7 +419,7 @@ function channel(socket: Socket) {
       socket.off('error', onError)
       socket.off('close', onError)
       socket.off('timeout', onTimeout)
-      if (buffer || replies.length) throw new MailError('tls')
+      if (buffer || replies.length || lines.length) throw new MailError('tls')
     },
   }
 }
@@ -309,26 +434,79 @@ function opened(socket: Socket, event: 'connect' | 'secureConnect') {
 // Minimal SMTP submission. TLS is verified against the configured host name.
 // The password only travels after TLS is established.
 export async function sendSmtp(config: SmtpConfig, message: SmtpMessage, options: SmtpOptions = {}) {
+  return submission(config, message, options)
+}
+
+export async function checkSmtp(
+  config: SmtpConfig,
+  options: SmtpOptions = {},
+): Promise<MailCheckReason | null> {
+  const phase = { resolved: false, uncertain: false }
+  try {
+    await submission(
+      config,
+      null,
+      { ...options, timeout: Math.min(options.timeout ?? 10000, 10000) },
+      phase,
+    )
+    return null
+  } catch (error) {
+    const failure = error instanceof MailError ? error.failure : 'setup'
+    return phase.resolved || failure === 'timeout' ? failureReason[failure] : 'dns'
+  }
+}
+
+async function submission(
+  config: SmtpConfig,
+  message: SmtpMessage | null,
+  options: SmtpOptions,
+  phase = { resolved: false, uncertain: false },
+) {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new MailError('timeout'))
+      controller.abort()
+    }, options.timeout ?? 60000)
+  })
+  try {
+    await Promise.race([exchange(config, message, options, phase, controller.signal), deadline])
+  } catch (error) {
+    throw new MailError(error instanceof MailError ? error.failure : 'unavailable', phase.uncertain)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function exchange(
+  config: SmtpConfig,
+  message: SmtpMessage | null,
+  options: SmtpOptions,
+  phase: { resolved: boolean; uncertain: boolean },
+  signal: AbortSignal,
+) {
   const timeout = options.timeout ?? 30000
   const address = await (options.resolve ?? publicHost)(config.host)
+  signal.throwIfAborted()
   const loopback = address === '127.0.0.1' || address === '::1'
   if (options.plaintext && !loopback) throw new MailError('setup')
-  const tls = (socket?: Socket) =>
+  const tls = (socket: Socket) =>
     secure({
-      ...(socket ? { socket } : { host: address, port: config.port }),
+      socket,
+      host: config.host,
       ...(isIP(config.host) ? {} : { servername: config.host }),
       rejectUnauthorized: true,
       minVersion: 'TLSv1.2',
-      timeout,
     })
-  let socket = await opened(
-    options.plaintext || config.security === 'starttls'
-      ? tcp({ host: address, port: config.port, timeout })
-      : tls(),
-    options.plaintext || config.security === 'starttls' ? 'connect' : 'secureConnect',
-  )
-  const overall = setTimeout(() => socket.destroy(), timeout * 2)
+  phase.resolved = true
+  let socket: Socket = tcp({ host: address, port: config.port, timeout, signal })
   try {
+    await opened(socket, 'connect')
+    if (!options.plaintext && config.security === 'tls') {
+      socket = tls(socket)
+      await opened(socket, 'secureConnect')
+    }
     let smtp = channel(socket)
     const greeting = await smtp.reply()
     if (greeting.code !== 220) throw new MailError('unavailable')
@@ -337,7 +515,8 @@ export async function sendSmtp(config: SmtpConfig, message: SmtpMessage, options
       if (!/^STARTTLS$/im.test(ehlo.text)) throw new MailError('tls')
       await smtp.command('STARTTLS', [220], 'tls')
       smtp.detach()
-      socket = await opened(tls(socket), 'secureConnect')
+      socket = tls(socket)
+      await opened(socket, 'secureConnect')
       smtp = channel(socket)
       ehlo = await smtp.command('EHLO localhost', [250])
     }
@@ -353,18 +532,42 @@ export async function sendSmtp(config: SmtpConfig, message: SmtpMessage, options
       } else throw new MailError('auth')
     }
     await smtp.command('MAIL FROM:<' + header(config.sender) + '>', [250], 'rejected')
+    if (!message) {
+      socket.write('QUIT\r\n')
+      return
+    }
     await smtp.command('RCPT TO:<' + header(message.to) + '>', [250, 251], 'rejected')
     await smtp.command('DATA', [354], 'rejected')
     // Base64 bodies never start a line with a dot, so no dot stuffing is needed.
-    await smtp.command(composeMail(config.sender, message) + '\r\n.', [250], 'rejected')
+    const body = composeMail(config.sender, message)
+    phase.uncertain = true
+    socket.write(body + '\r\n.\r\n')
+    const accepted = await smtp.reply()
+    if (accepted.code !== 250) {
+      phase.uncertain = accepted.code < 400 || accepted.code >= 600
+      throw new MailError(accepted.code >= 500 ? 'rejected' : 'unavailable')
+    }
+    // Keep only a recognized queue ID, never the SMTP response.
+    const receipt = /\bqueued as ([a-z0-9_-]{1,100})(?:\s|$)/i.exec(accepted.text)?.[1]
+    if (receipt) options.receipt?.(receipt)
     socket.write('QUIT\r\n')
   } catch (error) {
     throw error instanceof MailError ? error : new MailError('unavailable')
   } finally {
-    clearTimeout(overall)
     socket.end()
     socket.destroy()
   }
+}
+
+// Leave enough time for pg-boss to record a retry before the job expires.
+async function waitForNotice(db: Database, id: string, attempt: number) {
+  const deadline = Date.now() + 60_000
+  while (Date.now() < deadline) {
+    await delay(1000)
+    const result = await mail.noticeResult(db, id, attempt)
+    if (result !== 'pending') return result ?? ('same' as const)
+  }
+  return mail.finish(db, id, attempt, 'timeout')
 }
 
 // One delivery attempt. Returns 'retry' when the queue should try again.
@@ -377,6 +580,7 @@ export async function deliverMail(
 ) {
   const job = await mail.claim(db, id)
   if (!job) return 'same' as const
+  if ('connect' in job) return waitForNotice(db, job.id, job.attempt)
   const { sealed, ...settings } = job.settings
   let outcome: 'sent' | MailFailure = 'sent'
   try {

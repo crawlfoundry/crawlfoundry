@@ -37,7 +37,7 @@ type Message = { id?: number; method?: string; params?: Record<string, unknown> 
 const origin = 'https://chat.example'
 const policy =
   "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src 'none'; object-src 'none'"
-// The text form of an answer, as registerOffer in apps/server/src/capabilities/tools.ts builds it.
+// The text form of an answer, as registerOffer in apps/server/src/tools.ts builds it.
 export const toolResult = (answer: object, meta?: object) => ({
   content: [{ type: 'text', text: JSON.stringify(answer) }],
   structuredContent: answer,

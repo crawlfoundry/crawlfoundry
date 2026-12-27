@@ -4,6 +4,9 @@
 .rk .rk-num {
   font-variant-numeric: tabular-nums;
 }
+.rk-num.low {
+  color: var(--viz-warn-text);
+}
 /* The note below a position whose loss is not confirmed yet. */
 .rk-doubt {
   display: block;
@@ -237,10 +240,17 @@
 }
 .rk-table :is(th, td):nth-child(2) {
   width: 100%;
-  min-width: 12rem;
+  min-width: 10.5rem;
   white-space: normal;
 }
-.rk-table :is(th, td):nth-child(6) {
+.rk-table th.col-visible:not(:has(.rk-col-empty)) {
+  min-width: 5.2rem;
+  padding-block: 4px;
+  line-height: 1.2;
+  overflow-wrap: normal;
+  white-space: normal;
+}
+.rk-table .col-url {
   max-width: 16rem;
 }
 .rk-keyword {

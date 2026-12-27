@@ -7,7 +7,7 @@ import type { Connection } from '@crawlfoundry/contracts/sources'
 import type { GoogleReport, TrafficReport } from '@crawlfoundry/contracts/monitoring'
 import type { OverviewArea } from '@crawlfoundry/contracts/modules'
 import type { Locale, Translate } from './messages.ts'
-import { metrics, metricValue } from './analytics-labels.ts'
+import { groupName, metrics, metricValue } from './analytics-labels.ts'
 import { linksFor, groupLinks } from './backlinks-data.ts'
 import { rankChange } from './keyword-library-data.ts'
 import { byAssistant, promptResults, summary } from './visibility-data.ts'
@@ -29,6 +29,7 @@ export type Tile = {
   value: number | null
   unit: string
   change?: number | undefined
+  rowUnit?: string | undefined
   rows: Row[]
   // A second reading of the same source, shown while the board has few cards.
   list?: { title: string; rows: [name: string, value: number][] } | undefined
@@ -66,7 +67,11 @@ function visitors(
   if (!report) return t(source.failure ? 'scFailed' : 'scWaiting')
   const { channel, referrer, page } = report.groups
   const channels = [channel, referrer, page].find((group) => group?.length) ?? []
-  const rows: Row[] = channels.slice(0, 3).map((row) => [row.name, row.value])
+  const kind = channels === channel ? 'channel' : channels === referrer ? 'referrer' : 'page'
+  const rowUnit = channels.length ? t(metrics[report.groupMetric]) : undefined
+  const rows: Row[] = channels
+    .slice(0, 3)
+    .map((row) => [groupName(kind, row.name, locale, t), row.value])
   if (!rows.length) {
     const values = report.current.values
     for (const key of ['visits', 'bounce', 'duration'] as const) {
@@ -78,9 +83,13 @@ function visitors(
     value: report.current.values.views,
     unit: t(report.current.values.views === 1 ? 'ovPageview' : 'ovPageviews'),
     rows,
+    rowUnit,
     list:
       page?.length && channels !== page
-        ? { title: t('ovTopPages'), rows: page.slice(0, listed).map((row) => [row.name, row.value]) }
+        ? {
+            title: t('ovTopPages') + ' · ' + t(metrics[report.groupMetric]),
+            rows: page.slice(0, listed).map((row) => [row.name, row.value]),
+          }
         : undefined,
     note: source.failure || source.restored ? t('ovPrevious') : undefined,
   }

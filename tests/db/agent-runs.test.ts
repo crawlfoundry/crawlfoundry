@@ -3,17 +3,143 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { sql } from 'drizzle-orm'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { ConnectionRights } from '@crawlfoundry/contracts/agent/connections'
-import { startAudit } from '@crawlfoundry/core'
-import { agentServer, type Program, type Reply } from '../agent.ts'
+import { MarketSelection } from '@crawlfoundry/contracts/market-library'
+import {
+  buyMarket,
+  dashboard,
+  digest,
+  keywordOrderService,
+  ordersPage,
+  quoteMarket,
+  startAudit,
+} from '@crawlfoundry/core'
+import { backlinkService } from '@crawlfoundry/core/backlinks'
+import { domainProfileService } from '@crawlfoundry/core/domain-profile'
+import type { Principal } from '@crawlfoundry/database'
+import { agentServer, origin, type Program, type Reply } from '../agent.ts'
 import { setup, standard } from '../setup.ts'
+import { market, marketSupplier } from './market-channel-fixture.ts'
+import { order as buyDomain, orderKeyword } from './market-dispatch-fixture.ts'
 import { world } from './keyword-discovery-fixture.ts'
 
 type Item = Record<string, unknown> & { id: string }
 const data = ({ body, text }: Reply) => (body.data ?? assert.fail(text)) as Item
 const ids = (reply: Reply) => (data(reply).items as Item[]).map(({ id }) => id)
 const refusal = ({ status, body }: Reply) => [status, body.error]
+
+// failure_supplier.sql: only the operator can settle an account of the installation.
+await test('a refused purchase names its supplier to nobody but the signed-in operator', async () => {
+  await using t = await setup()
+  const { a, owner, other } = t.fixture
+  const domain = 'garten.example'
+  const day = new Date().toISOString().slice(0, 10)
+  const base = marketSupplier(t, a)
+  assert.ok(base.dataforseo)
+  const config = { ...base, dataforseo: { ...base.dataforseo, keywords: true } }
+  const wish = { kind: 'marketLinks', domain, from: day, to: day, page: 1, market }
+  const order = { selection: MarketSelection.parse(wish), refresh: true }
+  const { id, priceVersion, maximumCents, pricing } = await quoteMarket(t.app, owner, a, order, config)
+  const consent = { id, priceVersion, maximumCents, confirmed: true as const }
+  await buyMarket(t.app, owner, a, { ...consent, externalUsd: pricing?.externalUsd }, config)
+  await buyDomain(t, config, domain)
+  await orderKeyword(t, config, 'gartenschere')
+  for (const [table, state] of [
+    ['market_order', 'failed'],
+    ['keyword_order', 'blocked'],
+  ])
+    await t.admin.query(
+      `UPDATE jobs.${table} SET state='${state}',failure='balance',charged=0,settled_at=$1`,
+      [Date.now()],
+    )
+  const operator = (who: { subject: string }) =>
+    t.admin.query('UPDATE app.installation SET operator_id=$1', [who.subject])
+  const links = backlinkService(t.app)
+  const profile = domainProfileService(t.app)
+  const named = async () => {
+    const { packages } = await links.prices(owner, a, { domain })
+    const parts = packages?.flatMap((pack) => pack.parts.flatMap(({ failure }) => failure ?? []))
+    const { failed } = await links.view(owner, a, { domain, span: 30 })
+    const { modules } = await profile.status(owner, a, { domain, group: 'keywords', market })
+    const states = modules.filter(({ state }) => state === 'failed')
+    const { orders } = await keywordOrderService(t.app).list(owner, a)
+    const { view } = await dashboard(t.app, owner)
+    assert.ok(view)
+    const history = await ordersPage(t.app, owner, { view, workspaceId: a })
+    const found = [parts, failed, states, orders, history.rows.map(({ detail }) => detail)]
+    return found.map((list) => {
+      const issues = list as { supplier?: string; reason?: string; failure?: string }[]
+      for (const issue of issues) assert.equal(issue.reason ?? issue.failure, 'balance')
+      return issues.map((issue) => ('supplier' in issue ? issue.supplier : null))
+    })
+  }
+  // Packages, the links page, the domain page, the keyword orders and all three receipts.
+  const everywhere = (name: string | null) => [[name], [name], [name], [name], [name, name, name]]
+  assert.deepEqual(await named(), everywhere(null))
+  await operator(owner)
+  assert.deepEqual(await named(), everywhere('dataforseo'))
+  await assert.rejects(links.view(other, a, { domain, span: 30 }), { code: 'not_found' })
+
+  // The operator's own programs do not learn it either, whatever they ask the database.
+  await using server = await agentServer(t)
+  for (const kind of ['api', 'mcp'] as const) {
+    const program = await server.connect(kind, { sites: [a], rights: { backlinks: ['read'] } })
+    const signed = {
+      ...{ kind, digest: digest(program.token), client: '', area: 'backlinks', right: 'read' },
+      resource: new URL(program.address, origin).href,
+    } as Principal
+    const { rows } = await t.app.read(signed, (tx) =>
+      tx.execute(sql`SELECT jobs.failure_supplier(${id}::uuid,true,'balance') AS name`),
+    )
+    assert.deepEqual(rows, [{ name: null }])
+  }
+  const api = await server.connect('api', { sites: [a], rights: { backlinks: ['read'] } })
+  for (const path of ['runs/' + id, 'backlinks/packages']) {
+    const reply = await server.rest(api, 'GET', `/api/v1/sites/${a}/${path}`)
+    assert.equal(reply.status, 200)
+    assert.match(reply.text, /"balance"/)
+    assert.doesNotMatch(reply.text, /dataforseo/i)
+  }
+
+  // Paid from a balance, so no account of the operator stands behind it.
+  await t.admin.query(`UPDATE jobs.market_order SET plan=plan||'{"wallet":{}}'`)
+  await t.admin.query("UPDATE jobs.keyword_order SET plan=plan#-'{rates,direct}'")
+  assert.deepEqual(await named(), everywhere(null))
+})
+
+await test('research refused by the account of the supplier says so to the operator alone', async (suite) => {
+  const refusal = JSON.stringify({ status_code: 40100, cost: 0, tasks: [] })
+  const answer = (reply: string) => {
+    const envelope = JSON.parse(reply) as { tasks: object[] }
+    const empty = { status_code: 40200, cost: 0, result: null, result_count: 0 }
+    const tasks = envelope.tasks.map((task) => ({ ...task, ...empty }))
+    return JSON.stringify({ ...envelope, cost: 0, tasks_error: 1, tasks })
+  }
+  // The free account check before a request, and the answer to the request itself.
+  for (const [name, reason, hooks] of [
+    ['the account check', 'refused', { accountCheck: () => refusal }],
+    ['the answer', 'balance', { dataforseo: (_, reply) => Promise.resolve(answer(reply())) }],
+  ] satisfies [string, string, Parameters<typeof world>[1]][])
+    await suite.test(name, async () => {
+      await using t = await setup()
+      const { a, owner, other } = t.fixture
+      await using w = await world(t, hooks)
+      await w.start()
+      const quote = await w.discovery.quote(owner, a, 1, { kind: 'metrics' })
+      const { id } = await w.confirm(owner, a, 1, quote)
+      await w.drain()
+      const order = async () =>
+        (await w.discovery.orders(owner, a, 1)).orders.find((found) => found.id === id)
+      const free = { state: 'failed', chargedCents: 0, heldCents: 0 }
+      assert.partialDeepStrictEqual(await order(), { ...free, supplier: 'dataforseo', reason })
+      await t.admin.query('UPDATE app.installation SET operator_id=$1', [other.subject])
+      const plain = await order()
+      assert.partialDeepStrictEqual(plain, free)
+      assert.ok(plain && !('supplier' in plain) && !('reason' in plain))
+    })
+})
 
 await test('programs follow and stop the runs of their areas', async (suite) => {
   await using t = await setup()

@@ -5,6 +5,7 @@ import {
   domainFilters,
   filterDomains,
   ratedFrom,
+  singleLinks,
   strongFrom,
   suspectFrom,
   type BacklinkCheck,
@@ -13,6 +14,7 @@ import {
   type LinkingDomain,
   type LostLink,
 } from '@crawlfoundry/contracts/backlink-check'
+import { SingleLinks } from './backlink-check-links.tsx'
 import { useSessionPage } from './context.ts'
 import { exportRows } from './delimited.ts'
 import { Card } from './tools-parts.tsx'
@@ -164,11 +166,16 @@ function Rows({ rows, filter, detailed }: { rows: Row[]; filter: Shown; detailed
 }
 
 function Domains({
+  lead,
   report,
   name,
   more,
   checkLost,
+  exportDisabled,
 }: {
+  // The switch to the single links, when there are any.
+  lead: ReactNode
+  exportDisabled: boolean
   report: BacklinkReport
   name: string
   more: ReactNode
@@ -213,7 +220,8 @@ function Domains({
   }
   return (
     <Card
-      title={t(filter === 'lost' ? 'tkLostLinks' : 'tkDomains')}
+      lead={lead}
+      title={lead ? undefined : t(filter === 'lost' ? 'tkLostLinks' : 'tkDomains')}
       tools={
         <>
           <Segments
@@ -232,7 +240,7 @@ function Domains({
               { value: 'lost', label: lost ? t('tkLost', { count: lost.total }) : t('tkLostOpen') },
             ]}
           />
-          <Button icon="download" disabled={!rows.length} onClick={save}>
+          <Button icon="download" disabled={exportDisabled || !rows.length} onClick={save}>
             {t('tkExport')}
           </Button>
         </>
@@ -302,7 +310,9 @@ export function BacklinkCheckResult({
   data,
   more,
   checkLost,
+  exportDisabled,
 }: {
+  exportDisabled: boolean
   data: BacklinkCheck
   more?: ReactNode
   checkLost?: ReactNode
@@ -310,8 +320,10 @@ export function BacklinkCheckResult({
   const { t, locale } = useSessionPage()
   const { kind, month, number } = useNames()
   const report = backlinkReport(data)
+  const links = singleLinks(data)
+  const [view, setView] = useState<'domains' | 'links'>('domains')
   const { strength, growth, clean } = report
-  if (!report.total && !report.domains.length)
+  if (report.total === 0 && !report.domains.length && !report.lost?.rows.length)
     return (
       <Card>
         <State
@@ -322,6 +334,17 @@ export function BacklinkCheckResult({
       </Card>
     )
   const range = growth.range
+  const lead = (
+    <Segments
+      label={t('tkView')}
+      value={view}
+      change={setView}
+      options={[
+        { value: 'domains', label: t('tkViewDomains') },
+        { value: 'links', label: t('tkViewLinks') },
+      ]}
+    />
+  )
   const shares = [
     {
       title: t('tkAnchors'),
@@ -337,24 +360,28 @@ export function BacklinkCheckResult({
         rating={strength.rating}
         verdict={t('tkStrength', { rating: strength.rating ?? 'bad' })}
         figure={
-          <StepBars
-            axis={t('tkAuthority')}
-            hint={t('tkAuthorityHint')}
-            steps={strength.steps.map((step) => ({
-              label: `${step.from}–${step.to}`,
-              value: step.count,
-              text: number(step.count),
-              good: step.from >= strongFrom,
-            }))}
-          />
+          strength.rated > 0 && (
+            <StepBars
+              axis={t('tkAuthority')}
+              hint={t('tkAuthorityHint')}
+              steps={strength.steps.map((step) => ({
+                label: `${step.from}–${step.to}`,
+                value: step.count,
+                text: number(step.count),
+                good: step.from >= strongFrom,
+              }))}
+            />
+          )
         }
       >
-        {t('tkStrengthText', {
-          domains: number(report.total),
-          domain: data.domain,
-          strong: strength.strong,
-          from: ratedFrom,
-        })}
+        {report.total !== null &&
+          t('tkReferring', { domains: number(report.total), domain: data.domain })}{' '}
+        {strength.rated > 0 &&
+          t('tkStrengthText', {
+            rated: number(strength.rated),
+            strong: strength.strong,
+            from: ratedFrom,
+          })}
       </Question>
       <Question
         title={t('tkGrowing')}
@@ -389,17 +416,34 @@ export function BacklinkCheckResult({
             suspect: clean.suspect.toLocaleString(locale),
             tested: clean.tested.toLocaleString(locale),
           })}{' '}
-        {clean.follow !== null &&
-          t('tkFollow', {
-            share: clean.follow.toLocaleString(locale, { style: 'percent', maximumFractionDigits: 0 }),
-          })}
+        {clean.followSample
+          ? t('tkFollow', {
+              count: number(clean.followSample.count),
+              share: clean.followSample.share.toLocaleString(locale, { style: 'percent' }),
+            })
+          : clean.follow !== null &&
+            t('tkFollowMinimum', {
+              share: clean.follow.toLocaleString(locale, { style: 'percent', roundingMode: 'floor' }),
+            })}
       </Question>
-      <Domains
-        report={report}
-        name={`backlinks-${data.domain}-${data.date}`}
-        more={more}
-        checkLost={checkLost}
-      />
+      {view === 'links' ? (
+        <SingleLinks
+          lead={lead}
+          rows={links}
+          total={data.links?.total ?? links.length}
+          name={`links-${data.domain}-${data.date}`}
+          exportDisabled={exportDisabled}
+        />
+      ) : (
+        <Domains
+          lead={links.length > 0 && lead}
+          report={report}
+          name={`backlinks-${data.domain}-${data.date}`}
+          more={more}
+          checkLost={checkLost}
+          exportDisabled={exportDisabled}
+        />
+      )}
       {shares.length > 0 && (
         <div className={'tl-row n' + shares.length}>
           {shares.map((entry) => (

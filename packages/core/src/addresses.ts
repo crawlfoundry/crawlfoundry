@@ -1,3 +1,8 @@
+import {
+  GoogleReason,
+  SignInReason,
+  type SignInProvider,
+} from '@crawlfoundry/contracts/provider-settings'
 import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   RenamedOrganization,
@@ -88,6 +93,8 @@ export const appPaths = {
   dashboard: () => '/',
   handover: (code: string) => '/#handover=' + code,
   invitation: (token: string) => '/invite#' + token,
+  // The window in which the operator sets GitHub up.
+  operatorGithub: () => '/admin/providers/github',
   // A customer shares a GitHub project. The secret stays behind the #.
   githubInvite: (secret?: string) => '/github/share' + (secret ? '#' + secret : ''),
   consent: (request: string) => '/oauth/consent#' + request,
@@ -161,6 +168,15 @@ async function pathNames(db: Database, actor: Principal, id: WorkspaceId) {
     return { org: scope && slugs.organizations[scope.org], ws: slugs.sites[target] }
   })
 }
+export function signInReturn(path: string, kind: SignInProvider, status: string, reason?: unknown) {
+  const params = new URLSearchParams({ [kind]: status })
+  const known = (kind === 'google' ? GoogleReason : SignInReason).safeParse(reason)
+  if (kind === 'google' && status === 'partial' && (reason === 'gsc' || reason === 'ga4'))
+    params.set('missing', reason)
+  if (status === 'failed' && known.success) params.set('reason', known.data)
+  return path + '?' + params.toString()
+}
+
 export async function workspacePath(db: Database, actor: Principal, id: WorkspaceId, rest = '') {
   const { org, ws } = await pathNames(db, actor, id)
   return org && ws ? appPaths.workspace(org, ws, rest) : appPaths.dashboard()

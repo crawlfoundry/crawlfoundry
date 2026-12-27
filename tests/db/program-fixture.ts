@@ -1,6 +1,6 @@
 import { globSync } from 'node:fs'
 import type { RepositoryIntegration } from '@crawlfoundry/core/repository'
-import { capabilities } from '@crawlfoundry/server/capabilities'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import { agentServer, type Program } from '../agent.ts'
 import type { Connected, Prepared } from '../capabilities/prepared.ts'
 import { exampleRates } from '../keyword-orders.ts'

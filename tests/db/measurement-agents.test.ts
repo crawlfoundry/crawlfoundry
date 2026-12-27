@@ -7,10 +7,10 @@ import { sample as ai } from '@crawlfoundry/contracts/agent/ai-visibility'
 import { sample as local } from '@crawlfoundry/contracts/agent/local'
 import { sample as rank } from '@crawlfoundry/contracts/agent/rankings'
 import { questionsWithin, visibilityRunCents } from '@crawlfoundry/contracts/visibility'
-import { automationService, visibilityService } from '@crawlfoundry/core'
+import { automationService, countAnswers, visibilityService } from '@crawlfoundry/core'
 import { domainCheckService } from '@crawlfoundry/core/domain-checks'
 import { listScopes, organizations } from '@crawlfoundry/database'
-import { capabilities } from '@crawlfoundry/server/capabilities'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import { agentServer, everyRight, toQuery, type Program, type Reply } from '../agent.ts'
 import * as aiVisibility from '../capabilities/ai-visibility.ts'
 import * as locals from '../capabilities/local.ts'
@@ -117,6 +117,45 @@ await test('the same call twice counts once', async () => {
   }
   const [one, two] = await twice('/rankings/readings', reading)
   assert.deepEqual(two, one)
+})
+
+await test('entered homepages keep their path on save and on reading older answers', async () => {
+  await using use = new AsyncDisposableStack()
+  const { t, ask } = await world(use)
+  const { a } = t.fixture
+  const citations = ['https://garten.example']
+  const sources = ['https://beet.example']
+  const saved = data(
+    await ask('POST', '/ai/answers', {
+      promptId: ai.edited,
+      model: 'ChatGPT',
+      text: 'Ein Garten.',
+      citations,
+      sources,
+    }),
+  )
+  const stored = await t.admin.query(
+    `SELECT body->'citations' AS citations,body->'sources' AS sources
+     FROM data.document WHERE workspace_id=$1 AND id=$2`,
+    [a, saved.id],
+  )
+  const pages = { citations: ['https://garten.example/'], sources: ['https://beet.example/'] }
+  assert.deepEqual(stored.rows, [pages])
+
+  const old = await t.admin.query<{ id: string }>(
+    `INSERT INTO data.document(workspace_id,id,kind,title,body,created_at,updated_at,fingerprint)
+     SELECT workspace_id,gen_random_uuid(),kind,title,body || $3::jsonb,created_at,updated_at,repeat('c',64)
+     FROM data.document WHERE workspace_id=$1 AND id=$2 RETURNING id`,
+    [a, saved.id, JSON.stringify({ citations, sources })],
+  )
+  const id = old.rows[0]!.id
+  assert.partialDeepStrictEqual(data(await ask('GET', `/ai/answers/${id}`)), pages)
+  await countAnswers(t.app, new AbortController().signal)
+  const counted = await t.admin.query(
+    'SELECT page FROM data.visibility_citation WHERE workspace_id=$1 AND answer=$2 ORDER BY page',
+    [a, id],
+  )
+  assert.deepEqual(counted.rows, [{ page: 'beet.example/' }, { page: 'garten.example/' }])
 })
 
 await test('what a program deletes, it can bring back', async () => {

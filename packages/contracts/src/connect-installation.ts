@@ -16,6 +16,8 @@ export const ConnectProduct = z.enum([
   'domainSnapshot',
   'marketLinks',
   'visibility',
+  'text',
+  'agent',
 ])
 export type ConnectProduct = z.infer<typeof ConnectProduct>
 export const SupplyArea = z.enum(['data', 'answers'])
@@ -103,6 +105,24 @@ export const ConnectIssue = z.enum([
 export type ConnectIssue = z.infer<typeof ConnectIssue>
 export const ConnectResult = z.strictObject({ issue: ConnectIssue.nullable(), view: ConnectView })
 export type ConnectResult = z.infer<typeof ConnectResult>
+
+export const TextPreview = z.strictObject({
+  request: id,
+  proof: z.string().regex(/^[a-f0-9]{64}$/),
+  expiresAt: at,
+  payer: z.string().min(1).max(120),
+  availableCents: cents,
+  currency: z.literal('EUR'),
+  quantity: z.literal(1),
+  unitCents: cents,
+  feesCents: z.literal(0),
+  reused: z.literal(0),
+})
+export type TextPreview = z.infer<typeof TextPreview>
+export const TextConsent = TextPreview.pick({ proof: true, expiresAt: true }).extend({
+  confirmed: z.literal(true),
+})
+export type TextConsent = z.infer<typeof TextConsent>
 
 export const ConnectOrder = z.strictObject({
   id,

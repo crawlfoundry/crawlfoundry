@@ -8,6 +8,7 @@ import { auditGroups, Delta, IssueTable, PriorGroups } from './audit-issues.tsx'
 import { auditTime } from './audit-time.ts'
 import {
   healthLevel,
+  healthHistory,
   levelCounts,
   runHealth,
   type LevelCounts,
@@ -23,8 +24,8 @@ import {
   categories,
   comparison,
   gradeTone,
+  healthNote,
   httpErrors,
-  measuredRuns,
   ruleRows,
   useAuditStats,
 } from './audit-statistics-data.tsx'
@@ -348,7 +349,7 @@ function deviceStats(stats: RunStats, shift: DeviceShift | undefined): RunStats 
     errors: clamp(stats.errors + shift.errors),
     affected: clamp(stats.affected + shift.affected),
     noindex,
-    indexable: clamp(stats.indexable - (noindex - stats.noindex)),
+    indexable: clamp(stats.indexable - (noindex - stats.noindex) - shift.broken),
     http: { ...stats.http, clientError: clamp(stats.http.clientError + shift.broken) },
   }
 }
@@ -374,28 +375,20 @@ function HealthOverview({
   const broken = httpErrors(stats)
   const share = (value: number) => (checked > 0 ? Math.round((100 * value) / checked) : 0)
   const n = (value: number) => value.toLocaleString(locale)
-  // Runs carry their number where the server sends it, otherwise their position.
-  const history = measuredRuns(runs).flatMap((entry, index) => {
-    const value = entry.auditId === run.auditId ? score : runHealth(entry.stats)
-    const number = 'number' in entry && typeof entry.number === 'number' ? entry.number : index + 1
-    return value === null
-      ? []
-      : [
-          {
-            runNumber: number,
-            checkedAt: entry.checkedAt,
-            score: value,
-            affectedPages: entry.stats.affected,
-          },
-        ]
-  })
-  const prior = previous?.stats ? runHealth(previous.stats) : null
+  const desktop = useDevice() === 'desktop'
+  const note = desktop ? undefined : healthNote(t, previous, run)
+  const prior = !desktop && !note && previous?.stats ? runHealth(previous.stats) : null
+  const history = healthHistory(runs).map(({ fresh, ...point }) => ({
+    ...point,
+    note: fresh === undefined ? undefined : fresh ? t('asFreshRules', { count: fresh }) : t('asFresh'),
+  }))
   return (
     <HealthCard
       score={score}
       statusLabel={t(level === 'good' ? 'asGood' : level === 'fair' ? 'asFair' : 'asWeakLevel')}
       statusTone={gradeTone[level]}
       previousScore={prior}
+      note={note}
       locale={locale}
       facts={{ crawled: checked, httpErrors: broken, errorPages: stats.errors }}
       breakdown={[
@@ -459,10 +452,11 @@ function HealthOverview({
         goalAfter: t('asGoalAfter'),
         goalReached: t('asGoalReached'),
         zones: { weak: t('asWeakLevel'), fair: t('asFair'), good: t('asGood') },
-        trendHeading: (count) => t('asTrendHeading', { count }),
+        trendHeading: (count) => t('asTrendHeading', { count }) + (desktop ? ' · ' + t('dvMobile') : ''),
         trendDelta: (delta, first) => t('asTrendSinceRun', { delta, run: first }),
         trendEmpty: t('asOneRun'),
-        trendAriaLabel: (count) => t('asHealthTrendAria', { count }),
+        trendAriaLabel: (count) =>
+          t('asHealthTrendAria', { count }) + (desktop ? ' · ' + t('dvMobile') : ''),
         tooltipScore: t('asHealth'),
         tooltipAffected: t('auWithFindings'),
         runLabel: (count) => t('asRunNumber', { count }),

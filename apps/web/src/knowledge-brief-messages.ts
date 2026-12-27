@@ -97,6 +97,8 @@ export const knowledgeBriefMessages = {
   kxRead: ['Gelesen am', 'Read on'],
   kxUpdated: ['Geändert am', 'Updated on'],
   kxFrom: ['Woher', 'Origin'],
+  kxEditedByYou: ['von dir geändert', 'edited by you'],
+  kxEdited: ['bearbeitet', 'edited'],
   kxFromAnalysis: ['Aus deiner Website', 'From your website'],
   kxOutdated: ['Dieses Zitat steht nicht mehr auf der Seite.', 'This quote is no longer on the page.'],
   kxNoQuote: ['Zu dieser Aussage gibt es kein Zitat.', 'There is no quote for this statement.'],
@@ -178,6 +180,15 @@ export const knowledgeBriefMessages = {
     'Der Zugang zum Modell fehlt oder ist gesperrt.',
     'Access to the model is missing or blocked.',
   ],
+  kxNoText: [
+    'Zu wenig Text. Deine Website zeigt den Inhalt vielleicht erst im Browser.',
+    'Too little text. Your website may only show its content in a browser.',
+  ],
+  kxExpiredEntry: ['abgelaufen', 'expired'],
+  kxStoppedResult: [
+    '{pages} Seiten gelesen · {count} neue Aussagen',
+    '{pages} pages read · {count} new statements',
+  ],
   kxUnreachable: ['Deine Website hat nicht geantwortet.', 'Your website did not respond.'],
   kxBadAnswer: ['Das Modell hat unbrauchbar geantwortet.', 'The model gave an unusable answer.'],
   kxUnknown: ['Die Antwort des Modells ging verloren.', 'The answer of the model was lost.'],
@@ -228,12 +239,21 @@ export const knowledgeBriefMessages = {
     'Analyze {pages, plural, one {one page} other {# pages}}',
   ],
   kxRequests: ['Anfragen an das Modell', 'Requests to the model'],
-  kxTenPages: ['Je zehn Seiten eine Anfrage.', 'One request for every ten pages.'],
+  kxTenPages: [
+    'Je zehn Seiten eine Anfrage. Pro Seite zählen etwa die ersten 5.500 Zeichen.',
+    'One request per ten pages. About the first 5,500 characters of each page count.',
+  ],
   kxUnchanged: [
     'Unveränderte Seiten kosten nichts. Wie viele es sind, zeigt sich erst beim Lesen. Du zahlst nur, was wirklich anfällt.',
     'Unchanged pages cost nothing. How many there are only shows while reading. You pay only what is actually used.',
   ],
   kxStart: ['Auswerten · {price}', 'Analyze · {price}'],
+  kxConnectPayer: ['Connect · Guthaben von {name}', 'Connect · Balance of {name}'],
+  kxConnectTerms: [
+    'Connect sendet nur geänderte Ausschnitte an ein Modell ohne Speicherung. Du zahlst nur für abgeholte, brauchbare Ergebnisse. Unveränderte Seiten sind kostenlos. Keine weiteren Gebühren.',
+    'Connect sends only changed excerpts to a model that does not retain them. You pay only for usable results your installation collects. Unchanged pages are free. No extra fees.',
+  ],
+  kxConnectStart: ['Für höchstens {price} auswerten', 'Analyze for up to {price}'],
   kxNewPrice: [
     'Der Preis war abgelaufen oder hat sich geändert. Hier ist der neue.',
     'The price had expired or changed. Here is the new one.',

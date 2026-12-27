@@ -311,7 +311,7 @@ function answers(path: string, body: Body): { usd: string; result: Body } {
     const total = 20 + (seed(target.keyword) % 180)
     const size = Math.min(Number(body.limit), total)
     const items = Array.from({ length: size }, (_, index) => ({
-      platform: 'google',
+      platform: index % 2 ? 'chat_gpt' : 'google',
       question: `${text.question[index % 5]!} ${target.keyword}${index < 5 ? '' : ' ' + String(index)}`,
       answer: said(target.keyword, body),
       sources: [0, 1, 2].map((step) => source((seed(target.keyword) + index * 2 + step) % 24)),

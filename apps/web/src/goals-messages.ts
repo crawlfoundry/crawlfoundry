@@ -86,7 +86,6 @@ export const goalMessages = {
     'Google Analytics withholds very small values.',
   ],
   glConnectTitle: ['Ziele kommen aus Google Analytics', 'Goals come from Google Analytics'],
-  glConnect: ['Google Analytics verbinden', 'Connect Google Analytics'],
   glOnlyGoogle: ['Nur Google Analytics kennt Ziele', 'Only Google Analytics knows goals'],
   glOnlyGoogleNote: [
     'Deine Besucher zählt gerade {source}.',

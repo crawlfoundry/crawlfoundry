@@ -9,6 +9,7 @@ import {
   AnalysisRun,
   StatementArea,
   Statements,
+  UnreadablePage,
   type Proposal,
   type Statement,
   type StatementKey,
@@ -65,9 +66,10 @@ export function review(
   target: StatementKey | null,
   decision: Statement['state'],
   content: string,
+  moved = false,
 ) {
   const { id, version, area, page, quote, origin } = entry
-  const claim = { id, version, area, page, quote, origin }
+  const claim = { id, version, area, page, quote, origin, edited: moved || entry.text !== content }
   return value(
     tx,
     z.boolean(),
@@ -77,13 +79,17 @@ export function review(
 }
 
 // Pages of the latest check of this website, the important ones first.
-const Inventory = z.strictObject({ audit: z.uuid(), origin: z.string(), paths: z.array(z.string()) })
+const Inventory = z.strictObject({
+  audit: z.uuid(),
+  origin: z.string(),
+  pages: z.array(z.strictObject({ path: z.string(), lang: z.string().nullable() })),
+})
 export function inventory(tx: Tx, s: Scope) {
   return value(tx, Inventory.nullable(), sql`jobs.knowledge_pages(${s.site})`)
 }
 
 export const Plan = z.strictObject({
-  language: AnalysisInput.shape.language,
+  language: z.string().regex(/^[a-z]{2,3}$/),
   groups: AnalysisInput.shape.groups,
   audit: z.uuid(),
   origin: PublicHttpsOrigin,
@@ -93,6 +99,16 @@ export const Plan = z.strictObject({
   maximumCents: z.int().positive(),
   supplierCents: z.int().positive(),
   payer: z.enum(['supplier', 'wallet']),
+  connect: z
+    .strictObject({
+      grantId: z.uuid(),
+      payer: z.string(),
+      priceVersion: z.int().positive(),
+      revision: z.int().nonnegative(),
+      rulesRevision: z.int().nonnegative(),
+      usd: DecimalAmount,
+    })
+    .optional(),
   binding: z.string(),
 })
 export type Plan = z.infer<typeof Plan>
@@ -128,15 +144,32 @@ const Lease = z.strictObject({
   site: WorkspaceId,
 })
 type Lease = z.infer<typeof Lease>
+const Dispatch = z.strictObject({
+  fingerprints: z.record(PagePath, z.string()),
+  gone: z.array(z.uuid()),
+  found: z.array(z.uuid()),
+  short: z.int().nonnegative(),
+  reused: z.int().nonnegative(),
+  skipped: z.int().nonnegative(),
+  unreadable: z.array(UnreadablePage).max(10).optional(),
+})
+export type Dispatch = z.infer<typeof Dispatch>
 const Group = Lease.extend({
+  dispatch: Dispatch.optional(),
   plan: Plan,
   stop: z.enum(['cancelled', 'no_access', 'unknown_receipt', 'interrupted']).nullable(),
   processed: z.int().nonnegative(),
   receipts: z.array(DecimalAmount),
   known: z.record(z.string(), z.string()),
-  // Confirmed quotes on the pages of this group.
+  // Confirmed and proposed quotes on the pages of this group.
   quotes: z.array(
-    z.strictObject({ id: z.uuid(), area: StatementArea, page: z.string(), quote: z.string() }),
+    z.strictObject({
+      id: z.uuid(),
+      area: StatementArea,
+      page: z.string(),
+      quote: z.string(),
+      proposed: z.boolean().optional(),
+    }),
   ),
 })
 export type Group = z.infer<typeof Group>
@@ -157,6 +190,18 @@ export function allowed(db: Database, group: Lease, send: boolean) {
   const run = send ? db.entry : db.process
   return run((tx) => value(tx, z.boolean(), sql`jobs.check_knowledge(${lease(group)},${send})`))
 }
+export function mayCollect(db: Database, group: Group) {
+  return db.entry((tx) => value(tx, z.boolean(), sql`jobs.collect_connect_knowledge(${lease(group)})`))
+}
+export function dispatch(db: Database, group: Group, detail: Dispatch) {
+  return db.entry((tx) =>
+    value(
+      tx,
+      z.boolean(),
+      sql`jobs.dispatch_connect_knowledge(${lease(group)},${JSON.stringify(detail)}::jsonb)`,
+    ),
+  )
+}
 export async function deliver(db: Database, packets: string[]) {
   await db.process(async (tx) => {
     for (const packet of packets) await tx.execute(sql`SELECT pg_notify('cf_knowledge',${packet})`)
@@ -167,10 +212,13 @@ export type Batch = {
   // replaces: the claim whose quote is gone.
   items: (Proposal & { replaces?: string })[]
   gone: string[]
+  found?: string[]
+  short?: number
   // Pages with a usable answer.
   fingerprints: Record<string, string>
   reused: number
   skipped: number
+  unreadable?: AnalysisRun['unreadable']
   // Nothing was charged and the same group may be asked again.
   busy: boolean
   usd: string | null
@@ -180,7 +228,16 @@ export type Batch = {
 }
 // Only the holder of the lease gets through, and only once. So it may be repeated.
 export async function finish(db: Database, group: Group, batch: Batch) {
+  if (group.plan.connect)
+    return db.entry((tx) =>
+      value(
+        tx,
+        z.boolean(),
+        sql`jobs.finish_connect_knowledge(${lease(group)},${JSON.stringify(batch)}::jsonb)`,
+      ),
+    )
   await db.entry((tx) =>
     tx.execute(sql`SELECT jobs.finish_knowledge(${lease(group)},${JSON.stringify(batch)}::jsonb)`),
   )
+  return false
 }

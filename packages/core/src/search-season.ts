@@ -18,9 +18,9 @@ function unbroken(months: readonly TrendMonth[]) {
   while (first > 0 && follows(months[first - 1]!.month, months[first]!.month)) first--
   return months.slice(Math.max(0, first))
 }
+const monthIndex = (name: string) => Number(name.slice(0, 4)) * 12 + monthOf(name)
 function follows(a: string, b: string) {
-  const index = (name: string) => Number(name.slice(0, 4)) * 12 + monthOf(name)
-  return index(b) - index(a) === 1
+  return monthIndex(b) - monthIndex(a) === 1
 }
 
 export type Seasonal = {
@@ -41,7 +41,12 @@ export function seasonOf(all: readonly TrendMonth[]): Seasonal {
   for (let end = months.length; end >= 12; end -= 12) years.push(months.slice(end - 12, end))
   const means = years.map((year) => mean(year.map(({ volume }) => volume)))
   const [last, previous] = means
-  const recent = all.slice(-12).map(({ volume }) => volume)
+  const latest = all.at(-1)
+  const recent = latest
+    ? all
+        .filter(({ month }) => monthIndex(month) > monthIndex(latest.month) - 12)
+        .map(({ volume }) => volume)
+    : []
   const known = {
     average: recent.length ? Math.round(last ?? mean(recent)) : null,
     yearChange: last !== undefined && previous ? Math.round((last / previous - 1) * 1000) / 10 : null,

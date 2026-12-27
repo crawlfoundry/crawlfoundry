@@ -13,7 +13,7 @@ import {
   check,
   foreignKey,
 } from 'drizzle-orm/pg-core'
-import { jobs, workspace, organization, millis, money, billing } from './tenant-schema.ts'
+import { jobs, workspace, organization, organizations, millis, money, billing } from './tenant-schema.ts'
 import { counters, computePrices, ledgerEvents, limits } from './billing-schema.ts'
 import { operation } from './audit-schema.ts'
 
@@ -408,6 +408,37 @@ export const connectGrants = billing
   )
   .enableRLS()
 
+export const connectMail = billing
+  .table(
+    'connect_mail',
+    {
+      grantId: uuid('grant_id')
+        .notNull()
+        .references(() => connectGrants.id, { onDelete: 'cascade' }),
+      eventId: uuid('event_id').notNull(),
+      approver: text().notNull(),
+      attempts: integer().notNull(),
+      template: integer().notNull(),
+      language: text().notNull(),
+      state: text().notNull(),
+      providerId: text('provider_id'),
+      addressHash: text('address_hash'),
+      unsubscribeHash: text('unsubscribe_hash').notNull(),
+      createdAt: millis('created_at').notNull(),
+      finishedAt: millis('finished_at'),
+      stoppedAt: millis('stopped_at'),
+    },
+    (t) => [
+      primaryKey({ columns: [t.grantId, t.eventId] }),
+      check('connect_mail_template', sql`${t.template} between 1 and 5`),
+      check('connect_mail_language', sql`${t.language} in ('de','en')`),
+      check('connect_mail_state', sql`${t.state} in ('sending','sent','failed','retry','exhausted')`),
+      index('connect_mail_day').on(t.createdAt),
+      index('connect_mail_unsubscribe').on(t.unsubscribeHash),
+    ],
+  )
+  .enableRLS()
+
 // The operator grants a local organization a spending ceiling. This is
 // neither a second wallet nor a new remote payer or signing identity.
 export const connectAllocations = billing
@@ -456,6 +487,51 @@ export const connectPayments = billing
       check(
         'connect_payment_evidence',
         sql`${t.bankReference} ~ '^[0-9a-f]{64}$' and ${t.evidenceHash} ~ '^[0-9a-f]{64}$' and ${t.accountHash} ~ '^[0-9a-f]{64}$' and ${t.bankReference}<>${t.evidenceHash}`,
+      ),
+    ],
+  )
+  .enableRLS()
+
+// Created in connect_links.sql. The link and sale stay on their original ledgers.
+export const connectOrders = billing
+  .table(
+    'connect_order',
+    {
+      id: uuid().primaryKey(),
+      grantId: uuid('grant_id').notNull(),
+      organizationId: uuid('organization_id').notNull(),
+      source: text().notNull(),
+      product: text().notNull(),
+      maximum: integer().notNull(),
+      charged: integer(),
+      state: text().notNull(),
+      acceptedAt: millis('accepted_at').notNull(),
+      settledAt: millis('settled_at'),
+      saleId: uuid('sale_id'),
+      textIntent: jsonb('text_intent'),
+      usd: numeric(),
+      priceVersion: integer('price_version'),
+    },
+    (t) => [
+      foreignKey({
+        name: 'connect_order_grant_id_fkey',
+        columns: [t.grantId],
+        foreignColumns: [connectGrants.id],
+      }),
+      foreignKey({
+        name: 'connect_order_organization_id_fkey',
+        columns: [t.organizationId],
+        foreignColumns: [organizations.id],
+      }),
+      unique('connect_order_sale_id_key').on(t.saleId),
+      index('connect_order_month').on(t.organizationId, t.acceptedAt),
+      check(
+        'connect_order_source_check',
+        sql`${t.source} in ('keyword','market','discovery','visibility','area','agent','text')`,
+      ),
+      check(
+        'connect_order_tariff',
+        sql`(${t.usd} is null)=(${t.priceVersion} is null) and ${t.usd}>0 and ${t.priceVersion}>0`,
       ),
     ],
   )

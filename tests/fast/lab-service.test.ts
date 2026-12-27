@@ -10,6 +10,7 @@ import {
   browserLaunchArgs,
   cacheLifetime,
   diagnose,
+  labAgent,
   LabBrowserRunner,
   sanitizeBrowserEnv,
 } from '../../apps/lab/src/measure.ts'
@@ -274,6 +275,19 @@ await test('lab pool enforces queue timeout, memory pause and hang watchdog', as
   fastStall.submit({ origin, path: '/hang2' }, AbortSignal.timeout(5000)).catch(() => undefined)
   await sleep(60)
   assert.equal(stalled, 1)
+})
+
+await test('lab requests identify the device and a user request or the supplied contact', () => {
+  const mobile = labAgent('131', false)
+  assert.match(
+    mobile,
+    /Android.*Chrome\/131 Mobile Safari.*CrawlFoundry\/0\.1 \(user-requested site audit\)$/,
+  )
+  assert.match(labAgent('131', true), /X11.*Chrome\/131 Safari.*\(user-requested site audit\)$/)
+  assert.equal(
+    labAgent('131', false, 'crawler@site.example'),
+    mobile.replace('user-requested site audit', '+mailto:crawler@site.example'),
+  )
 })
 
 await test('lab security checks reject private, mixed, own and non-IPv4 DNS answers and enforce IP pinning', async () => {

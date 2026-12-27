@@ -91,7 +91,11 @@ await test('a schedule takes bought figures by their age and nothing else', asyn
   const older = await add('tulpen kaufen')
   await measured(older, 50)
   const fresh = await add('nelken kaufen')
-  await measured(fresh, 5)
+  await measured(fresh, 45)
+  await t.admin.query('UPDATE data.keyword_reading SET fetched_at=$2 WHERE keyword_id=$1', [
+    fresh,
+    Date.now() - 5 * day,
+  ])
   await add('astern kaufen') // never measured
   await measured(await add('lilien kaufen'), 60, 'manual') // entered by hand
   const twin = await add('dahlien kaufen') // measured again for its other device
@@ -165,7 +169,10 @@ await test('a schedule takes bought figures by their age and nothing else', asyn
   })
 
   await suite.test('a month later the figures of the last date are old again', async () => {
-    await t.admin.query('UPDATE data.keyword_reading SET observed_at=observed_at-$1::bigint', [28 * day])
+    await t.admin.query(
+      'UPDATE data.keyword_reading SET observed_at=observed_at-$1::bigint,fetched_at=fetched_at-$1::bigint',
+      [28 * day],
+    )
     // Sorting, marking and adding change nothing about it.
     for (const change of [
       { type: 'priority' as const, priority: 'high' as const },

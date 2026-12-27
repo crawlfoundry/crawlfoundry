@@ -71,6 +71,7 @@ await test('a person connects a repository and one approval brings an agent chan
     'web/token.html': 'x',
     '.github/workflows/ci.yml': 'on: push',
   })
+  hub.state.all = true
   const directory = await mkdtemp(join(tmpdir(), 'cf-gh-store-'))
   ctx.after(() => rm(directory, { recursive: true, force: true }))
   const context = { origin, epoch: t.epoch, connectionKey: randomBytes(32) }
@@ -236,6 +237,16 @@ await test('a person connects a repository and one approval brings an agent chan
         access: 'merge',
       },
     )
+    assert.ok(saved.connection)
+    const listed = await t.app.read(owner, (tx) => store.githubAccounts(tx, t.fixture.org, a))
+    assert.equal(listed?.accounts.find((row) => row.installationId === 23)?.state, 'all')
+    assert.deepEqual(listed?.projects.map((row) => row.repositoryId).sort(), [45, 47])
+    const second = { ...saved.connection, repositoryId: 47, repo: 'news' }
+    await assert.rejects(github.integration.forge.readVersion(second), forbidden)
+    await assert.rejects(
+      github.integration.forge.readVersion({ ...saved.connection, workspaceId: b }),
+      forbidden,
+    )
     assert.equal((await request(base + '/repository', connection)).status, 409)
     assert.match((await request(base + '/repository/check', {})).text, /"reachable":true/)
     // Installing for more repositories returns through a fresh sign-in.
@@ -250,6 +261,32 @@ await test('a person connects a repository and one approval brings an agent chan
     const signIn = await back(origin + '/api/v1/github/installed?installation_id=999')
     assert.match(signIn.headers.get('location') ?? '', /^https:\/\/github\.com\/login\/oauth\/authorize/)
     assert.equal(hub.writes.length, 0)
+  })
+
+  await ctx.test('revocation and a narrower selection never redirect the website', async () => {
+    const { connection: saved } = await view()
+    assert.ok(saved)
+    const read = () => github.integration.forge.readVersion(saved)
+    const refresh = async () => {
+      const url = urlOf(await request(base + '/repository/authorize', { action: 'start' }))
+      const reply = await back(origin + '/api/v1/github/callback?code=usercode&state=' + stateOf(url))
+      assert.match(reply.headers.get('location') ?? '', /github=choose$/)
+    }
+    await read()
+    hub.state.revoked = true
+    await assert.rejects(read())
+    hub.state.revoked = false
+    hub.state.all = false
+    hub.state.removed = true
+    await refresh()
+    const listed = await t.app.read(owner, (tx) => store.githubAccounts(tx, t.fixture.org, a))
+    assert.equal(listed?.accounts.find((row) => row.installationId === 23)?.state, 'ready')
+    await assert.rejects(read())
+    assert.equal((await view()).connection?.repositoryId, 45)
+    assert.equal(hub.writes.length, 0)
+    hub.state.removed = false
+    hub.state.all = true
+    await refresh()
   })
 
   const source = await proposer(t)
@@ -339,6 +376,7 @@ await test('a person connects a repository and one approval brings an agent chan
     await assert.rejects(taskSource(t.app, owner, a, github.reader, w.claim), forbidden)
     await assert.rejects(taskSource(t.app, source, b, github.reader, w.claim))
     await assert.rejects(w.read({ runId: randomUUID() }), conflict)
+    await assert.rejects(w.read({ repositoryId: 47 }))
     for (const path of ['../x.html', '.github/workflows/ci.yml', 'web/.env', 'other/index.html'])
       await assert.rejects(
         w.propose({ change: { ...w.proposal.change, files: [{ path, content: 'x' }] } }),

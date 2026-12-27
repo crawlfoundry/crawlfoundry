@@ -19,7 +19,13 @@ const message = z.strictObject({
 async function main(data: unknown) {
   traceLocalWork('worker')
   const { url, epoch, autocomplete, suggestionSet, simulatedRates, site } = message.parse(data)
-  const db = await openDatabase({ url, epoch, policy, role: 'worker' })
+  const db = await openDatabase({
+    url,
+    epoch,
+    policy,
+    role: 'worker',
+    ...(autocomplete && { task: 'suggestions' as const }),
+  })
   if (autocomplete) await suggestionWorker(db, autocomplete, z.uuid().parse(suggestionSet), true)
   const orders = simulatedRates
     ? { rates: simulatedRates, simulate: (await import('../tests/keyword-supplier.ts')).demoTransport() }

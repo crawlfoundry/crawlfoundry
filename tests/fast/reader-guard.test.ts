@@ -20,7 +20,7 @@ await test('a durable key keeps working across simulated hours within its reques
     window: 60000,
     now: () => clock,
     touch: (_db, actor) => {
-      if (actor.kind !== 'session') touched.push(actor.digest)
+      if ('digest' in actor) touched.push(actor.digest)
       return Promise.resolve()
     },
   })

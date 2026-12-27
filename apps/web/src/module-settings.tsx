@@ -1,77 +1,14 @@
 import './module-settings.css'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Feature, type ModuleEffects, type Modules } from '@crawlfoundry/contracts/modules'
-import { Button, Icon, Notice, Panel, Switch, type SymbolName } from '@crawlfoundry/ui'
+import { Button, Icon, Notice, Panel, Switch } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { ProblemReference } from './evidence.tsx'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { errorLabel } from './api.ts'
 import { announce } from './closure-api.ts'
 import type { Label } from './messages.ts'
-
-type Task = 'find' | 'measure' | 'work'
-type Shown = { task: Task; icon: SymbolName; name: Label; use: Label; rest: Label }
-const modules: Record<Feature, Shown> = {
-  keywords: {
-    task: 'find',
-    icon: 'search',
-    name: 'keywords',
-    use: 'moKeywords',
-    rest: 'moKeywordsOff',
-  },
-  competition: {
-    task: 'find',
-    icon: 'globe',
-    name: 'competition',
-    use: 'moCompetition',
-    rest: 'moCompetitionOff',
-  },
-  backlinks: {
-    task: 'find',
-    icon: 'link',
-    name: 'backlinks',
-    use: 'moBacklinks',
-    rest: 'moBacklinksOff',
-  },
-  visibility: {
-    task: 'measure',
-    icon: 'bot',
-    name: 'visibility',
-    use: 'moVisibility',
-    rest: 'moVisibilityOff',
-  },
-  monitoring: {
-    task: 'measure',
-    icon: 'activity',
-    name: 'monitoring',
-    use: 'moMonitoring',
-    rest: 'moMonitoringOff',
-  },
-  googleSearch: {
-    task: 'measure',
-    icon: 'trend',
-    name: 'googleSearch',
-    use: 'moGoogle',
-    rest: 'moGoogleOff',
-  },
-  // The label `content` names the skip link of the page.
-  content: { task: 'work', icon: 'pages', name: 'ctTitle', use: 'moContent', rest: 'moContentOff' },
-  agents: { task: 'work', icon: 'jobs', name: 'agents', use: 'moAgents', rest: 'moAgentsOff' },
-  reports: { task: 'work', icon: 'chart', name: 'reports', use: 'moReports', rest: 'moReportsOff' },
-  knowledge: {
-    task: 'work',
-    icon: 'book',
-    name: 'knowledge',
-    use: 'moKnowledge',
-    rest: 'moKnowledgeOff',
-  },
-}
-const order = Object.keys(modules)
-const tasks = [
-  { id: 'find', title: 'moFind', text: 'moFindText' },
-  { id: 'measure', title: 'moMeasure', text: 'moMeasureText' },
-  { id: 'work', title: 'moWork', text: 'moWorkText' },
-] as const satisfies { id: Task; title: Label; text: Label }[]
+import { inOrder, modules, tasks } from './module-list.ts'
 
 // Only what the line does not say already: new fetches never start.
 const besides = (feature: Feature, effect: ModuleEffects[Feature] | undefined): Label[] =>
@@ -99,12 +36,18 @@ function Selection({
   const { t, client, href, go, feed } = usePage()
   const { run, pending, error, clear } = useCommand()
   const [wish, want] = useState<Wish>()
+  // The switch pressed while the one before is still being saved.
+  const [next, line] = useState<Wish>()
   const data = answer && answer.organizationVersion > loaded.organizationVersion ? answer : loaded
   const available = data.available ?? Feature.options
   const allowed = (feature: Feature) => data.installation.includes(feature)
   const active = (feature: Feature) =>
     allowed(feature) &&
-    (pending && wish?.feature === feature ? wish.enabled : data.organization.includes(feature))
+    (next?.feature === feature
+      ? next.enabled
+      : pending && wish?.feature === feature
+        ? wish.enabled
+        : data.organization.includes(feature))
   const text = (label: Label) => t(label)
 
   const latest = () => client.modules(new AbortController().signal)
@@ -121,9 +64,8 @@ function Selection({
         text: t('arcUndo'),
         run: async () => {
           const back = { feature, enabled: !enabled }
-          await save(back, await latest())
+          await feed.own(async () => keep(await save(back, await latest())))
           tell(back)
-          feed.refresh()
         },
       },
     })
@@ -133,18 +75,23 @@ function Selection({
     announce()
     run(async () => {
       // Somebody else may have switched another module meanwhile.
-      const saved = await save(next, again ? await latest() : data)
+      const saved = await feed.own(async () => save(next, again ? await latest() : data))
       tell(next)
       return saved
     }, keep)
   }
+  // It needs the access and the version the first change came back with. After a failure the
+  // message stays instead.
+  useEffect(() => {
+    if (pending || !next) return
+    line(undefined)
+    if (!error) change(next)
+  }, [pending, next])
 
   return (
     <>
       {tasks.map((task) => {
-        const items = available
-          .filter((feature) => modules[feature].task === task.id)
-          .sort((a, b) => order.indexOf(a) - order.indexOf(b))
+        const items = inOrder(available).filter((feature) => modules[feature].task === task.id)
         if (!items.length) return null
         return (
           <Panel
@@ -225,9 +172,10 @@ function Selection({
                       disabled={!allowed(feature)}
                       title={allowed(feature) && on ? tip : undefined}
                       change={() => {
-                        if (pending) return
+                        const pressed = { feature, enabled: !on }
+                        if (pending) return line(pressed)
                         clear()
-                        change({ feature, enabled: !on })
+                        change(pressed)
                       }}
                     />
                   </li>
@@ -245,8 +193,8 @@ function Selection({
 export function ModuleSettings() {
   const { client, t } = usePage()
   const query = useSiteQuery(['modules'], client.modules)
-  // A change renews the access to the website, so the page reads everything again. Until then the
-  // answer of the change stands in, and the page stays as it is.
+  // A change renews the access to the website. Until the list has loaded again the answer of the
+  // change stands in, and the page stays as it is.
   const [answer, keep] = useState<Modules>()
   const data = query.data ?? answer
   if (!data) return <ResultPanel query={query}>{() => null}</ResultPanel>

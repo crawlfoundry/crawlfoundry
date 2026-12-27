@@ -46,6 +46,16 @@ Diese Teile sind heute offen. Weitere Bereiche folgen und erscheinen im OpenAPI-
 | `/keywords/data/preview`                                   | Preis von Kennzahlen oder Suchergebnissen zu Keywords       |
 | `/purchases`, `/purchases/{previewId}/approval`            | Kaufen, was eine Vorschau gezeigt hat, um Freigabe bitten   |
 
+## Google-Properties
+
+Für eine Website zeigen `GET /search-console/properties` und `GET /visitor-sources/properties` die passenden Properties vorhandener Konten. In MCP nutzt du `search_performance` oder `visitors` mit `view: "properties"`. Nur wer angemeldet ist und die Website verwalten darf, kann die Freigabe bei Google starten.
+
+Die folgenden Aufrufe im Browser brauchen die Sitzungs- und Zugriffsangaben unter `/api/v1/workspaces/{workspaceId}/google`.
+
+- `POST /begin` mit `{"providers":["gsc","ga4"],"label":"Studio","shared":false}` liefert `{url,providers}`. Du kannst einen oder beide Dienste je einmal angeben. Nur freigeschaltete Dienste werden angefragt. Bleibt keiner übrig, erhältst du 403. Die bisherigen Formen `{provider,label,shared}` und `{provider,renew}` liefern weiter `{url}`. Beim Erneuern wird der gemeinsam verbundene Dienst mit angefragt, wenn er freigeschaltet ist.
+- Öffne `url` im selben Browser. Du kehrst zum ersten freigegebenen Dienst zurück. Die Adresse enthält `?google=<accountId>` oder bei nur einer von zwei Freigaben `?google=partial&missing=ga4` (oder `gsc`). Beim Abbruch steht dort `?google=cancelled`. Bei leeren oder unerwarteten Rechten steht dort `?google=failed&reason=missing_scope`. Erneuerst du mit einem Google-Konto, das die verbundene Property nicht sieht, steht dort `?google=failed&reason=other_account` und der bisherige Zugang bleibt.
+- `POST /choices` mit `{"fresh":true}` liefert `{gsc,ga4}`. Jeder Dienst liefert `{ok:true,found,suggestion}` oder `{ok:false,issue}`. `found` enthält dieselben Konten, Treffer und Fehler je Konto wie `POST /find`. Domain-Properties stehen vor URL-Präfixen. Analytics braucht einen Webdatenstrom mit derselben Domain. Der Vorschlag ist der erste Treffer für die ganze Website. Er ist `null`, wenn nur ein Verzeichnis passt oder mehrere Analytics-Properties infrage kommen. Du wählst die Property selbst.
+
 ## Eingaben senden
 
 `GET` und `DELETE` nehmen ihre Eingaben aus der Adresse:

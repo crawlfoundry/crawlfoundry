@@ -9,9 +9,23 @@ import { operatorInput } from '../../deploy/receipts.ts'
 import { openDatabase, installation } from '@crawlfoundry/database'
 import { policy, digest } from '@crawlfoundry/core'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
-import { Capabilities, OperatorStatus, OperatorDiagnostics } from '@crawlfoundry/contracts/session'
+import { requestLanguage } from '../../apps/server/src/language.ts'
+import { AccountState } from '@crawlfoundry/contracts/account'
+import { ModuleDefaults, Modules } from '@crawlfoundry/contracts/modules'
+import { SetupSources } from '@crawlfoundry/contracts/provider-settings'
+import {
+  AutomaticBackup,
+  Capabilities,
+  SetupChecked,
+  SetupServices,
+  SetupProgress,
+  OperatorStatus,
+  OperatorDiagnostics,
+} from '@crawlfoundry/contracts/session'
 import { blankInstallation } from '../../tools/local.ts'
 import { secret } from '../../tools/postgres.ts'
+import { agentServer, origin } from '../agent.ts'
+import { setup } from '../setup.ts'
 
 await test('an empty installation can be claimed once with a live local ticket and remains free of work until confirmation', async () => {
   await using t = await blankInstallation({ worker: false })
@@ -29,12 +43,15 @@ await test('an empty installation can be claimed once with a live local ticket a
     assert.equal((await post('/demo', { profile: 'owner' })).status, 404)
     assert.equal((await post('/login', owner)).status, 400)
     assert.equal((await post('/setup', owner)).status, 400)
+    const check = (code: string) => post('/setup/check', { code })
+    assert.equal((await check('a'.repeat(32))).status, 403)
     const claim = (code: string) => post('/setup', { ...owner, code })
     assert.equal((await claim(secret().slice(0, 32))).status, 403)
     await assert.rejects(issueCode(t.urls.app, t.epoch), /migration role/)
     await assert.rejects(issueCode(t.urls.migrate, crypto.randomUUID()), /closed/)
     const expired = await issueCode(t.urls.migrate, t.epoch)
     await admin.query('UPDATE app.installation SET setup_until=1')
+    assert.equal((await check(expired)).status, 403)
     assert.equal((await claim(expired)).status, 403)
     const old = await issueCode(t.urls.migrate, t.epoch)
     const live = await issueCode(t.urls.migrate, t.epoch)
@@ -42,6 +59,13 @@ await test('an empty installation can be claimed once with a live local ticket a
     const stored = await admin.query<{ setup_hash: string }>('SELECT setup_hash FROM app.installation')
     assert.equal(stored.rows[0]?.setup_hash, digest(live))
     await assert.rejects(installation.checkTicket(worker, digest(live)), { code: 'forbidden' })
+    assert.equal((await check(old)).status, 403)
+    for (let i = 0; i < 2; i++) {
+      const checked = await check(live)
+      assert.equal(checked.headers.has('set-cookie'), false)
+      assert.deepEqual(SetupChecked.parse(await checked.json()), { valid: true })
+    }
+    assert.equal((await post('/setup/check?code=unused', { code: live })).status, 400)
     const attempts = await Promise.all([claim(live), claim(live), claim(live)])
     assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 403, 403])
     const won = attempts.find((r) => r.ok)
@@ -53,6 +77,7 @@ await test('an empty installation can be claimed once with a live local ticket a
     assert.ok(cookie)
     assert.equal((await claim(live)).status, 403)
     assert.equal((await status()).setup, false)
+    assert.equal((await check(live)).status, 403)
     await assert.rejects(issueCode(t.urls.migrate, t.epoch), /closed/)
     const get = (path: string) => fetch(root + path, { headers: { cookie } })
     const data = Dashboard.parse(await (await get('/dashboard')).json())
@@ -77,6 +102,75 @@ await test('an empty installation can be claimed once with a live local ticket a
       1,
     )
     assert.equal((await fetch(root + '/operator')).status, 401)
+    const guideHeaders = { ...headers, cookie, 'X-Crawl-Session': data.identity.session }
+    const guide = (path: string, body?: unknown) =>
+      fetch(root + '/operator/setup' + path, {
+        headers: guideHeaders,
+        ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+      })
+    const state = async () => SetupProgress.parse(await (await guide('')).json())
+    const initial = await state()
+    assert.equal(initial.finished, false)
+    const change = {
+      ...initial,
+      mode: 'platform',
+      last: 'services',
+      done: ['mode'],
+      skipped: ['payments'],
+    }
+    assert.equal((await guide('', { ...change, token: 'private' })).status, 400)
+    assert.equal((await guide('', { ...change, skipped: ['mode'] })).status, 400)
+    assert.equal((await guide('', change)).status, 200)
+    assert.equal((await guide('', change)).status, 409)
+    assert.deepEqual(await state(), { ...change, version: 1 })
+    assert.equal((await status()).signup, 'closed')
+    assert.equal((await guide('', { ...change, version: 1, finished: true })).status, 200)
+    assert.equal((await state()).finished, true)
+    const sources = SetupSources.parse(await (await guide('/sources')).json())
+    assert.equal(sources.connected, false)
+    assert.deepEqual(sources.offersSuppliers, [])
+    assert.deepEqual(sources.uses, {
+      seo: 'missing',
+      answers: 'missing',
+      texts: 'missing',
+      agents: 'missing',
+      mail: 'missing',
+    })
+    assert.deepEqual(sources.providers.find((p) => p.provider === 'openrouter')?.uses, [
+      'answers',
+      'agents',
+    ])
+    const healthView = async () => SetupServices.parse(await (await guide('/services')).json())
+    const before = await healthView()
+    assert.deepEqual(before.backup, { ready: false, reason: 'unavailable' })
+    assert.equal(SetupServices.safeParse({ ...before, backup: undefined }).success, false)
+    const now = Date.now()
+    const automatic = { mode: 'on', seen: now, next: now + 60000, private: 'hidden' }
+    const verified = { ...automatic, at: now - 1000, verified: now }
+    for (const [snapshot, expected, reason] of [
+      [{ mode: 'off' }, 'off', 'disabled'],
+      [automatic, 'waiting', 'waiting'],
+      [{ ...automatic, running: true }, 'running', 'waiting'],
+      [verified, 'ok', null],
+      [{ ...verified, requested: now }, 'waiting', null],
+      [{ ...verified, running: true }, 'running', null],
+      [{ ...verified, next: 1 }, 'overdue', 'overdue'],
+      [automatic, 'failed', 'failed'],
+    ] as const) {
+      await admin.query('UPDATE app.installation SET backup_state=$1,backup_reason=$2', [
+        snapshot,
+        expected === 'failed' ? 'space' : null,
+      ])
+      const response = await fetch(root + '/operator/backup', { headers: guideHeaders })
+      assert.equal(AutomaticBackup.parse(await response.json()).state, expected)
+      assert.deepEqual((await healthView()).backup, { ready: reason === null, reason })
+    }
+    await admin.query('UPDATE app.installation SET backup_state=NULL,backup_reason=NULL')
+    await admin.query('UPDATE app.autocomplete_pace SET enabled=false WHERE id')
+    assert.equal((await healthView()).suggestions.reason, 'disabled')
+    await admin.query('UPDATE app.autocomplete_pace SET enabled=true WHERE id')
+    assert.equal(before.worker.ready, false)
+    assert.equal(before.crawls.reason, 'worker')
     const diagnosticRequest = () =>
       fetch(root + '/operator', { headers: { cookie, 'X-Crawl-Diagnostics': '1' } })
     const requestPreview = () =>
@@ -124,6 +218,43 @@ await test('an empty installation can be claimed once with a live local ticket a
     await save()
     await save()
     assert.deepEqual(await preview(), notice)
+    const modules = async () =>
+      Modules.parse(
+        await (
+          await fetch(root + '/workspaces/' + data.sites[0]!.workspaceId + '/settings/modules', {
+            headers: guideHeaders,
+          })
+        ).json(),
+      )
+    const defaults = ModuleDefaults.parse(await (await guide('/modules')).json())
+    const selected = { version: defaults.version, enabled: ['keywords'] }
+    const saved = ModuleDefaults.parse(await (await guide('/modules', selected)).json())
+    assert.deepEqual(saved.enabled, ['keywords'])
+    const moduleEvents = () =>
+      admin.query<{ event: string }>("SELECT event FROM app.system_event WHERE event LIKE 'module_%'")
+    assert.deepEqual((await moduleEvents()).rows, [{ event: 'module_defaults_changed' }])
+    assert.equal((await guide('/modules', selected)).status, 409)
+    assert.deepEqual((await modules()).installation, defaults.enabled)
+    const all = { ...selected, version: saved.version, applyExisting: true }
+    await admin.query("UPDATE app.organization SET disabled_modules='{reports}'")
+    assert.equal((await guide('/modules', all)).status, 200)
+    assert.deepEqual((await modules()).installation, ['keywords'])
+    assert.equal(
+      (await moduleEvents()).rows.filter((row) => row.event === 'module_disabled').length,
+      defaults.available.length - 1,
+    )
+    const reopen = { version: saved.version + 1, enabled: defaults.enabled }
+    assert.equal((await guide('/modules', reopen)).status, 409)
+    assert.deepEqual((await modules()).installation, ['keywords'])
+    assert.equal(
+      (await guide('/modules', { ...all, version: saved.version + 1, enabled: defaults.enabled }))
+        .status,
+      200,
+    )
+    assert.deepEqual((await modules()).installation, defaults.enabled)
+    assert.ok(!(await modules()).organization.includes('reports'))
+    const refreshed = Dashboard.parse(await (await get('/dashboard')).json())
+    assert.equal(refreshed.sites[0]!.modules?.includes('reports'), false)
     // Owning this organization alone grants no installation diagnostics.
     await admin.query('UPDATE app.installation SET operator_id=NULL')
     assert.equal(Dashboard.parse(await (await get('/dashboard')).json()).sites.length, 1)
@@ -166,6 +297,7 @@ await test('an empty installation can be claimed once with a live local ticket a
     const diagnostic = async () =>
       OperatorDiagnostics.parse(await (await diagnosticRequest()).json()).diagnostics
     await installation.heartbeat(worker, true, true)
+    assert.equal((await healthView()).worker.ready, true)
     const health = await diagnostic()
     assert.ok(health?.http && health.heartbeatAt && health.observedAt >= health.heartbeatAt)
     assert.equal(health.sourceBackupAt, null)
@@ -223,4 +355,73 @@ await test('an empty installation can be claimed once with a live local ticket a
   } finally {
     await Promise.all([worker.close(), admin.end()])
   }
+})
+
+await test('guided setup keeps the owner language and works behind a shared proxy', async () => {
+  await using t = await blankInstallation({ worker: false })
+  const root = t.origin + '/api/v1'
+  const headers = {
+    origin: t.origin,
+    'content-type': 'application/json',
+    'accept-language': 'en-US,de;q=0.2',
+  }
+  const send = (path: string, body: unknown) =>
+    fetch(root + path, { method: 'POST', headers, body: JSON.stringify(body) })
+  const code = await issueCode(t.urls.migrate, t.epoch)
+  const input = {
+    code,
+    email: 'first@studio.example',
+    password: secret(),
+    domain: 'studio.example',
+    name: 'Nord',
+    language: 'de',
+  }
+  assert.equal((await send('/setup', { ...input, language: 'fr' })).status, 400)
+  for (let i = 0; i < 30; i++)
+    assert.equal((await send('/setup/check', { code: 'x'.repeat(32) })).status, 403)
+  assert.equal((await send('/setup/check', { code })).status, 200)
+  const made = await send('/setup', input)
+  assert.equal(made.status, 200)
+  const cookie = made.headers
+    .getSetCookie()
+    .map((s) => s.split(';')[0])
+    .join('; ')
+  const get = (path: string) => fetch(root + path, { headers: { cookie } })
+  const dashboard = Dashboard.parse(await (await get('/dashboard')).json())
+  assert.equal(dashboard.sites[0]?.organization, 'Nord')
+  const account = AccountState.parse(
+    await (
+      await fetch(root + '/account', {
+        headers: { cookie, 'X-Crawl-Session': dashboard.identity.session },
+      })
+    ).json(),
+  )
+  assert.equal(account.name, 'Nord')
+  assert.equal(account.appearance?.choice?.locale, 'de')
+  assert.equal((await send('/setup/check', { code })).status, 403)
+})
+
+await test('with a trusted address both setup routes share the limit per visitor', async () => {
+  await using t = await setup()
+  await using server = await agentServer(t, { proxyAddress: true })
+  const code = 'x'.repeat(32)
+  const claim = { code, email: 'first@studio.example', password: secret() }
+  const send = (path: string, address: string, body: unknown) =>
+    server.request('/api/v1' + path, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json', 'x-crawl-address': address },
+      body: JSON.stringify(body),
+    })
+  for (let i = 0; i < 30; i++)
+    assert.equal((await send('/setup/check', '192.0.2.1', { code })).status, 403)
+  assert.equal((await send('/setup', '192.0.2.1', claim)).status, 429)
+  assert.equal((await send('/setup/check', '192.0.2.2', { code })).status, 403)
+})
+
+await test('browser language respects regional tags, weights and excluded languages', () => {
+  const language = (value: string) =>
+    requestLanguage(new Request('https://studio.example', { headers: { 'accept-language': value } }))
+  assert.equal(language('fr, de-AT;q=0.8, en;q=0.2'), 'de')
+  assert.equal(language('de;q=0, fr'), 'en')
+  assert.equal(language('de;q=0.2,en-US'), 'en')
 })

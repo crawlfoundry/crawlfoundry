@@ -133,7 +133,9 @@ await test('live Connect settles once, signs status after restart and records ac
       checks++
       assert.deepEqual(call, { action: 'keyword-access' })
       if (mode === 'offline') throw new ProviderError('unavailable')
-    } else calls.push(call.action)
+    } else if (call.action === 'agent-models' && mode === 'offline')
+      throw new ProviderError('unavailable')
+    else calls.push(call.action)
     const result = await routes.request(req.url, { method: 'POST', headers: req.headers ?? {}, body })
     if (!result.ok) throw new Error('Rejected request')
     const data = await result.text()
@@ -516,6 +518,9 @@ await test('live Connect settles once, signs status after restart and records ac
   assert.equal(access.offlineUntil, Math.min(offlineUntil, access.validUntil))
   assert.equal(await read(), 40)
   mode = 'offline'
+  assert.equal(await read(), 40)
+  // Asking for the agent models during an outage leaves the offline rights alone.
+  await assert.rejects(peer.send({ action: 'agent-models' }), { code: 'unavailable' })
   assert.equal(await read(), 40)
   await assert.rejects(reuse(), { code: 'unavailable' })
   await assert.rejects(download(), { code: 'forbidden' })

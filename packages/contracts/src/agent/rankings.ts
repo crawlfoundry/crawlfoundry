@@ -225,6 +225,8 @@ export const RankTableInput = z.strictObject({
   sort: tableSort.optional().describe('position if left out. change: largest losses first.'),
 })
 export const RankRow = Mover.extend({
+  absolute: RankingRow.shape.absolute,
+  above: RankingRow.shape.above,
   market: text,
   language: text,
   status: RankStatus.nullable(),

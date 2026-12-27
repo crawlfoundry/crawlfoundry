@@ -199,6 +199,32 @@
   white-space: nowrap;
 }
 
+/* Risen, new, fallen and lost keywords of the newest month above their course. */
+.dv-month {
+  color: var(--sub);
+  font-size: 0.85rem;
+}
+.dv-moves {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+.dv-moves dt {
+  display: flex;
+  align-items: center;
+  color: var(--sub);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.dv-moves dd {
+  margin: 2px 0 0;
+  font-size: 1.2rem;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Key figures of the hero card. */
 .dv-kpis {
   display: grid;

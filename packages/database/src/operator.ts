@@ -62,33 +62,62 @@ export type ProviderImport = {
   settings: Record<string, unknown>
   sealed: string
   hint: string | null
+  // For a new secret in place of a stored one. Null keeps the stored access.
+  check?: () => Promise<{ outcome: string; result: string | null } | null>
 }
-// Saves provider settings from the installation command line. The caller seals
-// each secret with the installation key. Values never leave this transaction.
+// The caller seals each imported secret before it reaches the database.
 export async function importProviders(
   url: string,
   epoch: string,
-  build: (current: ReadonlyMap<string, number>, mode: ServiceMode) => ProviderImport[],
+  build: (
+    current: ReadonlyMap<string, { version: number; sealed: string | null }>,
+    mode: ServiceMode,
+  ) => ProviderImport[],
 ) {
+  const { mode, items } = await administer(
+    url,
+    async (db) => {
+      const installed = await db.query<{ service_mode: string }>(
+        'SELECT service_mode FROM app.installation WHERE epoch::text=$1',
+        [epoch],
+      )
+      if (installed.rowCount !== 1) throw new Error('Unexpected installation')
+      const mode = ServiceMode.parse(installed.rows[0]?.service_mode)
+      const rows = await db.query<{ kind: string; version: number; sealed: string | null }>(
+        'SELECT kind,version,sealed FROM app.provider_setting',
+      )
+      const current = new Map(rows.rows.map((row) => [row.kind, row]))
+      return { mode, items: build(current, mode) }
+    },
+    'read-only',
+  )
+  // Do not hold the schema lock while contacting a supplier.
+  const checks = await Promise.all(items.map((item) => item.check?.() ?? Promise.resolve(null)))
   return administer(url, async (db) => {
-    const installed = await db.query<{ service_mode: string }>(
-      'SELECT service_mode FROM app.installation WHERE epoch::text=$1 FOR SHARE',
-      [epoch],
+    const installed = await db.query(
+      'SELECT 1 FROM app.installation WHERE epoch::text=$1 AND service_mode=$2 FOR SHARE',
+      [epoch, mode],
     )
     if (installed.rowCount !== 1) throw new Error('Unexpected installation')
-    const mode = ServiceMode.parse(installed.rows[0]?.service_mode)
-    const rows = await db.query<{ kind: string; version: number }>(
-      'SELECT kind,version FROM app.provider_setting',
-    )
-    const current = new Map(rows.rows.map((row) => [row.kind, row.version]))
     const results: { kind: string; issue: string }[] = []
-    for (const item of build(current, mode)) {
+    for (const [index, item] of items.entries()) {
+      const check = checks[index]
+      if (item.check && !check) {
+        results.push({ kind: item.kind, issue: 'check_failed' })
+        continue
+      }
       if (mode !== 'selfhost' && item.kind === 'dataforseo')
         throw new Error('Direct provider unavailable')
       const r = await db.query<{ value: string }>(
         'SELECT app.import_provider_setting($1,$2,$3::jsonb,$4,$5) AS value',
         [item.kind, item.version, JSON.stringify(item.settings), item.sealed, item.hint],
       )
+      if (check && r.rows[0]?.value === 'ok')
+        await db.query(
+          `UPDATE app.provider_setting SET tested_at=billing.now_ms(),
+          test_outcome=$3,setup_result=$4 WHERE kind=$1 AND version=$2`,
+          [item.kind, item.version + 1, check.outcome, check.result],
+        )
       results.push({ kind: item.kind, issue: r.rows[0]?.value ?? 'conflict' })
     }
     return results

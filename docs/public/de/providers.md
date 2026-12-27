@@ -4,9 +4,37 @@ Rankings, Marktdaten und KI-Antworten kommen von externen Anbietern. Der Betreib
 
 ## Konto hinzufügen
 
-1. Öffne **Einstellungen** → **Betreiber** → **Anbieter** und wähle beim Anbieter **Einrichten**.
-2. Trage Schlüssel und Limits ein. DataForSEO braucht außerdem die Bereiche, die du nutzen willst.
-3. Wähle **Verbindung testen**. Der Test ist kostenlos. Er bestätigt den Schlüssel, nicht jedes einzelne Modell.
+1. Öffne **Einstellungen** → **Betreiber** → **Anbieter** und wähle beim Anbieter **Einrichten**. Das Fenster führt dich auf kleinen Seiten mit höchstens drei Anweisungen und einem Bild der Stelle beim Anbieter.
+2. Der Knopf auf der ersten Seite öffnet beim Anbieter genau die Seite, auf der du den Schlüssel anlegst oder deine Zugangsdaten findest. Füge ihn danach ein. Crawl Foundry prüft ihn sofort und kostenlos. Stimmt etwas nicht, steht der Grund am Feld.
+3. Wähle, was zum Anbieter gehört: bei KI-Antworten die Modelle und dein Monatslimit, bei SEO-Daten die Limits, dazu bei DataForSEO die Bereiche. **Einschalten** macht das Konto benutzbar. Bis dahin kauft niemand etwas damit.
+
+Du kannst jederzeit aufhören. Was geprüft ist, bleibt gespeichert, und das Fenster öffnet beim nächsten Mal beim ersten offenen Schritt. **Ansehen** zeigt später, was gilt und wann es geprüft wurde. Dort änderst du jeden Schritt für sich, prüfst noch einmal, schaltest aus oder entfernst den Zugang. Der bisherige Wert gilt, bis der neue geprüft ist.
+
+Google, Bing, GitHub und der E-Mail-Versand haben die gleichen Fenster. Bei Google und Bing prüft Crawl Foundry sofort, ob Kennung und Geheimnis zusammenpassen. Danach meldest du dich einmal selbst an. Diese Probe belegt den Zugang, und erst dann steht dort, dass er für alle Websites gilt.
+
+### Stand der Einrichtung
+
+Die Übersicht zeigt gespeicherte Ergebnisse. Beim Öffnen fragt Crawl Foundry keinen Anbieter an und es entstehen keine Kosten. Gibt der Anbieter dein Guthaben nicht kostenlos an, entfällt der Schritt, sobald der Schlüssel funktioniert. Aus dem Limit eines Schlüssels lässt sich dein Guthaben nicht ablesen. Für SEO-Daten brauchst du ein Tages- und ein Monatslimit über null. Für KI-Antworten brauchst du ein Monatslimit über null und mindestens ein gewähltes Modell mit gültigem Preis. Für die Chrome-Ladezeiten reicht ein gültiger Schlüssel.
+
+Limits und andere Angaben ohne neuen Schlüssel speicherst du jederzeit, auch wenn der Anbieter gerade nicht antwortet. Einen neuen Schlüssel übernimmt Crawl Foundry nicht, wenn der Anbieter ihn ablehnt, das Konto gesperrt oder der Anbieter nicht erreichbar ist. Dein bisheriger Zugang bleibt dann erhalten, auch beim Ersetzen per `--replace`. Der Grund steht unter dem Schlüsselfeld. Ist nur das Guthaben leer oder das Limit des Schlüssels erreicht, wird er gespeichert. Das Fenster zeigt dir, wo du das behebst. Klicke danach auf **Nochmal prüfen**. Erst dann nutzen Agenten das Konto. Nach dem ersten Import steht die kostenlose Prüfung noch aus. Bei GitHub entstehen App und Schlüssel mit einem Klick. Welche Projekte die App sieht, entscheidet danach jede Website. Angaben aus einer Datei kannst du hier nur ansehen. Eine Adresse für Meldungen brauchst du nicht.
+
+### E-Mail-Versand prüfen
+
+Als Betreiber kannst du die Adresse des Mailservers, die sichere Verbindung, die Anmeldung und den Absender in höchstens zehn Sekunden prüfen. Dabei geht keine Nachricht raus. Das Fenster prüft jeden Schritt, sobald du ihn ausgefüllt hast, und nennt das Feld, an dem es liegt. Beim Speichern prüft Crawl Foundry die Angaben erneut. Scheitert die Prüfung, bleiben deine bisherigen Einstellungen erhalten. Gib dein Passwort erneut ein, wenn du den Server, den Port, die Verschlüsselung oder den Benutzernamen änderst.
+
+Pro laufendem Server sind zwölf Prüfungen pro Minute möglich. Speichern zählt mit. Eine Testnachricht geht nur an die Adresse, mit der du angemeldet bist. Du kannst bis zu drei Nachrichten pro Minute anfordern. Wartet noch eine auf den Versand, entsteht keine zweite. Sende nach einer Änderung eine neue Testnachricht, um den Versand zu bestätigen.
+
+### Modelle für die KI-Sichtbarkeit
+
+Beim Speichern eines Schlüssels und danach alle sieben Tage aktualisiert Crawl Foundry die Modellliste kostenlos. Als Betreiber kannst du sie einmal pro Minute neu abrufen. Scheitert der Abruf, siehst du die letzte gute Liste und den Grund. Nach einer Stunde versucht es Crawl Foundry erneut.
+
+Ist OpenRouter nicht erreichbar, kannst du deinen gültigen Schlüssel für OpenAI, Anthropic oder Gemini trotzdem speichern. Vorhandene Preise oder feste Ersatzpreise gelten weiter. Fehlt beides, kannst du das Modell speichern und erst nach dem nächsten erfolgreichen Preisabruf Antworten bestellen.
+
+OpenRouter veröffentlicht Namen und Preise ohne Schlüssel. Crawl Foundry prüft bis zu fünf Modelle je Hersteller, möglichst die beiden jüngsten Fassungen einer Reihe. Die Auswahl lässt Sondervarianten, auslaufende Modelle und Modelle nur für Bilder, Ton oder Programmierung weg. Bei der Suche mit Exa zählt nur deren Preis. Sonar nutzt seine eigene Suche. Für ein direktes Konto muss dein Schlüssel das Modell freigeben und der Preis des Herstellers eindeutig dazu passen. Perplexity nutzt Sonar über OpenRouter. Dafür ist kein eigener Listenabruf nötig. Die Empfehlung gilt dem neuesten passenden Modell der bewährten Reihe. Fehlt dein gespeichertes Modell bei zwei erfolgreichen Abrufen hintereinander, wird es als fehlend markiert. Gibt es einen Ersatz, siehst du einen Vorschlag. Deine Auswahl bleibt unverändert.
+
+Auf der Seite **Modelle wählen** setzt du bei bis zu acht Modellen einen Haken. Das Modell unter **Standard** gilt für neue Prompts und den Prompt Explorer. Die Empfehlung ist schon gewählt und steht oben. Du suchst nach Modell oder Hersteller und sortierst nach Name oder Preis. Ist ein gewähltes Modell abgelöst, bietet die Seite den Nachfolger mit seinem Preis an. Unter **Einzelheiten** stehen der Dollarkurs und der Stand der Liste. Ein Klick darauf ruft sie neu ab.
+
+Der typische Preis in Euro schätzt die Kosten einer Antwort mit einer Suche. Bei direktem Zugang rechnen wir mit 1.000 Einheiten für die Frage und 500 für die Antwort. Bei OpenRouter gilt die Schätzung für das jeweilige Modell. Zeigst du auf den Preis, siehst du auch, wie viel Crawl Foundry für eine Antwort höchstens von deinem Monatslimit reserviert. Du bekommst einen Hinweis, wenn schon eine Antwort das Limit überschreiten könnte. Verbindlich bleibt der Höchstpreis vor dem Kauf. Gebühren, die OpenRouter beim Aufladen von Guthaben berechnet, sind in beiden Beträgen nicht enthalten.
 
 | Anbieter                                     | Wofür                                                                                             |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -18,11 +46,11 @@ Rankings, Marktdaten und KI-Antworten kommen von externen Anbietern. Der Betreib
 | Chrome UX Report                             | Echte Ladezeiten bei Chrome-Nutzern, kostenlos                                                    |
 | Bing Webmaster Tools                         | Suche, Index und Links bei Bing, kostenlos                                                        |
 
-Änderungen gelten sofort, für geplante Prüfungen innerhalb von 15 Sekunden. Nur die Autovervollständigung braucht einen Neustart. Schlüssel werden verschlüsselt gespeichert und nie wieder angezeigt. Die Seite zeigt höchstens die letzten vier Zeichen. Mitglieder, Inhaber von Organisationen und API-Schlüssel können Anbieter weder lesen noch ändern. Änderst du einen Login oder eine Gateway-Adresse, gib auch das Geheimnis erneut ein.
+Änderungen gelten sofort, für geplante Prüfungen innerhalb von 15 Sekunden. Du kannst Vorschläge ohne Neustart aus- und einschalten. Schlüssel werden verschlüsselt gespeichert und nie wieder angezeigt. Die Seite zeigt höchstens die letzten vier Zeichen. Mitglieder, Inhaber von Organisationen und API-Schlüssel können Anbieter weder lesen noch ändern. Änderst du einen Login oder eine Gateway-Adresse, gib auch das Geheimnis erneut ein.
 
 ## Verbundene Programme
 
-Programme, die über [MCP](mcp.md) oder die [REST-API](rest-api.md) verbunden sind, kaufen erst dann über dein eigenes Konto bei DataForSEO und lesen erst dann, was es gekauft hat, wenn du bestätigst, dass dein Vertrag das erlaubt. Öffne DataForSEO unter **Einstellungen** → **Betreiber** → **Anbieter**, setze den Haken **Verbundene Programme dürfen gekaufte Daten lesen und einkaufen** und speichere. Das geht jederzeit, den Zugang trägst du dafür nicht neu ein. Fehlt der Haken noch, wenn du ein Programm verbindest, das kaufen darf, sagt die Seite das und öffnet dasselbe Fenster direkt dort.
+Programme, die über [MCP](mcp.md) oder die [REST-API](rest-api.md) verbunden sind, kaufen erst dann über dein eigenes Konto bei DataForSEO und lesen erst dann, was es gekauft hat, wenn du bestätigst, dass dein Vertrag das erlaubt. Beim Einrichten von DataForSEO fragt das Fenster danach. Setze den Haken **Verbundene Programme dürfen gekaufte Daten lesen und einkaufen** und geh weiter. Später änderst du es unter **Einstellungen** → **Betreiber** → **Anbieter** über **Ansehen** bei **Programme**, den Zugang trägst du dafür nicht neu ein. Fehlt der Haken noch, wenn du ein Programm verbindest, das kaufen darf, sagt die Seite das und öffnet dasselbe Fenster direkt dort.
 
 - Nur der Admin der Installation kann ihn setzen oder entfernen, angemeldet in der App. Die Ereignisse unter **Einstellungen** → **Betreiber** → **System** nennen, wer es wann getan hat.
 - Mit Haken lesen Programme auch, was dieses Konto früher gekauft hat. Die Rechte jeder Verbindung gelten weiter.
@@ -38,7 +66,8 @@ Solange die Installation SEO-Daten über [Connect](connect.md) kauft, gibt es di
 Diese beiden Zugänge kosten nichts und haben deshalb kein Limit in Euro. Ohne sie sind die Funktionen aus, und die App sagt, was fehlt.
 
 - **Chrome-Ladezeiten:** Aktiviere in der Google Cloud Console die **Chrome UX Report API** und lege unter **APIs & Services → Credentials** einen API-Schlüssel an. Beschränke ihn auf diese API. Google erlaubt 150 Anfragen je Minute und Projekt, Crawl Foundry bleibt bei höchstens 120. [Google beschreibt die Schritte](https://developer.chrome.com/docs/crux/api). Was die Werte bedeuten, steht unter [Echte Ladezeiten bei Chrome-Nutzern](site-audit.md#echte-ladezeiten-bei-chrome-nutzern).
-- **Bing Webmaster Tools:** Lege dort einen OAuth-Client an und trage Client-ID und Client-Schlüssel ein. [So geht es](bing.md#für-betreiber).
+- **Google Search Console und Analytics:** [Richte Google einmal für alle Websites ein](installation.md#google-search-console-und-google-analytics). Crawl Foundry prüft die Form der Kennung und die Rückgabeadresse. Vor dem Speichern prüft Google kostenlos, ob Kennung und neuer Schlüssel zusammenpassen. Lehnt Google das Paar ab, antwortet unklar oder ist nicht erreichbar, bleibt der bisherige Zugang erhalten. Die erste Anmeldung bestätigt die dauerhafte Freigabe. Die einzelnen Google-Dienste werden beim Abruf geprüft.
+- **Bing Webmaster Tools:** Lege dort einen OAuth-Client an, kopiere Kennung und Geheimnis ins Fenster und melde dich einmal an. [So geht es](bing.md#für-betreiber).
 
 [IndexNow](index-now.md) braucht keinen Zugang vom Betreiber. Der Nachweis ist eine Datei auf der jeweiligen Website.
 
@@ -46,8 +75,8 @@ Diese beiden Zugänge kosten nichts und haben deshalb kein Limit in Euro. Ohne s
 
 Neben DataForSEO kannst du SE Ranking verbinden. Mit nur einem der beiden gibt es nichts zu wählen, und der Hinweis am Wert nennt Anbieter und Datum.
 
-1. Öffne **Einstellungen** → **Betreiber** → **Anbieter**, wähle bei SE Ranking **Einrichten** und trage den API-Schlüssel ein. Unter **Preis und Limit** stehen der Preis für 1.000 Punkte aus deinem Vertrag und deine Limits je Tag und Monat.
-2. Speichere. Crawl Foundry prüft den Zugang danach kostenlos.
+1. Öffne **Einstellungen** → **Betreiber** → **Anbieter**, wähle bei SE Ranking **Einrichten** und füge den API-Schlüssel ein. Crawl Foundry prüft ihn kostenlos.
+2. Setze deine Limits je Tag und Monat. Unter **Einzelheiten** steht der Preis für 1.000 Punkte aus deinem Vertrag. Wähle **Einschalten**.
 3. Die Tabelle beider Anbieter zeigt jetzt je Datenart, wer zuerst liefert. Der zuerst verbundene führt, bis du wählst. Ein Klick ändert das. Er kostet nichts und gilt ab dem nächsten Abruf.
 
 Wer zuerst liefert, wird zuerst gefragt. Bei Keyword-Kennzahlen wird der andere einmal nach dem gefragt, wozu der erste keinen Wert hat. Keyword-Ideen, Domaindaten und Backlinks kommen je Kauf von einem Anbieter. Du siehst einen Preis mit einem Höchstbetrag und bezahlst nur, was ankommt. Jeder Anbieter hat einen eigenen Beleg.
@@ -63,7 +92,7 @@ Wer zuerst liefert, wird zuerst gefragt. Bei Keyword-Kennzahlen wird der andere 
 
 ## Limits
 
-DataForSEO hat ein Limit je Tag und je Monat, jeder KI-Anbieter eines je Monat. Die Limits gelten für alle Websites zusammen, 0 sperrt jeden kostenpflichtigen Abruf. Vor jeder Anfrage reserviert Crawl Foundry den Höchstbetrag, damit gleichzeitige Käufe das Limit nicht gemeinsam überschreiten. Bei einer unklaren Antwort bleibt der Betrag reserviert, bis du ihn [mit der Rechnung abgleichst](invoice-check.md).
+DataForSEO hat ein Limit je Tag und je Monat, jeder KI-Anbieter eines je Monat. Die Limits gelten für alle Websites zusammen. **Ausschalten** setzt sie auf 0 und sperrt damit jeden kostenpflichtigen Abruf, der Zugang bleibt gespeichert. Vor jeder Anfrage reserviert Crawl Foundry den Höchstbetrag, damit gleichzeitige Käufe das Limit nicht gemeinsam überschreiten. Bei einer unklaren Antwort bleibt der Betrag reserviert, bis du ihn [mit der Rechnung abgleichst](invoice-check.md).
 
 Ein über OpenRouter genutztes Modell zählt zum Limit von OpenRouter, auch wenn der Hersteller zusätzlich direkt verbunden ist. Ein neuer Login, Wechselkurs oder Bereich ändert die Preise. Hole danach ein neues Angebot ein und prüfe deine Zeitpläne.
 
@@ -73,7 +102,7 @@ KI-Antworten nutzen die Websuche, wenn das Modell sie unterstützt. Die unterst�
 
 1. Lies `GET /api/v1/operator/providers` und behalte `kind`, `version` und die vollständigen `settings` des Anbieters.
 2. Setze `settings.webSearch` auf `true` oder `false` und sende die drei Felder mit deiner Sitzung, `X-Crawl-Session` und `X-Crawl-Provider` an `POST /api/v1/operator/providers`. Ohne `secret` bleibt der Schlüssel erhalten.
-3. Prüfe den neuen Preis. Frühere Freigaben gelten nicht mehr. Wiederhole nach einer Änderung an OpenRouter den Verbindungstest für Agenten.
+3. Prüfe den neuen Preis. Frühere Freigaben gelten nicht mehr. Speicherst du einen neuen OpenRouter-Schlüssel, wird auch der Zugang für Agenten geprüft.
 
 ## Konten aus einer Datei übernehmen
 
@@ -95,12 +124,14 @@ Er erkennt `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `OPENAI_API_KEY`, `OPENROU
 
 ## Keyword-Vorschläge
 
-Vorschläge sind ab Werk ausgeschaltet. Ist eine Quelle verbunden, erscheinen sie beim Tippen in der Keyword-Recherche, und ein Recherchelauf fragt die Quelle nach weiteren Varianten. Der Server sendet Suchbegriff, Land und Sprache, nie eine Person oder Website. Der Browser verbindet sich nie mit der Quelle.
+Neue reguläre Online-Installationen starten mit Google Web. Bei Updates, Wiederherstellungen, Offline-Installationen, Cloud und Connect schaltet sich Google Web nicht von selbst ein. Beim Start sendet die App keine Suchbegriffe.
+
+Sobald du in der Keyword-Recherche mindestens drei Zeichen getippt hast und kurz innehältst, ruft die App Vorschläge ab. Dafür gibt es keine weitere Bestätigung. Startest du eine Recherche, fragt die App auch Varianten deiner Begriffe ab. Verbundene Programme können Vorschläge gezielt anfordern. Google erhält vom Server Suchbegriff, Land und Sprache. Crawl Foundry fügt weder deine Kennung noch die Domain deiner Website oder deine Organisation hinzu. Gib keine vertraulichen Angaben ins Suchfeld ein.
 
 - **Direkt bei Google** braucht kein Konto. Die Quelle kann Anfragen ablehnen oder ihr Format ändern.
 - **Über eigenes Gateway** liefert auch Vorschläge für Videos, Shopping, Nachrichten und Bilder. Das Gateway nimmt `query`, `locale`, `country` und `vertical` als JSON unter `/v1/suggest` mit einem Bearer-Token an.
 
-Richte die Quelle unter **Einstellungen** → **Betreiber** → **Anbieter** oder auf dem Installationsrechner ein.
+Wähle die Quelle unter **Einstellungen** → **Betreiber** → **Anbieter** oder auf dem Installationsrechner. Für die Keyword-Recherche hat die in der App gespeicherte Quelle Vorrang. Entfernst du sie, gilt wieder die Wahl der Installation. Mit den folgenden Befehlen wählst du Google Web, prüfst den Dienst oder entfernst die Quelle der Installation.
 
 ```sh
 node dist/cf.mjs autocomplete --home DIR --direct google-web
@@ -108,11 +139,15 @@ node dist/cf.mjs status --home DIR
 node dist/cf.mjs autocomplete --home DIR --disable
 ```
 
-`services.suggestions` muss `healthy` melden. Schalte ein vorhandenes Gateway aus, bevor du direkte Vorschläge wählst. Antworten werden sieben Tage wiederverwendet. Beim Tippen sind je Person und Minute 30 neue Abfragen möglich. Warte nach einem Fehler 20 Sekunden.
+Schalte ein vorhandenes Gateway aus, bevor du Google Web wählst. Um alle Abrufe ohne Anbieterwechsel anzuhalten, schalte **Suchvorschläge** unter **Einstellungen** → **Betreiber** → **System** aus. Über die API sendest du dafür mit deinem Betreiberkonto `{"enabled":false}` an `POST /api/v1/operator/providers/suggestions`. Mit `{"enabled":true}` lässt du Abrufe wieder zu. Die Antwort und `GET` an derselben Adresse zeigen, ob Abrufe erlaubt sind (`enabled`) und eine Quelle eingerichtet ist (`configured`). Ein fehlender Dienst startet dadurch nicht.
+
+Die Recherche nutzt Antworten sieben Tage lang erneut. Beim Tippen sind je Person und Minute 30 neue Abfragen möglich. Sperrt Google den Zugriff, pausieren neue Abrufe für alle eine Minute. Gespeicherte Antworten bleiben verfügbar. Es gibt keinen Wechsel zu einer kostenpflichtigen Quelle.
 
 ## Quellen mit einer privaten Datei wählen
 
-Die Google-Anmeldung und einige Zusatzquellen legst du mit einer privaten JSON-Datei auf dem Installationsrechner fest. Bewahre sie außerhalb des Repositorys und des Webverzeichnisses auf und so, dass nur du sie lesen kannst.
+Der im Browser gespeicherte Google-Zugang gilt ohne Neustart. Externe Dienste müssen erlaubt sein. Eine vorhandene Datei bleibt getrennt und gilt wieder, wenn du den gespeicherten Zugang entfernst. Prüfe vor dem Wechsel oder Entfernen die Zahl der betroffenen Konten und Website-Verbindungen. Jede Vorschau prüft bis zu 100 ältere Konten mit der neuen und der gespeicherten Kennung sowie der Kennung aus der Datei. Unlesbare und noch ungeprüfte Konten zählen als betroffen. Wiederhole die Vorschau bei vielen Konten. Wer ein Konto verbunden hat, kann es für alle verknüpften Websites auf einmal neu anmelden. Änderst du nur den Schlüssel, bleiben die Verbindungen erhalten. Nach jedem Speichern steht die Anmeldung zur Prüfung wieder aus.
+
+Du kannst Google und weitere Quellen weiterhin in einer privaten JSON-Datei auf dem Installationsrechner einrichten. Bewahre sie außerhalb des Repositorys und des Webverzeichnisses auf und so, dass nur du sie lesen kannst.
 
 ```json
 {

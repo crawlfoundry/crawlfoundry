@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { AnyTask } from '@crawlfoundry/contracts/task-work'
 import { useAgents } from './action-api.ts'
-import { displayName } from './agents-dialogs.tsx'
+import { displayName } from './agents-labels.ts'
 import { euro, initials } from './agents-labels.ts'
 import { usePage } from './context.ts'
 import { usePublications, useRepository, type Publication } from './repository-api.ts'

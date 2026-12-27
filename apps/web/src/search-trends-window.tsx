@@ -6,7 +6,7 @@ import { useEvaluations } from './evaluations-api.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { adopt, lookup } from './keyword-window-adopt.ts'
-import { adviceOf, asOfText, heatOf, monthName, monthYear } from './search-trends-data.ts'
+import { adviceOf, asOfText, heatOf, monthName, monthYear, trendAverage } from './search-trends-data.ts'
 
 // A phrase that is no keyword yet: its searches since 2019, its usual year and the way into
 // the keyword database, where its details continue.
@@ -38,7 +38,7 @@ export function TrendWindow({ row, close }: { row: Trend; close: () => void }) {
           <dl className="tr-facts">
             <div>
               <dt>{t('trFactSearches')}</dt>
-              <dd>{row.average === null ? '–' : n(row.average)}</dd>
+              <dd>{trendAverage(row, t, locale)}</dd>
             </div>
             <div>
               <dt>{t('trFactYear')}</dt>
@@ -58,7 +58,7 @@ export function TrendWindow({ row, close }: { row: Trend; close: () => void }) {
             </div>
           </dl>
           <section className="tr-course">
-            <h3>{t('trSince', { year: course[0]?.month.slice(0, 4) ?? '2019' })}</h3>
+            <h3>{course[0] ? t('trSince', { year: course[0].month.slice(0, 4) }) : t('trSearches')}</h3>
             <div className="tr-chart">
               {query.isError ? (
                 <LoadProblem query={query} />
@@ -79,6 +79,13 @@ export function TrendWindow({ row, close }: { row: Trend; close: () => void }) {
                   tick={(day) => tick.format(Date.parse(day))}
                   date={(day) => monthYear(day.slice(0, 7), locale)}
                 />
+              ) : course[0] ? (
+                <p>
+                  {t('trSingle', {
+                    month: monthYear(course[0].month, locale),
+                    value: n(course[0].volume),
+                  })}
+                </p>
               ) : (
                 <p className="sub">{t('trNoVolume')}</p>
               )}

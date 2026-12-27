@@ -14,7 +14,6 @@ import {
 } from '@crawlfoundry/ui'
 import {
   liveMinimum,
-  runLimits,
   type DiscoveryLanguage,
   type RunSummary,
 } from '@crawlfoundry/contracts/keyword-discovery'
@@ -120,6 +119,14 @@ function Research() {
   const collecting = isCollecting(current)
   const models = useModels(discovery, site.canStart && !!current)
   const rows = candidates.data?.rows ?? []
+  const last =
+    candidates.data && !candidates.isPlaceholderData && !rows.length
+      ? Math.ceil(candidates.data.total / candidates.data.pageSize)
+      : undefined
+  useEffect(() => {
+    if (last && last < (search.page ?? 1))
+      go(path, { ...search, page: last === 1 ? undefined : last }, true)
+  }, [go, last, path, search])
   // Rows seen on any page of this run, so a selection across pages can be copied.
   const known = useRef(new Map<string, Row>())
   for (const row of rows) known.current.set(row.key, row)
@@ -206,7 +213,7 @@ function Research() {
           )}
           {candidates.isError ? (
             <LoadProblem query={candidates} />
-          ) : !candidates.data ? (
+          ) : !candidates.data || (!rows.length && candidates.data.total > 0) ? (
             <Loading label={t('loading')} />
           ) : !rows.length ? (
             collecting ? (
@@ -250,6 +257,9 @@ function Research() {
             <>
               <CandidateTable
                 page={candidates.data}
+                console={current.sources.some(
+                  ({ source, found }) => source === 'search_console' && found > 0,
+                )}
                 town={town.shown}
                 topics={topicNames}
                 selection={selection}
@@ -620,8 +630,8 @@ function useBarPrices(discovery: Discovery, run: RunSummary | undefined) {
   const { site } = usePage()
   const write = site.canStart
   const models = useModels(discovery, write && !!run)
-  const pending = run ? run.candidates - run.measured : 0
-  const metrics = usePrice(discovery, run, write && pending > 0 ? { kind: 'metrics' } : undefined)
+  const metrics = usePrice(discovery, run, write && run?.candidates ? { kind: 'metrics' } : undefined)
+  const pending = metrics.data?.purchased
   const related = usePrice(discovery, run, write ? relatedRequest : undefined)
   const chosen = defaultModels(models.data?.models ?? [])
   const fanout = usePrice(
@@ -673,13 +683,16 @@ function Cards({
       id: 'metrics',
       icon: 'chart',
       title: t('kdMetrics'),
-      text: run
-        ? t('kdMetricsText', {
-            count: prices.metrics.data?.purchased ?? Math.min(prices.pending, runLimits.metricsPerOrder),
-          })
-        : t('kdMetricsTextStart'),
+      text:
+        prices.metrics.data?.blocked === 'pending'
+          ? t('kdMetricsPending')
+          : prices.metrics.data?.metrics?.outdated
+            ? t('kdMetricSplit', prices.metrics.data.metrics)
+            : prices.pending !== undefined
+              ? t('kdMetricsText', { count: prices.pending })
+              : t('kdMetricsTextStart'),
       price: prices.metrics.data ? euro(prices.metrics.data.maximumCents, locale) : t('kdPriceLater'),
-      ...(prices.pending > 0
+      ...(run?.candidates && prices.pending !== 0
         ? { start: () => purchases.start({ kind: 'metrics' }, prices.metrics.data) }
         : {}),
     },

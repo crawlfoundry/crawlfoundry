@@ -32,6 +32,7 @@ function matches(price: DiscoveryPreview, quote: DiscoveryQuote) {
     price.eurPerUsd === quote.eurPerUsd &&
     price.purchased === quote.purchased &&
     price.reused === quote.reused &&
+    JSON.stringify(price.metrics) === JSON.stringify(quote.metrics) &&
     JSON.stringify(price.lines) === JSON.stringify(quote.lines) &&
     JSON.stringify(price.subjects) === JSON.stringify(quote.subjects)
   )

@@ -1,7 +1,7 @@
 import { globSync } from 'node:fs'
 import type { RepositoryIntegration } from '@crawlfoundry/core/repository'
 import type { RepositoryReader } from '@crawlfoundry/core/repository-change'
-import type { capabilities } from '@crawlfoundry/server/capabilities'
+import type { capabilities } from '@crawlfoundry/core/capabilities'
 import { agentServer, toQuery, type Program } from '../agent.ts'
 import type { Connected, Prepared } from '../capabilities/prepared.ts'
 import { exampleRates } from '../keyword-orders.ts'

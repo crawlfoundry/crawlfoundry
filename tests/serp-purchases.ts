@@ -31,12 +31,13 @@ export async function serpShop(
     requests.push({ path, keyword: decoded(sent?.keyword ?? '') })
     const own = reply?.(request)
     if (own !== undefined) return Promise.resolve(own)
+    const now = new Date()
     return Promise.resolve(
       path.includes('historical_serps')
         ? pastPages(
             request,
             Array.from({ length: 12 }, (_, n) => ({
-              at: monthsAgo(n + 1),
+              at: monthsAgo(n + 1, now),
               hits:
                 n < 6 ? usualHits(domain) : [{ domain: 'www.rival.example' }, { domain: 'alt.example' }],
             })),

@@ -2,6 +2,7 @@ import { build, defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { browserBoundary } from '../../tools/boundary.mjs'
 import { displays } from './displays.mjs'
+import { firstLook } from './first-look.mjs'
 import { lazySchemas } from './lazy-schemas.mjs'
 import { reportPage } from './report-page.mjs'
 import { texts } from './texts.mjs'
@@ -22,7 +23,7 @@ export function buildPredecessor(outDir) {
   })
 }
 export default defineConfig({
-  plugins: [react(), browserBoundary(), lazySchemas(), texts(), reportPage(), displays()],
+  plugins: [react(), browserBoundary(), lazySchemas(), texts(), firstLook(), reportPage(), displays()],
   ...(local ? { cacheDir: 'node_modules/.vite-developer' } : {}),
   build: {
     rolldownOptions: {

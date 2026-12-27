@@ -91,7 +91,10 @@ await test('a Google Maps link and one confirmed price start a measurement of th
   await dialog.getByRole('button', { name: /^25 Abfragen für höchstens 0,015\sUSD$/ }).click()
   await page
     .locator('.lr-price-details:visible')
-    .getByText(/Auch Punkte und Suchen ohne Treffer/)
+    .getByText(
+      'Jede Abfrage ist neu. Dein Anbieter berechnet angenommene Abfragen auch ohne Treffer oder Ergebnis.',
+      { exact: true },
+    )
     .waitFor()
   await page.keyboard.press('Escape')
   await dialog.waitFor()
@@ -193,7 +196,8 @@ await test('a business is searched by name once, for the price on the button', a
       run: { ...latest.run, state: 'ready' as const, at: Date.now(), chargedCents: 0 },
       places: found,
     }
-    return route.fulfill({ response, json: { ...body, searches: [ready, ...older] } })
+    const earlier = { ...ready, phrase: 'Alte Suche', places: [rivalPlace] }
+    return route.fulfill({ response, json: { ...body, searches: [ready, earlier, ...older] } })
   })
 
   await text.fill('Gärtnerei Beispiel')
@@ -235,6 +239,12 @@ await test('a business is searched by name once, for the price on the button', a
   await dialog.getByText('Welches ist deins?').waitFor()
   await dialog.locator('.lr-map').getByRole('button', { name: 'Blumen Beet' }).waitFor()
   await fits('proposals')
+  await text.fill('Alte Suche')
+  await dialog.getByRole('radio', { name: /Blumen Beet/ }).waitFor()
+  await dialog.getByRole('button', { name: 'Erneut suchen' }).waitFor()
+  assert.match(await dialog.locator('.lr-shop-head').innerText(), /Stand/)
+  assert.equal(sent.length, 2)
+  await text.fill('Gärtnerei Beispiel Berlin')
   await dialog.getByRole('radio', { name: /Gärtnerei Beispiel/ }).click()
   await dialog.locator('.lr-chosen').getByText('Gärtnerei Beispiel').waitFor()
   assert.deepEqual(await t.saved(), [])
@@ -249,5 +259,6 @@ await test('a business is searched by name once, for the price on the button', a
   await dialog.locator('.lr-chosen').waitFor({ state: 'detached' })
   assert.deepEqual(await t.saved(), [])
   assert.ok(await next.isDisabled())
+  await page.unrouteAll({ behavior: 'wait' })
   t.clean()
 })

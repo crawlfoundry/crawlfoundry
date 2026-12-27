@@ -9,16 +9,18 @@ import { human } from './human.ts'
 import type { Label } from './messages.ts'
 import { signupApi } from './signup-api.ts'
 
-export type EntryPlace = '/' | '/signup' | '/forgot'
+export type EntryPlace = (typeof entryPlaces)[number]
+// The addresses of visitors. Without one of them the sign-in stands over the wanted page.
+export const entryPlaces = ['/', '/signup', '/forgot', '/setup', '/setup/account'] as const
 export type EntryProps = {
   shell: Shell
   capabilities: Capabilities
   // The address moves from the sign-in to the next page.
   email: string
   setEmail: (email: string) => void
-  go: (place: EntryPlace) => void
-  // first: the account is new, so its first website comes next.
-  success: (first?: boolean) => void
+  go: (place: EntryPlace, replace?: boolean) => void
+  // What comes next for a new account: its first website, or the setup for the operator.
+  success: (next?: '/start' | '/setup') => void
 }
 export const audience = (capabilities: Capabilities) => (capabilities.hosted ? 'cloud' : 'selfhost')
 export const isEmail = (email: string) => Setup.shape.email.safeParse(email.trim()).success
@@ -52,6 +54,23 @@ const kept = {
   clear: () => sessionStorage.removeItem(kept.key),
 }
 
+const legal = { imprint: 'fsImprint', privacy: 'fsPrivacy', terms: 'fsTerms' } as const
+// The legal pages of the operator, below the sign-in. Nothing without a link.
+export function legalLinks(t: Shell['t'], links: Partial<NonNullable<Capabilities['links']>> = {}) {
+  const shown = (['imprint', 'privacy', 'terms'] as const).flatMap((page) => {
+    const href = links[page]
+    return href ? [{ page, href }] : []
+  })
+  return shown.length ? (
+    <span className="entry-legal">
+      {shown.map(({ page, href }) => (
+        <a key={page} href={href} target="_blank" rel="noopener noreferrer">
+          {t(legal[page])}
+        </a>
+      ))}
+    </span>
+  ) : null
+}
 function Terms({ t, links }: Pick<Shell, 't'> & Pick<Capabilities, 'links'>) {
   if (!links?.terms && !links?.privacy) return null
   const link = (href: string | null, label: Label) =>
@@ -143,7 +162,7 @@ export function SignupPage(props: EntryProps) {
           steps
           done={() => {
             kept.clear()
-            success(true)
+            success('/start')
           }}
           again={restart}
           known={leave}
@@ -165,7 +184,12 @@ export function SignupPage(props: EntryProps) {
     )
   if (way === 'closed')
     return (
-      <EntryPage shell={shell} title={t('suClosedTitle')} home={leave}>
+      <EntryPage
+        shell={shell}
+        title={t('suClosedTitle')}
+        home={leave}
+        foot={legalLinks(t, capabilities.links)}
+      >
         <div className="stack">
           <Head title={t('suClosedTitle')}>{t('suClosedText')}</Head>
           <Button variant="primary" onClick={leave}>
@@ -193,7 +217,18 @@ export function SignupPage(props: EntryProps) {
   const promise =
     capabilities.welcome === 'gift' ? 'suGift' : capabilities.welcome === 'audit' ? 'suAudit' : 'suFree'
   return (
-    <EntryPage shell={shell} title={title} news={news} home={leave} foot={signIn}>
+    <EntryPage
+      shell={shell}
+      title={title}
+      news={news}
+      home={leave}
+      foot={
+        <>
+          {signIn}
+          {legalLinks(t, { imprint: capabilities.links?.imprint })}
+        </>
+      }
+    >
       <EntryForm submit={submit} focus>
         <Steps t={t} at={1} of={3} />
         <Head title={title}>
@@ -363,7 +398,12 @@ export function ForgotPage({ shell, capabilities, email, setEmail, go }: EntryPr
       title={t('suForgotTitle')}
       news={audience(capabilities)}
       home={() => go('/')}
-      foot={back}
+      foot={
+        <>
+          {back}
+          {legalLinks(t, capabilities.links)}
+        </>
+      }
     >
       {children}
     </EntryPage>

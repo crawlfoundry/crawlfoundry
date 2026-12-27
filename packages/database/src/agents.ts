@@ -1,3 +1,4 @@
+import { AgentStartReason } from '@crawlfoundry/contracts/reasons'
 import type { ModelPriceProof } from '@crawlfoundry/contracts/agent-model-catalog'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -7,6 +8,7 @@ import {
   Agent,
   AgentEnvironment,
   AgentId,
+  RunTotal,
   AgentRun,
   AgentRunId,
   AgentSchedule,
@@ -30,6 +32,7 @@ import {
   ProposerGrant,
   type ReviewTask,
   type SetAgentSchedule,
+  SiteCap,
   SourceBlock,
   TaskConnection,
   TaskLink,
@@ -72,7 +75,7 @@ const AgentChange = z.discriminatedUnion('status', [
   z.strictObject({ status: z.enum(['not_found', 'invalid', 'strategist_exists']) }),
 ])
 export type AgentChange = z.infer<typeof AgentChange>
-export function configureAgent(tx: Tx, team: OrganizationId, input: ConfigureAgent) {
+export function configureAgent(tx: Tx, team: OrganizationId, input: ConfigureAgent, pause = false) {
   const a = ConfigureAgent.parse(input)
   const settings = {
     type: a.type,
@@ -81,6 +84,7 @@ export function configureAgent(tx: Tx, team: OrganizationId, input: ConfigureAge
     workTypes: a.workTypes,
     pace: a.pace,
     state: a.state,
+    pause,
     budgetCents: a.budgetCents,
     model: a.model,
   }
@@ -118,7 +122,7 @@ export const AgentRecords = z.strictObject({
       lastRunAt: z.int().positive().nullable(),
     }),
   ),
-  siteCaps: z.array(z.strictObject({ workspaceId: WorkspaceId, monthlyCents: z.int().nonnegative() })),
+  siteCaps: z.array(SiteCap),
 })
 export type AgentRecords = z.infer<typeof AgentRecords>
 export function overview(tx: Tx, team: OrganizationId) {
@@ -130,6 +134,9 @@ export function modelsReady(tx: Tx, team: OrganizationId, grant: string, version
 
 // Whether agents can work now (agent_service.sql). Facts for a signed-in person.
 export const Readiness = z.strictObject({
+  modelRate: z.string().nullable().optional(),
+  checks: z.array(z.strictObject({ agentId: AgentId, reason: AgentStartReason.nullable() })).optional(),
+  reason: AgentStartReason.nullable().optional(),
   organizationId: OrganizationId,
   checkedAt: z.int().positive(),
   source: z.strictObject({
@@ -144,11 +151,27 @@ export const Readiness = z.strictObject({
     revision: z.int().nonnegative(),
     lastSeenAt: z.int().positive().nullable(),
     // Whether a live service could open the key it was given.
-    keyReady: z.boolean(),
+    keyReady: z.boolean().nullable(),
+    slots: z.int().nonnegative().optional(),
+    busy: z.int().nonnegative().optional(),
     state: z.enum(['running', 'silent', 'never']),
   }),
 })
 export type Readiness = z.infer<typeof Readiness>
+export function accessReason(tx: Tx, team: OrganizationId, site?: WorkspaceId) {
+  return value(
+    tx,
+    AgentStartReason.nullable(),
+    sql`app.agent_access_reason(${team},${site ?? null}::uuid)`,
+  )
+}
+export function startRoom(tx: Tx, s: Scope, agent: AgentId) {
+  return value(
+    tx,
+    z.strictObject({ site: z.int().nonnegative().nullable(), reserved: z.boolean() }).nullable(),
+    sql`data.agent_start_room(${s.site},${agent})`,
+  )
+}
 export function readiness(tx: Tx, team: OrganizationId) {
   return value(tx, Readiness, sql`app.agent_readiness(${team})`)
 }
@@ -164,11 +187,13 @@ export type Beat = {
   slots: number
   busy: number
   keyReady: boolean
+  link?: string | null
   stopping: boolean
 }
 export async function beat(tx: Tx, b: Beat) {
   await tx.execute(
-    sql`SELECT jobs.agent_beat(${b.instance},${b.slots}::integer,${b.busy}::integer,${b.keyReady},${b.stopping})`,
+    sql`SELECT jobs.agent_link_beat(${b.instance},${b.slots}::integer,${b.busy}::integer,
+      ${b.keyReady},${b.stopping},${b.link ?? null}::uuid)`,
   )
 }
 
@@ -180,10 +205,7 @@ export function setSiteCap(tx: Tx, s: Scope, monthlyCents: number | null) {
     z.union([
       z.strictObject({
         status: z.literal('changed'),
-        cap: z.strictObject({
-          workspaceId: WorkspaceId,
-          monthlyCents: z.int().nonnegative().nullable(),
-        }),
+        cap: SiteCap,
       }),
       z.strictObject({ status: z.literal('invalid') }),
     ]),
@@ -210,7 +232,7 @@ const Funding = z.discriminatedUnion('kind', [
     kind: z.literal('direct'),
     profile: z.string().regex(/^[a-f0-9]{64}$/),
     eurPerUsd: z.string(),
-    models: z.array(ModelName).min(1),
+    models: z.array(ModelName),
     remaining: z.int().nonnegative(),
   }),
 ])
@@ -229,6 +251,14 @@ export type DirectApproval = {
   outputUsdPer1M: string
   // The whole price of a model from the list. Admission keeps it with the run.
   price?: ModelPriceProof
+}
+const StartReplay = z.strictObject({ agentId: AgentId, wakeId: WakeId, waiting: z.boolean() })
+export function startReplay(tx: Tx, s: Scope, task: PackageId, cap: number, key: string) {
+  return value(
+    tx,
+    StartReplay.nullable(),
+    sql`data.task_start_replay(${s.site},${task},${cap}::integer,${key}::uuid)`,
+  )
 }
 export function startTask(
   tx: Tx,
@@ -260,7 +290,7 @@ export function connectOffer(tx: Tx, s: Scope) {
 export type ConnectApproval = Pick<
   DirectApproval,
   'agentId' | 'revision' | 'brief' | 'model' | 'expiresAt'
-> & { grantId: string; priceVersion: number }
+> & { grantId: string; priceVersion: number; price?: ModelPriceProof }
 export function startConnect(
   tx: Tx,
   s: Scope,
@@ -343,6 +373,8 @@ export function removeTask(
 // Website: reading (bound scope) ------------------------------------------------
 
 export const TaskRecord = z.strictObject({
+  startReason: AgentStartReason.optional(),
+  busyRunId: AgentRunId.nullable(),
   packageId: PackageId,
   createdAt: z.int().positive(),
   decision: z.enum(['applied', 'declined']).nullable(),
@@ -374,6 +406,7 @@ export function taskRecord(tx: Tx, s: Scope, task: PackageId) {
   return value(tx, TaskRecord.nullable(), sql`data.task_record(${s.site},${task})`)
 }
 export const TaskOverlay = z.strictObject({
+  startReason: AgentStartReason.optional(),
   packageId: PackageId,
   number: z.int().positive(),
   priority: TaskPriority,
@@ -403,9 +436,7 @@ export const RunRecords = z.strictObject({
   workspaceId: WorkspaceId,
   costs: z.boolean(),
   runs: z.array(AgentRun),
-  week: z.array(
-    z.strictObject({ agentId: AgentId, cents: z.int().nonnegative(), runs: z.int().nonnegative() }),
-  ),
+  week: z.array(RunTotal),
 })
 export function runs(tx: Tx, s: Scope, limit = 50) {
   return value(tx, RunRecords, sql`jobs.agent_runs(${s.site},${limit}::integer)`)
@@ -461,6 +492,7 @@ export function orderInstruction(
   task: PackageId,
   key: string,
   approved: z.output<typeof instructionTerms> & {
+    price?: ModelPriceProof
     expiresAt: number
     inputUsdPer1M: string
     outputUsdPer1M: string
@@ -660,6 +692,8 @@ export const ScheduleRecord = AgentSchedule.omit({ starts: true }).extend({
       workspaceId: WorkspaceId,
       pace: Agent.shape.pace,
       blockedBy: StartBlock.nullable(),
+      reason: AgentStartReason.nullable().optional(),
+      lastReason: AgentStartReason.nullable().optional(),
       slot: z.int().positive().nullable(),
       outcome: StartOutcome.nullable(),
       checkedAt: z.int().positive().nullable(),

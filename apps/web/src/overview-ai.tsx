@@ -11,6 +11,7 @@ import {
   Panel,
 } from '@crawlfoundry/ui'
 import type { SourceState } from '@crawlfoundry/contracts/sources'
+import { useConnect, windowOf } from './connect-visit.ts'
 import { usePage } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
 import { LoadProblem } from './evidence.tsx'
@@ -18,11 +19,10 @@ import { AnswersPanel } from './overview-ai-answers.tsx'
 import { VisitsPanel } from './overview-ai-visits.tsx'
 import { useSource } from './overview-sources.ts'
 import { InstallScript, sourceNeedsAttention, SourceStatus } from './source-install.tsx'
-import { SourcePicker } from './source-picker.tsx'
 import { AddPrompt } from './visibility-editor.tsx'
 import { useAnswerSummary } from './visibility-summary-query.tsx'
 
-type Popup = { kind: 'choose' | 'install'; state: SourceState } | { kind: 'question' }
+type Popup = { kind: 'install'; state: SourceState } | { kind: 'question' }
 
 // Two questions, one surface each: do assistants mention the website, and do visitors
 // come through them. A part that is not set up stands above as the shared empty state.
@@ -31,6 +31,7 @@ export function OverviewAi({ head }: { head: (period: boolean) => ReactNode }) {
   const source = useSource('monitoring')
   const summary = useAnswerSummary()
   const [popup, open] = useState<Popup>()
+  const begin = useConnect()
   const close = () => open(undefined)
   const state = source.data
   const noSource = !!state && !state.source
@@ -43,7 +44,7 @@ export function OverviewAi({ head }: { head: (period: boolean) => ReactNode }) {
   const operator = noSource && state.canManage && !state.providers.length
 
   const connect = noSource && state.canManage && state.providers.length > 0 && (
-    <Button variant="primary" icon="link" onClick={() => open({ kind: 'choose', state })}>
+    <Button variant="primary" icon="link" onClick={() => begin('visitors')}>
       {t('ovaConnect')}
     </Button>
   )
@@ -92,6 +93,11 @@ export function OverviewAi({ head }: { head: (period: boolean) => ReactNode }) {
                     state={state}
                     source={state.source}
                     install={state.canManage ? () => open({ kind: 'install', state }) : undefined}
+                    fix={
+                      state.canManage && state.source
+                        ? () => begin(...windowOf(state.source!.provider))
+                        : undefined
+                    }
                   />
                 )}
                 <VisitsPanel key={state.source.id} state={state} source={state.source} />
@@ -99,16 +105,6 @@ export function OverviewAi({ head }: { head: (period: boolean) => ReactNode }) {
             )
           )}
         </>
-      )}
-      {popup?.kind === 'choose' && (
-        <SourcePicker
-          state={popup.state}
-          close={close}
-          complete={(state) => {
-            if (state.install) open({ kind: 'install', state })
-            else close()
-          }}
-        />
       )}
       {popup?.kind === 'install' && <InstallScript initial={popup.state} close={close} />}
       {popup?.kind === 'question' && <AddPrompt close={close} />}

@@ -203,12 +203,13 @@ export const repositoryMessages = {
   ghPickSave: ['Verbinden', 'Connect'],
   ghPickChange: ['Speichern', 'Save'],
   ghPickSearch: ['Projekt oder Konto suchen', 'Search project or account'],
+  ghPickLoad: ['Projekte laden', 'Load projects'],
+  ghPickLoadText: [
+    'Melde dich bei GitHub an, dann erscheinen hier alle Projekte, die du dort verwaltest.',
+    'Sign in to GitHub to see all the projects you manage there.',
+  ],
   ghPickEmpty: ['Kein Projekt gefunden.', 'No project found.'],
   ghPickUsed: ['Gehört schon zu {domain}', 'Already belongs to {domain}'],
-  ghPickAll: [
-    'Dieses Konto gibt alle Projekte frei. Beschränke es bei GitHub auf die Projekte deiner Websites.',
-    'This account shares all projects. Limit it on GitHub to the projects of your websites.',
-  ],
   ghPickLapse: [
     'Offene Freigaben dieser Website verfallen beim Speichern.',
     'Open approvals of this website expire when you save.',
@@ -286,11 +287,6 @@ export const repositoryMessages = {
     'Offene Freigaben dieser Website verfallen. Agenten schreiben danach nur noch Anleitungen. Das GitHub-Konto bleibt für andere Websites verbunden.',
     'Open approvals of this website expire. Agents then only write instructions. The GitHub account stays connected for other websites.',
   ],
-  ghSetupTitle: ['GitHub einmalig einrichten', 'Set up GitHub once'],
-  ghSetupText: [
-    'Du legst bei GitHub einmalig eine App für Crawl Foundry an.',
-    'Create a GitHub app for Crawl Foundry once.',
-  ],
   ghSetupWhere: ['Wo legst du die App an?', 'Where will you create the app?'],
   ghSetupMine: ['In meinem Konto', 'In my account'],
   ghSetupOrg: ['In einer Organisation', 'In an organization'],
@@ -299,15 +295,6 @@ export const repositoryMessages = {
   ghOffOwn: [
     'Schalte GitHub auf dem Server ein. Danach kannst du Konten verbinden.',
     'Turn on GitHub on the server. After that you can connect accounts.',
-  ],
-  ghOffTitle: ['GitHub auf dem Server einschalten', 'Turn on GitHub on the server'],
-  ghOffText: [
-    'Der Dienst für GitHub läuft auf dieser Installation nicht. Dieser Befehl startet ihn. Lade danach diese Seite neu.',
-    'The GitHub service is not running on this installation. This command starts it. Then reload this page.',
-  ],
-  ghOffWhere: [
-    'Im entpackten Installationspaket ausführen und den Pfad anpassen.',
-    'Run it from the extracted installation package and adjust the path.',
   ],
   ghWaitTitle: ['GitHub ist noch nicht eingerichtet', 'GitHub is not set up yet'],
   ghWaitText: [
@@ -339,8 +326,8 @@ export const repositoryMessages = {
   ],
   ghSaved: ['Auswahl bei GitHub gespeichert', 'Selection saved on GitHub'],
   ghSavedHint: [
-    'Neue Projekte erscheinen, sobald du in den Einstellungen unter GitHub das Konto noch einmal hinzufügst.',
-    'New projects appear once you add the account again in the settings under GitHub.',
+    'Wähle „Projekt fehlt“ in der Projektliste und melde dich erneut bei GitHub an.',
+    'Choose “Project is missing” in the project list and sign in to GitHub again.',
   ],
   ghFailedHint: [
     'Die Freigabe ließ sich nicht bestätigen. Starte die Verbindung im selben Browser erneut.',
@@ -359,10 +346,6 @@ export const repositoryMessages = {
   gkUsedBy: ['Für {sites}', 'For {sites}'],
   gkUnused: ['Noch von keiner Website benutzt', 'Not used by any website yet'],
   gkUnnamed: ['Konto {id}', 'Account {id}'],
-  gkAll: [
-    'Gibt alle Projekte frei. Beschränke es bei GitHub.',
-    'Shares all projects. Limit it on GitHub.',
-  ],
   gkGone: ['Der Zugriff wurde bei GitHub beendet.', 'Access was ended on GitHub.'],
   gkLost: [
     'Die Schlüssel für dieses Konto fehlen. Verbinde es neu.',
@@ -508,19 +491,15 @@ export const repositoryMessages = {
     'Publish changes, but only after reviewing them',
   ],
   gkGuestNote: [
-    'Bei GitHub wählst du genau aus, welche Projekte das sind. Dort kannst du die Freigabe auch jederzeit beenden. Du brauchst kein Konto bei Crawl Foundry.',
-    'You choose the exact projects on GitHub and can end the access there at any time. You do not need a Crawl Foundry account.',
+    'Wenn du bei GitHub alle Projekte freigibst, wählst du danach hier das Projekt aus. Bei GitHub kannst du die Freigabe jederzeit beenden. Du brauchst kein Konto bei Crawl Foundry.',
+    'If you share all projects on GitHub, you then choose the project here. You can revoke access on GitHub at any time. You do not need a Crawl Foundry account.',
   ],
   gkGuestShared: ['Freigabe erteilt', 'Access granted'],
   gkGuestSharedText: [
-    'Das GitHub-Konto {account} ist für {domain} freigegeben. Du musst nichts weiter tun und kannst dieses Fenster schließen.',
-    'The GitHub account {account} is now shared for {domain}. There is nothing else to do. You can close this window.',
+    'Die Freigabe über {account} für {domain} ist erteilt. Du musst nichts weiter tun und kannst dieses Fenster schließen.',
+    'Access through {account} is now granted for {domain}. There is nothing else to do. You can close this window.',
   ],
-  gkGuestAll: ['Bitte nur ein Projekt freigeben', 'Please share only one project'],
-  gkGuestAllText: [
-    'Du hast bei GitHub alle Projekte freigegeben. Wähle dort „Only select repositories“ und nur das Projekt von {domain}.',
-    'You shared all projects on GitHub. Choose “Only select repositories” there and only the project of {domain}.',
-  ],
+  gkGuestConfirm: ['Projekt freigeben', 'Share project'],
   gkGuestEmpty: ['Es fehlt noch ein Projekt', 'A project is still missing'],
   gkGuestEmptyText: [
     'GitHub hat kein Projekt gemeldet, das du verwaltest. Wähle dort das Projekt von {domain} aus oder melde dich mit dem Konto an, dem es gehört.',

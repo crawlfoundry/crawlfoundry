@@ -198,6 +198,7 @@ export const backlinksWords = {
     '{count, plural, one {verlinken deinen Wettbewerber, dich nicht} other {verlinken alle # Wettbewerber, dich nicht}}',
     '{count, plural, one {link to your competitor, not to you} other {link to all # competitors, not to you}}',
   ],
+  lnStepUnknown: ['Seiten ohne bekannten Backlink stärken', 'Strengthen pages without a known backlink'],
   lnStepUnlinked: ['Seiten ohne Backlink stärken', 'Strengthen pages without a backlink'],
   lnStepUnlinkedText: ['mit Klicks bei Google', 'with clicks at Google'],
 
@@ -307,6 +308,18 @@ export const backlinksWords = {
   lnChecking: ['wird geprüft', 'checking'],
   lnCheckedOn: ['geprüft am {date}', 'checked on {date}'],
   lnAnswered: ['Seite antwortet mit {status}', 'page answers with {status}'],
+  lnCheckPart: ['{count} von {total} Links werden geprüft', 'Checking {count} of {total} links'],
+  lnRecheck: ['Erneut prüfen', 'Check again'],
+  lnDenied: ['Gesperrt', 'Blocked'],
+  lnNoAnswer: ['Keine Antwort', 'No response'],
+  lnTooLarge: ['Seite zu groß', 'Page too large'],
+  lnInterrupted: ['Prüfung unterbrochen', 'Check interrupted'],
+  lnUnsupported: ['Datei nicht lesbar', 'Unreadable file'],
+  lnBusy: ['Dienst ausgelastet', 'Service busy'],
+  lnRedirectFailed: ['Umleitung defekt', 'Redirect failed'],
+  lnBadAddress: ['Ungültige Adresse', 'Invalid address'],
+  lnIncomplete: ['Adresse gekürzt', 'Shortened URL'],
+  lnPageError: ['Seitenfehler', 'Page error'],
   lnCheckOne: ['Prüfen', 'Check'],
   lnCheckHint: ['Gratis nachsehen, ob der Link noch steht.', 'See for free if the link is still there.'],
   lnCheckAll: [
@@ -329,6 +342,19 @@ export const backlinksWords = {
   lnUnmarked: ['Nicht mehr gemerkt', 'No longer remembered'],
   lnTask: ['Aufgabe anlegen', 'Create task'],
   lnTaskHint: ['Legt eine Aufgabe im Action Center an.', 'Creates a task in the Action Center.'],
+  lnRedirect: ['Weiterleiten', 'Redirect'],
+  lnRedirectPath: ['Weiterleiten: {path}', 'Redirect: {path}'],
+  lnProposal: ['Vorschlag', 'Suggestion'],
+  lnNoTarget: ['{count} ohne Ziel', '{count} without a target'],
+  lnDeadEnds: [
+    '{count, plural, one {# Link führt ins Leere} other {# Links führen ins Leere}}',
+    '{count, plural, one {# link leads nowhere} other {# links lead nowhere}}',
+  ],
+  lnDeadGone: ['Seite nicht gefunden', 'Page not found'],
+  lnDeadMore: [
+    '{count, plural, one {Dazu kommt # weitere Seite.} other {Dazu kommen # weitere Seiten.}}',
+    '{count, plural, one {Plus # more page.} other {Plus # more pages.}}',
+  ],
   lnTaskRedirect: ['Weiterleitung anlegen', 'Set up redirect'],
   lnTasked: [
     '{count, plural, one {Aufgabe angelegt} other {# Aufgaben angelegt}}',
@@ -345,8 +371,8 @@ export const backlinksWords = {
     'Other websites link to this page, but it answers with an error. A redirect to the matching page brings the links back.',
   ],
   lnWhyLinks: [
-    'Die Seite bekommt schon Klicks bei Google, aber noch keinen Link von einer anderen Website. Ein guter Link kann sie nach vorn bringen.',
-    'The page already gets clicks at Google, but no link from another website yet. A good link can move it up.',
+    'Die Seite bekommt schon Klicks bei Google, aber keinen bekannten Link von einer anderen Website. Ein guter Link kann sie nach vorn bringen.',
+    'The page already gets clicks at Google, but no known link from another website. A good link can move it up.',
   ],
   lnAnswer: ['Antwort der Seite', 'Answer of the page'],
 
@@ -396,14 +422,14 @@ export const backlinksWords = {
   ],
   lnStoredFew: ['Geholt sind nur die stärksten Links.', 'Only the strongest links are fetched.'],
   lnNoneSaved: ['Dazu ist kein Link gespeichert', 'No link is saved for this'],
-  lnNoBacklink: ['Noch kein Backlink', 'No backlink yet'],
+  lnNoBacklink: ['Kein bekannter Backlink', 'No known backlink'],
   lnNoBacklinkClicks: [
     '{count, plural, one {# Klick} other {# Klicks}} bei Google auf Platz {position}. Ein guter Link kann sie nach vorn bringen.',
     '{count, plural, one {# click} other {# clicks}} at Google on position {position}. A good link can move it up.',
   ],
   lnNoBacklinkText: [
-    'Keine andere Website verlinkt diese Seite.',
-    'No other website links to this page.',
+    'Für diese Seite ist kein Backlink bekannt.',
+    'There is no known backlink to this page.',
   ],
   lnGoneNow: ['nicht mehr da', 'no longer there'],
   lnVisitCount: [
@@ -447,6 +473,7 @@ export const backlinksWords = {
   lnPage: ['Seite', 'Page'],
   lnReason: ['Grund', 'Reason'],
   lnReasonBroken: ['Links laufen ins Leere', 'Links lead nowhere'],
+  lnReasonUnknown: ['Klicks, aber kein bekannter Backlink', 'Clicks, but no known backlink'],
   lnReasonUnlinked: ['Klicks, aber kein Backlink', 'Clicks, but no backlink'],
   lnStep: ['Nächster Schritt', 'Next step'],
   lnPagesFine: ['Nichts offen', 'Nothing to do'],

@@ -122,10 +122,16 @@ await test('the crawl sends a mobile user agent and fetches desktop only as name
     /Android.*Mobile Safari.*CrawlFoundry\/0\.1; \+mailto:crawler@devices\.auditfixture/,
   )
   assert.doesNotMatch(desktop, /Mobile|Android/)
-  assert.match(desktop, /CrawlFoundry\/0\.1; owner-initiated site audit/)
+  assert.equal(
+    crawlerAgent(),
+    mobile.replace('+mailto:crawler@devices.auditfixture', 'user-requested site audit'),
+  )
+  assert.match(desktop, /X11.*CrawlFoundry\/0\.1; user-requested site audit\)$/)
+  assert.match(crawlerAgent('crawler@devices.auditfixture', 'desktop'), /X11.*CrawlFoundry\/0\.1/)
   // The crawler never claims to be Googlebot.
   assert.doesNotMatch(mobile + desktop, /Googlebot/i)
   assert.equal(variesByAgent({ ttfb: 1, transferred: 1, vary: 'Accept-Encoding, User-Agent' }), true)
+  assert.equal(variesByAgent({ ttfb: 1, transferred: 1, vary: 'Sec-CH-UA-Mobile' }), false)
   assert.equal(variesByAgent({ ttfb: 1, transferred: 1, vary: '*' }), true)
   assert.equal(variesByAgent({ ttfb: 1, transferred: 1, vary: 'rsc, next-router-state-tree' }), false)
   assert.equal(variesByAgent({ ttfb: 1, transferred: 1, vary: 'X-User-Agent-Hint' }), false)
@@ -265,6 +271,21 @@ await test('the desktop comparison reuses the render comparison and reports rule
   assert.deepEqual(delta.gained, ['title_short'])
   const status = compareDevices({ status: 200, view: view(blog(1)).view }, { status: 404 })
   assert.deepEqual(status.reasons, ['status'])
+  const broken = deviceRules(mobile, { why: 'sample', ...status.facts }, (f) => check(f))
+  assert.deepEqual(broken.gained, ['http_error'])
+  assert.ok(broken.lost.includes('title_missing'))
+  const long = blog(1)
+    .replace('Blog 1', 'a'.repeat(100))
+    .replace('</head>', '<meta name="description" content="' + 'b'.repeat(200) + '"></head>')
+  const changed = compareDevices(view(blog(1)), view(long))
+  const rules = deviceRules(
+    view(blog(1)).view.facts,
+    { why: 'sample', ...changed.facts },
+    (f) => check(f),
+    changed.meta,
+  )
+  assert.ok(rules.gained.includes('title_long') && rules.gained.includes('description_long'))
+  assert.ok(rules.lost.includes('title_short') && rules.lost.includes('description_missing'))
   // A fixed viewport width is a notice of its own, a missing tag stays viewport_missing.
   const fixed = analyze(
     blog(1).replace('width=device-width, initial-scale=1', 'width=1024'),

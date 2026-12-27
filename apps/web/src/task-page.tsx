@@ -40,6 +40,7 @@ import {
   sourceName,
   when,
 } from './agents-labels.ts'
+import { AgentStateNotice } from './agent-state.tsx'
 import { WorkEvidence } from './packages.tsx'
 import { dataReading, useDataWork } from './create-work.tsx'
 import { RequesterLine, StateLine, taskTitle } from './task-card.tsx'
@@ -65,7 +66,16 @@ function useLead(task: AnyTask, info: Info) {
     ),
   )
 }
-function SummaryBody({ task, info }: { task: AnyTask; info: Info }) {
+export function SummaryBody({
+  task,
+  info,
+  bare = false,
+}: {
+  task: AnyTask
+  info: Info
+  // The frame around it already names the task.
+  bare?: boolean
+}) {
   const { t, locale, site, search, openSite } = usePage()
   const expired = useExpired(deadline(task))
   const { title, detail } = taskTitle(
@@ -82,10 +92,12 @@ function SummaryBody({ task, info }: { task: AnyTask; info: Info }) {
   const previous = info?.previous
   return (
     <div className="stack ac-summary">
-      <div className="stack compact">
-        <h2>{title}</h2>
-        {detail && !free && <bdi className="url-path">{detail}</bdi>}
-      </div>
+      {!bare && (
+        <div className="stack compact">
+          <h2>{title}</h2>
+          {detail && !free && <bdi className="url-path">{detail}</bdi>}
+        </div>
+      )}
       {lead && <p className={summary?.goal ? 'ac-lead' : undefined}>{lead}</p>}
       {summary?.rationale && (
         <p className="ac-why">
@@ -336,7 +348,7 @@ function Confirm({ info }: { info: TaskDetail }) {
   )
 }
 
-function Who({ task, info }: { task: AnyTask; info: Info }) {
+export function Who({ task, info }: { task: AnyTask; info: Info }) {
   const { t } = usePage()
   const connected = info && connectedRun(info)
   const requester = info?.requester ?? requesterOf(task)
@@ -420,7 +432,15 @@ function stage(task: AnyTask, info: Info): { at: number; note?: Label } {
   return { at: 1, note: 'acWaitingStart' }
 }
 
-function Status({ task, info, change }: { task: AnyTask; info: Info; change: Publication | undefined }) {
+export function Status({
+  task,
+  info,
+  change,
+}: {
+  task: AnyTask
+  info: Info
+  change?: Publication | undefined
+}) {
   const { t } = usePage()
   const ended = task.state === 'declined' || (task.state === 'expired' && info?.lane !== 'live')
   const { at, note } = ended ? { at: -1 } : stage(task, info)
@@ -769,14 +789,43 @@ function Decide({ task }: { task: AnyTask }) {
   )
 }
 
+// Why nobody works on the task, or why its last run ended without a result.
+export function TaskReason({ task, info }: { task: AnyTask; info: Info }) {
+  const { t } = usePage()
+  const last = info?.runs.reduce<TaskDetail['runs'][number] | undefined>(
+    (latest, run) => (latest && latest.createdAt > run.createdAt ? latest : run),
+    undefined,
+  )
+  const reason = info?.startReason ?? task.agentWork?.startReason ?? last?.reason
+  // The lanes and the results below already tell these.
+  if (!reason || reason === 'busy' || reason === 'review') return null
+  const run = info?.runs.find((row) => row.reason === reason) ?? last
+  const agentId = task.agentWork?.assignment?.agent ?? info?.worker?.agentId
+  return (
+    <div className="ac-reason">
+      <AgentStateNotice
+        state={{
+          reason,
+          ...(agentId ? { agentId } : {}),
+          ...(run ? { runId: run.runId } : {}),
+        }}
+        task={{ packageId: task.packageId, title: taskTitle(t, task).title }}
+      />
+    </div>
+  )
+}
+
 // What to do next with the task: start, approve, take back or decide.
-function TaskActions({
+export function TaskActions({
   task,
   info,
+  quiet,
   show,
 }: {
   task: AnyTask
   info: Info
+  // Beside the list the main button stays in the head of the plan.
+  quiet?: boolean
   show: (dialog: TaskDialog) => void
 }) {
   const { t, data, site } = usePage()
@@ -792,7 +841,7 @@ function TaskActions({
       {start && (
         // A search task has its main action below, next to who implements it.
         <Button
-          variant={'kind' in task && task.kind === 'search' ? 'plain' : 'primary'}
+          variant={quiet || ('kind' in task && task.kind === 'search') ? 'plain' : 'primary'}
           icon="play"
           onClick={() => show('start')}
         >
@@ -800,7 +849,11 @@ function TaskActions({
         </Button>
       )}
       {open && approve && (
-        <Button variant={start ? 'plain' : 'primary'} icon="check" onClick={() => show('approve')}>
+        <Button
+          variant={quiet || start ? 'plain' : 'primary'}
+          icon="check"
+          onClick={() => show('approve')}
+        >
           {t('acApproveNow')}
         </Button>
       )}
@@ -872,6 +925,7 @@ export function TaskPage() {
         <ResultPanel query={query}>
           {(task) => (
             <>
+              <TaskReason task={task} info={info} />
               <div className="ac-split">
                 <div className="stack ac-split-main">
                   {(!evident(task) || task.kind === 'search') && <Summary task={task} info={info} />}

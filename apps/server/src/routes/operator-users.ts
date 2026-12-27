@@ -1,3 +1,4 @@
+import { requestLanguage } from '../language.ts'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
@@ -49,7 +50,7 @@ export function operatorUserRoutes({ actor, db }: Services, origin: string) {
         respond(
           c,
           OperatorInvited,
-          await people.invite(await session(c.req.raw), c.req.valid('json')),
+          await people.invite(await session(c.req.raw), c.req.valid('json'), requestLanguage(c.req.raw)),
           200,
         ),
     )
@@ -72,6 +73,7 @@ export function operatorUserRoutes({ actor, db }: Services, origin: string) {
             await session(c.req.raw),
             person(c.req.param('userId')),
             c.req.valid('json'),
+            requestLanguage(c.req.raw),
           ),
           200,
         ),

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { bases, capabilities, readsQuery } from '@crawlfoundry/server/capabilities'
+import { bases, capabilities, readsQuery } from '@crawlfoundry/core/capabilities'
 import { budgetOf } from '../agent.ts'
 import type { RouteObjects } from './route-access-objects.ts'
 import type { RouteRequest } from './route-access-requests.ts'

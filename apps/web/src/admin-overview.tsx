@@ -1,12 +1,17 @@
 import { Button, Icon, Panel, type SymbolName } from '@crawlfoundry/ui'
 import { linkedSource } from './admin-checks.ts'
 import type { AdminProblem, AdminSection, Check } from './admin-checks.ts'
-import { mailFailures } from './admin-mail.tsx'
+import { mailFailures } from './mail-store.ts'
 import { Refresh, StateText, Stamp, Two, useEventText } from './admin-parts.tsx'
 import type { Admin } from './admin-state.ts'
+import { lastBackup } from './backup-state.ts'
 import { displayDate, useSessionPage } from './context.ts'
-import { providerNames } from './instance-providers.tsx'
+import { providerNames } from './provider-store.ts'
 import { euro } from './order-money.tsx'
+import { ProviderLink } from './provider-link.tsx'
+import { accessPage, providerLinks, type ProviderPages } from './provider-links.ts'
+import { problemPage } from './provider-problem.ts'
+import { SetupTiles } from './setup-tiles.tsx'
 
 function Problem({ problem, first, admin }: { problem: AdminProblem; first: boolean; admin: Admin }) {
   const { t, locale, go, href } = useSessionPage()
@@ -16,8 +21,15 @@ function Problem({ problem, first, admin }: { problem: AdminProblem; first: bool
     at: displayDate(problem.at, locale),
     used: euro(problem.used ?? 0, locale),
     limit: euro(problem.limit ?? 0, locale),
+    file: problem.file ?? '',
     reason: t(mailFailures[admin.mail?.test?.failure ?? 'unavailable']),
   }
+  // A refused access is renewed at the provider, an empty account is topped up there.
+  const pages: ProviderPages | null = problem.provider ? providerLinks[problem.provider] : null
+  const access = pages && problem.title === 'adProviderAuth' && accessPage(pages)
+  const settle = access
+    ? { page: access }
+    : problemPage(pages, problem.title === 'adProviderEmpty' ? 'balance' : undefined)
   return (
     <li>
       <span className={'ad-mark-tone ' + problem.tone}>
@@ -25,6 +37,7 @@ function Problem({ problem, first, admin }: { problem: AdminProblem; first: bool
       </span>
       <Two top={t(problem.title, values)} sub={t(problem.effect, values)} />
       <span className="ad-end">
+        {pages && settle && <ProviderLink t={t} to={pages} {...settle} />}
         <Button
           variant={first ? 'primary' : 'plain'}
           href={href('/betreiber', search)}
@@ -41,6 +54,7 @@ export function AdminOverview({ admin }: { admin: Admin }) {
   const { t, locale, go, href } = useSessionPage()
   const { checks, status, providers } = admin
   const named = useEventText()
+  const saved = lastBackup(admin.backup, status).at
   const count = providers
     ? providers.items.length + providers.fallback.length + (linkedSource(admin.connect.view) ? 1 : 0)
     : undefined
@@ -55,9 +69,7 @@ export function AdminOverview({ admin }: { admin: Admin }) {
     {
       icon: 'shield',
       top: t('opBackup'),
-      sub: status?.backupAt
-        ? t('adLastBackup', { at: displayDate(status.backupAt, locale) })
-        : t('noBackup'),
+      sub: saved ? t('adLastBackup', { at: displayDate(saved, locale) }) : t('noBackup'),
       check: checks.backup,
       to: 'system',
     },
@@ -97,6 +109,7 @@ export function AdminOverview({ admin }: { admin: Admin }) {
           </div>
         )}
       </Panel>
+      <SetupTiles />
       <div className="ad-two">
         <Panel title={t('adRunning')}>
           <ul className="ad-rows ad-links">

@@ -29,6 +29,7 @@ export async function product(
   demo: Pick<
     NonNullable<Parameters<typeof local>[0]>,
     | 'payments'
+    | 'mail'
     | 'marketLibrary'
     | 'marketGateway'
     | 'marketPurchases'
@@ -36,12 +37,15 @@ export async function product(
     | 'simulateKeywords'
     | 'supportAddress'
     | 'models'
+    | 'github'
   > & {
     // A test that starts with page.goto() does not need the dashboard first.
     open?: false
+    // Services the page itself leads to. The test answers for them.
+    leaves?: string[]
   } = {},
 ) {
-  const { open, ...options } = demo
+  const { open, leaves = [], ...options } = demo
   const handles = new AsyncDisposableStack()
   try {
     const site = handles.use(
@@ -84,6 +88,7 @@ export async function product(
     page.on('request', (req) => {
       const url = new URL(req.url())
       if (consent && url.origin + url.pathname === auth) return
+      if (req.isNavigationRequest() && leaves.includes(url.origin)) return
       if (!['blob:', 'data:'].includes(url.protocol) && url.origin !== site.origin)
         errors.push('Unexpected request')
     })

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, EmptyState, GhostChart, GhostGrid, GhostTable, Icon, Panel } from '@crawlfoundry/ui'
 import type { SymbolName } from '@crawlfoundry/ui'
-import type { SourceState } from '@crawlfoundry/contracts/sources'
 import { usePage, type Route } from './context.ts'
 import type { Label } from './messages.ts'
 import { DomainEditor } from './domains-editor.tsx'
@@ -9,24 +8,21 @@ import { useCrawlPrice, useLocked } from './empty-state-owner.tsx'
 import { AuditStart } from './first-audit-crawl.tsx'
 import { AddKeywords } from './keyword-dialogs.tsx'
 import { useCommand } from './feature-state.tsx'
+import { useConnect } from './connect-visit.ts'
 import { HideAllDialog } from './overview-hidden.tsx'
 import { areas, tint } from './overview-parts.tsx'
 import { missingAreas, type Area, type OverviewData, type Tiles } from './overview-data.ts'
 import type { useOverviewData } from './overview-sources.ts'
 import { useSiteOptions } from './site-options.ts'
-import { InstallScript } from './source-install.tsx'
-import { SourcePicker } from './source-picker.tsx'
 import { useStartState } from './start.tsx'
 import { AddPrompt } from './visibility-editor.tsx'
 
 type Data = OverviewData & Pick<ReturnType<typeof useOverviewData>, 'sources'>
-type Popup =
-  | { kind: 'choose' | 'install'; state: SourceState }
-  | { kind: 'keywords' | 'competition' | 'visibility' | 'hide' }
+type Popup = { kind: 'keywords' | 'competition' | 'visibility' | 'hide' }
 
 const steps = {
   audit: ['audit', 'ovWhyAudit', 'ovDoAudit'],
-  googleSearch: ['search', 'ovWhySearch', 'msSearchSetup'],
+  googleSearch: ['search', 'ovWhySearch', 'gcConnect'],
   monitoring: ['team', 'ovWhyTraffic', 'ovDoTraffic'],
   keywords: ['bookmark', 'ovWhyKeywords', 'ovDoKeywords'],
   rankings: ['trend', 'ovWhyRankings', 'ovDoRankings'],
@@ -48,6 +44,7 @@ export function OverviewSetup({ tiles, data, used }: { tiles: Tiles; data: Data;
   const { t, site, client, openSite } = usePage()
   const { run, pending, problem } = useCommand()
   const start = useStartState()
+  const connect = useConnect()
   const price = useCrawlPrice(site.offline ? 'auto' : 'off')
   const [popup, open] = useState<Popup>()
   const close = () => open(undefined)
@@ -86,10 +83,8 @@ export function OverviewSetup({ tiles, data, used }: { tiles: Tiles; data: Data;
   function begin(area: Area) {
     const page = pages[area]
     if (page) return openSite(site, page)
-    if (area === 'monitoring' || area === 'googleSearch') {
-      const state = sources[area]
-      return state && open({ kind: 'choose', state })
-    }
+    if (area === 'googleSearch') return connect('google')
+    if (area === 'monitoring') return connect('visitors')
     if (area === 'keywords' || area === 'competition' || area === 'visibility') open({ kind: area })
   }
   function reason(area: Area) {
@@ -176,17 +171,6 @@ export function OverviewSetup({ tiles, data, used }: { tiles: Tiles; data: Data;
           ))}
         </ul>
       </Panel>
-      {popup?.kind === 'choose' && (
-        <SourcePicker
-          state={popup.state}
-          close={close}
-          complete={(state) => {
-            if (state.install) open({ kind: 'install', state })
-            else close()
-          }}
-        />
-      )}
-      {popup?.kind === 'install' && <InstallScript initial={popup.state} close={close} />}
       {popup?.kind === 'keywords' && <AddKeywords close={close} done={close} />}
       {popup?.kind === 'competition' && <AddRival close={close} />}
       {popup?.kind === 'hide' && <HideAllDialog hide={missing} done={hidden} close={close} />}

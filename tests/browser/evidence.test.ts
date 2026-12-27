@@ -456,6 +456,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
       .filter({ hasText: 'Behoben' })
       .locator('.ac-open')
       .click()
+    await page.getByRole('button', { name: 'Aufgabe öffnen', exact: true }).click()
     await page.getByText(title, { exact: true }).waitFor()
     assert.deepEqual(issues, [])
   } catch (e) {
@@ -467,7 +468,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
     await suite.test(engine.name() + ' comparison, read-only view, phone and zoom', async () => {
       const instance = await engine.launch()
       try {
-        const ctx = await instance.newContext()
+        const ctx = await instance.newContext({ locale: 'de-DE' })
         ctx.setDefaultTimeout(20_000)
         const login = await ctx.request.post(t.origin + '/api/v1/demo', {
           headers: { origin: t.origin },

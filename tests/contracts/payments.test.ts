@@ -7,6 +7,8 @@ import { Dashboard } from '@crawlfoundry/contracts/audit'
 import {
   PaymentAccountResult,
   PaymentBoard,
+  PaymentCommand,
+  PaymentSetups,
   PaymentStatus,
   PaymentView,
   RefundAnswer,
@@ -87,10 +89,49 @@ await test('a simulated purchase runs from the order to the balance, with and wi
     )
   assert.equal((await save({ key: 'polar_oat_wrong' })).result, 'auth')
   assert.equal((await save({})).result, 'secret_required')
+  const preview = PaymentAccountResult.parse(
+    await ok(
+      await operator('/check', {
+        id,
+        provider: 'polar',
+        mode: 'test',
+        version: 0,
+        key: sim.key,
+      }),
+    ),
+  )
+  assert.deepEqual(preview.check?.products, [{ id: sim.product, name: 'Balance' }])
+  assert.equal(preview.board.accounts.length, 0)
   const denied = await save({ key: sim.key, product: randomUUID() })
   assert.deepEqual([denied.result, denied.board.accounts[0]?.enabled], ['invalid', false])
   // No webhook secret: a local installation has no public address.
-  const saved = await save({ version: denied.board.accounts[0]!.version, product: sim.product })
+  const stored = await save({ version: denied.board.accounts[0]!.version, product: sim.product })
+  assert.equal(stored.result, 'ok')
+  assert.equal(stored.board.accounts[0]?.enabled, false)
+  const setup = PaymentSetups.parse(await ok(await operator('/setup')))
+  const polar = setup.find((s) => s.accountId === id)!
+  assert.equal(setup.length, 4)
+  assert.equal(polar.next, 'enable')
+  assert.partialDeepStrictEqual(polar.steps[0], { state: 'done', reason: 'write_unproven' })
+  assert.equal(polar.publicWebhook, false)
+  assert.equal(polar.steps.find((s) => s.id === 'webhook')?.state, 'skipped')
+  const command = PaymentCommand.parse({ action: 'provision', id, version: polar.version })
+  assert.equal(PaymentCommand.safeParse({ ...command, version: 0 }).success, false)
+  assert.equal(PaymentCommand.safeParse({ ...command, hookSecret: 'unexpected' }).success, false)
+  assert.ok(polar.steps[0]?.copy.some((c) => c.value === 'products:write'))
+  assert.ok(!polar.steps[0]?.copy.some((c) => c.value.startsWith('webhook')))
+  const provisioned = PaymentAccountResult.parse(await ok(await operator('/command', command)))
+  assert.equal(provisioned.result, 'ok')
+  assert.partialDeepStrictEqual(provisioned.board.accounts[0], {
+    product: sim.product,
+    hookSet: false,
+    enabled: false,
+    version: polar.version,
+  })
+  assert.ok(sim.requests.every((r) => r.method === 'GET' && !r.path.includes('webhook')))
+  const saved = PaymentAccountResult.parse(
+    await ok(await operator('/command', { action: 'enable', id, version: polar.version })),
+  )
   assert.deepEqual(
     [saved.result, saved.board.accounts[0]?.enabled, saved.board.hookPrefix],
     ['ok', true, null],
@@ -119,6 +160,11 @@ await test('a simulated purchase runs from the order to the balance, with and wi
   const requestId = randomUUID()
   const made = await order(2000, { requestId })
   assert.ok(made.ok)
+  const after = PaymentSetups.parse(await ok(await operator('/setup')))
+  assert.partialDeepStrictEqual(after.find((s) => s.accountId === id)?.steps[0], {
+    state: 'done',
+    reason: null,
+  })
   const again = await order(2000, { requestId })
   assert.ok(again.ok)
   assert.equal(again.url, made.url)
@@ -269,6 +315,14 @@ await test('our own sale through Stripe: the promised total, a bank debit, a sig
     ),
   )
   assert.deepEqual([saved.result, saved.board.accounts[0]?.seller], ['ok', 'operator'])
+  assert.equal(saved.board.accounts[0]?.enabled, false)
+  const enabled = PaymentAccountResult.parse(
+    await ok(
+      await operator('/command', { action: 'enable', id, version: saved.board.accounts[0].version }),
+    ),
+  )
+  assert.equal(enabled.result, 'ok')
+  assert.equal(enabled.board.accounts[0]?.enabled, true)
   const view = async () => PaymentView.parse(await ok(await owner.call('payments/page/1')))
   const start = await view()
   const quote = start.quotes.find((q) => q.netCents === 5000)

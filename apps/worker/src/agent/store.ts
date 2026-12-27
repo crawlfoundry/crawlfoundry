@@ -1,3 +1,6 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { ComputerOrder } from '@crawlfoundry/contracts/computer'
+import { catalogTools, type CatalogChannel } from '@crawlfoundry/core/agent-catalog'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
@@ -45,7 +48,58 @@ export function agentMeter(db: Database): AgentMeter {
   }
 }
 
-export function runStore(db: Database): RunStore {
+const isRecord = (raw: unknown): raw is Record<string, unknown> =>
+  !!raw && typeof raw === 'object' && !Array.isArray(raw)
+// What the model asks for. The server refuses unknown queries and wrong fields.
+function asked(tool: string, raw: unknown) {
+  const given = isRecord(raw) ? raw : {}
+  if (tool === catalogTools.describe) return { capability: 'catalog', input: { ids: [], ...given } }
+  const { id, input = {}, ...rest } = given
+  const fields = isRecord(input) ? input : { input }
+  return { capability: typeof id === 'string' ? id : '', input: { ...rest, ...fields } }
+}
+function catalogReads(db: Database, send: CatalogChannel): NonNullable<RunStore['catalog']> {
+  return async (lease) => {
+    const token = randomBytes(32).toString('hex')
+    const proof = { ...lease, token }
+    const hash = createHash('sha256').update(token).digest('hex')
+    const bound = await leased(() => db.process((tx) => agents.bindAgentProof(tx, lease, hash)))
+    if (!bound) return []
+    const request: CatalogChannel = async (message) => {
+      try {
+        return await send(message)
+      } catch {
+        return { ok: false, error: 'unavailable' }
+      }
+    }
+    const offer = await request({ proof, callId: randomUUID(), capability: 'catalog', input: {} })
+    if (!offer.ok) return offer.error === 'unavailable' ? null : []
+    const tools = ComputerOrder.shape.tools.safeParse(offer.data)
+    if (!tools.success) return []
+    return tools.data.map((spec) => ({
+      ...spec,
+      effect: 'read',
+      untrusted: true,
+      async run(_ctx, raw) {
+        const callId = randomUUID()
+        const started = performance.now()
+        const { capability, input } = asked(spec.name, raw)
+        const answer = await request({ proof, callId, capability, input })
+        const trace = {
+          // Free text of the model stays out of the event.
+          capability: /^[a-z0-9_.]{1,60}$/.test(capability) ? capability : spec.name,
+          generation: lease.generation,
+          callId,
+          milliseconds: Math.round(performance.now() - started),
+          outcome: answer.ok ? 'ok' : answer.error,
+        }
+        return { ...answer, trace }
+      },
+    }))
+  }
+}
+
+export function runStore(db: Database, catalog?: CatalogChannel): RunStore {
   // A tool can write a brief, a step and a wake under the same run lock.
   const current = new AsyncLocalStorage<Tx>()
   const write: Database['process'] = (work) => {
@@ -53,6 +107,7 @@ export function runStore(db: Database): RunStore {
     return tx ? work(tx) : db.process(work)
   }
   return {
+    ...(catalog && { catalog: catalogReads(db, catalog) }),
     atomicTool: (work) => leased(() => db.process((tx) => current.run(tx, work))),
     claim: (runId, at) => db.process((tx) => agents.claimRun(tx, runId, at)),
     hold: (lease) => leased(() => db.process((tx) => agents.holdRun(tx, lease))),
@@ -66,7 +121,7 @@ export function runStore(db: Database): RunStore {
     event: (lease, kind, detail, at) =>
       leased(() => db.process((tx) => agents.runEvent(tx, lease, kind, detail, at))),
     agenda: (lease) => leased(() => db.process((tx) => agents.agenda(tx, lease))),
-    models: (workspaceId) => db.process((tx) => agentModels.runDesk(tx, workspaceId, null)),
+    models: (workspaceId) => db.process((tx) => agentModels.runSource(tx, workspaceId, null)),
     evidence: (lease, kind, query) =>
       leased(() =>
         db.process((tx) =>
@@ -79,6 +134,8 @@ export function runStore(db: Database): RunStore {
       ),
     company: async (lease) => ({
       state: await leased(() => db.process((tx) => company.run(tx, lease))),
+      notes: (query, offset) =>
+        leased(() => db.process((tx) => company.notes(tx, lease, query, offset))),
       note: (id, part) => leased(() => db.process((tx) => company.note(tx, lease, id, part))),
       pages: (query, limit) => leased(() => db.process((tx) => company.pages(tx, lease, query, limit))),
       propose: (id, body) =>
@@ -178,7 +235,8 @@ export function schedulerStore(db: Database, price: Pricing['price']): Scheduler
           if (error instanceof PriceChanged) return 'conflict'
           throw error
         }),
-    refuse: (wake, outcome, at) => db.process((tx) => agents.refuseStart(tx, wake, outcome, at)),
+    refuse: (wake, outcome, at, reason) =>
+      db.process((tx) => agents.refuseStart(tx, wake, outcome, at, reason)),
   }
 }
 

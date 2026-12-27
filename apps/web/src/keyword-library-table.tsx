@@ -214,6 +214,7 @@ export function KeywordTable({
         ? tips.from(row.metrics)
         : undefined
   const demand = (town ? library?.local?.demand : library?.demand) ?? []
+  const compared = demand[0] && t('klCompared', { count: demand[0].counted })
   const cells: Record<Shown, (row: KeywordRow) => ReactNode> = {
     local: (row) => town && <LocalValue row={row} town={town} />,
     intent: (row) => {
@@ -448,9 +449,20 @@ export function KeywordTable({
           </span>
         )
       case 'change':
-        return <Delta value={monthChange(demand)} />
+        return (
+          <span title={compared}>
+            <Delta value={monthChange(demand)} />
+          </span>
+        )
       case 'trend':
-        return <MonthSpark trend={demand} label={t('klDemand')} />
+        if (demand.length === 1) return t('klListCount', { count: demand[0]!.counted })
+        return (
+          <MonthSpark
+            trend={demand}
+            label={compared ? t('klDemand') + ' · ' + compared : t('klDemand')}
+            from={compared}
+          />
+        )
       case 'difficulty':
         return s?.difficulty == null ? (
           dash

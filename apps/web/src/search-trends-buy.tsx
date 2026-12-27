@@ -5,6 +5,7 @@ import { Market } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
 import { EvaluationDialog } from './evaluation-purchase.tsx'
 import { marketNames } from './keyword-dialogs.tsx'
+import { LoadProblem } from './evidence.tsx'
 import { useSiteOptions } from './site-options.ts'
 
 export type Asked = { phrases: string[]; market?: string; language?: string }
@@ -20,7 +21,8 @@ export function TrendPurchase({
   bought: (orderId: string) => void
 }) {
   const { t, locale } = usePage()
-  const options = useSiteOptions().data
+  const settings = useSiteOptions()
+  const options = settings.data
   const [market, setMarket] = useState(asked.market)
   const [language, setLanguage] = useState(asked.language)
   const languages = new Intl.DisplayNames(locale, { type: 'language' })
@@ -67,6 +69,8 @@ export function TrendPurchase({
             change={setLanguage}
           />
         </div>
+      ) : settings.isError ? (
+        <LoadProblem query={settings} />
       ) : (
         <Loading label={t('loading')} />
       )}

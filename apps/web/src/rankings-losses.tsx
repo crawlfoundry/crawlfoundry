@@ -110,7 +110,13 @@ export function Losses({
               <LoadProblem query={detail} />
             )
           ) : detail.data ? (
-            <Loss r={r} detail={detail.data} measure={measure} history={history} />
+            <Loss
+              r={r}
+              detail={detail.data}
+              measure={measure}
+              history={history}
+              stale={detail.isPlaceholderData || list.isPlaceholderData}
+            />
           ) : (
             <Loading label={t('loading')} />
           )}
@@ -331,6 +337,7 @@ function LossList({
 }
 
 function Loss({
+  stale,
   r,
   detail,
   measure,
@@ -338,6 +345,7 @@ function Loss({
 }: {
   r: Rankings
   detail: LossDetail
+  stale: boolean
   measure: Measure
   history: (keyword: { id: string; phrase: string }) => void
 }) {
@@ -356,7 +364,11 @@ function Loss({
         <h2 className="rk-truncate">
           <bdi>{row.phrase}</bdi>
         </h2>
-        <Button variant="link" onClick={() => history({ id: row.id, phrase: row.phrase })}>
+        <Button
+          variant="link"
+          disabled={stale}
+          onClick={() => history({ id: row.id, phrase: row.phrase })}
+        >
           {t('rlHistory')}
         </Button>
       </header>
@@ -365,7 +377,7 @@ function Loss({
       <p className="rl-assessment">{assessment(diagnosis, locale)}</p>
       <Reasons detail={detail} />
       <Ahead r={r} detail={detail} />
-      <NextStep r={r} detail={detail} measure={measure} />
+      <NextStep r={r} detail={detail} measure={measure} stale={stale} />
     </>
   )
 }
@@ -398,7 +410,7 @@ function Figures({ detail: { row, diagnosis } }: { detail: LossDetail }) {
               <Icon name="right" />
             </>
           )}
-          <b>{place(row.position)}</b>
+          <b>{row.measuredAt === null ? '–' : place(row.position)}</b>
         </dd>
       </div>
       <div>
@@ -604,7 +616,17 @@ function Ahead({ r, detail }: { r: Rankings; detail: LossDetail }) {
   )
 }
 
-function NextStep({ r, detail, measure }: { r: Rankings; detail: LossDetail; measure: Measure }) {
+function NextStep({
+  r,
+  detail,
+  measure,
+  stale,
+}: {
+  r: Rankings
+  detail: LossDetail
+  measure: Measure
+  stale: boolean
+}) {
   const { t, locale, site, openSite } = usePage()
   const { row, diagnosis } = detail
   const command = useCommand(row.id)
@@ -633,7 +655,7 @@ function NextStep({ r, detail, measure }: { r: Rankings; detail: LossDetail; mea
         {measure.allowed && (
           <Button
             icon={measuring || measure.busy ? 'loading' : undefined}
-            disabled={measuring || measure.busy}
+            disabled={stale || measuring || measure.busy}
             onClick={() => measure.start.ids([row.id], versions, 100, measure.approve(price))}
           >
             {measuring
@@ -650,7 +672,7 @@ function NextStep({ r, detail, measure }: { r: Rankings; detail: LossDetail; mea
             <Button
               variant="primary"
               icon="check"
-              disabled={task.created.status === 'dismissed'}
+              disabled={stale || task.created.status === 'dismissed'}
               onClick={() => openSite(site, '/action', { task: task.created!.packageId })}
             >
               {t(task.created.status === 'dismissed' ? 'rlTaskGone' : 'rlTaskOpen')}
@@ -659,7 +681,7 @@ function NextStep({ r, detail, measure }: { r: Rankings; detail: LossDetail; mea
             <Button
               variant="primary"
               icon="list"
-              disabled={command.busy}
+              disabled={stale || command.busy}
               onClick={() => command.run(task.create)}
             >
               {t('rlTask')}

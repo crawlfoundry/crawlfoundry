@@ -8,6 +8,7 @@ import {
   LinkAnchor,
   MarketFailure,
   ReferrerCoverage,
+  RedirectTarget,
   backlinkSorts,
   LinkFlag,
   LinkKind,
@@ -93,6 +94,7 @@ const Moves = z.strictObject({
   lostLinks: count.nullable(),
 })
 const Shown = z.strictObject({
+  broken: count.nullable().optional(),
   domain: text,
   authority: score.nullable(),
   links: count,
@@ -362,6 +364,7 @@ export const LinkingDomains = z.strictObject({
       nofollow: count.nullable(),
       spam: score.nullable(),
       first: Day.nullable(),
+      broken: count.nullable().optional(),
       // Its saved single links. Null: none fetched yet, see backlinks_preview with referrer.
       savedLinks: count.nullable(),
       target: text.nullable(),
@@ -399,6 +402,7 @@ export const Links = z.strictObject({
       to: text,
       anchor: text.nullable(),
       state: LinkState,
+      redirectTo: RedirectTarget,
       follow: z.boolean().nullable(),
       authority: score.nullable(),
       status,
@@ -437,6 +441,7 @@ export const LinkedPages = z.strictObject({
       authority: score.nullable().optional(),
       broken: count.nullable().optional(),
       status,
+      redirectTo: RedirectTarget,
       first: Day.nullable(),
     }),
   ),
@@ -545,7 +550,7 @@ const url = z.string().trim().min(8).max(2100)
 export const ImportOnly = z.strictObject({ id: Day.describe('Day of the import.') })
 export const ListOnly = z.strictObject({ id: Id })
 export const ImportInput = z.strictObject({
-  day: Day.describe('Day of the export. An import of the same day is replaced.'),
+  day: Day.describe('Day of the export. Only supplied file types replace data for that day.'),
   preview: z.boolean().optional().describe('true if left out: only counts what is new.'),
   sites: z
     .array(z.strictObject({ domain: WebsiteDomain, pages: count.nullable(), targets: count.nullable() }))

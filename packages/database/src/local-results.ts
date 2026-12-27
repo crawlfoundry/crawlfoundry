@@ -184,7 +184,13 @@ export async function days(tx: Tx, s: Scope, { businessId, ...q }: LocalDaysQuer
     ), read AS MATERIALIZED (
       SELECT *,lead(day) OVER (PARTITION BY term,place ORDER BY day) AS replaced FROM kept
     ), dates AS (
-      SELECT day,row_number() OVER (ORDER BY day) AS n FROM (SELECT DISTINCT day FROM kept WHERE day>=${q.from}::date) x
+      SELECT day,row_number() OVER (ORDER BY day) AS n FROM (
+        SELECT day FROM kept WHERE day>=${q.from}::date
+        UNION
+        SELECT day+${localHoldDays}::integer FROM read
+        WHERE (replaced IS NULL OR replaced>day+${localHoldDays}::integer)
+          AND day+${localHoldDays}::integer BETWEEN ${q.from}::date AND ${q.to}::date
+      ) x
     ), state AS (
       SELECT t.n,t.day AS date,r.*,max(r.planned) OVER (PARTITION BY t.n)::numeric/r.planned AS weight,
         lag(t.n) OVER w AS earlier,lag(r.grid) OVER w AS earlier_grid
@@ -192,7 +198,7 @@ export async function days(tx: Tx, s: Scope, { businessId, ...q }: LocalDaysQuer
         JOIN dates t ON t.day=r.day+held
       WINDOW w AS (PARTITION BY r.term,r.place ORDER BY t.n)
     ), totals AS (
-      SELECT n,date,count(DISTINCT term) AS keywords,count(*) AS series,count(*) FILTER (WHERE day=date) AS renewed,
+      SELECT n,date,min(day)+${localHoldDays}::integer-1 AS valid_through,count(DISTINCT term) AS keywords,count(*) AS series,count(*) FILTER (WHERE day=date) AS renewed,
         sum(measured) AS measured,sum(found) AS found,
         count(*) FILTER (WHERE earlier=n-1) AS stayed,bool_or(earlier=n-1 AND earlier_grid<>grid) AS moved,
         jsonb_build_object('planned',sum(planned),'measured',sum(measured),'found',sum(found),
@@ -203,9 +209,9 @@ export async function days(tx: Tx, s: Scope, { businessId, ...q }: LocalDaysQuer
           'share10',(sum(hits10*weight)/nullif(sum(deep10*weight),0))::float8) AS figures
       FROM state GROUP BY n,date
     )
-    SELECT coalesce((SELECT jsonb_agg(jsonb_build_object('day',date,'keywords',keywords,'series',series,'renewed',renewed,
+    SELECT coalesce((SELECT jsonb_agg(jsonb_build_object('day',date,'validThrough',valid_through,'keywords',keywords,'series',series,'renewed',renewed,
         'figures',figures,'averageReason',CASE WHEN measured=0 THEN 'not_measured' WHEN found=0 THEN 'nothing_found' END,
-        'keywordsChanged',n>1 AND (stayed<series OR stayed<previous),'gridChanged',coalesce(moved,false)) ORDER BY n)
+        'keywordsChanged',previous IS NOT NULL AND (stayed<series OR stayed<previous),'gridChanged',coalesce(moved,false)) ORDER BY n)
       FROM (SELECT *,lag(series) OVER (ORDER BY n) AS previous FROM totals) x),'[]') AS items,
       ARRAY(SELECT DISTINCT term FROM state ORDER BY 1) AS words,
       ARRAY(SELECT DISTINCT market FROM state ORDER BY 1) AS markets`)

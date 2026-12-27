@@ -53,16 +53,17 @@ export const auditDeviceMessages = {
   dvReason_separate: ['Eigene mobile Adresse', 'Separate mobile address'],
   dvReason_control: ['Kontrollstichprobe', 'Control sample'],
   dvReason_failed: ['Abruf fehlgeschlagen', 'Request failed'],
+  dvShowMobile: ['Mobile Werte anzeigen', 'Show mobile results'],
   dvLabDesktop_budget: [
-    'Desktop nicht gemessen: das Zeitbudget reichte nur für mobil.',
-    'Desktop not measured: the time budget covered mobile only.',
+    'Die Zeit reichte nur für die mobile Messung.',
+    'There was only time for the mobile measurement.',
   ],
   dvLabDesktop_none: [
-    'Für diesen Lauf gibt es keine Desktop-Messung. Die Werte zeigen mobil.',
-    'This run has no desktop measurement. The values show mobile.',
+    'Für diesen Lauf gibt es keine Desktop-Messung.',
+    'This run has no desktop measurement.',
   ],
   dvLabDesktop_partial: [
-    'Desktop nur teilweise gemessen: das Zeitbudget war knapp.',
-    'Desktop measured only in part: the time budget was tight.',
+    'Für Desktop liegen nur einige Messungen vor.',
+    'Only some desktop measurements are available.',
   ],
 } as const

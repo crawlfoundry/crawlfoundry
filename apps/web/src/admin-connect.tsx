@@ -23,9 +23,12 @@ import {
 } from './connect-parts.tsx'
 import { displayDate, useSessionPage } from './context.ts'
 import { exportRows } from './delimited.ts'
-import { ownAccount } from './instance-providers.tsx'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
+import { LinkedField, ProviderLink } from './provider-link.tsx'
+import { providerLinks } from './provider-links.ts'
+import { problemStates, refusedKey } from './provider-problem.ts'
+import { ownAccount } from './provider-store.ts'
 
 type Link = NonNullable<ConnectView['link']>
 // The link that still stands. An ended one only explains what happened.
@@ -577,9 +580,16 @@ export function SourceDialog({
     const switched = await choose(to === 'connect' ? 'connect' : 'own_key', view.sources[area].revision)
     if (!switched || switched.issue) return undefined
     const kind = answers ? 'openrouter' : 'dataforseo'
-    if (fresh && !(await ownAccount(data.identity.session, kind, login, secret))) {
+    const problem = fresh
+      ? await ownAccount(data.identity.session, kind, login, secret).catch((error: unknown) => {
+          const reason = refusedKey(error)
+          return reason ? problemStates[reason] : errorLabel(error)
+        })
+      : undefined
+    // Also after a lost answer: nobody confirmed the own account.
+    if (problem) {
       if (live) await choose('connect', switched.view.sources[area].revision)
-      setFailed(live ? 'cnOwnRefused' : 'prvOutcome_auth')
+      setFailed(live ? 'cnOwnRefused' : problem)
       return undefined
     }
     return leave()
@@ -640,37 +650,49 @@ export function SourceDialog({
         />
       </div>
       {back && answers && (
-        <Field
-          type="password"
-          name="provider-secret"
-          label={t('cnAnswersKey')}
-          maxLength={4096}
-          autoComplete="new-password"
-          {...(view?.sources.answers.stored ? { placeholder: t('prvKeepSecret'), optional: true } : {})}
-          value={secret}
-          change={setSecret}
-        />
+        <div className="linked-pair">
+          <LinkedField link={<ProviderLink t={t} to={providerLinks.openrouter} page="key" />}>
+            <Field
+              type="password"
+              name="provider-secret"
+              label={t('cnAnswersKey')}
+              maxLength={4096}
+              autoComplete="new-password"
+              {...(view?.sources.answers.stored
+                ? { placeholder: t('prvKeepSecret'), optional: true }
+                : {})}
+              value={secret}
+              change={setSecret}
+            />
+          </LinkedField>
+          <ProviderLink t={t} to={providerLinks.openrouter} page="credits" />
+        </div>
       )}
       {back && !answers && (
-        <div className="cn-pair">
-          <Field
-            type="text"
-            label={t('prvLogin')}
-            maxLength={320}
-            autoComplete="off"
-            value={login}
-            change={setLogin}
-          />
-          <Field
-            type="password"
-            name="provider-secret"
-            label={t('prvPassword')}
-            maxLength={4096}
-            autoComplete="new-password"
-            {...(stored && login === stored ? { placeholder: t('prvKeepSecret'), optional: true } : {})}
-            value={secret}
-            change={setSecret}
-          />
+        <div className="linked-pair">
+          <div className="cn-pair">
+            <Field
+              type="text"
+              label={t('prvLogin')}
+              maxLength={320}
+              autoComplete="off"
+              value={login}
+              change={setLogin}
+            />
+            <Field
+              type="password"
+              name="provider-secret"
+              label={t('prvPassword')}
+              maxLength={4096}
+              autoComplete="new-password"
+              {...(stored && login === stored
+                ? { placeholder: t('prvKeepSecret'), optional: true }
+                : {})}
+              value={secret}
+              change={setSecret}
+            />
+          </div>
+          <ProviderLink t={t} to={providerLinks.dataforseo} page="access" />
         </div>
       )}
       {to !== now && (

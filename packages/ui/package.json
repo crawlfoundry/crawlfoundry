@@ -6,6 +6,14 @@
   "license": "AGPL-3.0-only",
   "exports": {
     ".": "./src/index.tsx",
+    "./setup": "./src/setup.tsx",
+    "./setup-board": "./src/setup-board.tsx",
+    "./setup-board.css": "./src/setup-board.css",
+    "./setup-frame.css": "./src/setup-frame.css",
+    "./setup-pictures.css": "./src/setup-pictures.css",
+    "./setup-scenes.css": "./src/setup-scenes.css",
+    "./setup-sources.css": "./src/setup-sources.css",
+    "./setup-way.css": "./src/setup-way.css",
     "./theme.css": "./src/theme.css"
   },
   "dependencies": {

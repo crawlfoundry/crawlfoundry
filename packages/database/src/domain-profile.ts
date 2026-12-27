@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import type { MarketExport } from '@crawlfoundry/contracts/domain-profile'
 import { marketDomain, marketNames } from '@crawlfoundry/contracts/market-domain'
 import type { Tx } from './connection.ts'
@@ -22,6 +23,12 @@ const names = (domain: string) =>
   sql`unnest(${list(marketNames(domain))}) WITH ORDINALITY AS target(name,place)`
 
 export async function exportDecision(tx: Tx, s: Scope, query: MarketExport) {
+  if (query.kind === 'suppliedKeywords') {
+    const { rows } = await tx.execute(sql`SELECT app.service_mode()='selfhost' AND EXISTS (
+      SELECT FROM data.supplied_domain(${s.site},${s.org},${query.domain},${query.market})
+      WHERE part='keywords' AND observed_at=${query.observedAt}) AS allowed`)
+    return { allowed: rows[0]?.allowed === true }
+  }
   // A list is read under both names of its domain, so its export is too.
   const asked = query.kind === 'backlinks' ? { ...query, names: marketNames(query.domain) } : query
   const result = await tx.execute(
@@ -353,6 +360,7 @@ const Order = z.object({
   rival: z.string().nullable(),
   state: z.string(),
   failure: z.string().nullable(),
+  supplier: DataSupplier.nullable(),
   created_at: number,
   accepted_at: number,
   expires_at: number,

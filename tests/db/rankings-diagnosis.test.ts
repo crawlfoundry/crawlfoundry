@@ -445,6 +445,42 @@ await test('reasons for a loss come from stored data only', async (suite) => {
     assert.deepEqual([closed.search, closed.gaps.includes('searchClosed')], [null, true])
   })
 
+  await suite.test(
+    'estimated visits follow the two displayed ranks after a partial recovery',
+    async () => {
+      const [id] = await add(['Balkon bepflanzen'])
+      assert.ok(id)
+      await addReading(t.app, owner, a, {
+        id,
+        reading: {
+          kind: 'metrics',
+          source: 'manual',
+          costCents: 0,
+          observedAt: at(today - 32),
+          value: {
+            volume: 1000,
+            difficulty: null,
+            competition: null,
+            cpc: null,
+            intent: null,
+            trend: [],
+          },
+        },
+      })
+      await measure(id, today - 30, serp({ 3: page('balkon') }, 'alt.example'))
+      await measure(id, today - 12, serp({ 15: page('balkon') }, 'alt.example'))
+      await measure(id, today - 3, serp({ 6: page('balkon') }, 'alt.example'))
+      const { row, diagnosis } = await service.lossDetail(owner, a, {
+        phrase: 'Balkon bepflanzen',
+        baseline: 'start',
+        period: { from: iso(today - 27), to: iso(today) },
+      })
+      assert.deepEqual([row.baseline?.position, row.position], [3, 6])
+      assert.ok(diagnosis.estimate)
+      assert.equal(diagnosis.estimate.after, row.traffic)
+    },
+  )
+
   await suite.test('every reason and gap has words in both languages, none claims a proof', () => {
     const names = [...DiagnosisSignal.options.map((o) => o.shape.cause.value), ...DiagnosisGap.options]
     assert.deepEqual(Object.keys(diagnosisTexts).sort(), [...names].sort())

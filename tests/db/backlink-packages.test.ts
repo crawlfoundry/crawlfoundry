@@ -8,8 +8,10 @@ import { competitorPoolService } from '@crawlfoundry/core/competitors'
 import { competitorInsightService } from '@crawlfoundry/core/competitor-insights'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import { linkUnits } from '../../packages/core/src/providers/link-supplies.ts'
-import { agentServer } from '../agent.ts'
+import { agentServer, without } from '../agent.ts'
 import { setup } from '../setup.ts'
+import { gardenAudit } from './content-fixture.ts'
+import { exportRows } from './export-rows.ts'
 import { playedSupplier } from './market-channel-fixture.ts'
 import { buy, date, linking } from './market-lists-fixture.ts'
 
@@ -202,6 +204,64 @@ const exampleLink = {
   lost: null,
 }
 const singles = { domain, span: 30, table: 'links', size: 10 } as const
+
+await test('a broken inbound link suggests only a reachable page of this website', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const service = backlinkService(t.app)
+  const links = ['rosen-pflege', 'alt', 'unbekannt'].map((name) => ({
+    ...exampleLink,
+    to: 'https://garten.example/archiv/' + name,
+    status: 404,
+  }))
+  await buy(t, a, 'marketLinks', 0, { ...basic, total: links.length, links })
+  const before = await service.table(owner, a, singles)
+  assert.ok(before.rows.every((row) => !('redirectTo' in row)))
+  await gardenAudit(t)
+  await using server = await agentServer(t)
+  const limited = await server.connect('api', { rights: without('audit', 'read') })
+  let auditReads = 0
+  const app: typeof t.app = {
+    ...t.app,
+    async read(actor, read) {
+      const result = await t.app.read(actor, read)
+      if (Array.isArray(result) && result.includes('https://garten.example/rosen-pflege')) auditReads++
+      return result
+    },
+  }
+  for (const table of ['pages', 'links'] as const) {
+    const result = await backlinkService(app).table(owner, a, { ...singles, table })
+    assert.ok(result.table === 'pages' || result.table === 'links')
+    assert.equal(result.rows.length, 3)
+    for (const row of result.rows) {
+      const url = 'url' in row ? row.url : row.to
+      const target = url.endsWith('/rosen-pflege') ? 'https://garten.example/rosen-pflege' : undefined
+      assert.equal(row.redirectTo, target)
+      if ('url' in row) assert.equal(row.broken, 1)
+    }
+    assert.equal(auditReads, 1)
+    auditReads = 0
+    if (table === 'pages') {
+      // Export permission for pages belongs to the saved page report.
+      const rows = links.map(({ to, status }) => ({ url: to, links: 1, status }))
+      await buy(t, a, 'linkReport', 0, {
+        ...basic,
+        total: rows.length,
+        report: { type: 'linkPages', rows },
+      })
+    }
+    const saved = await exportRows({ ...t, app }, owner, a, 'backlinks.' + table, { domain, span: 30 })
+    assert.equal(saved.length, links.length)
+    assert.equal(auditReads, 0)
+    const path = `/api/v1/sites/${a}/backlinks/${table}?domain=${domain}&fields=all`
+    const denied = await server.rest(limited, 'GET', path)
+    assert.equal(denied.status, 200, denied.text)
+    assert.partialDeepStrictEqual(denied.body.missing, [
+      { fields: ['items.redirectTo'], reason: 'no_right' },
+    ])
+    assert.ok(!JSON.stringify(denied.body.data).includes('redirectTo'))
+  }
+})
 
 await test('exact anchors and destinations count every page and every placement', async () => {
   await using t = await setup()

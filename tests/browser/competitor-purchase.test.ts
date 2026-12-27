@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { Client } from 'pg'
+import { domainProfileService } from '@crawlfoundry/core/domain-profile'
+import { DomainModules, ModulesQuery } from '@crawlfoundry/contracts/domain-profile'
+import { gap, save } from '../db/market-lists-fixture.ts'
 import type { APIResponse } from 'playwright'
 import { AccountState } from '@crawlfoundry/contracts/account'
 import { MarketOrder, MarketQuote, ConfirmMarket } from '@crawlfoundry/contracts/market-orders'
@@ -305,4 +309,131 @@ await test('a right withdrawn between two parts stops the order with a notice', 
     await context.close()
   }
   p.clean()
+})
+
+await test('only an outdated report can be renewed and the preview never buys it', async () => {
+  await using p = await simulation()
+  const { page, site } = p
+  const { rival, url } = await comparison(p)
+  const admin = new Client({ connectionString: site.urls.migrate })
+  await admin.connect()
+  const domain = 'garten.example'
+  try {
+    await save({ admin }, site.fixture.a, 'domainReport', 14, {
+      ...gap(rival, [['gartenbank', 2, 400]]),
+      partial: true,
+      total: 4300,
+    })
+    await save({ admin }, site.fixture.a, 'domainReport', 0, {
+      ...gap('removed.example', [['nicht sichtbar', 2, 400]]),
+      partial: true,
+      total: 9000,
+    })
+    for (const [host, days] of [
+      [domain, 7],
+      [rival, 6],
+    ] as const)
+      await save({ admin }, site.fixture.a, 'linkReport', days, {
+        domain: host,
+        delivery: 'purchase',
+        report: { type: 'linkTotals', rows: [{ links: 22 }] },
+      })
+    await save({ admin }, site.fixture.a, 'domainReport', 30, {
+      domain: rival,
+      delivery: 'purchase',
+      report: { type: 'pages', rows: [{ url: 'https://rosenhof.example/', organic: { keywords: 4 } }] },
+    })
+    await save({ admin }, site.fixture.a, 'domainReport', 29, {
+      domain: rival,
+      delivery: 'purchase',
+      report: { type: 'totals', rows: [{ organic: { keywords: 9 } }] },
+    })
+    await domainProfileService(site.db).open(site.fixture.owner, site.fixture.a, {
+      domain,
+      surface: 'competitors',
+    })
+    const requests: QuoteMarket[] = []
+    const buys: ConfirmMarket[] = []
+    page.on('request', (r) => {
+      if (r.url().endsWith('/quote-market')) requests.push(QuoteMarket.parse(r.postDataJSON()))
+      if (r.url().endsWith('/buy-market')) buys.push(ConfirmMarket.parse(r.postDataJSON()))
+    })
+    await page.goto(url)
+    await page
+      .getByRole('tab', { name: 'Keywords' })
+      .or(page.getByRole('link', { name: 'Keywords' }))
+      .first()
+      .click()
+    const gaps = page.locator('.ca-keyword-gap')
+    await gaps.getByText(/1 von 4\.300 nach Suchvolumen/).waitFor()
+    assert.doesNotMatch(await gaps.innerText(), /removed.example|9\.000/)
+    await gaps.getByRole('button', { name: /Marktdaten/ }).click()
+    const matrix = page.getByRole('dialog', { name: 'Marktdaten kaufen' })
+    await matrix.getByText(/14 Tage alt/).waitFor()
+    await matrix.getByText(/30 Tage alt/).waitFor()
+    await matrix.getByText(/7 Tage alt/).waitFor()
+    assert.doesNotMatch(await matrix.innerText(), /29 Tage alt|6 Tage alt/)
+    assert.equal(requests.length, 0)
+    await matrix.getByRole('button', { name: 'Vorschau prüfen' }).click()
+    const preview = page.getByRole('dialog', { name: 'Neu abrufen' })
+    await preview.getByText(/Höchstens gesamt/).waitFor()
+    assert.deepEqual(
+      requests.map((r) => [r.report?.type, r.report?.rival, r.refresh]),
+      [['gap', rival, true]],
+    )
+    assert.equal(buys.length, 0)
+    await preview.getByRole('button', { name: /^Für .* kaufen$/ }).click()
+    await preview.waitFor({ state: 'hidden' })
+    assert.equal(buys.length, 1)
+    assert.equal(requests.length, 1)
+  } finally {
+    await admin.end()
+  }
+})
+
+await test('unreadable saved modules never offer a purchase during loading or on failure', async () => {
+  await using p = await simulation()
+  const { page } = p
+  const { url } = await comparison(p)
+  const barrier = Promise.withResolvers<void>()
+  await page.route('**/domain-profile/modules', async (route) => {
+    await barrier.promise
+    await route.abort()
+  })
+  const reading = page.waitForRequest('**/domain-profile/modules')
+  await page.goto(url)
+  await reading
+  await page.waitForLoadState('domcontentloaded')
+  const offer = page.getByRole('button', { name: /^Marktdaten abrufen/ })
+  assert.equal(await offer.count(), 0)
+  assert.equal(await page.getByText('Noch ohne Daten:').count(), 0)
+  barrier.resolve()
+  const retry = page.getByRole('button', { name: 'Erneut versuchen' }).first()
+  await retry.waitFor()
+  assert.equal(await offer.count(), 0)
+  await page.unroute('**/domain-profile/modules')
+  await retry.click()
+})
+
+await test('a failed delivery ends the wait with its reason', async () => {
+  await using p = await simulation()
+  const { page } = p
+  const { url, rate } = await comparison(p)
+  rate.maximumCents = 3
+  const account = page.waitForResponse('**/api/v1/account')
+  await page.route('**/domain-profile/modules', async (route) => {
+    const { watch } = ModulesQuery.parse(route.request().postDataJSON())
+    const response = await route.fetch()
+    const data = DomainModules.parse(await response.json())
+    data.failures = watch?.map((id) => ({ id, reason: 'unreadable' as const })) ?? []
+    await route.fulfill({ response, json: data })
+  })
+  await page.goto(url)
+  await (await account).finished()
+  await page
+    .getByRole('button', { name: /^Marktdaten abrufen · 0,09/ })
+    .first()
+    .click()
+  await page.getByText(/Die Antwort des Datenanbieters konnte nicht ausgewertet werden/).waitFor()
+  assert.equal(await page.getByText(/Abruf läuft seit/).count(), 0)
 })

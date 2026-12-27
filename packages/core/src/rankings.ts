@@ -198,6 +198,8 @@ function row(raw: rankings.RawRow, extra: Extras): z.input<typeof RankingRow> {
     tracked: raw.tracked,
     measuredAt: raw.observed_at,
     position: raw.pos,
+    absolute: raw.absolute ?? null,
+    above: raw.above ?? null,
     depth: raw.depth,
     measurement: raw.measurement,
     ...(raw.doubt ? { doubt: raw.doubt } : {}),
@@ -400,8 +402,12 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
       return query(actor, id, RankingTimeline, async (tx, s) => {
         const result = await rankings.timeline(tx, s, q.period, q.filter)
         // The last point is the state on the last day, as in the summary.
-        const last = result.points.at(-1)
         const held = await rankings.volumesHeld(tx, s)
+        const reference =
+          !held && q.weightAt && q.weightAt !== q.period.to
+            ? await rankings.timeline(tx, s, { from: q.weightAt, to: q.weightAt }, q.filter)
+            : result
+        const last = reference.points.at(-1)
         const weighted = last && !held ? weightedByVolume(last.measured, last.volumeKnown) : false
         const days = q.measured ? result.points.filter(({ carried }) => !carried) : result.points
         return {

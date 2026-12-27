@@ -7,6 +7,7 @@ import { CutAddress } from './cut-address.tsx'
 import { serpLabel } from './rankings-serp-types.ts'
 import {
   difficultyTone,
+  pageKey,
   positionTone,
   type Ranked,
   type Zone,
@@ -231,7 +232,7 @@ export function keywordColumns(
       display: (r) =>
         r.url ? (
           <a className="dv-url" href={r.url} target="_blank" rel="noreferrer noopener" title={r.url}>
-            {pathLabel(r.url)}
+            {shared.multipleHosts ? pageKey(r.url) : pathLabel(r.url)}
           </a>
         ) : (
           <CutAddress host={r.host} />

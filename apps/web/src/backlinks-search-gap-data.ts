@@ -101,7 +101,7 @@ export function resolveSearchPeriod({
 export type SitePage = {
   url: string
   broken: boolean
-  links: number
+  links: number | null
   domains: number | null
   status: number | null
   clicks: number | null
@@ -118,7 +118,7 @@ export const sitePageRows = (rows: readonly SitePage[], t: Translate): (string |
   [t('lnPage'), t('lnReason'), t('b2Links'), t('blDomains'), t('lnClicks'), t('lnPosition')],
   ...rows.map((row) => [
     row.url,
-    t(row.broken ? 'lnReasonBroken' : 'lnReasonUnlinked'),
+    t(row.broken ? 'lnReasonBroken' : row.links === null ? 'lnReasonUnknown' : 'lnReasonUnlinked'),
     ...[row.links, row.domains, row.clicks, row.position],
   ]),
 ]

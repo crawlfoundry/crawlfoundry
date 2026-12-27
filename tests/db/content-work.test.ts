@@ -10,6 +10,7 @@ import {
   PageClicks,
   type StepAction,
 } from '@crawlfoundry/contracts/agent/content'
+import { Results } from '@crawlfoundry/contracts/keywords'
 import type { PeriodSeries } from '@crawlfoundry/contracts/monitoring'
 import { TaskCreated } from '@crawlfoundry/contracts/task-work'
 import {
@@ -21,6 +22,7 @@ import {
   listBriefs,
   offerMeasurement,
   pageClicks,
+  prepareBrief,
   ProviderError,
   readBrief,
   stepTask,
@@ -246,12 +248,18 @@ await test('the work on pages and briefs', async (suite) => {
     assert.deepEqual(await counts(), [null, null, null])
     const at = Date.now()
     const normalized = keyword.toLowerCase()
+    const empty = { depth: 3, results: [] }
+    assert.equal(Results.safeParse(empty).success, false)
     const { rows } = await t.admin.query<{ id: string }>(
       `INSERT INTO data.serp_lookup(workspace_id,order_id,kind,phrase,normalized,market,language,device,
          measured_at,asked,depth,value,created_at)
        VALUES($1,$6,'page',$2,$3,'DE','de','desktop',$4,10,3,$5,$4) RETURNING id`,
-      [a, keyword, normalized, at, { depth: 3, results: [] }, randomUUID()],
+      [a, keyword, normalized, at, empty, randomUUID()],
     )
+    const { body } = await prepareBrief(db, owner, a, { keyword })
+    assert.deepEqual(body.results?.items, [])
+    assert.equal(body.results?.lookupId, rows[0]?.id)
+    assert.equal(body.results?.at, at)
     const benchmark = randomUUID()
     await t.admin.query(
       `INSERT INTO data.serp_benchmark(id,workspace_id,epoch,actor,lookup_id,phrase,market,language,device,location,
@@ -340,12 +348,19 @@ await test('the work on pages and briefs', async (suite) => {
     assert.ok(listed.items.some((row) => row.briefId === briefId))
     const read = ContentBrief.parse((await app('GET', 'briefs/' + briefId)).body)
     assert.equal(read.body.keyword, 'Hecke pflanzen')
+    const second = await createBrief(db, owner, a, { keyword: 'Hecke pflanzen', notes: 'Im Herbst' })
+    assert.equal((await app('DELETE', 'briefs/' + briefId + '?topic=one')).status, 400)
+    assert.equal((await app('GET', 'briefs/' + briefId + '?topic=all')).status, 400)
     assert.equal((await app('DELETE', 'briefs/' + briefId)).status, 200)
     await assert.rejects(readBrief(db, owner, a, briefId), { code: 'not_found' })
+    assert.equal((await app('GET', 'briefs/' + second.briefId)).status, 200)
     // It lies in the trash like one a program deleted and comes back from there.
     const back = await server.rest(api, 'POST', root + 'briefs/' + briefId + '/restore', {})
     assert.equal(back.status, 200)
     assert.equal((await app('GET', 'briefs/' + briefId)).status, 200)
+    assert.equal((await app('DELETE', 'briefs/' + briefId + '?topic=all')).status, 200)
+    for (const id of [briefId, second.briefId])
+      await assert.rejects(readBrief(db, owner, a, id), { code: 'not_found' })
     assert.equal((await app('DELETE', 'briefs/' + randomUUID())).status, 404)
   })
 })

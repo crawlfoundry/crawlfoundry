@@ -260,24 +260,34 @@ export function cloudflare(login: Extract<Login, { provider: 'cloudflare' }>, se
       const data = currentGroups[key]
       if (data) groups[key] = ranking(data, priorGroups[key], current.values.views)
     }
-    const last = filter(now - 1800000, now, host)
-    // The running day is no part of the report. Its own tile reads it separately.
-    const running = filter(Date.parse(dayName(now)), now, host)
-    const latest = await query(account, {
-      recent: '(limit:1,filter:' + last + '){count}',
-      day: '(limit:1,filter:' + running + '){count sum{visits}}',
-      pages: '(limit:10,filter:' + last + ',orderBy:[count_DESC]){count dimensions{value:requestPath}}',
-    })
-    const today = single(latest('day'))
-    const pages = breakdown(
-      'page',
-      latest('pages').map((item) => [item.dimensions?.value, item.count]),
-      domain,
-      login.token,
-      true,
-    )
-    // Web Analytics has page loads and visits, but no unique visitors, bounces,
-    // durations or session-level browsing history.
+    const live = await optional(async () => {
+      const last = filter(now - 1800000, now, host)
+      // The running day is no part of the report. Its own tile reads it separately.
+      const running = filter(Date.parse(dayName(now)), now, host)
+      const latest = await query(account, {
+        recent: '(limit:1,filter:' + last + '){count}',
+        day: '(limit:1,filter:' + running + '){count sum{visits}}',
+        pages:
+          '(limit:10,filter:' + last + ',orderBy:[count_DESC]){count dimensions{value:requestPath}}',
+      })
+      const today = single(latest('day'))
+      const pages = breakdown(
+        'page',
+        latest('pages').map((item) => [item.dimensions?.value, item.count]),
+        domain,
+        login.token,
+        true,
+      )
+      // Web Analytics has page loads and visits, but no unique visitors, bounces,
+      // durations or session-level browsing history.
+      return {
+        active: null,
+        today: { ...missing, views: today.views, visits: today.visits },
+        last30: single(latest('recent')).views,
+        topPage: ranking(pages)[0]?.name ?? null,
+        latest: [],
+      }
+    }, true)
     return {
       kind: 'traffic',
       measuredThrough: now,
@@ -286,13 +296,7 @@ export function cloudflare(login: Extract<Login, { provider: 'cloudflare' }>, se
       groups,
       groupMetric: 'views',
       vitals: null,
-      live: {
-        active: null,
-        today: { ...missing, views: today.views, visits: today.visits },
-        last30: single(latest('recent')).views,
-        topPage: ranking(pages)[0]?.name ?? null,
-        latest: [],
-      },
+      live,
     }
   }
   return { sites, report, history }

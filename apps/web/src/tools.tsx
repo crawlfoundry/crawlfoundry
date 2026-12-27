@@ -32,25 +32,49 @@ export function Tools() {
     items.push({ id: 'keywords', label: t('keywordResearch') })
   // The address of a check names no tool. The check itself tells which one it belongs to.
   const target = useCheckTarget()
-  const [opened, setOpened] = useState<CheckKind>()
   const [begin, setBegin] = useState<Partial<Draft>>({})
   // The website named in the address or opened last is filled in until someone takes it out.
   const [without, setWithout] = useState(false)
   const sites = data.sites.filter((own) => own.modules?.includes('visibility'))
   const last = sites.find((own) => own.workspaceId === site?.workspaceId) ?? null
-  const selected = target ? checkTabs[opened ?? 'links'] : (search.tool ?? items[0]?.id)
-  if (!selected || (search.check && !target) || !items.some((item) => item.id === selected))
-    return (
-      <Notice
-        title={t('notAvailable')}
-        action={items.length ? <Button onClick={() => go('/tools')}>{t('tools')}</Button> : undefined}
-      />
-    )
-  const kind = kinds[selected]
   const open = (tool: Tool, lead = '') => {
     setBegin({ lead })
     go('/tools', { tool, site: search.site })
   }
+  const header = (selected: Tool) => (
+    <PageHeader
+      title={t('tools')}
+      tabs={{ label: t('tools'), items, selected, change: (tool) => open(tool) }}
+    />
+  )
+  const unavailable = (
+    <Notice
+      title={t('notAvailable')}
+      action={items.length ? <Button onClick={() => go('/tools')}>{t('tools')}</Button> : undefined}
+    />
+  )
+  if (target)
+    return (
+      <OpenCheck
+        key={target.number}
+        target={target}
+        tied={!!search.site}
+        ask={(text) => open('prompts', text)}
+        render={(kind, check) =>
+          items.some((item) => item.id === checkTabs[kind]) ? (
+            <div className="stack">
+              {header(checkTabs[kind])}
+              {check}
+            </div>
+          ) : (
+            unavailable
+          )
+        }
+      />
+    )
+  const selected = search.tool ?? items[0]?.id
+  if (!selected || search.check || !items.some((item) => item.id === selected)) return unavailable
+  const kind = kinds[selected]
   const websites: WebsiteChoice = {
     sites,
     chosen: without ? null : last,
@@ -63,19 +87,8 @@ export function Tools() {
   }
   return (
     <div className="stack">
-      <PageHeader
-        title={t('tools')}
-        tabs={{ label: t('tools'), items, selected, change: (tool) => open(tool) }}
-      />
-      {target ? (
-        <OpenCheck
-          key={target.number}
-          target={target}
-          tied={!!search.site}
-          opened={setOpened}
-          ask={(text) => open('prompts', text)}
-        />
-      ) : kind ? (
+      {header(selected)}
+      {kind ? (
         <>
           {kind !== 'prompt' ? (
             <DomainCheck key={kind} kind={kind} />

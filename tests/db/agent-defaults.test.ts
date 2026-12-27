@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import type { Missing } from '@crawlfoundry/contracts/agent/common'
 import type { ZodType } from 'zod'
-import { capabilities } from '@crawlfoundry/server/capabilities'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import { agentServer } from '../agent.ts'
 import { setup } from '../setup.ts'
 

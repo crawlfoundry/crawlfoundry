@@ -16,6 +16,7 @@ import { product } from './product.ts'
 import { analyticsFixture } from '../tracking.ts'
 import { featureClient, ok } from '../features.ts'
 import { ConnectResult, SourceState } from '@crawlfoundry/contracts/sources'
+import { AuditStats } from '@crawlfoundry/contracts/audit-stats'
 import { AuditInsights } from '@crawlfoundry/contracts/audit-insights'
 
 // The export dialog names what to export as a choice, then downloads it as CSV.
@@ -293,6 +294,10 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
     .getByRole('option', { name: /^Lauf 2 / })
     .waitFor({ state: 'attached' })
   await show('±0 zum Vorlauf')
+  await click('Desktop')
+  await page.locator('.ahc-trend-meta').getByText(/Mobil/).waitFor()
+  assert.equal(await page.locator('.ahc-delta-text').count(), 0)
+  await click('Mobil')
   await tab('Befunde')
   await finding('Seitentitel fehlt').click()
   await show('Befund im Verlauf')
@@ -342,6 +347,21 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
     .getByRole('button', { name: 'Nur Änderungen' })
     .click()
   await sizes('run comparison')
+  // Only the most recent run is in the series. The bookmarked earlier run still opens.
+  const seriesRoute = '**/audit-stats?part=series'
+  await page.route(seriesRoute, async (intercept) => {
+    const response = await intercept.fetch()
+    const data = AuditStats.parse(await response.json())
+    assert.ok(data.part === 'series')
+    return intercept.fulfill({ response, json: { ...data, runs: data.runs.slice(0, 1) } })
+  })
+  await page.goto(t.origin + '/o/studio-nord/w/garten-example/audit/compare/1...2')
+  await page.getByRole('table', { name: 'Allgemein' }).waitFor()
+  await page
+    .getByRole('option', { name: /· Lauf 1$/ })
+    .first()
+    .waitFor({ state: 'attached' })
+  await page.unroute(seriesRoute)
   // From a finding, the comparison of the latest two runs shows its findings and link changes.
   await tab('Befunde')
   await finding('Seitentitel fehlt').click()

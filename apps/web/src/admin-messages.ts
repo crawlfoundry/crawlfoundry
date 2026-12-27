@@ -56,10 +56,6 @@ export const adminMessages = {
   ],
   adMarketOff: ['Dienst läuft nicht', 'Service not running'],
   adMarketNone: ['Dienst fehlt', 'Service missing'],
-  adMarketSaved: [
-    'Gespeichert. Kaufen geht erst, wenn der Dienst für den Datenkauf läuft.',
-    'Saved. Buying works once the data purchase service is running.',
-  ],
   adBrowserDown: ['Der Abrufdienst antwortet nicht', 'The fetch service is not responding'],
   adBrowserDownDo: [
     'Abrufe von Websites sind gerade nicht möglich.',
@@ -69,10 +65,6 @@ export const adminMessages = {
   adBackupOld: ['Die Sicherung ist älter als ein Tag', 'The backup is more than a day old'],
   adBackupUnverified: ['Die neueste Sicherung ist ungeprüft', 'The latest backup is not verified'],
   adBackupFailed: ['Die letzte Sicherung ist fehlgeschlagen', 'The last backup failed'],
-  adBackupDo: [
-    'Erstelle eine Sicherung und teste die Wiederherstellung.',
-    'Create a backup and test the recovery.',
-  ],
   adBackupTest: [
     'Teste die Wiederherstellung aus diesem Archiv.',
     'Test the recovery from this archive.',
@@ -81,6 +73,19 @@ export const adminMessages = {
   adProviderAuthDo: ['Letzter Test: {at}. Prüfe den Schlüssel.', 'Last test: {at}. Check the key.'],
   adProviderDown: ['{name} war nicht erreichbar', '{name} was unreachable'],
   adProviderInvalid: ['{name} hat unerwartet geantwortet', '{name} answered unexpectedly'],
+  adProviderEmpty: ['Das Guthaben bei {name} ist leer', 'The credit at {name} is used up'],
+  adProviderEmptyDo: [
+    'Letzter Test: {at}. Lade es auf und teste die Verbindung erneut.',
+    'Last test: {at}. Top it up and test the connection again.',
+  ],
+  adProviderKeyFull: [
+    'Der Schlüssel von {name} hat sein Limit erreicht',
+    'The key of {name} has reached its limit',
+  ],
+  adProviderKeyFullDo: [
+    'Letzter Test: {at}. Erhöhe es und teste die Verbindung erneut.',
+    'Last test: {at}. Raise it and test the connection again.',
+  ],
   adProviderTestDo: [
     'Letzter Test: {at}. Teste die Verbindung erneut.',
     'Last test: {at}. Test the connection again.',
@@ -106,10 +111,7 @@ export const adminMessages = {
   adUseIdeas: ['Keyword-Ideen', 'Keyword ideas'],
   adUseVisibility: ['Texte und KI-Sichtbarkeit', 'Writing and AI visibility'],
   adUseMany: ['Agenten und weitere Modelle', 'Agents and further models'],
-  adServicesReady: ['Alle Dienste haben sich gemeldet', 'All services have reported'],
-  adServicesSilent: ['Mindestens ein Dienst antwortet nicht', 'At least one service is silent'],
   adLastBackup: ['Zuletzt {at}', 'Last on {at}'],
-  adCommands: ['Befehle für den Server', 'Server commands'],
   adModules: ['Verfügbare Module', 'Available modules'],
   adModulesText: ['Auswahl für alle Organisationen', 'Selection for all organizations'],
   adModulesOf: ['{count} von {all}', '{count} of {all}'],

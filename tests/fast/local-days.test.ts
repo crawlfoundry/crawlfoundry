@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { automationSchedule } from '@crawlfoundry/core'
-import { thisMonth } from '../../apps/server/src/capabilities/automation.ts'
+import { thisMonth } from '@crawlfoundry/core/capabilities/automation'
 
 await test('the month of the schedule limits changes at midnight in their zone', () => {
   assert.equal(thisMonth(Date.parse('2026-12-31T22:59:59Z')), '2026-12')

@@ -49,6 +49,12 @@ await test('listings and reviews belong to the saved businesses', async (suite) 
     // Its website is another one than the one of this workspace.
     assert.partialDeepStrictEqual(items.find(({ businessId }) => businessId === first) ?? {}, {
       ...{ own: false, categories: ['Gärtnerei', 'Blumenladen'], openDays: ['monday'] },
+      weeklyHours: 7.5,
+      hours: [
+        { day: 'monday', open: '09:00', close: '12:30' },
+        { day: 'monday', open: '14:00', close: '18:00' },
+      ],
+      attributes: ['has_wheelchair_accessible_entrance'],
     })
   })
   await suite.test('reviews are charged for every ten and fetched when they are ready', async () => {
@@ -183,4 +189,61 @@ await test('a taken order is fetched by the next worker and never ordered again'
   assert.equal(read<Reviews>(await t.server.rest(program, 'GET', path)).items.length, 3)
   const wallet = await t.wallet()
   assert.equal(wallet?.reserved, 0)
+})
+
+await test('one click buys the listing and its reviews, also while an audit runs', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await evaluationShop(resources, { waits: 1 })
+  const { a } = t.fixture
+  const program = await t.server.connect('api')
+  await t.agree(program)
+  // Every website has one slot for the jobs that visit it, and an audit holds it here.
+  await t.admin.query(
+    `WITH slot AS (INSERT INTO billing.budget VALUES(gen_random_uuid(),'workspace',$1,'jobs','parallel',1) RETURNING id)
+     INSERT INTO billing.counter(budget,"window",reserved) SELECT id,'parallel',1 FROM slot`,
+    [a],
+  )
+  const listing = await t.price(program, 'profiles', t.wish('profiles'))
+  const reviews = await t.price(program, 'reviews', t.wish('reviews'))
+  // Both are confirmed before the worker starts the first one.
+  await t.confirm(program, listing.previewId)
+  await t.confirm(program, reviews.previewId)
+  await t.drain()
+  const { rows } = await t.admin.query<{ kind: string; state: string }>(
+    "SELECT kind,state FROM data.discovery_task WHERE kind IN ('business_profiles','business_reviews') ORDER BY kind",
+  )
+  assert.deepEqual(
+    rows.map(({ kind, state }) => [kind, state]),
+    [
+      ['business_profiles', 'completed'],
+      ['business_reviews', 'completed'],
+    ],
+  )
+  const slot = await t.admin.query<{ reserved: number }>(
+    `SELECT c.reserved FROM billing.counter c JOIN billing.budget b ON b.id=c.budget
+     WHERE b.kind='workspace' AND b.subject=$1 AND b.period='parallel'`,
+    [a],
+  )
+  assert.deepEqual(slot.rows, [{ reserved: 1 }])
+})
+
+await test('a discarded review still counts towards the requested depth', async () => {
+  await using resources = new AsyncDisposableStack()
+  const reviews = Array.from({ length: 10 }, (_, n) => ({
+    id: n ? String(n) : '',
+    name: 'Test',
+    stars: 4,
+    age: n + 1,
+    text: null,
+  }))
+  const t = await evaluationShop(resources, { reviews })
+  const program = await t.server.connect('mcp')
+  await t.agree(program)
+  const wish = t.wish('reviews')
+  await t.buy(program, 'reviews', wish)
+  const result = await t.admin.query<{ received: number }>(
+    "SELECT received FROM data.business_measure WHERE kind='reviews'",
+  )
+  assert.equal(result.rows[0]?.received, 10)
+  assert.equal((await t.price(program, 'reviews', { ...wish, reviews: 20 })).state, 'ready')
 })

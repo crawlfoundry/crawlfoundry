@@ -1,5 +1,5 @@
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { strongFrom } from '@crawlfoundry/contracts/backlink-check'
+import { linkRow, strongFrom } from '@crawlfoundry/contracts/backlink-check'
 import {
   domainKey,
   linkKindOf,
@@ -18,10 +18,13 @@ import {
   authorityOf,
   before,
   besides,
+  brokenCount,
+  brokenPage,
   group,
   linkKey,
   newest,
   singleLinks,
+  targetPages,
   thresholds,
   type Beside,
   type Read,
@@ -66,32 +69,6 @@ type TableRead = Read & {
   // The lists of lost and selected links, read apart for an export in parts.
   apart?: Beside
 }
-function linkRow(link: MarketLink | TargetLink, state: LinkState) {
-  return {
-    from: link.from,
-    to: link.to,
-    ...('fromCut' in link && link.fromCut && { fromCut: link.fromCut }),
-    ...('toCut' in link && link.toCut && { toCut: link.toCut }),
-    anchor: link.anchor,
-    follow: link.follow,
-    attributes: link.attributes ?? [],
-    type: link.type ?? null,
-    position: link.position ?? null,
-    authority: link.authority ? Math.round((link.authority.value / link.authority.max) * 100) : null,
-    domainAuthority: authorityOf(link.domainRank),
-    first: link.first,
-    seen: link.seen ?? null,
-    state,
-    status: link.status ?? null,
-    spam: link.spam ?? null,
-    title: link.title ?? null,
-    before: link.before ?? null,
-    after: link.after ?? null,
-    outbound: link.outbound ?? null,
-    country: link.country ?? null,
-  }
-}
-
 type LinkRow = ReturnType<typeof linkRow>
 // Referring domains and anchor texts of one folder or page. The supplier's own lists
 // count the whole domain, so these are counted from the saved links of the target.
@@ -107,11 +84,14 @@ function targetDomains(links: LinkRow[], counted: boolean) {
               null,
             ),
             links: counted ? list.length : null,
-            nofollow: counted ? list.filter((link) => link.follow === false).length : null,
+            nofollow:
+              counted && list.every((link) => link.follow !== null)
+                ? list.filter((link) => link.follow === false).length
+                : null,
             first: firstOf(list),
             state: 'active' as const,
             spam: null,
-            broken: null,
+            broken: counted ? brokenCount(list) : null,
           },
         ]
       : [],
@@ -291,6 +271,13 @@ export function readTable(read: TableRead): BacklinkTable {
       query.rest ? only.slice(from, from + partRows) : inParts ? named : [...named, ...only]
     ).map((row): Row => {
       const key = domainKey(row.domain) ?? row.domain
+      const active = linksOf(row).filter((link) => link.state !== 'lost')
+      const complete =
+        !links &&
+        current?.date === singles.day &&
+        row.state !== 'lost' &&
+        row.links === active.length &&
+        known.has(key)
       const mark = read.marks?.get(row.domain)
       const file = others?.search.get(key)
       const visit = others?.visits.get(key)
@@ -298,6 +285,7 @@ export function readTable(read: TableRead): BacklinkTable {
       return {
         ...row,
         ...(!links && { saved: savedOf(linksOf(row)) }),
+        broken: row.broken ?? (complete ? brokenCount(active) : null),
         ...(others && {
           origins: [
             ...(known.has(key) ? (['links'] as const) : []),
@@ -340,6 +328,7 @@ export function readTable(read: TableRead): BacklinkTable {
           lost: (row) => row.state === 'lost',
           // The domains the authority card counts: a lost one is no longer a strong source.
           strong: (row) => row.state !== 'lost' && (row.authority ?? 0) >= strongFrom,
+          broken: (row) => row.state !== 'lost' && (row.broken ?? 0) > 0,
           spam: (row) => (row.spam ?? 0) >= thresholds.spam,
         },
         {
@@ -453,23 +442,25 @@ export function readTable(read: TableRead): BacklinkTable {
       ),
     }
   }
-  const current = newest(data.reports.linkPages, at)
-  const whole =
-    current?.report.rows.map((row) => ({
-      url: row.url,
-      authority: authorityOf(row.rank),
-      broken: row.broken ?? null,
-      links: row.links,
-      domains: row.domains ?? null,
-      nofollow: row.nofollow ?? null,
-      first: row.first ?? null,
-      status: row.status ?? null,
-    })) ?? []
+  return pageTable(read)
+}
+
+function pageTable(read: TableRead): BacklinkTable {
+  const { data, at, query } = read
+  const { target } = query
+  const report = newest(data.reports.linkPages, at)
+  const current = report ?? newest(data.links, at)
+  const whole = targetPages(data, at)
   type Row = (typeof whole)[number]
   const rows = target ? whole.filter((row) => inTarget(row.url, read.domain, target)) : whole
   return {
     table: 'pages',
-    ...head(current),
+    ...(!report && current && { fromLinks: true as const }),
+    workspaceId: read.workspaceId,
+    domain: read.domain,
+    date: current?.date ?? null,
+    reported: report?.partial ? (report.total ?? null) : null,
+    ...(report?.excerpt && { excerpt: report.excerpt }),
     ...(target && { loaded: whole.length, partial: !!current?.partial }),
     ...paged<Row>(
       rows,
@@ -478,7 +469,7 @@ export function readTable(read: TableRead): BacklinkTable {
       undefined,
       {
         all: () => true,
-        broken: (row) => (row.status ?? 0) >= 400,
+        broken: brokenPage,
         redirect: (row) => (row.status ?? 0) >= 300 && (row.status ?? 0) < 400,
       },
       {

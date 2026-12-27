@@ -8,44 +8,8 @@ export const sourceMessages = {
     '{count, plural, one {Ein Seitenaufruf} other {# Seitenaufrufe}}',
     '{count, plural, one {One page view} other {# page views}}',
   ],
-
-  scTitle: ['Tracking einrichten · {name}', 'Set up tracking · {name}'],
-  scChoose: ['Woher sollen die Besucherzahlen kommen?', 'Where should visitor numbers come from?'],
-  scConnections: ['Datenquelle', 'Data source'],
-  scSource: ['Quelle wählen', 'Choose source'],
-  scLogin: ['Verbinden', 'Connect'],
-  scSite: ['Website wählen', 'Choose website'],
   scRecommended: ['Empfohlen', 'Recommended'],
-  scUnavailable: ['Nicht eingerichtet', 'Not configured'],
-  scAvailable: ['Verfügbar', 'Available'],
   scTracking: ['Crawl Foundry Tracking', 'Crawl Foundry Tracking'],
-  scOwn: ['Eigenes Umami', 'Your own Umami'],
-  scTrackingHint: [
-    'Ein Skript für Besucher, Web Vitals, Scrolltiefe und Klicks. Die Daten bleiben auf deiner Installation.',
-    'Use one script for visitors, Web Vitals, scroll depth and clicks. Data stays in your installation.',
-  ],
-  scUmamiHint: [
-    'Besucherzahlen und Seiten aus deiner Umami Cloud oder einer eigenen Instanz übernehmen.',
-    'Read traffic and page data from your Umami Cloud or self-hosted instance.',
-  ],
-  scGaHint: [
-    'Mit deinem Google-Konto eine vorhandene GA4-Property auswählen.',
-    'Choose an existing GA4 property using your Google account.',
-  ],
-  scMatomoHint: [
-    'Websites und letzte Besuche mit einem API-Token abrufen.',
-    'Read websites and recent visits using an API token.',
-  ],
-  scPlausibleHint: [
-    'Besucher und Seiten mit einem Schlüssel für die Stats API abrufen.',
-    'Read visitors and pages with a Stats API key.',
-  ],
-  scCfHint: [
-    'Seitenaufrufe und Besuche aus deinem Cloudflare-Konto anzeigen.',
-    'View page views and visits from your Cloudflare account.',
-  ],
-  scAttach: ['Tracking einrichten', 'Set up tracking'],
-  scConfirm: ['Verbinden und abrufen', 'Connect and fetch'],
   scLocal: ['Nur für lokale Tests', 'Local testing only'],
   scLocalDesc: [
     'Die Adresse 127.0.0.1 ist nur auf diesem Rechner erreichbar. Für öffentliche Websites braucht die Installation eine öffentliche HTTPS-Adresse.',
@@ -98,30 +62,8 @@ export const sourceMessages = {
     'Entferne auch das Tracking-Skript auf der Website. Es nimmt nach der Trennung keine Daten mehr an.',
     'Also remove the tracking script from your website. It stops accepting data after you disconnect.',
   ],
-  scInstance: ['Eigene Instanz', 'Self-hosted'],
-  scAddress: ['Adresse der Instanz', 'Instance address'],
-  scKey: ['API-Schlüssel', 'API key'],
-  scToken: ['API-Token', 'API token'],
   scUser: ['Benutzername', 'Username'],
   scPass: ['Passwort', 'Password'],
-  scAccount: ['Konto-ID (optional)', 'Account ID (optional)'],
-  scHosted: [
-    'Für eine eigene Instanz die öffentliche HTTPS-Adresse eintragen.',
-    'For a self-hosted instance, enter the public HTTPS address.',
-  ],
-  scCheck: ['Websites abrufen', 'Load websites'],
-  scNone: [
-    'Keine lesbare Website gefunden. Prüfe die Zugriffsrechte für dieses Konto.',
-    'No readable website found. Check this account’s permissions.',
-  ],
-  scMismatch: [
-    'Die gewählte Website hat eine andere Domain als {domain}. Prüfe die Zuordnung vor dem Verbinden.',
-    'This site has a different domain from {domain}. Check your selection before connecting.',
-  ],
-  scReadOnly: [
-    'Nur Lesezugriff erforderlich. Der Zugang wird verschlüsselt auf dem Server gespeichert.',
-    'Only read access is required. Credentials are encrypted on your server.',
-  ],
   scFailed: ['Abruf nicht möglich', 'Could not retrieve data'],
   scAccess: [
     'Prüfe die Anmeldedaten und die Leserechte für die Website.',
@@ -181,5 +123,4 @@ export const sourceMessages = {
   scPeriod: ['Letzte 30 Tage', 'Last 30 days'],
   scView: ['Besucher ansehen', 'View visitors'],
   scDone: ['Fertig', 'Done'],
-  scBeta: ['Beta', 'Beta'],
 } as const

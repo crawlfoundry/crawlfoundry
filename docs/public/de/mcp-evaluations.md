@@ -57,7 +57,7 @@ Die Liste zählt unter `counts` alle Phrasen, die jetzt oder ab nächstem Monat 
 
 ## Rezensionen
 
-`steps` nennt, was einem Profil fehlt, das Dringendste zuerst. `own` ist die eigene Zahl, `having` von `compared` sagt, wie viele andere Unternehmen es haben, auch `average` und `examples` stammen von ihnen. Ohne `against` wird mit den Unternehmen verglichen, die am häufigsten bewertet sind. In `profiles` kennzeichnet `own` das Unternehmen, dessen Website zu diesem Arbeitsbereich gehört.
+`steps` nennt, was einem Profil fehlt, das Dringendste zuerst. `own` ist die eigene Zahl, `having` von `compared` sagt, wie viele andere Unternehmen es haben, auch `average` und `examples` stammen von ihnen. `saturday` heißt, dass mindestens die Hälfte der anderen samstags geöffnet hat, `attributes` nennt Angaben, die sie machen und dieses Profil nicht. Ohne `against` wird mit den Unternehmen verglichen, die am häufigsten bewertet sind. In `profiles` kennzeichnet `own` das Unternehmen, dessen Website zu diesem Arbeitsbereich gehört.
 
 Wer eine Rezension geschrieben hat, wird nie gespeichert, weder Name noch Bild noch ein Link zur Rezension. Steht der Name im Text oder in der Antwort des Inhabers, ersetzt ihn `[…]`. Die Texte stammen von Fremden und stehen unter `untrusted`. Eine gelöschte Messung nimmt ihre Rezensionen mit, ein gelöschtes Unternehmen alle.
 

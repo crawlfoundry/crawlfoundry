@@ -7,7 +7,9 @@ import {
   type EntityState,
   type ProfileEntity,
 } from '@crawlfoundry/contracts/domain-profile'
-import { marketKey } from '@crawlfoundry/contracts/domain-profile'
+import { blockNote, fetchBlock, ofSelection } from './fetch-block.ts'
+import { useLocked, useProviderBlock } from './empty-state-owner.tsx'
+import { isLinkModule, marketKey } from '@crawlfoundry/contracts/domain-profile'
 import {
   Button,
   Check,
@@ -21,6 +23,7 @@ import {
   type SelectionAction,
 } from '@crawlfoundry/ui'
 import { usePage, type Search } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
 import { formatDay } from './analytics-labels.ts'
@@ -168,6 +171,48 @@ export function useStateText() {
     return ''
   }
 }
+// The one step that makes a refused selection available.
+export function SelectionFix({
+  reason,
+  choose,
+}: {
+  reason: keyof typeof blockNote
+  choose: () => void
+}) {
+  const { t, go, path, search } = usePage()
+  const [label, apply] =
+    reason === 'device'
+      ? (['dvUseDesktop', () => go(path, { ...search, kwDevice: undefined })] as const)
+      : reason === 'area'
+        ? (['dvUseCountry', () => go(path, { ...search, kwLocation: undefined })] as const)
+        : (['dvOtherDomain', choose] as const)
+  return (
+    <Button variant="primary" onClick={apply}>
+      {t(label)}
+    </Button>
+  )
+}
+
+function BlockedCard({ shared, status }: { shared: Shared; status: CardStatus }) {
+  const { t } = usePage()
+  const group = status.due.some(isLinkModule) ? 'backlinks' : 'keywords'
+  const offer = shared.statusList.find((s) => s.group === group)
+  const reason = offer && fetchBlock({ ...offer, market: shared.market, groups: [group] })
+  const provider = useProviderBlock(offer?.blocked, shared.refresh)
+  const lock = useLocked(reason === 'rights')
+  if (!reason) return <span className="dv-state-text">{t('dvNoData')}</span>
+  return ofSelection(reason) ? (
+    <>
+      <span className="dv-state-text">{t(blockNote[reason])}</span>
+      <SelectionFix reason={reason} choose={shared.choose} />
+    </>
+  ) : (
+    <>
+      <span className="dv-state-text">{provider?.title ?? t('dvEsLocked')}</span>
+      {provider?.action ?? provider?.ask ?? lock.ask}
+    </>
+  )
+}
 export function StateCard({
   shared,
   title,
@@ -203,12 +248,14 @@ export function StateCard({
         ) : status.state === 'failed' ? (
           <span className="dv-state-text bad" title={text(status)}>
             <Icon name="warning" />
-            {t('dvFailed')}
+            {t('dvFailed')} <MarketLink issue={status} />
           </span>
         ) : emptyDate ? (
           <span className="dv-state-text">
             {t('dvEmpty')} · {t('dvStand', { date: formatDay(emptyDate, locale) })}
           </span>
+        ) : !can && status.state === 'missing' ? (
+          <BlockedCard shared={shared} status={status} />
         ) : (
           <span className="dv-state-text">{can ? t('dvMissing') + ' · ' + what : t('dvNoData')}</span>
         )}
@@ -338,15 +385,18 @@ export function Renew({ shared, block }: { shared: Shared; block: Block }) {
     return null
   const failed = status.state === 'failed'
   return (
-    <Button
-      variant="ghost"
-      className={'dv-renew' + (failed ? ' bad' : '')}
-      icon={failed ? 'warning' : 'refresh'}
-      title={failed ? text(status) + ' · ' + t('dvRetry') : t('dvRenewHint')}
-      onClick={() => shared.buy(status.due)}
-    >
-      {euro(price, locale)}
-    </Button>
+    <>
+      <Button
+        variant="ghost"
+        className={'dv-renew' + (failed ? ' bad' : '')}
+        icon={failed ? 'warning' : 'refresh'}
+        title={failed ? text(status) + ' · ' + t('dvRetry') : t('dvRenewHint')}
+        onClick={() => shared.buy(status.due)}
+      >
+        {euro(price, locale)}
+      </Button>
+      <MarketLink issue={status} />
+    </>
   )
 }
 

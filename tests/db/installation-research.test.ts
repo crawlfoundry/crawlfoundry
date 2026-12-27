@@ -1,5 +1,6 @@
 // A self-hosted installation runs keyword research in its market service: which
 // source it asks, what happens without the service, and what a stop leaves behind.
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -11,7 +12,7 @@ import {
   providerKey,
   providerSettingsService,
 } from '@crawlfoundry/core/provider-settings'
-import type { ProviderRequest } from '@crawlfoundry/core/providers'
+import { ProviderResponse, type ProviderRequest } from '@crawlfoundry/core/providers'
 import { openDatabase, type Database } from '@crawlfoundry/database'
 import { marketAccount } from '@crawlfoundry/database/market-wait'
 import { researchWorker } from '@crawlfoundry/worker/discovery'
@@ -33,7 +34,7 @@ async function installation() {
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   const root = randomBytes(32)
   const hub = providerHub(t.app, root)
-  const settings = providerSettingsService(t.app, root, hub)
+  const settings = providerSettingsService(t.app, root, hub, modelProbe)
   const lookups: string[] = []
   const paid: ProviderRequest[] = []
   // Called after a request left and before its answer arrives.
@@ -77,7 +78,23 @@ async function installation() {
     }
   }
   return {
-    ...{ t, a, owner, root, hub, send, lookups, paid, hold, research, discovery, save, create, until },
+    ...{
+      t,
+      a,
+      owner,
+      root,
+      hub,
+      send,
+      lookups,
+      paid,
+      hold,
+      research,
+      discovery,
+      settings,
+      save,
+      create,
+      until,
+    },
     direct: () => save({ kind: 'autocomplete', version: 0, settings: { mode: 'direct' } }),
     account: () =>
       save({
@@ -143,7 +160,8 @@ await test('the market service of a self-hosted installation runs research and b
   assert.equal(w.paid.length, 0)
 
   await w.account()
-  for (const kind of ['openai', 'openrouter'] as const) await w.models(kind, ['test-model'])
+  await w.models('openai', ['gpt-6-luna'])
+  await w.models('openrouter', ['openai/gpt-5.2'])
   const quote = await discovery.quote(owner, a, 1, related('Kaffeemaschine'))
   assert.equal(quote.payer, 'operator')
   const key = randomUUID()
@@ -175,6 +193,26 @@ await test('the market service of a self-hosted installation runs research and b
   assert.deepEqual(usage.rows, [{ kind: 'dataforseo', count: 1 }])
 })
 
+await test('a Google refusal pauses new lookups but keeps cached answers and never buys data', async () => {
+  const w = await installation()
+  await using t = w.t
+  await w.direct()
+  const live = (phrase: string) =>
+    w.discovery.live(w.owner, w.a, { phrase, language: 'de', market: 'DE' })
+  assert.equal((await live('Garten')).cached, false)
+  for (const status of [429, 403]) {
+    w.hold.lookup = () => Promise.reject(new ProviderResponse(status))
+    await assert.rejects(live('Rosen'), { code: 'rate_limited' })
+    assert.equal((await live('Garten')).cached, true)
+    await assert.rejects(live('Tulpen'), { code: 'rate_limited' })
+    await t.admin.query('UPDATE app.autocomplete_pace SET paused_until=0')
+  }
+  assert.deepEqual(w.lookups, ['Garten', 'Rosen', 'Rosen'])
+  delete w.hold.lookup
+  assert.equal((await live('Tulpen')).cached, false)
+  assert.deepEqual(w.paid, [])
+})
+
 await test('a stored gateway the service cannot open is unavailable and never replaced by Google', async () => {
   const w = await installation()
   await using t = w.t
@@ -186,6 +224,13 @@ await test('a stored gateway the service cannot open is unavailable and never re
 
   const address = 'https://gateway.example'
   await w.save({ kind: 'autocomplete', version: 0, secret, settings: { mode: 'gateway', address } })
+  assert.deepEqual(w.hub.suggestions(files), { address, token: secret })
+  assert.deepEqual(await w.settings.suggestions(w.owner, false), { enabled: false, configured: true })
+  assert.equal(await w.discovery.suggests(), false)
+  await assert.rejects(w.settings.test(w.owner, { kind: 'autocomplete', version: 1 }), {
+    code: 'not_configured',
+  })
+  assert.deepEqual(await w.settings.suggestions(w.owner, true), { enabled: true, configured: true })
   assert.deepEqual(w.hub.suggestions(files), { address, token: secret })
   const changed = providerHub(t.app, randomBytes(32))
   await changed.refresh()
@@ -323,7 +368,9 @@ for (const kind of ['related', 'fanout'] as const)
     // Local development answers AI questions as well and holds the whole key.
     const start = async () => {
       const worker = await t.worker()
-      const stop = await researchWorker(worker, providerHub(worker, w.root), { test: { send: w.send } })
+      const stop = await researchWorker(worker, providerHub(worker, w.root), {
+        test: { send: w.send },
+      })
       return () => closeWorker(worker, [stop()])
     }
     const first = await start()

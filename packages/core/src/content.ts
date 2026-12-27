@@ -37,7 +37,6 @@ import { ruleLevel, type Rule } from '@crawlfoundry/contracts/evidence'
 import type { GoogleReport } from '@crawlfoundry/contracts/monitoring'
 import {
   auditInsights,
-  auditQueries,
   content,
   evidence,
   modules,
@@ -116,8 +115,7 @@ async function searchData(tx: Tx, s: Scope): Promise<SearchData> {
 
 export async function inventory(tx: Tx, s: Scope): Promise<Inventory> {
   const missing: ContentGap[] = []
-  const basis = await content.basis(tx, s)
-  const [run] = basis ? await auditQueries.runIndex(tx, s, basis) : []
+  const run = await content.inventoryRun(tx, s)
   const summary = run?.summary
   if (!summary) missing.push({ part: 'audit', reason: 'not_measured' })
   else if (!run.available) missing.push({ part: 'pages', reason: 'expired' })

@@ -218,6 +218,7 @@ await test('an imported library and SERP history belong to one explicitly chosen
   assert.equal(overview.items[0]?.metrics?.value.competition, null)
   assert.equal(overview.items[1]?.metrics, null)
   assert.deepEqual(overview.summary, {
+    cpcCurrency: 'EUR',
     volume: 0,
     volumeCount: 1,
     difficulty: 32,
@@ -394,19 +395,21 @@ await test('an imported library and SERP history belong to one explicitly chosen
     page: 1,
   }
   const matrix = Comparison.parse(await ok(await viewer.call(compare, scope)))
+  const comparisonRow = matrix.rows[0]
+  assert.ok(comparisonRow)
   assert.deepEqual(matrix.domains, ['garten.example', 'vorgarten.example', 'extern.example'])
-  assert.deepEqual(matrix.rows[0]?.latest.ranks, [2, 1, null])
-  assert.deepEqual(matrix.rows[0]?.latest.urls, [
+  assert.deepEqual(comparisonRow.latest.ranks, [2, 1, null])
+  assert.deepEqual(comparisonRow.latest.urls, [
     'https://www.garten.example/ratgeber',
     'https://vorgarten.example/ratgeber',
     null,
   ])
-  assert.deepEqual(matrix.rows[0]?.latest.absolute, [4, 2, null])
-  assert.deepEqual(matrix.rows[0]?.prior?.ranks, [null, 1, null])
-  assert.deepEqual(matrix.rows[0]?.prior?.urls, [null, 'https://blog.vorgarten.example/ratgeber', null])
-  assert.deepEqual(matrix.rows[0]?.prior?.absolute, [null, 2, null])
-  assert.equal(matrix.rows[0]?.volume, 0)
-  assert.deepEqual(matrix.rows[0]?.stats, {
+  assert.deepEqual(comparisonRow.latest.absolute, [4, 2, null])
+  assert.deepEqual(comparisonRow.prior?.ranks, [null, 1, null])
+  assert.deepEqual(comparisonRow.prior?.urls, [null, 'https://blog.vorgarten.example/ratgeber', null])
+  assert.deepEqual(comparisonRow.prior?.absolute, [null, 2, null])
+  assert.equal(comparisonRow.volume, 0)
+  assert.deepEqual(comparisonRow.stats, {
     intent: 'informational',
     cpc: { minor: 40, currency: 'EUR' },
     difficulty: 32,
@@ -417,11 +420,13 @@ await test('an imported library and SERP history belong to one explicitly chosen
   const current = Comparison.parse(
     await ok(await viewer.call(compare, { ...scope, domains, since: now })),
   )
+  const currentRow = current.rows[0]
+  assert.ok(currentRow)
   assert.deepEqual(current.domains, ['garten.example', ...domains])
-  assert.deepEqual(current.rows[0]?.latest.ranks, [2, 1, null, null, null, null])
-  assert.deepEqual(current.rows[0]?.latest.absolute, [4, 2, null, null, null, null])
-  assert.deepEqual(current.rows[0]?.stats, matrix.rows[0]?.stats)
-  assert.equal(current.rows[0]?.prior, null)
+  assert.deepEqual(currentRow.latest.ranks, [2, 1, null, null, null, null])
+  assert.deepEqual(currentRow.latest.absolute, [4, 2, null, null, null, null])
+  assert.deepEqual(currentRow.stats, comparisonRow.stats)
+  assert.equal(currentRow.prior, null)
   const empty = Comparison.parse(
     await ok(await viewer.call(compare, { ...scope, domains: [], since: now + 1 })),
   )

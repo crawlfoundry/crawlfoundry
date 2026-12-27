@@ -7,8 +7,10 @@ import { z } from 'zod'
 import { openDatabase, setDatabaseLog } from '@crawlfoundry/database'
 import { assertMarketMode, configuration, secretFile } from '@crawlfoundry/database/runtime'
 import { policy, connectionKey, finishPurchases, mountedConnect } from '@crawlfoundry/core'
+import { waitForCleanup } from '@crawlfoundry/core/purchase-stop'
 import { logError } from '@crawlfoundry/core/log'
 import { providerHttp } from '@crawlfoundry/core/providers'
+import { serveCatalog } from './agent-catalog.ts'
 import { sessions } from './auth.ts'
 import { createApp } from './app.ts'
 import { githubRuntime } from './github-runtime.ts'
@@ -85,6 +87,8 @@ async function start() {
     webRoot: resolve('web'),
     assetRoot: resolve('published'),
   })
+  const stopCatalog =
+    process.env.CF_AGENT_KEY_MODE === 'isolated' ? await serveCatalog(db, origin) : undefined
   const stopProxy =
     mount && github
       ? await listenRepository(await repositoryEndpoint(false), (permit, signal) =>
@@ -98,9 +102,9 @@ async function start() {
     server.close()
     if ('closeAllConnections' in server) server.closeAllConnections()
     // A Connect hub sells from here. Its customers read the stored answer later.
-    await Promise.all([closing, stopProxy?.(), finishPurchases(db)])
+    await Promise.all([closing, stopCatalog?.(), stopProxy?.(), finishPurchases(db)])
     await service.close()
-    await Promise.all([db.close(), auth.close()])
+    await waitForCleanup(Promise.all([db.close(), auth.close()]))
   }
   let closing = false
   const handle = () => {

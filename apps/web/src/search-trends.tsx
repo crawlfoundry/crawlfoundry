@@ -1,5 +1,5 @@
 import './search-trends.css'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useEffect, useState, type ReactNode } from 'react'
 import {
   Button,
   Check,
@@ -21,6 +21,7 @@ import {
 import type { Trend, TrendPage, TrendQuery } from '@crawlfoundry/contracts/evaluations'
 import { readPhrases, TrendsInput } from '@crawlfoundry/contracts/agent/search-trends'
 import { Market } from '@crawlfoundry/contracts/keywords'
+import { collectPages } from './collect-pages.ts'
 import { managesSite } from './automation-api.ts'
 import { usePage, type Search } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
@@ -30,6 +31,7 @@ import { LoadProblem } from './evidence.tsx'
 import { ExportDialog } from './export-dialog.tsx'
 import { trendArea } from './export-trends.ts'
 import { useSiteQuery } from './feature-state.tsx'
+import { lastPage } from './keyword-library-state.ts'
 import { KeywordDatabaseLink } from './keyword-database-link.tsx'
 import { AdoptionNote, useAdoption } from './keyword-window.tsx'
 import { KeywordBar } from './keyword-window-bar.tsx'
@@ -40,6 +42,7 @@ import { TrendPurchase, type Asked } from './search-trends-buy.tsx'
 import {
   adviceOf,
   asOfText,
+  trendAverage,
   barsOf,
   headMonths,
   heatOf,
@@ -80,6 +83,10 @@ export function SearchTrends() {
   const [text, setText] = useState('')
   const change = (patch: Partial<Search>) => go(path, { ...search, page: undefined, ...patch })
   const { data } = result
+  const page = lastPage(query.page, query.pageSize, result.isPlaceholderData ? undefined : data?.total)
+  useLayoutEffect(() => {
+    if (page !== query.page) go(path, { ...search, page: page > 1 ? page : undefined }, true)
+  }, [page, query.page, go, path, search])
   const nothing = !!data && data.counts.all === 0 && !query.text
   const form = (
     <form
@@ -115,14 +122,14 @@ export function SearchTrends() {
       />
       {result.isError ? (
         <LoadProblem query={result} />
-      ) : !data ? (
+      ) : !data || (data.total > 0 && !data.rows.length) ? (
         <Loading label={t('loading')} />
       ) : nothing ? (
         <Nothing running={watch.running.length > 0} form={form} />
       ) : (
         <section className="panel bl2-table kl-table tr-table" aria-label={t('trTitle')}>
           {site.canStart && form}
-          <Trends {...{ data, query, change, ask, trash, watch }} />
+          <Trends {...{ data, change, ask, trash, watch }} query={{ ...query, page }} />
         </section>
       )}
       {(!data || nothing) && <OrderLines watch={watch}>{trash.line}</OrderLines>}
@@ -254,7 +261,7 @@ function Trends({
   const table: Column<Trend>[] = [
     {
       ...{ id: 'average', numeric: true, ...sortable(t('trSearches'), t('trSearchesHint')) },
-      display: ({ average }) => (average === null ? '–' : n(average)),
+      display: (row) => trendAverage(row, t, locale),
     },
     {
       ...{ id: 'yearChange', numeric: true, ...sortable(t('trYear'), t('trYearHint')) },
@@ -300,15 +307,23 @@ function Trends({
   ]
   const file = async (load: (query: TrendQuery) => Promise<Trend[]>) => load({ ...query, file: true })
   const everything = async (signal: AbortSignal, progress: (done: number) => void) =>
-    file(async (base) => {
-      const all: Trend[] = []
-      for (let number = 1; ; number++) {
-        const part = await api.trends({ ...base, page: number, pageSize: 200 }, signal)
-        all.push(...part.rows)
-        progress(all.length)
-        if (!part.rows.length || all.length >= part.total) return all
-      }
-    })
+    file((base) =>
+      collectPages<Trend>(
+        async (page) => {
+          const part = await api.trends({ ...base, page, pageSize: 200 }, signal)
+          const stamp = [
+            part.month,
+            part.measuredAt,
+            part.oldestAt,
+            part.through,
+            part.oldestThrough,
+          ].join('/')
+          return { ...part, stamp }
+        },
+        (row) => row.id,
+        progress,
+      ),
+    )
   const own = (signal: AbortSignal) => file(async (base) => (await api.trends(base, signal)).rows)
   const pager = pagerText(t, locale)
   const asOf = asOfText(data, t, locale)

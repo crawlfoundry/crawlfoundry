@@ -19,9 +19,64 @@ const week = [
 export const openDays = (facts: ListingFacts | null | undefined) =>
   week.filter((day) => facts?.hours.some((entry) => entry.day === day))
 
+// Count each minute once, including overnight intervals crossing Sunday.
+function weeklyHours(hours: ListingFacts['hours']) {
+  const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))
+  const span = 7 * 1440
+  const openWeek = new Uint8Array(span)
+  for (const { day, open, close } of hours) {
+    const start = minutes(open)
+    const end = open === '00:00' && close === '00:00' ? 1440 : minutes(close)
+    if (start >= 1440 || end > 1440 || start === end) return null
+    if (Number(open.slice(3)) >= 60 || Number(close.slice(3)) >= 60) return null
+    const from = week.indexOf(day) * 1440 + start
+    const to = from + (end < start ? 1440 : 0) + end - start
+    openWeek.fill(1, from, to)
+    if (to > span) openWeek.fill(1, 0, to - span)
+  }
+  return openWeek.reduce((total, minute) => total + minute, 0) / 60
+}
+
+export function profileDetails(facts: ListingFacts | null | undefined) {
+  const hours = facts?.hours.length ? facts.hours : null
+  return {
+    hours,
+    weeklyHours: hours && weeklyHours(hours),
+    attributes: facts?.attributes.length ? facts.attributes : null,
+  }
+}
+
+export function comparedAttributes(rows: readonly (ListingFacts | null | undefined)[]) {
+  return [...new Set(rows.flatMap((facts) => facts?.attributes ?? []))]
+}
+
 const average = (values: (number | null | undefined)[]) => {
   const known = values.filter((value) => typeof value === 'number')
   return known.length ? Math.round(known.reduce((sum, value) => sum + value, 0) / known.length) : null
+}
+// Most of the others are open on a day this one is closed.
+function closedSaturday(facts: ListingFacts, known: readonly ListingFacts[]) {
+  const others = known.filter((other) => other.hours.length > 0)
+  const having = others.filter((other) => openDays(other).includes('saturday')).length
+  if (!facts.hours.length || openDays(facts).includes('saturday')) return null
+  return having > 0 && having * 2 >= others.length ? { having, compared: others.length } : null
+}
+// What at least half of the others state and this one does not. A listing without a single
+// attribute says nothing about them, so it is not compared.
+function missingAttributes(facts: ListingFacts, known: readonly ListingFacts[]) {
+  const others = known.filter((other) => other.attributes.length > 0)
+  if (!facts.attributes.length) return null
+  const missing = comparedAttributes(others)
+    .filter((name) => !facts.attributes.includes(name))
+    .map((name) => ({ name, times: others.filter((other) => other.attributes.includes(name)).length }))
+    .filter(({ times }) => times * 2 >= others.length)
+    .sort((a, b) => b.times - a.times)
+  return missing[0]
+    ? {
+        ...{ own: missing.length, having: missing[0].times, compared: others.length },
+        examples: missing.slice(0, 3).map(({ name }) => name),
+      }
+    : null
 }
 const same = (value: string) => value.trim().toLocaleLowerCase('de')
 
@@ -49,6 +104,10 @@ export function listingSteps(
     if (!facts.description) add('no_description', { has: (other) => !!other.description })
     if (!facts.website) add('no_website', { has: (other) => !!other.website })
     if (!facts.phone) add('no_phone', { has: (other) => !!other.phone })
+    const saturday = closedSaturday(facts, known)
+    if (saturday) add('saturday', saturday)
+    const attributes = missingAttributes(facts, known)
+    if (attributes) add('attributes', attributes)
     if (facts.categories.length < 2) {
       const mine = new Set(facts.categories.map(same))
       const used = new Map<string, { name: string; times: number }>()

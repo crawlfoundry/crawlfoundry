@@ -123,5 +123,6 @@ export function pastPages(request: ProviderRequest, months: { at: number; hits: 
 // No page for this phrase. The supplier says so with a code of its own.
 export const noResults = (request: ProviderRequest) => answer(request, 0.002, null, 40102)
 
-// Months back from today, on the first day a program may ask for.
-export const monthsAgo = (n: number) => Date.now() - n * 30 * 86_400_000 - 3_600_000
+// One archive page on the last day of each completed UTC month.
+export const monthsAgo = (n: number, now = new Date()) =>
+  Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1 - n, 0)

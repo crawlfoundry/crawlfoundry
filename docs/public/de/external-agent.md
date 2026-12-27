@@ -39,7 +39,7 @@ Du brauchst Node 24 und einen eigenen Modellserver, der OpenAI-kompatible Chat C
 ### Agent und Schlüssel vorbereiten
 
 1. Arbeitsort. Lies `environment.revision` aus `GET /api/v1/organizations/{org}/agents`. Sende sie mit `PUT /api/v1/organizations/{org}/agent-environment` und `{"kind":"own_computer","revision":0}` oder `own_server` für einen Server. Im Action Center heißen sie **Dein Computer** und **Dein Server**. Die Wahl gilt für alle Agenten der Organisation und macht frühere Zuweisungen ungültig.
-2. Agent. Lege mit `POST /api/v1/organizations/{org}/agents` einen Agenten an oder ändere einen vorhandenen mit `PATCH …/agents/{agentId}`. Trage als Modell genau die Kennung ein, die dein Server verwendet.
+2. Agent. Lege mit `POST /api/v1/organizations/{org}/agents` einen Agenten an oder ändere einen vorhandenen mit `PATCH …/agents/{agentId}`. Für ein festes Modell trägst du genau die Kennung ein, die dein Server verwendet. Mit **Auto** nutzt der Stratege das Modell, das du im Programm auf deinem Computer eingestellt hast, sofern der Aufgabe kein Modell zugewiesen ist. Das gilt auch bei einem Zeitplan. Modelle, die laut Liste Eingaben speichern, überspringt er dabei.
 
    ```json
    {

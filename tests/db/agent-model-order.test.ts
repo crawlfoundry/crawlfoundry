@@ -25,14 +25,11 @@ import { agent } from './action-agent-fixture.ts'
 
 const file = new URL('../fast/agent-model-catalog-fixture.json', import.meta.url)
 const data = JSON.parse(readFileSync(file, 'utf8')) as CatalogData
-const probes = buildCatalog(data, [], null, 1)!.untested.map(({ release }) => {
-  return { release, passed: true as const, costUsd: '0.001', testedAt: 5 }
-})
 
 await test('a person approves one model at one price and the run is settled at exactly that price', async () => {
   await using pg = await sharedPostgres()
   const { urls, epoch } = await pg.live()
-  const { a, org, owner } = await seed(urls.migrate, epoch)
+  const { a, org, owner, other } = await seed(urls.migrate, epoch)
   await using stack = new AsyncDisposableStack()
   const admin = new Client({ connectionString: urls.migrate })
   await admin.connect()
@@ -53,15 +50,15 @@ await test('a person approves one model at one price and the run is settled at e
     randomUUID(),
     org,
   ])
-  const lead = { ...agent('strategist', 500, a), model: { policy: 'auto' as const } }
+  const lead = { ...agent('strategist', 2000, a), model: { policy: 'auto' as const } }
   assert.equal((await app.write(owner, (tx) => agents.configureAgent(tx, org, lead))).status, 'created')
 
-  let list = buildCatalog(data, probes, null, Date.now())!.catalog
+  let list = buildCatalog(data, [], null, Date.now())!.catalog
   const store = async (next: AgentModelCatalog, expected: number | null) => {
     assert.equal(await db.process((tx) => agentModels.save(tx, next, expected)), true)
     list = next
   }
-  // The first list before any model passed its test. The built-in models apply.
+  // A legacy empty catalog cannot supply a model.
   const first = { ...list, models: [], retired: [], fetchedAt: 1 }
   assert.equal(await db.process((tx) => agentModels.save(tx, first, null)), true)
   assert.equal(await app.read(owner, (tx) => agentModels.view(tx, org)), null)
@@ -113,8 +110,12 @@ await test('a person approves one model at one price and the run is settled at e
   const quote = async (task: PackageId) => {
     const offer = await startTask(app, owner, a, task, { quote: true })
     assert.ok('direct' in offer && offer.direct)
+    assert.equal(offer.maximumCents, 500)
     const { proof, expiresAt, model } = offer.direct
     const terms = { maximumCents: offer.maximumCents, key: randomUUID(), direct: { proof, expiresAt } }
+    await assert.rejects(startTask(app, owner, a, task, { ...terms, maximumCents: 501 }), {
+      code: 'conflict',
+    })
     return { model, accept: () => startTask(app, owner, a, task, terms) }
   }
   const schedule = () =>
@@ -134,11 +135,16 @@ await test('a person approves one model at one price and the run is settled at e
 
   // A price that rose between the offer and the click needs a new approval.
   const task = await create()
+  await assert.rejects(startTask(app, other, a, task, { quote: true }), { code: 'not_found' })
   const stale = await quote(task)
   assert.notEqual(stale.model, 'older/model')
   await change(stale.model, false)
   await assert.rejects(stale.accept(), { code: 'conflict' })
 
+  // A new order needs no visibility model, even in the funding profile.
+  await admin.query(
+    "UPDATE app.provider_setting SET settings=jsonb_set(settings,'{models}','[]') WHERE kind='openrouter'",
+  )
   const offer = await quote(task)
   const agreed = list.models.find((m) => m.model === offer.model)!.price
   const accepted = await offer.accept()

@@ -4,6 +4,9 @@ import { BulkFilter, Filter, SavedViewState } from '@crawlfoundry/contracts/keyw
 import {
   cleared,
   filterKeys,
+  inCell,
+  inQuadrant,
+  lastPage,
   fromView,
   readRange,
   readState,
@@ -95,4 +98,29 @@ await test('a saved view brings every filter back, older views too', () => {
   assert.equal(search.kbTopic, '~')
   assert.equal(search.kbPriority, 'low')
   assert.equal(search.kbVolume, '100-')
+})
+
+await test('matrix selection intersects the original filter without changing it', () => {
+  const filter = readState(address, '', 25).filter
+  const selected = inQuadrant(filter, 'quick', { volume: 60, difficulty: 60 })
+  assert.equal(selected.volumeMin, 100)
+  assert.equal(selected.difficultyMax, 49)
+  assert.deepEqual(inQuadrant(filter, 'big', { volume: 150, difficulty: 20 }), {
+    ...filter,
+    volumeMin: 150,
+    difficultyMin: 20,
+  })
+  assert.equal(filter.volumeMin, 100)
+})
+await test('matrix cells share no boundary and include the last endpoint', () => {
+  assert.equal(inCell(0, [1, 2, 4], 0), true)
+  assert.equal(inCell(50, [0, 50, 100], 0), false)
+  assert.equal(inCell(50, [0, 50, 100], 1), true)
+  assert.equal(inCell(100, [0, 50, 100], 1), true)
+})
+await test('pages follow a smaller result or larger page after the response', () => {
+  assert.equal(lastPage(3, 25, undefined), 3)
+  assert.equal(lastPage(3, 25, 50), 2)
+  assert.equal(lastPage(3, 50, 50), 1)
+  assert.equal(lastPage(3, 50, 0), 1)
 })

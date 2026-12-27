@@ -7,7 +7,13 @@ import {
   visibilityMaximumUsd,
 } from './visibility-limits.ts'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
-import { ModelId, modelSettings, computeUsageUsd } from './visibility-models.ts'
+import {
+  type StoredTariff,
+  type WithTariffs,
+  ModelId,
+  modelSettings,
+  computeUsageUsd,
+} from './visibility-models.ts'
 import {
   cleanResponseText,
   dispatchJsonPost,
@@ -110,6 +116,7 @@ function readContent(data: z.infer<typeof ResponseSchema>) {
 }
 
 function readUsage(
+  tariff: StoredTariff | undefined,
   usage: z.infer<typeof ResponseSchema>['usage'] = {},
   model: string,
   maxUses: number,
@@ -136,13 +143,18 @@ function readUsage(
     inputTokens > 0 &&
     usage.output_tokens &&
     (searchRequests !== undefined || searchToolCalls === 0)
-      ? computeUsageUsd('anthropic', model, {
-          inputTokens,
-          cachedInputTokens,
-          cacheWriteTokens,
-          outputTokens: usage.output_tokens,
-          searchCalls: searchRequests ?? 0,
-        })
+      ? computeUsageUsd(
+          'anthropic',
+          model,
+          {
+            inputTokens,
+            cachedInputTokens,
+            cacheWriteTokens,
+            outputTokens: usage.output_tokens,
+            searchCalls: searchRequests ?? 0,
+          },
+          tariff,
+        )
       : null
   return {
     searchRequests,
@@ -156,7 +168,7 @@ function readUsage(
 }
 
 export async function askAnthropicVisibility(
-  config: AnthropicVisibilityConfig,
+  config: AnthropicVisibilityConfig & WithTariffs,
   prompt: Prompt,
   requestId: string,
   authorize: () => Promise<boolean>,
@@ -179,11 +191,17 @@ export async function askAnthropicVisibility(
       followUps: [],
       brands: extractBrands(response, prompt.brand),
       actualUsd: spec.estimatedUsd,
-      receipt: { provider: 'anthropic', requestId, model, simulated: true, costUsd: spec.estimatedUsd },
+      receipt: {
+        provider: 'anthropic',
+        requestId,
+        model,
+        simulated: true,
+        costUsd: spec.estimatedUsd,
+      },
     }
   }
 
-  if (!visibilityMaximumUsd('anthropic', model, maxTokens, webSearch, config))
+  if (!visibilityMaximumUsd('anthropic', model, maxTokens, webSearch, config, config.tariffs?.[model]))
     return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
   const maxUses = webSearch ? (config.maxSearchUses ?? searchLimit) : 0
   const body = {
@@ -230,7 +248,14 @@ export async function askAnthropicVisibility(
   if (!parsed.success) return invalidAnswer(receipt)
   const data = parsed.data
   const output = readContent(data)
-  const usage = readUsage(data.usage, model, maxUses, maxTokens, output.searchToolCalls)
+  const usage = readUsage(
+    config.tariffs?.[model],
+    data.usage,
+    model,
+    maxUses,
+    maxTokens,
+    output.searchToolCalls,
+  )
   if (
     !receipt.supplier.hash ||
     data.model !== model ||

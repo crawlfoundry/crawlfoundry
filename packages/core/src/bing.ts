@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
@@ -14,7 +14,23 @@ import {
   type BingRowKind,
 } from '@crawlfoundry/contracts/bing'
 import { shiftDay } from '@crawlfoundry/contracts/monitoring'
-import { bing as stored, google, type Database, type Principal } from '@crawlfoundry/database'
+import { SignInReason } from '@crawlfoundry/contracts/provider-settings'
+import {
+  accountContext,
+  callbackFor,
+  revisionFor,
+  signInState,
+  denied,
+  signInFailure,
+  exchangeResult,
+} from './sign-in.ts'
+import {
+  bing as stored,
+  google,
+  providerSettings,
+  type Database,
+  type Principal,
+} from '@crawlfoundry/database'
 import { digest } from './access.ts'
 import { bingPeriod } from './bing-period.ts'
 import { Fault, ProviderError } from './fault.ts'
@@ -37,11 +53,13 @@ export function bingService(
   function login() {
     const app = options.app()
     if (!app) throw new Fault('unavailable')
-    const auth = bingAuth(app, origin + '/api/v1/bing/callback')
-    const context = (org: string, account: string) =>
-      Buffer.from(JSON.stringify(['bing', org, account, app.clientId]))
+    const callback = callbackFor('bing', origin)
+    const auth = bingAuth(app, callback)
+    const context = (org: string, account: string) => accountContext(org, account, 'bing', app.clientId)
     return {
       ...auth,
+      clientId: app.clientId,
+      revision: revisionFor(key, 'bing', callback, app),
       seal: (org: string, account: string, refresh: string) => seal(key, refresh, context(org, account)),
       open(org: string, account: string, sealed: string) {
         try {
@@ -125,16 +143,18 @@ export function bingService(
   }
 
   async function begin(actor: Principal, site: WorkspaceId, raw: BingLogin) {
+    if (actor.kind !== 'session') throw new Fault('forbidden')
     const { shared } = BingLogin.parse(raw)
-    const state = randomBytes(32).toString('base64url')
-    const auth = await moduleCommand(feature, db, actor, site, async (tx, s) => {
+    const { auth, state } = await moduleCommand(feature, db, actor, site, async (tx, s) => {
       await manage(tx, s)
       // Signing in again repairs every website that reads with the own sign-in of this one.
       const renew = (await stored.usable(tx, s)).find(({ own, current }) => own && current)?.id
       const provider = 'bing' as const
       const request = renew ? { provider, renew } : { provider, label: 'Bing', shared }
+      const auth = login()
+      const state = signInState(auth.revision)
       await google.begin(tx, s, request, digest(state))
-      return login()
+      return { auth, state }
     })
     return BingStart.parse({ url: auth.start(state) })
   }
@@ -142,36 +162,56 @@ export function bingService(
     actor: Principal,
     state: string,
     code: string | null,
-  ): Promise<{ site: WorkspaceId; outcome: BingOutcome }> {
+    errorCode: string | null = null,
+  ): Promise<{ site: WorkspaceId; outcome: BingOutcome; reason?: SignInReason }> {
     if (actor.kind !== 'session' || !/^[a-zA-Z0-9_-]{43}$/.test(state)) throw new Fault('forbidden')
     // Burn the state before leaving the installation, including cancellations.
     const pending = await db.write(actor, (tx) => google.finish(tx, digest(state)))
     if (pending?.provider !== 'bing') throw new Fault('forbidden')
     const { site, org, stamp, renews } = pending
-    if (!code || !/^[!-~]{1,4096}$/.test(code)) return { site, outcome: 'cancelled' }
+    const auth = login()
+    if (signInState(auth.revision, state) !== state) throw new Fault('forbidden')
+    const record = (reason: SignInReason | null, part?: 'answer') =>
+      db.write(actor, (tx) => exchangeResult(tx, auth.revision, digest(state), reason, part))
+    if (!code || !/^[!-~]{1,4096}$/.test(code)) {
+      const reason = SignInReason.parse(denied(errorCode, null, false))
+      await record(reason, 'answer')
+      return { site, outcome: reason === 'cancelled' ? 'cancelled' : 'failed', reason }
+    }
     const restricted = { ...actor, expectedAccess: stamp }
     const { domain } = await moduleCommand(feature, db, restricted, site, manage)
     const send = network(manages(restricted, site))
-    const auth = login()
-    let refresh: string
+    let grant: Awaited<ReturnType<typeof auth.complete>>
+    try {
+      grant = await auth.complete(send, code)
+    } catch (error) {
+      const reason = SignInReason.parse(signInFailure(error))
+      await record(reason)
+      return { site, outcome: 'failed', reason }
+    }
+    const { refresh } = grant
     let address: string | null
     try {
-      const grant = await auth.complete(send, code)
-      refresh = grant.refresh
       address = await bingSite(send, grant.access, domain)
     } catch {
-      return { site, outcome: 'failed' }
+      await record(null)
+      return { site, outcome: 'failed', reason: 'unavailable' }
     }
     // A sign-in without this website is of no use here and is not kept.
-    if (!address) return { site, outcome: 'missing' }
+    if (!address) {
+      await record(null)
+      return { site, outcome: 'missing' }
+    }
     const place = address
     const account = renews ?? randomUUID()
     const sealed = auth.seal(org, account, refresh)
     await moduleCommand(feature, db, restricted, site, async (tx, s) => {
       await manage(tx, s)
       if (s.org !== org) throw new Fault('forbidden')
+      await exchangeResult(tx, auth.revision, digest(state), null)
       const store = renews ? google.renew : google.register
       await store(tx, s, 'bing', account, digest(state), sealed)
+      await providerSettings.bindClient(tx, account, 'bing', sealed, auth.clientId)
       await stored.link(tx, s, account, place)
     })
     return { site, outcome: 'connected' }

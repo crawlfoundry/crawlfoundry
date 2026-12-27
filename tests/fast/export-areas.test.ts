@@ -273,6 +273,8 @@ await test('links and linked pages put dead targets first and write the attribut
   assert.match(content.figures[2]?.value ?? '', /^33\s%/)
   const [head, ...lines] = csvTable(area.columns, rows)
   const at = head?.indexOf('attribute') ?? -1
+  const paid = link({ follow: false, attributes: ['nofollow', 'sponsored'] })
+  assert.equal(csvTable(area.columns, [paid])[1]?.[at], 'nofollow, sponsored')
   assert.deepEqual(
     lines.map((line) => line[at]),
     ['follow', 'nofollow', 'sponsored', null],

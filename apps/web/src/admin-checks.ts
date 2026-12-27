@@ -1,17 +1,20 @@
-import { backupHealth, type OperatorDiagnostics } from '@crawlfoundry/contracts/session'
+import type { AutomaticBackup } from '@crawlfoundry/contracts/session'
 import type { ConnectView, StopReason } from '@crawlfoundry/contracts/connect-installation'
 import type { MailSettings } from '@crawlfoundry/contracts/mail'
 import type {
+  GithubSetup,
   ProviderKind,
   ProviderSetting,
   ProviderSettings,
+  ProviderSetupReason,
 } from '@crawlfoundry/contracts/provider-settings'
-import type { z } from 'zod'
+import { backupView, type BackupView, type CheckTone, type Status } from './backup-state.ts'
 import type { Label } from './messages.ts'
+import { problemStates } from './provider-problem.ts'
+import { serviceViews } from './service-state.ts'
 
 export type AdminSection =
   'providers' | 'connect' | 'payments' | 'system' | 'users' | 'organizations' | 'registration'
-export type CheckTone = 'teal' | 'amber' | 'red' | 'neutral'
 export type Check = { state: Label; tone: CheckTone }
 export type AdminProblem = {
   id: string
@@ -23,6 +26,8 @@ export type AdminProblem = {
   at?: number
   used?: number
   limit?: number
+  // An archive somebody has to move.
+  file?: string
 }
 export type AdminChecks = {
   services: Check
@@ -33,31 +38,8 @@ export type AdminChecks = {
   // Everything was read. Only then may the page say that all is well.
   complete: boolean
 }
-type Status = z.infer<typeof OperatorDiagnostics>
 
 const unread: Check = { state: 'adUnread', tone: 'amber' }
-const backupStates = {
-  verified: { state: 'opVerified', tone: 'teal' },
-  older_than_a_day: { state: 'opOutdated', tone: 'amber' },
-  missing: { state: 'opMissing', tone: 'amber' },
-  unverified: { state: 'opUnverified', tone: 'amber' },
-  failed: { state: 'opFailed', tone: 'red' },
-} as const satisfies Record<ReturnType<typeof backupHealth>['status'], Check>
-const backupProblems = {
-  older_than_a_day: ['adBackupOld', 'adBackupDo'],
-  missing: ['adBackupMissing', 'adBackupDo'],
-  unverified: ['adBackupUnverified', 'adBackupTest'],
-  failed: ['adBackupFailed', 'adBackupDo'],
-} as const satisfies Record<string, readonly [Label, Label]>
-
-export function backupOf(status: Status, now: number) {
-  const failure = status.events.find((e) => e.event === 'backup_failed')
-  return backupHealth(
-    { ...status, failedAt: failure?.at ?? null },
-    status.diagnostics?.observedAt ?? now,
-  ).status
-}
-
 const limitOf = (item: ProviderSetting, key: string) => {
   const value = item.settings[key]
   return typeof value === 'number' ? value : 0
@@ -78,6 +60,18 @@ const outcomes = {
   invalid: ['adProviderInvalid', 'adProviderTestDo'],
 } as const satisfies Record<string, readonly [Label, Label]>
 
+// The provider answers, but the account cannot pay.
+const unpaid = {
+  balance: ['adProviderEmpty', 'adProviderEmptyDo'],
+  key_limit: ['adProviderKeyFull', 'adProviderKeyFullDo'],
+} as const satisfies Partial<Record<ProviderSetupReason, readonly [Label, Label]>>
+function outcomeOf({ testOutcome, testReason }: ProviderSetting) {
+  if (!testOutcome || testOutcome === 'ok') return undefined
+  return testReason === 'balance' || testReason === 'key_limit'
+    ? unpaid[testReason]
+    : outcomes[testOutcome]
+}
+
 // Without an account for SEO data its service has nothing to do yet.
 export function marketDown(providers: ProviderSettings | undefined) {
   const { market, items = [], fallback = [] } = providers ?? {}
@@ -97,8 +91,11 @@ export function providerState(
   if (market) return marketStates[market]
   if (!item)
     return fallback ? { state: 'prvFile', tone: 'neutral' } : { state: 'prvOff', tone: 'neutral' }
+  if (item.testReason) return { state: problemStates[item.testReason], tone: 'amber' }
   if (item.testOutcome && item.testOutcome !== 'ok')
     return { state: `prvOutcome_${item.testOutcome}`, tone: 'amber' }
+  // Stored and right, but nobody has switched it on or somebody has switched it off.
+  if (item.settings.monthlyLimitCents === 0) return { state: 'gvNotOn', tone: 'neutral' }
   if (reached(item)) return { state: 'adLimitReached', tone: 'amber' }
   return item.testOutcome ? { state: 'adWorks', tone: 'teal' } : { state: 'prvNever', tone: 'neutral' }
 }
@@ -127,6 +124,48 @@ const linkProblems = {
 } as const satisfies Record<string, readonly [Label, Label]>
 export const linkedSource = (connect: ConnectView | undefined) =>
   connect?.sources.data.source === 'connect' && !!connect.link && connect.link.state !== 'ended'
+// One entry per cause. Whatever only follows from it stays out.
+function serviceProblems(status: Status): AdminProblem[] {
+  const problem = (id: string, tone: AdminProblem['tone'], title: Label, effect: Label) => [
+    { id, tone, title, effect, section: 'system' as const },
+  ]
+  if (!status.worker) return problem('worker', 'red', 'adWorkerDown', 'adWorkerDownDo')
+  if (!status.browser) return problem('browser', 'red', 'adBrowserDown', 'adBrowserDownDo')
+  const { crawls, preview } = serviceViews(status)
+  if (crawls.tone === 'amber') return problem('crawls', 'amber', 'syCrawlsOff', 'syCrawlsOffDo')
+  return preview.tone === 'red' ? problem('preview', 'amber', 'syPreviewDown', 'syRestart') : []
+}
+function backupProblems(
+  backup: AutomaticBackup | undefined,
+  view: BackupView | undefined,
+  status: Status | undefined,
+): AdminProblem[] {
+  // With the worker down as well, one start brings both back.
+  if (view?.title === 'sySilent' && status?.worker === false) return []
+  if (view?.problem)
+    return [
+      {
+        id: 'backup',
+        tone: view.tone === 'red' ? 'red' : 'amber',
+        title: view.title,
+        effect: view.text,
+        section: 'system',
+        ...(backup?.futureFile ? { file: backup.futureFile } : {}),
+      },
+    ]
+  // The copy only matters once the backup itself is fine.
+  return backup?.copyState === 'failed'
+    ? [
+        {
+          id: 'copy',
+          tone: 'amber',
+          title: 'syCopyFailed',
+          effect: 'syCopyDo',
+          section: 'system',
+        },
+      ]
+    : []
+}
 // Purchases from the balance stand still and somebody can change that.
 function linkProblem(connect: ConnectView | undefined): AdminProblem[] {
   const link = linkedSource(connect) ? connect?.link : null
@@ -145,42 +184,22 @@ function linkProblem(connect: ConnectView | undefined): AdminProblem[] {
 export function adminChecks(
   {
     status,
+    backup,
     providers,
     mail,
     connect,
   }: {
     status: Status | undefined
+    backup: AutomaticBackup | undefined
     providers: ProviderSettings | undefined
     mail: MailSettings | undefined
     connect?: ConnectView | undefined
   },
   now: number,
 ): AdminChecks {
-  const problems: AdminProblem[] = []
-  if (status) {
-    if (!status.worker)
-      problems.push({
-        id: 'worker',
-        tone: 'red',
-        title: 'adWorkerDown',
-        effect: 'adWorkerDownDo',
-        section: 'system',
-      })
-    // Only a running worker confirms the fetch service.
-    else if (!status.browser)
-      problems.push({
-        id: 'browser',
-        tone: 'red',
-        title: 'adBrowserDown',
-        effect: 'adBrowserDownDo',
-        section: 'system',
-      })
-  }
-  const backup = status && backupOf(status, now)
-  if (backup && backup !== 'verified') {
-    const [title, effect] = backupProblems[backup]
-    problems.push({ id: 'backup', tone: backupStates[backup].tone, title, effect, section: 'system' })
-  }
+  const kept = backupView(backup, status, now)
+  const services = status ? serviceProblems(status) : []
+  const problems = [...services, ...backupProblems(backup, kept, status)]
   const market = marketDown(providers)
   if (market)
     problems.push({
@@ -194,7 +213,7 @@ export function adminChecks(
   problems.push(...linked)
   let disturbed = !!market || linked.length > 0
   for (const item of providers?.items ?? []) {
-    const failed = item.testOutcome && item.testOutcome !== 'ok' ? outcomes[item.testOutcome] : undefined
+    const failed = outcomeOf(item)
     const full = reached(item)
     if (failed)
       problems.push({
@@ -233,10 +252,12 @@ export function adminChecks(
   return {
     services: !status
       ? unread
-      : status.worker && status.browser
+      : !services[0]
         ? { state: 'readyService', tone: 'teal' }
-        : { state: 'adSilent', tone: 'red' },
-    backup: backup ? backupStates[backup] : unread,
+        : services[0].tone === 'red'
+          ? { state: 'adSilent', tone: 'red' }
+          : { state: 'adDisturbed', tone: 'amber' },
+    backup: kept ?? unread,
     providers: !providers
       ? unread
       : disturbed
@@ -246,6 +267,11 @@ export function adminChecks(
           : { state: 'prvOff', tone: 'neutral' },
     mail: mail ? mailState(mail) : unread,
     problems: problems.sort((a, b) => Number(b.tone === 'red') - Number(a.tone === 'red')),
-    complete: !!status && !!providers && !!mail,
+    complete: !!status && !!kept && !!providers && !!mail,
   }
+}
+
+export function githubState({ steps: [app] }: GithubSetup): Check {
+  if (app?.state === 'done') return { state: 'adWorks', tone: 'teal' }
+  return { state: app?.reason ? 'gxHubOff' : 'prvOff', tone: 'neutral' }
 }

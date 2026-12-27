@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ListingFacts } from '../../packages/contracts/src/agent/local-profiles.ts'
-import { listingSteps, openDays } from '../../packages/core/src/listing-steps.ts'
+import {
+  comparedAttributes,
+  listingSteps,
+  openDays,
+  profileDetails,
+} from '../../packages/core/src/listing-steps.ts'
 
 // What to do next for a listing on Google Maps.
 const full: ListingFacts = {
@@ -54,7 +59,50 @@ await test('the others name what is usual', () => {
   // Half of what is usual is enough.
   assert.deepEqual(names(listing({ photos: 75 }, 300), others, null), [])
 })
+await test('a closed Saturday and missing details count once half of the others have them', () => {
+  const weekdays = [{ day: 'monday' as const, open: '09:00', close: '18:00' }]
+  const others = [
+    listing({ attributes: ['parking', 'has_delivery'] }),
+    listing({ attributes: ['parking'], hours: weekdays }),
+    // Neither hours nor details: nothing to compare with.
+    listing({ hours: [] }),
+  ]
+  const [saturday, details] = listingSteps(
+    listing({ hours: weekdays, attributes: ['welcomes_dogs'] }),
+    others,
+    null,
+  )
+  assert.partialDeepStrictEqual(saturday, { step: 'saturday', having: 1, compared: 2 })
+  assert.partialDeepStrictEqual(details, {
+    ...{ step: 'attributes', own: 2, having: 2, compared: 2, examples: ['parking', 'has_delivery'] },
+  })
+  assert.deepEqual(names(listing(), others, null), [])
+  assert.deepEqual(names(listing({ hours: weekdays }), [listing({ hours: weekdays })], null), [])
+})
 await test('a day counts once, in the order of the week', () => {
   assert.deepEqual(openDays(full), ['monday', 'saturday'])
   assert.deepEqual(openDays(null), [])
+})
+await test('midnight to midnight covers a whole day, overlapping hours count once', () => {
+  const monday = { day: 'monday', open: '00:00', close: '00:00' } as const
+  const hours = [monday, { ...monday, day: 'saturday' as const }, ...full.hours]
+  assert.equal(profileDetails({ ...full, hours }).weeklyHours, 48)
+  const ambiguous = { ...monday, open: '09:00', close: '09:00' }
+  assert.equal(profileDetails({ ...full, hours: [ambiguous] }).weeklyHours, null)
+})
+
+await test('only stated attributes and distinct open minutes enter the comparison', () => {
+  assert.deepEqual(profileDetails(null), { hours: null, weeklyHours: null, attributes: null })
+  assert.equal(profileDetails({ ...full, hours: [] }).weeklyHours, null)
+  assert.equal(profileDetails(full).weeklyHours, 10)
+  const late: ListingFacts = {
+    ...full,
+    attributes: ['parking'],
+    hours: [
+      { day: 'sunday', open: '22:30', close: '02:00' },
+      { day: 'monday', open: '01:00', close: '03:00' },
+    ],
+  }
+  assert.equal(profileDetails(late).weeklyHours, 4.5)
+  assert.deepEqual(comparedAttributes([late, null, full, late]), ['parking'])
 })

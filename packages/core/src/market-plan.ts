@@ -7,7 +7,12 @@ import {
   type QuoteMarket,
 } from '@crawlfoundry/contracts/market-library'
 import { marketNames } from '@crawlfoundry/contracts/market-domain'
-import { reportFits, reportRowLimit, type MarketReport } from '@crawlfoundry/contracts/market-reports'
+import {
+  defaultHistoryMonths,
+  reportFits,
+  reportRowLimit,
+  type MarketReport,
+} from '@crawlfoundry/contracts/market-reports'
 import { fetchable, targetKey } from '@crawlfoundry/contracts/market-target'
 import { hasTarget } from '@crawlfoundry/contracts/target-report'
 import { Fault } from './fault.ts'
@@ -82,7 +87,7 @@ export function canVary(c: MarketSupplier) {
 
 // Default quantity of an order below the operator cap. Organic ranked keywords
 // feed the domain overview and competition, so they default to 500 keywords.
-// History covers twelve months. Daily series cover the longest period and the
+// Six year-over-year pairs need eighteen months. Daily series cover the longest period and the
 // one before it. Whole backlink lists default to 1000 rows.
 export function standardRows(kind: MarketSelection['kind'], report?: MarketReport) {
   const type = report?.type
@@ -92,7 +97,7 @@ export function standardRows(kind: MarketSelection['kind'], report?: MarketRepor
   )
     return 1000
   if (!type) return kind === 'domainSnapshot' ? 500 : 100
-  if (type === 'history' || type === 'linkHistory') return 12
+  if (type === 'history' || type === 'linkHistory') return defaultHistoryMonths[type]
   if (type === 'linkDays' || type === 'linkChanges') return 960
   if (type === 'rivals' && report.domains) return report.domains.length
   if (type === 'targetKeywords') return 500

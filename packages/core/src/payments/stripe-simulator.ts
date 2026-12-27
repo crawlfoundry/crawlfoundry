@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { ProviderError } from '../fault.ts'
 import { ProviderResponse, type ProviderRequest, type Transport } from '../providers/provider-http.ts'
 import { stripe } from './stripe.ts'
-import { withPage } from './simulator.ts'
+import { setupFaults, withPage } from './simulator.ts'
 import { signStripe } from './webhook.ts'
 
 // Stripe as the documentation describes it, in memory, for tests and the disposable
@@ -33,12 +33,14 @@ function decode(body: string) {
 export function stripeSimulator() {
   const account = name('acct')
   const secret = 'sk_test_simulated' + randomBytes(12).toString('hex')
+  const setup = setupFaults()
+  const endpoints = new Map<string, Row>()
   const sessions = new Map<string, Row>()
   const intents = new Map<string, Row>()
   const refunds = new Map<string, Row>()
   const disputes = new Map<string, Row>()
   // The first answer to an idempotency key is the answer to all, also a refusal or a
-  // 500. Only an answer from before the execution is not kept: 401, 409 and 429.
+  // 500. Only an answer from before execution is not kept.
   const answered = new Map<string, { body: string; answer: unknown }>()
   const requests: { method: string; path: string; key?: string }[] = []
   // Set by a test to answer the next requests with this status, before anything runs.
@@ -111,6 +113,36 @@ export function stripeSimulator() {
     if (kept instanceof Error) throw kept
     return kept
   }
+  function endpoint(verb: string, path: string, args: URLSearchParams, body?: string) {
+    if (verb === 'GET')
+      return setup.run('read', () => {
+        const page = list(endpoints, args)
+        return { ...page, data: page.data.map(({ id, url, metadata }) => ({ id, url, metadata })) }
+      })
+    if (verb === 'DELETE')
+      return setup.run('delete', () => {
+        const { id } = found(endpoints, path.split('/')[1])
+        endpoints.delete(id)
+        return { id, deleted: true }
+      })
+    return setup.run('hook', () => {
+      const form = new URLSearchParams(body)
+      const url = form.get('url')
+      const accountId = form.get('metadata[crawl_foundry_account]')
+      const events = form.getAll('enabled_events[]')
+      if (verb !== 'POST' || !url || !accountId || !events.length) throw refusal(422)
+      const row = {
+        id: name('we'),
+        created: stamp(),
+        url,
+        enabled_events: events,
+        metadata: { crawl_foundry_account: accountId },
+        secret: 'whsec_' + randomBytes(24).toString('base64url'),
+      }
+      endpoints.set(row.id, row)
+      return row
+    })
+  }
   function answer({ url, method, body, headers }: ProviderRequest): unknown {
     const { origin, pathname, searchParams } = new URL(url)
     const verb = method ?? (body === undefined ? 'GET' : 'POST')
@@ -122,13 +154,14 @@ export function stripeSimulator() {
     if (headers?.authorization !== 'Bearer ' + secret) throw new ProviderResponse(401)
     if (!headers['stripe-version']) throw new ProviderResponse(400)
     const path = pathname.slice('/v1/'.length)
+    if (path.split('/')[0] === 'webhook_endpoints') return endpoint(verb, path, searchParams, body)
     if (verb === 'POST') {
       const form = decode(body ?? '')
       if (path === 'checkout/sessions') return once(key, body ?? '', () => structuredClone(create(form)))
       if (path === 'refunds') {
         const fault = refundFaults.shift()
         // These come before the key is even looked at.
-        if (typeof fault === 'object' && [401, 409, 429].includes(fault.status))
+        if (typeof fault === 'object' && [401, 403, 409, 429].includes(fault.status))
           throw refusal(fault.status)
         const made = once(key, body ?? '', () => orderRefund(form, fault))
         if (fault === 'lost') throw new ProviderError('unavailable')
@@ -227,6 +260,8 @@ export function stripeSimulator() {
   return {
     key: secret,
     account,
+    endpoints,
+    setupFaults: setup.faults,
     hookSecret: 'whsec_' + randomBytes(24).toString('base64url'),
     send,
     providers: (page?: (checkout: string) => string) => ({ stripe: withPage(stripe(send), page) }),

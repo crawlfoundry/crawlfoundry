@@ -1,4 +1,5 @@
 import {
+  ClickCurrency,
   Description,
   ImportKeywords,
   importLimit,
@@ -39,7 +40,7 @@ const percent = (text: string) => {
 }
 // A price such as 1,23 or 1.234,56 in cents. The last separator is the decimal one.
 const cents = (text: string) => {
-  const digits = /^[€$£\s]*([\d.,]+)\s*(?:€|\$|£|[A-Z]{3})?$/u.exec(text)?.[1]
+  const digits = /^(?:[€$£]|[A-Z]{3})?\s*([\d.,]+)\s*(?:[€$£]|[A-Z]{3})?$/iu.exec(text)?.[1]
   if (!digits) return Number.NaN
   const at = Math.max(digits.lastIndexOf('.'), digits.lastIndexOf(','))
   const [units, fraction] = at < 0 ? [digits, ''] : [digits.slice(0, at), digits.slice(at + 1)]
@@ -49,7 +50,7 @@ const day = (text: string) => {
   const at = Date.parse(readDay(text) ?? '')
   return at <= Date.now() ? at : Number.NaN
 }
-export const currencies = ['EUR', 'USD', 'GBP', 'CHF', 'CAD', 'AUD'] as const
+export const currencies = ClickCurrency.options
 export type Currency = (typeof currencies)[number]
 const currency = (text: string) => currencies.find((c) => c === text.toUpperCase())
 const months = (text: string) =>
@@ -157,6 +158,18 @@ export function suggestMapping(rows: Row[], head: boolean): Mapping {
   }
   return mapping
 }
+const signs: Record<string, Currency> = { '€': 'EUR', $: 'USD', '£': 'GBP' }
+const priceCodes = (text: string) =>
+  (text.match(/[€$£]|[a-z]{3}/giu) ?? []).map((code) => signs[code] ?? currency(code))
+export function firstCurrency(rows: Row[], price: number | undefined): Currency | undefined {
+  if (price === undefined) return
+  for (const row of rows) {
+    const code = priceCodes(row.cells[price] ?? '')[0]
+    if (code) return code
+  }
+  return undefined
+}
+
 // The currency in a column name such as "CPC (USD)".
 export const headCurrency = (name = '') =>
   currencies.find((c) => new RegExp('\\b' + c + '\\b', 'u').test(name))
@@ -210,11 +223,16 @@ export function readKeywords(
     }
     const number = (role: Role, read: (text: string) => number) => (cell(role) ? read(cell(role)) : null)
     const minor = number('cpc', cents) ?? number('cpc_minor', whole)
+    const code = currency(cell('currency')) ?? defaults.currency
+    if (priceCodes(cell('cpc')).some((hint) => hint !== code)) {
+      refuse('cpc')
+      continue
+    }
     const value = Statistics.safeParse({
       volume: number('volume', whole),
       difficulty: number('difficulty', percent),
       competition: number('competition', whole),
-      cpc: minor === null ? null : { minor, currency: currency(cell('currency')) ?? defaults.currency },
+      cpc: minor === null ? null : { minor, currency: code },
       intent: cell('intent').toLowerCase() || null,
       trend: cell('trend') ? months(cell('trend')) : [],
     })

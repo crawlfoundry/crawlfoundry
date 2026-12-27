@@ -8,11 +8,11 @@ Ein Site Audit prüft die Seiten deiner Website, bewahrt zu jedem Befund den Nac
 
 - **Modus**: **Website crawlen** folgt den Links ab der Startseite und kann die Sitemap nutzen. **Nur Sitemap** prüft die Adressen aus der Sitemap. **URL-Liste** prüft genau die Adressen, die du einträgst.
 - **Seitenlimit**: bis zu 5.000 Seiten. Der Betreiber kann für eine eigene Website [bis zu 10.000 Seiten](public-https.md#5001-bis-10000-seiten-im-eigenbetrieb-prüfen) freigeben.
-- **JavaScript rendern** erscheint, wenn der Betreiber das [JavaScript-Rendering](renderer.md) eingeschaltet hat. **Automatisch je Vorlage** rendert Stichproben und weitet sie aus, wo sich der Inhalt unterscheidet. **Alle Seiten** rendert jede Seite. **Aus** liest das ursprüngliche HTML.
+- **JavaScript rendern** erscheint, wenn die [JavaScript-Darstellung](renderer.md) verfügbar ist. HTML kannst du auch ohne sie prüfen. **Automatisch je Vorlage** rendert Stichproben und weitet sie aus, wo sich der Inhalt unterscheidet. **Alle Seiten** rendert jede Seite. **Aus** liest das ursprüngliche HTML.
 
 Der Crawler gibt sich zu erkennen, beachtet die robots.txt und wird langsamer, wenn der Server das verlangt. Er liest nur. Er schickt keine Formulare ab und meldet sich nirgends an.
 
-Jeder Crawl ruft die Seiten als mobiler Browser ab, so wie Google. Wo sich die Desktop-Version unterscheiden kann, holt er auch diese. Im Kopf des Berichts wechselst du zwischen **Mobil** und **Desktop**.
+Der Crawler ruft zuerst die mobile Seite ab. Die Desktop-Version prüft er stichprobenartig und wenn sich die Seite je nach Gerät unterscheiden kann. Die Website erkennt bei jeder Anfrage das Gerät und Crawl Foundry, auch ohne Kontaktadresse. Im Kopf des Berichts wechselst du zwischen **Mobil** und **Desktop**.
 
 ## Crawls wiederholen und Meldungen erhalten
 
@@ -27,6 +27,8 @@ Mit **Prüfung abbrechen** beendest du einen laufenden Crawl selbst. Das kann nu
 ## Zwei Crawls vergleichen
 
 Öffne **Crawls** und wähle zwei Läufe. Beide behalten die Regeln, mit denen sie geprüft wurden. Ein Befund gilt nur als behoben, wenn beide Läufe dieselbe Seite unter denselben Bedingungen gemessen haben. Eine andere Quelle, ein anderes Seitenlimit oder andere Pfade sowie Regeln, die neuer sind als der ältere Lauf, erscheinen als nicht vergleichbar.
+
+Ein gespeicherter Vergleich öffnet dieselben Laufnummern, auch wenn sie aus der Liste fallen. Für die Summen zählen nur gemeinsame Prüfungen. Neue Prüfungen sind gesondert markiert. Ändern sich die Regeln, siehst du im Verlauf des Health Scores einen Hinweis. Der Unterschied zum Vorlauf entfällt. Der Verlauf zeigt auch in der Desktop-Ansicht die mobilen Werte.
 
 **Strukturierte Daten beider Läufe** vergleicht den Anteil der gemessenen Seiten mit JSON-LD. Wähle einen Wert, um seine URLs zu sehen.
 
@@ -52,6 +54,8 @@ Befunde, die du früher in deinem Browser ausgeblendet hast, werden zu Ausnahmen
 Die interne Autorität von 0 bis 100 ist ein Perzentil innerhalb der Links dieses Crawls. Werte nahe 0 gehören zu den am schwächsten verlinkten Seiten. Links aus dem Inhalt zählen mehr als Links aus Menü und Fußzeile. Der Wert ist keine Kennzahl einer Suchmaschine und berücksichtigt keine Links anderer Websites.
 
 ## Ladezeiten nach URL-Gruppe vergleichen
+
+Unter **Leistung** siehst du den Fortschritt der Labormessung. Öffne eine Seite im Labor, um unter **Technik** die Messwerte für das gewählte Gerät zu sehen. Bei einer Messung aus den letzten 24 Stunden werden vorhandene Desktop-Werte mit übernommen. Fehlen sie, kannst du zu den mobilen Werten wechseln. Eine blockierende Datei zählt je Seite einmal mit ihrer längsten Verzögerung. Ein KB entspricht 1.000 Byte.
 
 Öffne **Leistung**. Ist deine Besucherstatistik verbunden, gruppiert **Performance nach URL-Gruppe** die Seiten des gespeicherten Berichts. **Verzeichnis** nutzt das erste Verzeichnis der Adresse. **URL-Muster** fasst Adressen mit gleichem Aufbau zusammen, zum Beispiel alle Beiträge eines Blogs.
 

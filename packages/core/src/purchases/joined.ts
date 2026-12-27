@@ -1,4 +1,5 @@
 import type { Database, Tx } from '@crawlfoundry/database'
+import { Fault } from '../fault.ts'
 import type { PurchaseCall } from './source.ts'
 
 // The services behind a source open their own transactions. While a purchase is
@@ -9,8 +10,10 @@ export function joined(db: Database, tx: Tx, queue: Database['queue']): Database
   }
   return {
     ...db,
-    read: (_actor, run) => run(tx),
-    write: (_actor, run) => run(tx, queue),
+    read: (actor, run) =>
+      actor.kind === 'own_agent' ? Promise.reject(new Fault('forbidden')) : run(tx),
+    write: (actor, run) =>
+      actor.kind === 'own_agent' ? Promise.reject(new Fault('forbidden')) : run(tx, queue),
     entry: outside,
     process: outside,
   }

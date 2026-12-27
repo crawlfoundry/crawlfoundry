@@ -14,7 +14,7 @@ import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawl
 import { listScopes, providerSettings, visibilityRuns } from '@crawlfoundry/database'
 import { compareInvoice, Invoice } from '../../packages/core/src/invoice.ts'
 import { invoiceEvidence } from '../../packages/database/src/maintenance-invoice.ts'
-import { setup } from '../setup.ts'
+import { setSetupModules, setup } from '../setup.ts'
 import { distantTime } from '../visibility-suppliers.ts'
 
 const signal = new AbortController().signal
@@ -216,7 +216,8 @@ await test('operator answers from Claude and Perplexity settle once', async (sui
     return rows[0]!.cents
   }
 
-  ai.configure({ openrouter: await account('openrouter') }, installationMeter(t.app))
+  const router = await account('openrouter')
+  ai.configure({ openrouter: router }, installationMeter(t.app))
   const start = Date.now() - 1000
 
   await suite.test('a single question stores the answer and closes the OpenRouter account', async () => {
@@ -245,13 +246,55 @@ await test('operator answers from Claude and Perplexity settle once', async (sui
       approval: quote.approval,
       confirmed: true,
     })
+    const model = 'anthropic/claude-haiku-5.5'
+    const list = (worstInput: string, binding = router.binding) =>
+      ai.configure(
+        {
+          openrouter: {
+            ...router,
+            binding,
+            tariffs: {
+              [model]: providerSettings.MeasurementTariff.parse({
+                price: {
+                  version: 1,
+                  model,
+                  release: model,
+                  route: null,
+                  steps: [],
+                  inputUsdPer1M: '0.1',
+                  outputUsdPer1M: '0.5',
+                  cacheReadUsdPer1M: '0.01',
+                  cacheWriteUsdPer1M: '0.125',
+                },
+                endpoint: 'anthropic',
+                host: 'Anthropic',
+                context: 1000000,
+                worstInput,
+                worstOutput: '2.5',
+                searchUsd: '0.007',
+                fetchedAt: Date.now(),
+              }),
+            },
+          },
+        },
+        installationMeter(t.app),
+      )
     await t.admin.query('UPDATE data.visibility_plan SET next_at=1 WHERE prompt=$1', [doc.id])
+    list('0.51')
+    await ai.runDue(signal)
+    assert.equal((await ai.schedulePage(owner, a)).plans[0]?.reason, 'price_changed')
+    list('0.4', { ...router.binding, grantId: randomUUID() })
+    await ai.runDue(signal)
+    assert.equal((await ai.schedulePage(owner, a)).plans[0]?.reason, 'price_changed')
+    list('0.4')
+    assert.equal((await ai.schedulePage(owner, a)).plans[0]?.reason, undefined)
     await ai.runDue(signal)
     assert.deepEqual(await booked(), viaRouter.slice(0, 1))
     const row = (await plans.listWorkspaceSchedules(owner, a)).items.find(
       (item) => item.source === 'legacy_visibility_plan',
     )
     assert.equal(row?.monthSpentCents, 2)
+    ai.configure({ openrouter: router }, installationMeter(t.app))
   })
 
   await suite.test('a scheduled run stores both answers and counts them once', async () => {
@@ -265,13 +308,38 @@ await test('operator answers from Claude and Perplexity settle once', async (sui
       [...makers],
     )
     await plans.createSchedule(await stamped(), a, { toolKind: 'visibility', ...(await terms()) })
+    // A failed look at the prices holds back no due schedule.
+    const look = 'EXECUTE ON FUNCTION jobs.stale_measurements(uuid,bigint)'
+    await t.admin.query(`REVOKE ${look} FROM cf_worker`)
     await due()
+    await t.admin.query(`GRANT ${look} TO cf_worker`)
     const run = (await ai.schedulePage(owner, a)).runs[0]
     assert.equal(run?.source, 'schedule')
     assert.equal(run.status, 'completed')
     // The run rounds 0.020 USD once. The account rounds every answer.
     assert.equal(run.costCents, 2)
     assert.deepEqual(await booked(), viaRouter)
+  })
+
+  await suite.test('a schedule cannot spend a higher price from its remaining budget', async () => {
+    const sent = items.length
+    ai.configure({ openrouter: { ...router, eurPerUsd: '1.01' } }, installationMeter(t.app))
+    await due()
+    assert.equal(items.length, sent)
+    assert.deepEqual(await booked(), [])
+    const run = (await ai.schedulePage(owner, a)).runs[0]
+    assert.equal(run?.costCents, 0)
+    assert.deepEqual(
+      run?.lines.map((l) => l.reason),
+      ['price_changed', 'price_changed'],
+    )
+    assert.equal((await ai.schedulePage(owner, a)).schedule?.state, 'paused')
+    const { rows } = await t.admin.query<{ title: string; message: string }>(
+      'SELECT title,message FROM app.automation_notification ORDER BY created_at DESC,id LIMIT 1',
+    )
+    assert.equal(rows[0]?.title, 'KI-Sichtbarkeit: Zeitplan pausiert')
+    assert.match(rows[0].message, /^Die Preise haben sich geändert/)
+    ai.configure({ openrouter: router }, installationMeter(t.app))
   })
 
   await suite.test('the explorer closes one reservation per maker', async () => {
@@ -402,7 +470,10 @@ await test('operator answers from Claude and Perplexity settle once', async (sui
     assert.equal(page.payer, 'operator')
     assert.ok(page.schedule)
     assert.ok(page.offers.every((offer) => !offer.via))
-    await plans.updateSchedule(await stamped(), a, page.schedule.id, await terms())
+    await plans.updateSchedule(await stamped(), a, page.schedule.id, {
+      ...(await terms()),
+      state: 'active',
+    })
     await due()
     const run = (await ai.schedulePage(owner, a)).runs[0]
     assert.equal(run?.source, 'schedule')
@@ -419,5 +490,15 @@ await test('operator answers from Claude and Perplexity settle once', async (sui
     assert.equal(await spent('perplexity'), 3)
     assert.equal(await spent('openrouter'), 14)
     assert.equal(items.length, 9)
+  })
+
+  await suite.test('applying setup to all sites stops the next paid questions', async () => {
+    const runs = () => t.admin.query('SELECT id FROM jobs.visibility_batch ORDER BY id')
+    const before = await runs()
+    assert.ok(before.rows.length)
+    await setSetupModules(t, owner, ['visibility'])
+    await due()
+    assert.deepEqual((await runs()).rows, before.rows)
+    assert.equal(direct.length, 6)
   })
 })

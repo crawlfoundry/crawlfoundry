@@ -2,28 +2,20 @@ import './agent-computer.css'
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button, ChoiceCard, Dialog, Icon, Notice, type SymbolName } from '@crawlfoundry/ui'
 import {
+  names,
   ProgramId,
+  programs,
   useComputerCommands,
   useComputerView,
   type Computer,
   type ComputerView,
   type Issued,
 } from './agent-computer-api.ts'
-import { AgentProblem } from './agents-dialogs.tsx'
+import { AgentProblem } from './agent-problem.tsx'
 import { when } from './agents-labels.ts'
 import { usePage } from './context.ts'
 import { useCommand } from './evidence.tsx'
 import type { Label, Translate } from './messages.ts'
-
-const programs = {
-  claude: { program: 'Claude Code', maker: 'Anthropic', plan: true },
-  codex: { program: 'Codex', maker: 'OpenAI', plan: true },
-  gemini: { program: 'Gemini CLI', maker: 'Google', plan: false },
-} as const satisfies Record<ProgramId, { program: string; maker: string; plan: boolean }>
-const names = (program: ProgramId) => ({
-  program: programs[program].program,
-  maker: programs[program].maker,
-})
 
 type State = Computer['state']
 type Tone = 'good' | 'warn' | 'bad' | 'quiet'
@@ -539,45 +531,4 @@ function ProblemText({ computer }: { computer: Computer }) {
     case 'working':
       return null
   }
-}
-
-const problems = {
-  signed_out: ['pcSignedOutTitle', 'error', 'red'],
-  limit: ['pcLimitTitle', 'clock', 'amber'],
-  outdated: ['pcOutdatedTitle', 'error', 'red'],
-  blocked: ['pcBlockedTitle', 'shield', 'amber'],
-  preview: ['pcPreviewTitle', 'info', 'amber'],
-  error: ['pcBrokenTitle', 'error', 'red'],
-  silent: ['pcSilentTitle', 'error', 'red'],
-} as const satisfies Partial<Record<State, [Label, SymbolName, 'red' | 'amber']>>
-
-// One notice with the reason and at most one next step, or nothing.
-export function ComputerProblem() {
-  const { t } = usePage()
-  const view = useComputerView(true).data?.view
-  const [open, show] = useState(false)
-  const computer = view?.computer
-  if (!computer || !(computer.state in problems)) return null
-  const [title, icon, tone] = problems[computer.state as keyof typeof problems]
-  const repair = repairOf(computer.state)
-  return (
-    <div className="panel pc-problem">
-      <Notice
-        alert
-        icon={icon}
-        tone={tone}
-        title={t(title, names(computer.program))}
-        description={<ProblemText computer={computer} />}
-        action={
-          repair &&
-          view.canManage && (
-            <Button icon={repair[1]} onClick={() => show(true)}>
-              {t(repair[0])}
-            </Button>
-          )
-        }
-      />
-      {open && <ComputerDialog close={() => show(false)} />}
-    </div>
-  )
 }

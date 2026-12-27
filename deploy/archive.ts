@@ -165,7 +165,8 @@ export async function seal(
   return info
 }
 
-export async function unlock(file: string, keyfile: string, parent: string) {
+export async function unlock(file: string, keyfile: string, parent: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
   const key = await keyFrom(keyfile)
   const temp = await mkdtemp(join(parent, '.cf-restore-'))
   const clear = join(temp, 'dump')
@@ -189,6 +190,7 @@ export async function unlock(file: string, keyfile: string, parent: string) {
     // No bytes are parsed or sent to the database before the complete authentication tag verifies.
     const end = stat.size - tagSize
     for (let start = headerSize; start < end; start += 131072) {
+      signal?.throwIfAborted()
       const chunk = await take(archive, Math.min(131072, end - start), start)
       fingerprint.update(chunk)
       await source.writeFile(decrypt.update(chunk))
@@ -201,6 +203,7 @@ export async function unlock(file: string, keyfile: string, parent: string) {
     let offset = 4 + size
     const seen = new Set<string>()
     for (const entry of info.files) {
+      signal?.throwIfAborted()
       if (seen.has(entry.name) || checksum(await take(source, entry.bytes, offset)) !== entry.sha256)
         throw new Error('Invalid asset')
       seen.add(entry.name)
@@ -216,6 +219,7 @@ export async function unlock(file: string, keyfile: string, parent: string) {
     }
     async function* stream(first: number, last: number) {
       for (let start = first; start < last; start += 131072) {
+        signal?.throwIfAborted()
         yield await take(source, Math.min(131072, last - start), start)
       }
     }

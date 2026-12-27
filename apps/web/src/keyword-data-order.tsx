@@ -42,27 +42,29 @@ function useQuote(status: OrderAccess, request: KeywordDataQuoteRequest, stamp: 
   const { client, site } = usePage()
   const name = [site.workspaceId, site.revision, status.supplied.length, stamp].join('|')
   const key = name + JSON.stringify(request)
-  const [found, keep] = useState<{ key: string; quote: KeywordDataQuote | null }>()
+  // By request: a late answer about other keywords never replaces the price of these.
+  const [found, setFound] = useState<Record<string, KeywordDataQuote | null>>({})
+  const keep = (quote: KeywordDataQuote | null) => setFound((all) => ({ ...all, [key]: quote }))
   const simulated = status.data?.simulated === true
   async function load() {
     const quote = await client.keywordDataQuote(request)
     if (quote.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
     if (quote.first) checkedBatch(quote.first, site, simulated)
     kept.set(key, quote)
-    keep({ key, quote })
+    keep(quote)
     return quote
   }
   useEffect(() => {
     if (!early) return
     const cached = fresh(kept.get(key))
-    if (cached) return keep({ key, quote: cached })
+    if (cached) return keep(cached)
     const timer = window.setTimeout(() => {
-      if (mayAsk()) load().catch(() => keep({ key, quote: null }))
+      if (mayAsk()) load().catch(() => keep(null))
     }, 700)
     return () => window.clearTimeout(timer)
     // The key holds the whole request.
   }, [key, early])
-  const quote = found?.key === key ? (found.quote ?? undefined) : undefined
+  const quote = found[key] ?? undefined
   return { quote, load, current: () => fresh(kept.get(key)), forget: () => kept.delete(key) }
 }
 

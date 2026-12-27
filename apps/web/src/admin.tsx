@@ -14,6 +14,7 @@ import { AdminUsers } from './admin-users.tsx'
 import { useSessionPage } from './context.ts'
 import { FactorGate, useFactor } from './factor-setup.tsx'
 import { operatorEntry } from './operator-places.ts'
+import { setupReturn } from './setup-return.ts'
 import { SettingsFrame } from './site-settings-frame.tsx'
 
 // Everything that concerns the whole installation, the first group of the settings. The
@@ -54,11 +55,18 @@ function Content({
   section: (typeof sections)[number] | undefined
   person: string | undefined
 }) {
-  const { t } = useSessionPage()
+  const { t, search, go } = useSessionPage()
   const admin = useAdmin()
   // An own server without the second step answers with an error and stays open.
   const factor = useFactor()
   const gate = factor.data?.required && !factor.data.enabled
+  // Whoever left for Crawl Foundry or GitHub during the first setup goes on there.
+  const { github } = search
+  useEffect(() => {
+    const way = section === 'connect' ? section : section === 'providers' && github && 'github'
+    const back = way && setupReturn.take(way)
+    if (back) go('/einrichtung', { ...back, github }, true)
+  }, [section, github, go])
   if (factor.isLoading || (admin.loading && !gate)) return <Loading label={t('loading')} />
   if (gate) return <FactorGate />
   switch (section) {

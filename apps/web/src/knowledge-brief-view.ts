@@ -18,6 +18,15 @@ export const areaView = {
   taboos: { name: 'kxTaboos', hint: 'kxTaboosHint', icon: 'shield' },
 } as const satisfies Record<StatementArea, { name: Label; hint: Label; icon: SymbolName }>
 
+export function confirmedCount(counts: Board['counts'], area?: StatementArea) {
+  return (
+    countOf(counts, 'confirmed', area) -
+    counts.reduce((n, r) => (!area || r.area === area ? n + (r.expired ?? 0) : n), 0)
+  )
+}
+
+export const expired = (row: Row) =>
+  !!row.validUntil && row.validUntil < new Date().toISOString().slice(0, 10)
 export type Row = Listed['items'][number]
 // A decision shows at once. It holds until the server's answer has a newer version of the entry.
 export type Mark = { version: number; state: State; text?: string; area?: StatementArea }
@@ -25,11 +34,17 @@ export function marked({ counts, items }: Board, marks: ReadonlyMap<string, Mark
   const change = new Map<string, number>()
   const move = (area: StatementArea, state: State, by: number) =>
     change.set(area + ' ' + state, (change.get(area + ' ' + state) ?? 0) + by)
+  const changes = new Map<StatementArea, number>()
   const gone = new Set<string>()
   const rows = items.map((row) => {
     const mark = marks.get(keyOf(row))
     if (mark?.version !== row.version) return row
     const next = { ...row, state: mark.state, area: mark.area ?? row.area, text: mark.text ?? row.text }
+    if (next.text !== row.text || next.area !== row.area) next.edit = 'mine'
+    if (row.previous && row.state === 'proposed') {
+      changes.set(row.area, (changes.get(row.area) ?? 0) - 1)
+      if (next.state === 'proposed') changes.set(next.area, (changes.get(next.area) ?? 0) + 1)
+    }
     move(row.area, row.state, -1)
     move(next.area, next.state, 1)
     // A change that is taken stands in the place of the old statement.
@@ -44,7 +59,9 @@ export function marked({ counts, items }: Board, marks: ReadonlyMap<string, Mark
     counts: areas.flatMap((area) =>
       states.flatMap((state) => {
         const count = countOf(counts, state, area) + (change.get(area + ' ' + state) ?? 0)
-        return count > 0 ? [{ area, state, count }] : []
+        const old = counts.find((row) => row.area === area && row.state === state)
+        const changed = (old?.changed ?? 0) + (state === 'proposed' ? (changes.get(area) ?? 0) : 0)
+        return count > 0 ? [{ ...old, area, state, count, changed: Math.max(0, changed) }] : []
       }),
     ),
   }
@@ -80,6 +97,8 @@ export const openRows = (items: Row[]) =>
 // Longer ones have a page of their own with a title, dates and tags.
 export const inlineLimit = 600
 export const isLong = (row: Row) => row.shortened || row.text.length > inlineLimit
+
+export const editLabel = ({ edit }: Row) => (edit === 'mine' ? 'kxEditedByYou' : 'kxEdited')
 
 // Only programs hand in proposals of their own, and a person can open a rejected note again.
 export const originOf = ({ origin, state }: Row) =>

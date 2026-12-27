@@ -17,7 +17,6 @@ import { keyEventPage, readCourse, type KeyEventPage } from './ga4-course.ts'
 import { asJson, ProviderResponse, result, type Transport } from './provider-http.ts'
 import {
   batch,
-  dayName,
   filledDays,
   missing,
   dashboardWindows,
@@ -78,7 +77,12 @@ const Row = z.object({
 type Row = z.infer<typeof Row>
 const Report = z.object({
   error: z.never().optional(),
-  metadata: z.object({ currencyCode: z.string().optional() }).optional(),
+  metadata: z
+    .object({
+      currencyCode: z.string().optional(),
+      subjectToThresholding: z.boolean().nullish().catch(null),
+    })
+    .nullish(),
   rows: z.array(Row).max(500).optional(),
   metricHeaders: Header.optional(),
   dimensionHeaders: Header.optional(),
@@ -248,8 +252,8 @@ export function ga4(accessToken: string, send: Transport) {
     const live = !anonymous && ids.size > 0 && ![...ids].some((id) => otherIds.has(id))
     return { matched, ids: [...ids], live }
   }
-  async function sites(website: string): Promise<Destination[]> {
-    const domain = checkedDomain(website)
+  // Every property this sign-in may read, by its number.
+  async function properties() {
     const names = new Map<string, string>()
     await pages('/accountSummaries', Accounts, (page) => {
       for (const account of page.accountSummaries ?? [])
@@ -259,6 +263,11 @@ export function ga4(accessToken: string, send: Transport) {
           if (names.size > 1000) throw new ProviderError('quota')
         }
     })
+    return names
+  }
+  async function sites(website: string): Promise<Destination[]> {
+    const domain = checkedDomain(website)
+    const names = await properties()
     let denied = 0
     const eligible = await batch([...names], 5, async ([id, label]) => {
       try {
@@ -318,6 +327,11 @@ export function ga4(accessToken: string, send: Transport) {
       ? { andGroup: { expressions: [site, inList('streamId', ids)] } }
       : site
 
+    const thresholds: (boolean | null | undefined)[] = []
+    function quality() {
+      if (thresholds.includes(true)) return { subjectToThresholding: true }
+      return thresholds.every((flag) => flag === false) ? { subjectToThresholding: false } : {}
+    }
     async function reports(requests: object[], only?: object) {
       const scope = only ? { andGroup: { expressions: [dimensionFilter, only] } } : dimensionFilter
       const body = asJson({
@@ -329,6 +343,7 @@ export function ga4(accessToken: string, send: Transport) {
         Reports,
       )
       if (response.reports.length !== requests.length) invalid()
+      for (const report of response.reports) thresholds.push(report.metadata?.subjectToThresholding)
       return response.reports
     }
     const metrics = totals.map((name) => ({ name }))
@@ -340,7 +355,7 @@ export function ga4(accessToken: string, send: Transport) {
     )
     const a = series(current, summary[0], summary[1]),
       b = series(previous, summary[2], summary[3])
-    return { current: a, previous: b, canReadLive, ids, reports, scope: dimensionFilter }
+    return { current: a, previous: b, canReadLive, ids, reports, quality, scope: dimensionFilter }
   }
   // The events marked as key events. Null when the list is not readable: some properties
   // allow their reports only.
@@ -493,7 +508,7 @@ export function ga4(accessToken: string, send: Transport) {
     return { groups, goals: await optional(() => readGoals(windows, reports)) }
   }
   async function history(target: string, website: string, windows: Windows, choice?: GoalChoice) {
-    const { current, previous, reports, scope } = await summaries(target, website, windows)
+    const { current, previous, reports, scope, quality } = await summaries(target, website, windows)
     const ai = await optional(async () => {
       const metrics = [{ name: 'sessions' }]
       const orderBys = [{ metric: { metricName: 'sessions' }, desc: true }]
@@ -560,6 +575,7 @@ export function ga4(accessToken: string, send: Transport) {
     }
     return {
       kind: 'traffic' as const,
+      ...quality(),
       current,
       previous,
       ai,
@@ -579,12 +595,13 @@ export function ga4(accessToken: string, send: Transport) {
       canReadLive,
       ids,
       reports,
+      quality,
     } = await summaries(target, website, { current, previous })
     const { groups, goals } = await breakdown({ current, previous }, reports, a.values.visitors)
+    const limits = quality()
     // The running day is no part of the report. Its own tile reads it separately.
-    const day = dayName(now)
     const running = {
-      dateRanges: [dateRange({ from: day, to: day })],
+      dateRanges: [{ startDate: 'today', endDate: 'today' }],
       metrics: totals.map((name) => ({ name })),
     }
     const live = canReadLive
@@ -594,6 +611,7 @@ export function ga4(accessToken: string, send: Transport) {
       : null
     return {
       kind: 'traffic',
+      ...limits,
       current: a,
       previous: b,
       groups,
@@ -603,5 +621,5 @@ export function ga4(accessToken: string, send: Transport) {
       vitals: null,
     }
   }
-  return { sites, report, history }
+  return { properties, sites, report, history }
 }

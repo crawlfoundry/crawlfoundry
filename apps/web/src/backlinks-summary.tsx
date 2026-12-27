@@ -28,12 +28,7 @@ import { targetSearch } from './target-search.ts'
 export const unlinkedPages = (
   view: BacklinkView,
   pages: Map<string, SearchPage> | 'loading' | undefined,
-) =>
-  pages instanceof Map && view.linked.length
-    ? [...pages.entries()].flatMap(([key, page]) =>
-        page.clicks > 0 && !view.linked.includes(key) ? [page] : [],
-      )
-    : []
+) => (pages instanceof Map && view.unlinked ? view.unlinked.flatMap((key) => pages.get(key) ?? []) : [])
 
 // With two suppliers it says that the figures of the card come from the first one only.
 function SuppliedTitle({ title }: { title: string }) {
@@ -370,7 +365,11 @@ export function SummaryTab({
     ...(target.own && unlinked.length
       ? [
           {
-            ...{ id: 'unlinked', mark: 'active' as const, title: t('lnStepUnlinked') },
+            ...{
+              id: 'unlinked',
+              mark: 'active' as const,
+              title: t(view.partialTargets ? 'lnStepUnknown' : 'lnStepUnlinked'),
+            },
             ...{ detail: t('lnStepUnlinkedText'), count: unlinked.length, go: () => chance('pages') },
           },
         ]

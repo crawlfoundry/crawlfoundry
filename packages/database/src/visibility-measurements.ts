@@ -77,7 +77,12 @@ const spans = (s: Scope, r: Reader) => sql`
       md5(string_agg(DISTINCT q.prompt::text,',' ORDER BY q.prompt::text)) AS asked_questions
     FROM request q GROUP BY q.point ORDER BY 2 DESC,1 LIMIT ${measurementLimit + 1}),
   last AS (SELECT p.point FROM point p WHERE p.point IN (SELECT c.point FROM counted c) ORDER BY p.at DESC,p.point LIMIT 1),
-  shared AS (SELECT c.point,count(*) AS pairs,count(l.answer) AS common FROM counted c
+  shared AS (SELECT c.point,count(*) AS pairs,count(l.answer) AS common,
+      bool_or(c.provider IN ('google_ai_overview','google_ai_mode')
+        AND c.measured_at < data.google_citation_start() AND l.measured_at >= data.google_citation_start()
+        AND EXISTS (SELECT FROM data.visibility_citation x WHERE x.workspace_id=${s.site}
+          AND x.answer=l.answer AND x.kind='cited' AND x.page=x.host)) AS changed
+    FROM counted c
     LEFT JOIN counted l ON l.point=(SELECT point FROM last) AND l.prompt=c.prompt AND l.question=c.question AND l.who=c.who
     GROUP BY c.point)`
 const Span = z.object({
@@ -87,6 +92,7 @@ const Span = z.object({
   last: z.boolean(),
   pairs: n,
   common: n,
+  changed: z.boolean().optional(),
 })
 export type Span = z.infer<typeof Span>
 // Oldest first. pairs are the answers. Everything after it in the same transaction is roomy as well.
@@ -94,7 +100,7 @@ export async function measured(tx: Tx, s: Scope, r: Reader) {
   await roomy(tx)
   const { rows } = await tx.execute(sql`WITH ${counted(s, r)},${spans(s, r)}
     SELECT p.point,p.at,p.point IS NOT DISTINCT FROM (SELECT point FROM last) AS last,
-      coalesce(h.pairs,0) AS pairs,coalesce(h.common,0) AS common
+      coalesce(h.pairs,0) AS pairs,coalesce(h.common,0) AS common,coalesce(h.changed,false) AS changed
     FROM point p LEFT JOIN shared h ON h.point=p.point ORDER BY p.at,p.point`)
   return z.array(Span).parse(rows)
 }
@@ -159,7 +165,7 @@ export async function course(tx: Tx, s: Scope, r: Reader, ordered: boolean) {
         'cited',b.cited,'best',b.best)) AS brands FROM brand b GROUP BY b.point,b.who),
     given AS (SELECT c.point,c.who,count(*) AS answers FROM counted c GROUP BY c.point,c.who)
     SELECT l.*,p.at,p.questions,p.asked_questions,p.point IS NOT DISTINCT FROM (SELECT point FROM last) AS last,
-      coalesce(g.answers,0) AS answers,coalesce(b.brands,'[]') AS brands,coalesce(h.pairs,0) AS pairs,coalesce(h.common,0) AS common
+      coalesce(g.answers,0) AS answers,coalesce(b.brands,'[]') AS brands,coalesce(h.pairs,0) AS pairs,coalesce(h.common,0) AS common,coalesce(h.changed,false) AS changed
     FROM line l JOIN point p ON p.point=l.point LEFT JOIN shared h ON h.point=l.point
       LEFT JOIN given g ON g.point=l.point AND g.who=l.who LEFT JOIN named b ON b.point=l.point AND b.who=l.who
     ORDER BY p.at,l.point,l.origin,l.who`)

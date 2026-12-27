@@ -5,6 +5,7 @@ import {
   type QuoteDiscovery,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import type { keywordDiscovery as store } from '@crawlfoundry/database'
+import { Fault } from './fault.ts'
 import type { DiscoveryRequest } from './providers/dataforseo-discovery.ts'
 import { fold } from './keyword-discovery-text.ts'
 
@@ -27,19 +28,50 @@ const usualRows = 100
 const fewestRows = 10
 
 export type EarlierOrder = Pick<store.TaskRow, 'kind' | 'state' | 'accepted_at' | 'plan' | 'progress'>
-const Bought = z.object({
-  plan: z.object({
-    requests: z.array(
-      z.object({
-        product: z.string(),
-        limit: z.int(),
-        keyword: z.string().optional(),
-        keywords: z.array(z.string()).optional(),
-      }),
-    ),
+// Only an active or completed order covers its entire plan.
+export function coveredPlan({ state, plan, progress }: EarlierOrder) {
+  if (state === 'queued' || state === 'running' || state === 'completed') return plan
+  const steps = z.array(z.int()).safeParse(progress.steps ?? [])
+  if (!steps.success) throw new Fault('conflict')
+  if (!steps.data.length) return null
+  const requests = z.array(z.unknown()).safeParse(plan.requests)
+  if (!requests.success) throw new Fault('conflict')
+  const stored = new Set(steps.data)
+  return { ...plan, requests: requests.data.filter((_, i) => stored.has(i)) }
+}
+
+const Requests = z.array(
+  z.object({
+    product: z.string(),
+    limit: z.int(),
+    keyword: z.string().optional(),
+    keywords: z.array(z.string()).optional(),
+    domain: z.string().optional(),
   }),
-  progress: z.object({ steps: z.array(z.int()).default([]) }),
-})
+)
+function boughtRequests(order: EarlierOrder) {
+  const plan = coveredPlan(order)
+  if (!plan) return []
+  const requests = Requests.safeParse(plan.requests)
+  if (!requests.success) throw new Fault('conflict')
+  return requests.data
+}
+
+export function competitorReuse(
+  orders: (EarlierOrder & { found: number })[],
+  request: Extract<z.output<typeof QuoteDiscovery>, { kind: 'competitor' }>,
+) {
+  const product = request.gapOnly ? 'gap' : 'domainSnapshot'
+  return orders.find(
+    (order) =>
+      order.state !== 'queued' &&
+      order.state !== 'running' &&
+      boughtRequests(order).some(
+        (r) => r.product === product && r.domain === request.domain && r.limit >= (request.limit ?? 1),
+      ),
+  )?.found
+}
+
 // Keywords this run already expanded or is expanding right now, per kind of
 // request with the rows asked for. Only steps with stored rows count, so the
 // next order after a partial delivery buys exactly the missing requests.
@@ -47,12 +79,7 @@ function bought(orders: readonly EarlierOrder[], since: number, kind: EarlierOrd
   const known = new Map<string, number>()
   for (const order of orders) {
     if (order.kind !== kind || (order.accepted_at ?? 0) < since) continue
-    const { data } = Bought.safeParse(order)
-    if (!data) continue
-    const whole = ['completed', 'queued', 'running'].includes(order.state)
-    const steps = new Set(data.progress.steps)
-    for (const [step, request] of data.plan.requests.entries()) {
-      if (!whole && !steps.has(step)) continue
+    for (const request of boughtRequests(order)) {
       for (const keyword of request.keywords ?? [request.keyword ?? '']) {
         const id = request.product + ' ' + fold(keyword)
         known.set(id, Math.max(known.get(id) ?? 0, request.limit))
@@ -99,10 +126,10 @@ export function relatedPurchase(
   // Rows nobody could store are not bought: first fewer rows per request, then
   // fewer keywords.
   const rows = (count: number) =>
-    request.limit ?? Math.min(usualRows, Math.floor(Math.max(0, room) / Math.max(1, count)))
+    Math.min(request.limit ?? usualRows, Math.floor(Math.max(0, room) / Math.max(1, count)))
   let requests = build(subjects, usualRows)
   let reason: 'purchase' | 'run' = 'purchase'
-  while (subjects.length && (room <= 0 || rows(requests.length) < fewestRows)) {
+  while (subjects.length && rows(requests.length) < fewestRows) {
     reason = 'run'
     subjects = subjects.slice(0, -1)
     requests = build(subjects, usualRows)

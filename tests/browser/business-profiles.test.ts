@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { Client } from 'pg'
 import { openOn, storeBusiness, type StoredBusiness } from '../business-rows.ts'
 import { pictures } from './browser.ts'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, verifyLayout, windowEverywhere } from './checks.ts'
 import { evaluationOrders, places } from './evaluation-orders.ts'
 import { product } from './product.ts'
 
@@ -31,7 +31,8 @@ const garden: StoredBusiness = {
   ],
   ...{ votes: 312, stars: [10, 9, 18, 61, 214] },
   facts: {
-    ...{ website: 'https://www.garten.example/', description: null, photos: 38 },
+    ...{ website: 'https://www.garten.example/', description: null, photos: 38, hours: openOn(5) },
+    attributes: ['has_parking_lot_free', 'accepts_nfc_mobile_payments', 'has_delivery'],
     categories: ['Gartencenter'],
     topics: [
       { word: 'Beratung', reviews: 84 },
@@ -62,6 +63,12 @@ const garden: StoredBusiness = {
     { days: 95, rating: 5, text: 'Sehr freundlich.', answer: 'Vielen Dank für den Besuch!' },
   ],
 }
+const offers = [
+  ...['has_wheelchair_accessible_entrance', 'offers_online_appointments', 'accepts_credit_cards'],
+  ...['has_parking_lot_free', 'accepts_nfc_mobile_payments', 'has_in_store_pickup'],
+  ...['has_same_day_delivery', 'has_restroom', 'welcomes_dogs', 'has_gift_wrapping'],
+  'has_wheelchair_accessible_parking',
+]
 const rival = (
   name: string,
   cid: string,
@@ -74,11 +81,16 @@ const rival = (
 })
 const rivals = [
   rival('Pflanzenhof', '2001', 4.6, 841, {
-    ...{ photos: 214, hours: openOn(7) },
+    ...{ photos: 214, hours: openOn(7), attributes: offers },
     categories: ['Gartencenter', 'Baumschule', 'Blumenladen', 'Gärtnerei'],
   }),
   rival('Hortus 24', '2002', 4.1, 507, {
-    ...{ photos: 96, category: 'Gärtnerei', categories: ['Gärtnerei', 'Baumschule', 'Gartencenter'] },
+    ...{
+      photos: 96,
+      attributes: offers.slice(0, 6),
+      category: 'Gärtnerei',
+      categories: ['Gärtnerei', 'Baumschule', 'Gartencenter'],
+    },
   }),
   rival('Grünkraft', '2003', 3.8, 126, {
     ...{ photos: 22, category: 'Gärtnerei', categories: ['Gärtnerei'] },
@@ -148,7 +160,16 @@ await test('business profiles: comparison, next steps, reviews, answer and purch
       ...['Anzahl Bewertungen', '312', '841', '507', '126'],
     ])
     assert.deepEqual(await cells('Öffnungszeiten'), [
-      ...['Öffnungszeiten', 'Mo bis Sa', 'täglich', 'Mo bis Sa', 'fehlen'],
+      ...['Öffnungszeiten', '45 Std. je Woche', '63 Std. je Woche', '54 Std. je Woche', 'fehlen'],
+    ])
+    // The days stand in the tip, and what the others offer is counted.
+    await main.locator('.lp-compare').getByText('45 Std. je Woche').hover()
+    const tip = page.getByRole('tooltip')
+    await tip.getByText('9 bis 18 Uhr').first().waitFor()
+    assert.equal(await tip.getByText('geschlossen').count(), 2)
+    await page.mouse.move(0, 0)
+    assert.deepEqual(await cells('Angaben für Kunden'), [
+      ...['Angaben für Kunden', '3 von 12', '11 von 12', '6 von 12', '–'],
     ])
     assert.deepEqual(await cells('Weitere Kategorien'), [
       ...['Weitere Kategorien', 'keine', '3', '2', 'keine'],
@@ -157,12 +178,27 @@ await test('business profiles: comparison, next steps, reviews, answer and purch
     const steps = await main.locator('.lp-steps li strong').allInnerTexts()
     assert.deepEqual(steps, [
       ...['2 kritische Rezensionen beantworten', 'Beschreibung ergänzen'],
+      ...['Samstags öffnen oder Termine anbieten', 'Fehlende Angaben für Kunden ergänzen'],
       ...['Weitere Kategorien eintragen', 'Mehr Fotos hochladen'],
       '22 Rezensionen ab 3 Sternen beantworten',
     ])
     await main.getByText('Bei 2 von 3 Unternehmen im Vergleich ist das ausgefüllt.').waitFor()
     await main.locator('.lp-list > li').nth(9).waitFor()
     await looks('profil', true)
+
+    // Both new steps show what stands behind them and become a task there.
+    await main.locator('.lp-steps').getByRole('button', { name: 'Zeiten prüfen' }).click()
+    await dialog.getByRole('row', { name: /Samstag geschlossen 2 von 2 offen/ }).waitFor()
+    await windowEverywhere(page, 'opening hours')
+    await looks('zeiten')
+    await dialog.getByRole('button', { name: 'Schließen' }).last().click()
+    await main.locator('.lp-steps').getByRole('button', { name: 'Liste ansehen' }).click()
+    await dialog.getByRole('row', { name: /Barrierefreier Eingang fehlt 2 von 2/ }).waitFor()
+    await windowEverywhere(page, 'details for customers')
+    await looks('angaben')
+    await dialog.getByRole('button', { name: 'Aufgabe anlegen' }).click()
+    await dialog.getByText('Liegt im Action Center.').waitFor()
+    await dialog.getByRole('button', { name: 'Schließen' }).last().click()
 
     // Filters, pages and words move nothing around the list.
     const frame =
@@ -296,6 +332,32 @@ await test('business profiles: comparison, next steps, reviews, answer and purch
     await main.getByRole('button', { name: 'Rezensionen laden' }).waitFor()
     await main.locator('.rating-course circle').waitFor()
     await shot('anderes-1440-hell', true)
+
+    await pg.query(
+      "UPDATE data.business_measure SET rating=4.8,votes=333 WHERE business_id=$1 AND kind='reviews'",
+      [own],
+    )
+    await page.goto(base)
+    await main.locator('.lp-score').filter({ hasText: '4,8' }).waitFor()
+    assert.equal((await cells('Anzahl Bewertungen'))[1], '333')
+    await main.getByText(/Bewertung vom/).waitFor()
+
+    const only = await store({ name: 'Nur Rezensionen', cid: '9011', reviews: garden.reviews! })
+    await pg.query('UPDATE data.business_review SET rating=NULL WHERE business_id=$1', [only])
+    await page.goto(base + '?business=c9011')
+    await main
+      .locator('.lp-reviews')
+      .getByText(/Vor verschlossener Tür/)
+      .first()
+      .waitFor()
+    assert.match(await main.locator('.lp-when').first().innerText(), /^–/)
+    await store({ name: 'Leer', cid: '9012', reviews: [] })
+    await page.goto(base + '?business=c9012')
+    await main.getByText('Google Maps hat keine Rezension geliefert.').waitFor()
+    await page.goto(base + '?business=c9013')
+    await main.getByText('Dieses Unternehmen ist nicht mehr verfügbar.').waitFor()
+    await main.getByRole('button', { name: 'Zurück zu deinen Profilen' }).click()
+    await main.getByRole('heading', { name: 'Garten Example' }).waitFor()
 
     // The same page in English.
     await page.goto(site.origin + '/account')

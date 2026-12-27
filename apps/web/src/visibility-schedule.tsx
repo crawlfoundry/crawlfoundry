@@ -17,6 +17,8 @@ import { nameOf } from './visibility-run-lines.tsx'
 import {
   missingProviders,
   price,
+  priceChanged,
+  scheduledLines,
   startDraft,
   visibilityScope,
   waitingQuestions,
@@ -100,7 +102,15 @@ function Merge({ page, setup }: Props) {
       title: t('vsRhythm'),
       display: (p) => t(p.days === 1 ? 'visEveryDay' : 'visEveryWeek'),
     },
-    { id: 'next', title: t('vsNext'), display: (p) => displayDate(p.nextAt ?? undefined, locale) },
+    {
+      id: 'next',
+      title: t('vsNext'),
+      mobile: true,
+      display: (p) =>
+        p.reason
+          ? t(p.reason === 'price_changed' ? 'vsPriceChanged' : 'vsPlanUnavailable')
+          : displayDate(p.nextAt ?? undefined, locale),
+    },
     { id: 'left', title: t('vsPlanLeft'), numeric: true, display: (p) => p.remaining },
     ...(page.canManage
       ? [
@@ -160,13 +170,13 @@ function Current({ page, schedule, setup, raise }: Props & { schedule: Automatio
   const active = schedule.state === 'active'
   const ended = schedule.state === 'ended'
   const { endDate } = schedule.rhythm
-  const lines = scope?.agreed?.lines ?? []
+  const lines = scheduledLines(page)
   const tracked = price(startDraft(page), page).questions
   const questions = Math.min(tracked, questionsWithin(lines, schedule.capPerRunCents ?? 0))
   const month = new Intl.DateTimeFormat(locale, { month: 'long' }).format(Date.now())
   const names = (scope?.providers ?? []).map(nameOf)
   function toggle() {
-    if (ended) {
+    if (ended || (!active && priceChanged(page))) {
       setup()
       return
     }
@@ -221,7 +231,15 @@ function Current({ page, schedule, setup, raise }: Props & { schedule: Automatio
         {page.canManage && (
           <span className="actions end">
             <Button disabled={command.pending || command.retryable} onClick={toggle}>
-              {t(active ? 'vsPause' : ended ? 'vsExtend' : 'vsResume')}
+              {t(
+                active
+                  ? 'vsPause'
+                  : ended
+                    ? 'vsExtend'
+                    : priceChanged(page)
+                      ? 'vsReconfirm'
+                      : 'vsResume',
+              )}
             </Button>
             <Button icon="edit" aria-haspopup="dialog" onClick={setup}>
               {t('vsEdit')}
@@ -243,7 +261,45 @@ function Attention({
 }: Omit<Props, 'add'> & { schedule: AutomationSchedule }) {
   const { t, locale } = usePage()
   const on = schedule.state !== 'ended'
+  const last = stopped(schedule)
   const waiting = waitingQuestions(page)
+  if (on && priceChanged(page)) {
+    const next = price(startDraft(page), page)
+    const complete = next.lines.length === visibilityScope(schedule)?.providers.length
+    return (
+      <Notice
+        tone="amber"
+        icon="warning"
+        title={t('vsPriceChanged')}
+        description={
+          complete
+            ? t('vsNewMaximum', {
+                models: next.lines
+                  .map((line) =>
+                    t('vsAnswerMaximum', {
+                      model: line.model,
+                      amount: (line.maximumMicros / 1_000_000).toLocaleString(locale, {
+                        style: 'currency',
+                        currency: 'EUR',
+                        maximumFractionDigits: 6,
+                      }),
+                    }),
+                  )
+                  .join(', '),
+                amount: euro(next.whole, locale),
+              })
+            : t('vsNeedPrice')
+        }
+        action={
+          page.canManage && (
+            <Button variant="primary" aria-haspopup="dialog" onClick={setup}>
+              {t('vsReconfirm')}
+            </Button>
+          )
+        }
+      />
+    )
+  }
   if (page.reconfirm && on)
     return (
       <Notice
@@ -260,7 +316,7 @@ function Attention({
         }
       />
     )
-  if (waiting && on)
+  if (waiting && on && !last)
     return (
       <Notice
         tone="amber"
@@ -280,7 +336,6 @@ function Attention({
         }
       />
     )
-  const last = stopped(schedule)
   if (!last) return null
   return (
     <Notice
@@ -289,7 +344,8 @@ function Attention({
       title={t('vsStopped')}
       description={`${displayDate(last.slotAt, locale)} · ${runReason(last.reason, t)}`}
       action={
-        page.canManage && (
+        page.canManage &&
+        last.reason !== 'prices_unavailable' && (
           <Button aria-haspopup="dialog" onClick={setup}>
             {t('vsReview')}
           </Button>
@@ -302,6 +358,12 @@ function Attention({
 function stopped(schedule: AutomationSchedule) {
   const last = [...schedule.recentRuns].sort((a, b) => b.slotAt - a.slotAt)[0]
   const { reason } = last ?? {}
+  if (
+    reason === 'price_changed' &&
+    last &&
+    last.createdAt < (visibilityScope(schedule)?.agreed?.agreedAt ?? 0)
+  )
+    return undefined
   return last &&
     reason &&
     ['blocked_budget', 'failed', 'skipped'].includes(last.status) &&
@@ -314,8 +376,10 @@ function stopped(schedule: AutomationSchedule) {
 export function needsDecision(page: Page) {
   const { schedule } = page
   if (!schedule) return page.plans.length > 0 && page.canManage
+  const last = stopped(schedule)
   return (
-    (schedule.state !== 'ended' && (page.reconfirm || !!waitingQuestions(page))) || !!stopped(schedule)
+    (schedule.state !== 'ended' && (priceChanged(page) || page.reconfirm || !!waitingQuestions(page))) ||
+    (!!last && last.reason !== 'prices_unavailable')
   )
 }
 
@@ -331,7 +395,7 @@ export function RaiseLimits({ page, close }: { page: Page; close: () => void }) 
   // Today's prices and the suggested limits for all questions.
   const next = price({ ...startDraft(page), runCap: '', monthCap: '', totalCap: '' }, page)
   const { paused, dropped } = missingProviders(page)
-  const before = visibilityRunCents(scope.agreed?.lines ?? [], waiting.within)
+  const before = visibilityRunCents(scheduledLines(page), waiting.within)
   const { endDate } = schedule.rhythm
   const most = visibilityTotal(schedule.rhythm, next.runCents, next.monthCents, Date.now())
   const agreed = scope.agreed?.totalCents

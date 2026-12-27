@@ -5,12 +5,15 @@ import { useSessionPage } from './context.ts'
 
 export function Card({
   title,
+  lead,
   hint,
   tools,
   className = '',
   children,
 }: {
   title?: ReactNode
+  // Switches what the card shows, in the place of its title.
+  lead?: ReactNode
   hint?: string
   tools?: ReactNode
   className?: string
@@ -18,8 +21,9 @@ export function Card({
 }) {
   return (
     <section className={'panel tl-card ' + className}>
-      {(title || tools) && (
+      {(title || lead || tools) && (
         <header>
+          {lead}
           {title && <h2>{title}</h2>}
           {hint && (
             <span className="tl-hint" title={hint} tabIndex={0} role="img" aria-label={hint}>

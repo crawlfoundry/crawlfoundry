@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { AreaGridConfig } from '@crawlfoundry/contracts/documents'
-import { areaScheduleService } from '@crawlfoundry/core'
+import { guidedSetup, areaScheduleService } from '@crawlfoundry/core'
 import { keywordSource } from '@crawlfoundry/core/dataforseo'
 import { processAreaSchedule } from '@crawlfoundry/core/worker'
 import type { ProviderRequest } from '../../packages/core/src/providers/provider-http.ts'
@@ -81,6 +81,24 @@ async function linked(stack: AsyncDisposableStack) {
   const link = await linkedInstallation(stack, ['keywordMetrics', 'organic', 'area'], supplier.send)
   const { own, cloud, team, worker, profile, wire, upkeep, sale, wallet, held } = link
   const { a, owner: operator } = own.fixture
+  const sources = await guidedSetup(own.app, link.hub, link.service).sources(operator)
+  assert.equal(sources.available, true)
+  assert.equal(sources.connected, true)
+  assert.deepEqual(sources.offers, {
+    seo: true,
+    answers: false,
+    texts: false,
+    agents: false,
+    mail: false,
+  })
+  assert.deepEqual(sources.offersModels, [])
+  assert.equal(sources.uses.seo, 'connect')
+  assert.equal(sources.uses.answers, 'missing')
+  assert.equal(sources.uses.texts, 'missing')
+  assert.equal(sources.uses.mail, 'missing')
+  assert.equal(await value<boolean>(own.admin, 'billing.connect_texts_released()'), false)
+  const released = await value<boolean>(own.admin, 'billing.connect_agents_released()')
+  assert.equal(sources.uses.agents, released ? 'connect' : 'missing')
   const source = keywordSource(profile)
   assert.ok(source)
 
@@ -190,6 +208,19 @@ async function linked(stack: AsyncDisposableStack) {
     held,
   }
 }
+
+await test('ending a link restores the setup offer without using the old products', async () => {
+  await using stack = new AsyncDisposableStack()
+  const products = ['keywordMetrics', 'organic', 'area']
+  const link = await linkedInstallation(stack, products, areaSupplier().send)
+  await link.end()
+  const setup = guidedSetup(link.own.app, link.hub, link.service)
+  const sources = await setup.sources(link.own.fixture.owner)
+  assert.equal(sources.connected, false)
+  assert.equal(sources.offers.answers, true)
+  assert.equal(sources.uses.seo, 'missing')
+  assert.equal(sources.uses.answers, 'missing')
+})
 
 await test('a local check through Connect whose request may not have arrived', async (suite) => {
   await using stack = new AsyncDisposableStack()

@@ -578,6 +578,9 @@ dialog:has(.ktg) {
   align-items: center;
   width: 100%;
 }
+.kl-rule:has(> :nth-child(5)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 5rem minmax(0, 1fr) auto;
+}
 .kl-rule .select,
 .kl-rule .field {
   margin: 0;

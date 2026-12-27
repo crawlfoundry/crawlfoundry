@@ -1,7 +1,7 @@
 import { Badge, Notice, type SymbolName } from '@crawlfoundry/ui'
 import type { AreaQuote } from '@crawlfoundry/contracts/documents'
 import { usePage } from './context.ts'
-import { areaAmounts } from './area-quote-data.ts'
+import { areaAmounts, viaConnect } from './area-quote-data.ts'
 import { decimal, euro } from './order-money.tsx'
 import { PurchasePreview } from './purchase-preview.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
@@ -9,11 +9,13 @@ import type { Locale } from './messages.ts'
 
 export function AreaQuoteView({
   quote,
+  runs = quote.maximumRuns,
   title,
   detail,
   icon,
 }: {
   quote: AreaQuote
+  runs?: number
   title: string
   detail: string
   icon: SymbolName
@@ -21,7 +23,7 @@ export function AreaQuoteView({
   const { t, locale, linked, site } = usePage()
   if (!quote.priced || quote.validUntil === null)
     return <Notice tone="amber" title={t('arReasonRates')} description={t('arRatesMissing')} />
-  const { own, run, total } = areaAmounts(quote, linked, locale)
+  const { own, run, total } = areaAmounts(quote, linked, locale, runs)
   // Bought at Crawl Foundry without a price in euros. Nothing can be confirmed.
   if (run === null || total === null) return <Notice tone="amber" title={t('ppUnpriced')} />
   const budget = quote.availability?.budget
@@ -55,13 +57,15 @@ export function AreaQuoteView({
         available={linked || own ? undefined : quote.availability?.availableCents}
         expiresAt={quote.validUntil}
         blocked={quote.reason !== null}
-        note={t('amNoReuse')}
+        note={t(
+          viaConnect(quote.channel, linked) ? 'lrConnectCharge' : own ? 'amOwnNoReuse' : 'amNoReuse',
+        )}
       >
         {quote.maximumRuns > 1 && (
           <dl className="rk-add-facts">
             <div>
               <dt>
-                {t('amMostTotal')} · {t('rcChecks', { count: quote.maximumRuns })}
+                {t('amMostTotal')} · {t('rcChecks', { count: runs })}
               </dt>
               <dd className="rk-num">
                 <strong>{total}</strong>

@@ -28,6 +28,7 @@ import {
   categories,
   grade,
   gradeTone,
+  healthNote,
   httpErrors,
   measuredRuns,
   ruleRows,
@@ -118,11 +119,15 @@ function TrendCard({
   const open = useOpen(run)
   const since = useSince()
   const index = runs.findIndex((r) => r.auditId === run.auditId)
+  const health = trend.key === 'asHealth'
+  const note = health ? healthNote(t, runs[index - 1], run) : undefined
   const current = run.stats ? trend.value(run.stats) : null
   const before = index > 0 ? trend.value(runs[index - 1]!.stats) : null
-  const points = runs.slice(0, index + 1).flatMap((r) => {
+  const points = runs.slice(0, index + 1).flatMap((r, i) => {
     const value = trend.value(r.stats)
-    return value === null || r.checkedAt < since ? [] : [{ time: r.checkedAt, value }]
+    return value === null || r.checkedAt < since
+      ? []
+      : [{ time: r.checkedAt, value, note: health ? healthNote(t, runs[i - 1], r) : undefined }]
   })
   const action = open(trend.open)
   // Link structure figures of a partial run do not describe the whole website.
@@ -146,8 +151,12 @@ function TrendCard({
         ) : (
           <strong>{figure}</strong>
         )}
-        {!unassessable && current !== null && before !== null && (
-          <Change value={current - before} positive={trend.positive} />
+        {note ? (
+          <span className="sub">{note}</span>
+        ) : (
+          !unassessable &&
+          current !== null &&
+          before !== null && <Change value={current - before} positive={trend.positive} />
         )}
       </div>
       {points.length > 1 && (
@@ -666,7 +675,7 @@ function PageSize({
   open: (() => void) | undefined
 }) {
   const { t, locale } = usePage()
-  const kb = (bytes: number) => Math.round(bytes / 1024).toLocaleString(locale)
+  const kb = (bytes: number) => Math.round(bytes / 1000).toLocaleString(locale)
   return (
     <Distribution
       title={t('asSize')}

@@ -1,0 +1,456 @@
+/* Plain drawings of a page at a provider (guide-sketch.tsx) and the own pictures beside them.
+   Everything scales with the font size of the sketch. */
+.guide-sketch {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin: 60px 0 0 40px;
+  border: 1px solid var(--edge);
+  border-width: 1px 0 0 1px;
+  border-radius: 0.9em 0 0;
+  background: var(--surface);
+  box-shadow: 0 0.6em 2.4em #0002;
+  color: var(--sub);
+  font-size: 15.5px;
+  line-height: 1.35;
+  user-select: none;
+}
+.guide-sketch svg {
+  flex: none;
+  width: 0.85em;
+  height: 0.85em;
+}
+.guide-sketch small {
+  color: var(--sub);
+  font-size: 0.86em;
+}
+.sketch-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0.6em 1em;
+  border-bottom: 1px solid var(--line);
+}
+.sketch-pill,
+.sketch-spot.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.3em 0.9em 0.3em 0.7em;
+  border-radius: 2em;
+  background: var(--inset);
+  color: var(--sub);
+  font-size: 0.92em;
+}
+.sketch-spot.pill {
+  color: var(--fg);
+}
+.sketch-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1.7em;
+  min-height: 0;
+  padding: 1.8em 2em 0 1.9em;
+}
+.sketch-main > * {
+  flex: none;
+}
+/* Whatever else stands there matters to nobody. */
+.sketch-rest {
+  flex: 1 1 0;
+  display: grid;
+  align-content: start;
+  gap: 0.95em;
+  min-height: 0;
+  padding-top: 0.5em;
+  overflow: hidden;
+  mask-image: linear-gradient(#000, transparent);
+}
+.sketch-rest u {
+  display: block;
+  height: 0.6em;
+  border-radius: 0.3em;
+  background: var(--fg);
+  opacity: 0.08;
+}
+.sketch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em 1em;
+  min-height: 2.4em;
+}
+.sketch-row > strong {
+  color: var(--fg);
+  font-size: 1.1em;
+  font-weight: 620;
+}
+.sketch-row.end {
+  justify-content: flex-end;
+}
+.sketch-person {
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+}
+.sketch-card > :is(.sketch-row, .sketch-person) {
+  justify-self: stretch;
+}
+.sketch-person b {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.9em;
+  height: 1.9em;
+  border-radius: 50%;
+  color: var(--panel);
+  background: var(--muted);
+}
+.sketch-person u {
+  width: 62%;
+  height: 0.6em;
+  border-radius: 0.3em;
+  background: var(--line);
+}
+.sketch-card {
+  display: grid;
+  justify-items: start;
+  /* Room for the number at the button below the title. */
+  gap: 1em;
+  padding: 0.9em;
+  border: 1px solid var(--line);
+  border-radius: 0.7em;
+}
+.sketch-line {
+  display: grid;
+  gap: 0.3em;
+  min-width: 0;
+}
+.sketch-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+  min-width: 0;
+  min-height: 2.15em;
+  padding: 0.3em 0.7em;
+  border: 1px solid var(--strong);
+  border-radius: 0.45em;
+  color: var(--fg);
+  font-weight: 500;
+}
+.sketch-box > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The place an instruction is about. */
+.sketch-spot {
+  --mark: var(--primary);
+  position: relative;
+  border-radius: 0.6em;
+  box-shadow:
+    0 0 0 2px var(--mark),
+    0 0 0 0.45em color-mix(in srgb, var(--mark) 18%, transparent);
+}
+.sketch-spot.wrong {
+  --mark: var(--viz-bad-text);
+}
+.sketch-spot > em {
+  position: absolute;
+  z-index: 1;
+  top: -0.95em;
+  left: -0.95em;
+  display: grid;
+  place-items: center;
+  width: 1.75em;
+  height: 1.75em;
+  border-radius: 50%;
+  background: var(--mark);
+  box-shadow: 0 0 0 2px var(--surface);
+  color: var(--primary-text);
+  font-size: 0.9em;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1;
+}
+.sketch-spot.wrong > em {
+  color: var(--surface);
+}
+.sketch-spot.pill {
+  border-radius: 2em;
+}
+.sketch-spot.pill > em {
+  top: 50%;
+  right: -2.7em;
+  left: auto;
+  translate: 0 -50%;
+}
+.sketch-spot.push {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.45em 0.95em;
+  background: var(--fg);
+  color: var(--surface);
+  font-weight: 620;
+  white-space: nowrap;
+}
+.sketch-spot.group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.7em;
+  padding: 0.75em 0.85em;
+}
+.sketch-ticks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content));
+  justify-content: space-between;
+  gap: 0.62em 1.2em;
+}
+.sketch-ticks.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sketch-column {
+  display: grid;
+  align-content: start;
+  gap: inherit;
+  min-width: 0;
+}
+.sketch-tick {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  min-width: 0;
+  color: var(--fg);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sketch-tick i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.15em;
+  height: 1.15em;
+  border-radius: 0.28em;
+  background: var(--primary);
+  color: var(--primary-text);
+}
+.sketch-tick svg {
+  stroke-width: 2.6;
+}
+.sketch-tick.missing {
+  color: var(--viz-bad-text);
+  font-weight: 650;
+}
+.sketch-tick.missing i {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--viz-bad-text);
+}
+.sketch-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6em;
+}
+.sketch-options > span {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  padding: 0.45em 0.9em 0.45em 0.7em;
+  border: 1px solid var(--line);
+  border-radius: 0.5em;
+}
+.sketch-options i {
+  width: 1.05em;
+  height: 1.05em;
+  border: 1.5px solid var(--strong);
+  border-radius: 50%;
+}
+.sketch-options .on {
+  border-color: var(--fg);
+  color: var(--fg);
+  font-weight: 600;
+}
+.sketch-options .on i {
+  border: 0.3em solid var(--primary);
+}
+.sketch-made {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+  margin-top: -0.9em;
+  padding: 0.85em 1em;
+  border: 1px dashed var(--edge);
+  border-radius: 0.6em;
+}
+.sketch-made > * {
+  visibility: hidden;
+}
+.sketch-made strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+.sketch-made.ok {
+  border-style: solid;
+  box-shadow:
+    0 0 0 2px var(--viz-good-text),
+    0 0 0 0.45em color-mix(in srgb, var(--viz-good-text) 14%, transparent);
+}
+.sketch-made.ok > * {
+  visibility: visible;
+}
+
+/* The connection itself. */
+.guide-link {
+  place-self: center;
+  display: flex;
+  align-items: center;
+}
+.guide-link > span:not(.guide-wire) {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  border: 1px solid var(--edge);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: 0 10px 30px #0002;
+  color: var(--fg);
+}
+.guide-link .brand-mark {
+  scale: 1.4;
+}
+.guide-link > span:not(.guide-wire) > svg {
+  width: 36px;
+  height: 36px;
+  stroke-width: 1.5;
+}
+.guide-wire {
+  display: flex;
+  align-items: center;
+  width: 168px;
+}
+.guide-wire i {
+  flex: 1;
+  border-top: 2px dashed color-mix(in srgb, var(--primary) 55%, var(--line));
+}
+.guide-wire b {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 55%, var(--line));
+  color: var(--sub);
+}
+.guide-link.ok i {
+  border-top: 2px solid var(--viz-good-text);
+}
+.guide-link.ok b {
+  background: var(--viz-good-text);
+  box-shadow: none;
+  color: var(--surface);
+}
+.guide-link.late b {
+  color: var(--viz-warn-text);
+}
+/* An own picture of what applies afterwards. */
+.guide-sheet {
+  place-self: center;
+  display: grid;
+  gap: 14px;
+  width: min(400px, calc(100% - 48px));
+  padding: 20px 22px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 12px 34px #0002;
+  font-size: 14px;
+}
+.guide-sheet p {
+  margin: 0;
+  line-height: 1.5;
+}
+.guide-sheet small {
+  color: var(--sub);
+  font-size: 13px;
+}
+
+@media (max-width: 690px) {
+  .guide-sketch {
+    margin: 10px 17px 0;
+    border-width: 1px 1px 0;
+    border-radius: 0.8em 0.8em 0 0;
+    font-size: 12.5px;
+  }
+  .sketch-main {
+    gap: 1em;
+    padding: 1.2em 1.2em 0;
+  }
+  .sketch-ticks {
+    row-gap: 0.3em;
+  }
+  .sketch-spot.group:has(> .sketch-line + .sketch-line) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* Further into a page of the provider, its address says nothing new. */
+  .guide-sketch.deep {
+    margin-top: 0;
+    border-top: 0;
+    border-radius: 0;
+  }
+  .deep > .sketch-top {
+    display: none;
+  }
+  .deep > .sketch-main {
+    gap: 0.9em;
+    padding-top: 1.35em;
+  }
+  .guide-link > span:not(.guide-wire) {
+    width: 68px;
+    height: 68px;
+    border-radius: 18px;
+  }
+  .guide-wire {
+    width: 110px;
+  }
+  .guide-sheet {
+    gap: 12px;
+    padding: 16px 18px;
+  }
+}
+
+/* Once, one after the other: the places light up in the order of the instructions. */
+@media (prefers-reduced-motion: no-preference) {
+  .sketch-spot {
+    animation: guide-glow 0.85s ease-out backwards;
+  }
+  .sketch-main .sketch-spot {
+    animation-delay: 0.35s;
+  }
+  .sketch-main > * + * .sketch-spot,
+  .sketch-main > * + .sketch-spot {
+    animation-delay: 0.7s;
+  }
+}
+@keyframes guide-glow {
+  0% {
+    box-shadow:
+      0 0 0 2px transparent,
+      0 0 0 0 transparent;
+  }
+  45% {
+    box-shadow:
+      0 0 0 2px var(--mark),
+      0 0 0 0.95em color-mix(in srgb, var(--mark) 34%, transparent);
+  }
+}

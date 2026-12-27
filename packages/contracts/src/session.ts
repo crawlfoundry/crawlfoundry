@@ -1,6 +1,115 @@
 import { z } from 'zod'
 import { WebsiteDomain } from './settings.ts'
 import { UpdateNotice } from './update-notice.ts'
+import { reasonEnum } from './errors.ts'
+export const backupFailureFamily = {
+  space: 'operator',
+  key: 'operator',
+  export: 'operator',
+  restore: 'operator',
+  check_start: 'operator',
+  copy: 'operator',
+  interrupted: 'operator',
+  pending: 'operator',
+  connect: 'operator',
+  connect_sent: 'operator',
+  too_large: 'operator',
+  operation: 'operator',
+  archive: 'operator',
+  future: 'operator',
+  overdue: 'operator',
+} as const
+export const BackupFailure = reasonEnum(backupFailureFamily)
+export type BackupFailure = z.infer<typeof BackupFailure>
+const instant = z.int().positive().nullable()
+export const FutureArchive = z.string().regex(/^cf[a-f0-9]{16}-auto-\d{13}\.cfb$/)
+export const AutomaticBackup = z.strictObject({
+  state: z.enum(['unavailable', 'off', 'waiting', 'running', 'ok', 'overdue', 'failed']),
+  reason: BackupFailure.nullable(),
+  futureFile: FutureArchive.nullable().optional(),
+  backupAt: instant,
+  verifiedAt: instant,
+  nextAt: instant,
+  count: z.int().nonnegative(),
+  bytes: z.int().nonnegative(),
+  second: z.boolean(),
+  copyState: z.enum(['off', 'waiting', 'ok', 'failed']).optional(),
+  copyReason: z.literal('copy').nullable().optional(),
+  copiedAt: instant.optional(),
+  copyNextAt: instant.optional(),
+  requested: z.boolean(),
+})
+export type AutomaticBackup = z.infer<typeof AutomaticBackup>
+export const backupLabels = {
+  de: {
+    unavailable: 'In dieser Version nicht verfügbar',
+    off: 'Aus',
+    waiting: 'Wartet',
+    running: 'Läuft',
+    ok: 'In Ordnung',
+    overdue: 'Überfällig',
+    failed: 'Fehlgeschlagen',
+    request: 'Jetzt sichern',
+  },
+  en: {
+    unavailable: 'Unavailable in this version',
+    off: 'Off',
+    waiting: 'Waiting',
+    running: 'Running',
+    ok: 'Up to date',
+    overdue: 'Overdue',
+    failed: 'Failed',
+    request: 'Back up now',
+  },
+} satisfies Record<'en' | 'de', Record<AutomaticBackup['state'] | 'request', string>>
+export const backupMessages = {
+  de: {
+    space: 'Zu wenig Platz. Gib Speicherplatz frei.',
+    key: 'Prüfe den Wiederherstellungsschlüssel.',
+    export: 'Die Sicherung ist fehlgeschlagen. Prüfe den Zugriff auf die Daten.',
+    restore: 'Die neue Sicherung ließ sich nicht wiederherstellen. Sichere erneut.',
+    check_start:
+      'Die Prüfung konnte nicht starten. Die Installation ist möglicherweise beschädigt. Lade das Abbild neu oder aktualisiere es.',
+    copy: 'Prüfe, ob du am zweiten Ort speichern kannst.',
+    interrupted: 'Die Sicherung wurde unterbrochen. Versuche es erneut.',
+    pending: 'Offene Aufträge verhindern die Sicherung seit sechs Stunden. Prüfe die Aufträge.',
+    connect:
+      'Ungeklärte Connect-Verkäufe blockieren die Sicherung. Starte check-recovery auf der ursprünglichen Installation. https://github.com/crawlfoundry/crawlfoundry/blob/main/docs/public/de/connect.md#offene-verkäufe',
+    connect_sent:
+      'Connect-Verkäufe laufen noch. Warte auf die Belege. Die Sicherung startet danach automatisch.',
+    too_large:
+      'Die Sicherung braucht mehr als 19 Stunden. Richte eine eigene Sicherung ein. https://github.com/crawlfoundry/crawlfoundry/blob/main/docs/public/de/installation.md#sichern-und-aktualisieren',
+    operation:
+      'Offene Website-Prüfungen verhindern die Sicherung seit sechs Stunden. Prüfe die Aufträge.',
+    archive: 'Die neue Sicherung ist geprüft. Prüfe die beschädigte ältere Sicherung und den Schlüssel.',
+    future:
+      'Das Archiv trägt ein Datum in der Zukunft. Prüfe die Uhrzeit und lege die Datei getrennt ab.',
+    overdue: 'Seit 36 Stunden fehlt eine geprüfte Sicherung. Prüfe den Sicherungsdienst.',
+  },
+  en: {
+    space: 'Free up disk space.',
+    key: 'Check the recovery key.',
+    export: 'Backup failed. Check access to the data.',
+    restore: 'The new backup could not be restored. Back up again.',
+    check_start:
+      'Verification could not start. The installation may be damaged. Download the image again or update it.',
+    copy: 'Check write access to the second location.',
+    interrupted: 'Backup interrupted. Try again.',
+    pending: 'Open orders have blocked backups for six hours. Review outstanding orders.',
+    connect:
+      'Unresolved Connect sales block backups. Run check-recovery on the original installation. https://github.com/crawlfoundry/crawlfoundry/blob/main/docs/public/connect.md#open-sales',
+    connect_sent:
+      'Connect sales are still running. Wait for receipts. Backups will retry automatically.',
+    too_large:
+      'The backup needs more than 19 hours. Set up your own backups. https://github.com/crawlfoundry/crawlfoundry/blob/main/docs/public/installation.md#back-up-and-update',
+    operation: 'Open website crawls have blocked backups for six hours. Review the orders.',
+    archive: 'New backup verified. Check the damaged earlier archive and recovery key.',
+    future:
+      'This archive is dated in the future. Check the clock and move the file to separate storage.',
+    overdue: 'No verified backup for 36 hours. Check the backup service.',
+  },
+} satisfies Record<'en' | 'de', Record<BackupFailure, string>>
+export const BackupRequested = z.strictObject({ requested: z.literal(true) })
 export const Credentials = z.strictObject({
   email: z.email().max(254),
   password: z.string().min(1).max(128),
@@ -21,6 +130,7 @@ const LinkUrl = z
 export const RegistrationLinks = z.strictObject({
   terms: LinkUrl.nullable(),
   privacy: LinkUrl.nullable(),
+  imprint: LinkUrl.nullable().optional(),
 })
 export type RegistrationLinks = z.infer<typeof RegistrationLinks>
 export const Capabilities = z.strictObject({
@@ -47,7 +157,20 @@ export const Capabilities = z.strictObject({
   links: RegistrationLinks.optional(),
 })
 export type Capabilities = z.infer<typeof Capabilities>
+export const Language = z.enum(['de', 'en'])
+export type Language = z.infer<typeof Language>
+export const Theme = z.enum(['light', 'dark'])
+export type Theme = z.infer<typeof Theme>
+const Name = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .regex(/^[^\p{Cc}]+$/u)
 export const Setup = z.strictObject({
+  name: Name.optional(),
+  language: Language.optional(),
+  theme: Theme.optional(),
   domain: WebsiteDomain.optional(),
   code: z.string().regex(/^[A-Za-z0-9_-]{32}$/),
   email: z
@@ -55,16 +178,12 @@ export const Setup = z.strictObject({
     .max(254)
     .toLowerCase()
     .refine((mail) => mail.indexOf('@') <= 64),
-  // Without it only the account is created, the first website follows in the app.
-  organization: z
-    .string()
-    .trim()
-    .min(1)
-    .max(120)
-    .regex(/^[^\p{Cc}]+$/u)
-    .optional(),
+  // Without a domain or organization the first website follows in the app.
+  organization: Name.optional(),
   password: z.string().min(12).max(128),
 })
+export const SetupCode = Setup.pick({ code: true })
+export const SetupChecked = z.strictObject({ valid: z.literal(true) })
 export type SetupInput = z.input<typeof Setup>
 export const OperatorStatus = z.strictObject({
   backupAt: z.int().positive().nullable(),
@@ -123,6 +242,9 @@ export const OperatorStatus = z.strictObject({
           'refund_checked',
           'registration_opened',
           'registration_closed',
+          'registration_approval',
+          'registration_code',
+          'module_defaults_changed',
           'signup_declined',
           'welcome_changed',
         ]),
@@ -141,6 +263,8 @@ export const OperatorDiagnostics = OperatorStatus.extend({
       observedAt: z.int().positive(),
       heartbeatAt: z.int().nonnegative().nullable(),
       http: z.boolean(),
+      crawl: z.boolean(),
+      preview: z.boolean().nullable(),
       recoveredAt: z.int().positive().nullable(),
       sourceBackupAt: z.int().positive().nullable(),
     })
@@ -172,3 +296,62 @@ export function backupHealth(
             : 'verified'
   return { status, ageHours: age === null ? null : Math.floor(age / 3_600_000) } as const
 }
+
+const GuideStep = z.enum([
+  'language',
+  'code',
+  'account',
+  'mode',
+  'services',
+  'modules',
+  'registration',
+  'legal',
+  'sources',
+  'providers',
+  'mail',
+  'payments',
+  'website',
+  'finish',
+])
+const Steps = z
+  .array(GuideStep)
+  .max(GuideStep.options.length)
+  .refine((items) => new Set(items).size === items.length)
+export const SetupProgress = z
+  .strictObject({
+    version: z.int().nonnegative().max(2147483647),
+    mode: z.enum(['team', 'agency', 'platform']).nullable(),
+    done: Steps,
+    skipped: Steps,
+    last: GuideStep.nullable(),
+    finished: z.boolean(),
+  })
+  .refine((value) => !value.skipped.some((step) => value.done.includes(step)))
+export type SetupProgress = z.infer<typeof SetupProgress>
+
+const Service = z.strictObject({
+  ready: z.boolean(),
+  reason: z
+    .enum([
+      'disabled',
+      'missing',
+      'paused',
+      'worker',
+      'unavailable',
+      'waiting',
+      'overdue',
+      'failed',
+      'older_than_a_day',
+      'unverified',
+    ])
+    .nullable(),
+  retryAfter: z.int().positive().optional(),
+})
+export const SetupServices = z.strictObject({
+  observedAt: z.int().positive(),
+  crawls: Service,
+  suggestions: Service,
+  backup: Service,
+  worker: Service,
+})
+export type SetupServices = z.infer<typeof SetupServices>

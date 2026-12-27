@@ -63,6 +63,7 @@ export function ExportDomainKeywords({
     saved: savedText(shared.ranked.length, held.rankings, t, shared.fmt.int),
     fetched: !!held.keywords,
   }
+  const data = kind === 'ranked' && shared.foreign ? shared.supplied?.data : undefined
   const area = useMemo(
     () =>
       domainKeywordArea({
@@ -75,10 +76,13 @@ export function ExportDomainKeywords({
         part,
         saved: rows,
         known,
+        supplied: data?.keywords
+          ? { market: data.market, observedAt: data.keywords.observedAt }
+          : undefined,
         documents: (list) => documentsOf(docs, kind, list),
         target,
       }),
-    [t, locale, kind, domain, own, market, part, rows, known, docs, target?.saved],
+    [t, locale, kind, domain, own, market, part, rows, known, docs, data, target?.saved],
   )
   const needle = term.trim().toLowerCase()
   const hits = needle ? rows.filter((row) => text(row).toLowerCase().includes(needle)) : rows

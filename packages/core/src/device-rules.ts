@@ -85,25 +85,38 @@ export function compareDevices(mobile: DeviceView, desktop: DeviceView) {
       reasons.add('viewport')
     }
   }
-  return { facts, reasons: [...reasons], added }
+  const meta = b && {
+    titles: b.facts.titles,
+    descriptions: b.facts.descriptions,
+    titleChars: b.facts.technical?.titleChars,
+    descriptionChars: b.facts.technical?.descriptionChars,
+  }
+  return { facts, reasons: [...reasons], added, meta }
 }
 
 // The facts of the desktop version: the mobile facts with the differing desktop values.
 // Structured data keeps the mobile detail, only its entity count can differ.
-export function desktopFacts(f: Observations, d: DeviceFacts): Observations {
+type Metadata = ReturnType<typeof compareDevices>['meta']
+export function desktopFacts(f: Observations, d: DeviceFacts, meta?: Metadata): Observations {
   if (d.failure || d.why === 'separate') return f
   return {
     ...f,
     ...(d.title !== undefined && { title: d.title }),
     ...(d.titles !== undefined && { titles: d.titles }),
+    ...(meta && { titles: meta.titles, descriptions: meta.descriptions }),
     ...(d.description !== undefined && { description: d.description }),
     ...(d.noindex !== undefined && { noindex: d.noindex }),
     ...(d.headings !== undefined && { headings: d.headings }),
     ...(d.words !== undefined && f.content && { content: { ...f.content, words: d.words } }),
     ...(f.technical &&
-      (d.canonical !== undefined || d.canonicalPath !== undefined || d.viewport !== undefined) && {
+      (meta ||
+        d.canonical !== undefined ||
+        d.canonicalPath !== undefined ||
+        d.viewport !== undefined) && {
         technical: {
           ...f.technical,
+          titleChars: meta?.titleChars ?? f.technical.titleChars,
+          descriptionChars: meta?.descriptionChars ?? f.technical.descriptionChars,
           ...(d.canonical !== undefined && { canonical: d.canonical }),
           ...(d.canonicalPath !== undefined && { canonicalPath: d.canonicalPath }),
           ...(d.viewport !== undefined && { viewport: d.viewport }),
@@ -118,6 +131,7 @@ export function deviceRules(
   f: Observations,
   d: DeviceFacts,
   check: (facts: Observations) => readonly { rule: Rule }[],
+  meta?: Metadata,
 ) {
   const own = new Set<Rule>([
     'device_content_delta',
@@ -129,7 +143,10 @@ export function deviceRules(
   const plain = { ...f }
   delete plain.device
   const before = new Set(check(plain).map((issue) => issue.rule))
-  const after = new Set(check(desktopFacts(plain, d)).map((issue) => issue.rule))
+  const after =
+    d.status !== undefined && d.status !== 200
+      ? new Set<Rule>(['http_error'])
+      : new Set(check(desktopFacts(plain, d, meta)).map((issue) => issue.rule))
   const gained = [...after].filter((rule) => !before.has(rule) && !own.has(rule))
   const lost = [...before].filter((rule) => !after.has(rule) && !own.has(rule))
   return { gained, lost }

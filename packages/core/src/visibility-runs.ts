@@ -72,13 +72,15 @@ export function visibilityService(
     signal: AbortSignal,
     actor?: Principal,
     expiresAt?: number,
-  ) => purchasing(db, (purchase) => ask(ticket, signal, purchase, actor, expiresAt))
+    dispatchProfile?: string,
+  ) => purchasing(db, (purchase) => ask(ticket, signal, purchase, actor, expiresAt, dispatchProfile))
   async function ask(
     ticket: visibilityRuns.Ticket,
     signal: AbortSignal,
     purchase: Purchase,
     actor?: Principal,
     expiresAt = Infinity,
+    dispatchProfile = ticket.profile,
   ) {
     if (!registry.hasAny()) throw new Fault('forbidden')
     const execute = <T>(run: (tx: Tx) => Promise<T>) =>
@@ -112,7 +114,7 @@ export function visibilityService(
           org: ticket.organizationId,
           customer: ticket.customerId,
         },
-        ticket.profile,
+        dispatchProfile,
         expiresAt,
       )
     } catch {
@@ -195,7 +197,7 @@ export function visibilityService(
               ? order
               : undefined
         const state = first
-          ? await visibilityRuns.status(tx, s, first.prompt, run?.live ?? all)
+          ? await visibilityRuns.status(tx, s, first.prompt, registry.planOffers(run?.live ?? all))
           : await visibilityRuns.explorerStatus(tx, s)
         if (!state || !wallet) return undefined
         if (order.action === 'schedule' ? !state.canManage : !state.canBuy) throw new Fault('forbidden')
@@ -308,7 +310,7 @@ export function visibilityService(
       return moduleQuery('visibility', db, actor, site, explorerReply, async (tx, s) => {
         const { all, offers } = await buildOffers(tx, s)
         const state = promptId
-          ? await visibilityRuns.status(tx, s, promptId, all)
+          ? await visibilityRuns.status(tx, s, promptId, registry.planOffers(all))
           : await visibilityRuns.explorerStatus(tx, s)
         if (!state) return undefined
         return { ...state, offer: offers[0] ?? null, offers }
@@ -320,7 +322,7 @@ export function visibilityService(
       const ticket = await purchaseCommand('visibility', db, actor, site, async (tx, s) => {
         const { all: offers } = await buildOffers(tx, s)
         if (input.action === 'pause') {
-          const status = await visibilityRuns.status(tx, s, input.prompt, offers)
+          const status = await visibilityRuns.status(tx, s, input.prompt, registry.planOffers(offers))
           const planMatch =
             input.provider ??
             status?.plans.find((p) => p.version === input.previous)?.provider ??
@@ -373,7 +375,7 @@ export function visibilityService(
 
     return moduleQuery('visibility', db, actor, site, VisibilityState, async (tx, s) => {
       const { all, offers } = await buildOffers(tx, s)
-      const state = await visibilityRuns.status(tx, s, input.prompt, all)
+      const state = await visibilityRuns.status(tx, s, input.prompt, registry.planOffers(all))
       if (!state) return undefined
       return { ...state, offer: offers[0] ?? null, offers, ...(issue && { issue }) }
     })
@@ -389,13 +391,16 @@ export function visibilityService(
     const uniqueVersions = [...new Set([1, ...versions])]
     const offers = uniqueVersions.flatMap((pv) => registry.offersForScope(undefined, pv))
     const ticket = await db.entry((tx) =>
-      visibilityRuns.claim(tx, offers, undefined, registry.googleAccount()?.hash),
+      visibilityRuns.claim(tx, registry.planOffers(offers), undefined, registry.googleAccount()?.hash),
     )
     // A plan moved to its next date for a reason that its owner cannot see or
     // solve. A low balance and a reached limit are ordinary and stay quiet.
     if (ticket === 'conflict' || ticket === 'quota')
       logEvent('warn', 'visibility.plan_deferred', { code: ticket })
-    if (ticket && typeof ticket !== 'string') await measure(ticket, signal)
+    if (ticket && typeof ticket !== 'string') {
+      const current = offers.find((o) => o.provider === ticket.provider && o.model === ticket.model)
+      await measure(ticket, signal, undefined, undefined, current?.profile)
+    }
   }
 
   const batches = visibilityBatches(db, registry, measure)
@@ -406,7 +411,13 @@ export function visibilityService(
     const { wallet, all, account } = await buildRunOffers(tx, s, 'standard')
     const { closed } = await visibilityRuns.overview(tx, s, account)
     const open = sellable(all, closed).offers
-    const terms = visibilityTerms(open, providers, wallet?.priceVersion ?? 1, channel)
+    const terms = visibilityTerms(
+      open,
+      providers,
+      wallet?.priceVersion ?? 1,
+      channel,
+      registry.scheduleProfile,
+    )
     if (!terms) return null
     if (agreeing) await requireApps(tx, s, providers, agreeing.prompts)
     const sender = senderOf(s, providers, account)
@@ -417,7 +428,12 @@ export function visibilityService(
   function schedulePage(actor: Principal, site: WorkspaceId) {
     return moduleQuery('visibility', db, actor, site, VisibilitySchedulePage, async (tx, s) => {
       const { wallet, all, account } = await buildRunOffers(tx, s, 'standard')
-      const { closed, ...overview } = await visibilityRuns.overview(tx, s, account)
+      const { closed, ...overview } = await visibilityRuns.overview(
+        tx,
+        s,
+        account,
+        registry.planOffers(all),
+      )
       const { payer, offers } = sellable(all, closed)
       const { startMs, endMs } = monthWindowMs(Date.now())
       const schedules = await automation.listSchedules(tx, s, startMs, endMs)
@@ -460,7 +476,7 @@ export function visibilityService(
   // argument this does not even resolve a workspace supplier.
   function schedulePrices() {
     const prices: Record<string, number> = {}
-    for (const offer of registry.offersForScope()) {
+    for (const offer of registry.planOffers(registry.offersForScope())) {
       if (offer.payer === 'operator' && offer.externalMaximumCents !== undefined)
         prices[offer.profile] = offer.externalMaximumCents
     }

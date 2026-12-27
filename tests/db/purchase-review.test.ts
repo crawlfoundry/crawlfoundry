@@ -165,7 +165,7 @@ async function operator(t: TestSystem) {
   const key = randomBytes(32)
   const stub = seRankingStub()
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [t.fixture.owner.subject])
-  const settings = providerSettingsService(t.app, key, providerHub(t.app, key), stub.send)
+  const settings = providerSettingsService(t.app, key, providerHub(t.app, key), stub.check)
   return { settings, key, stub }
 }
 

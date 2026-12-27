@@ -9,13 +9,14 @@ import { VisibilityState } from '@crawlfoundry/contracts/visibility'
 import { QuestionBatchResult } from '@crawlfoundry/contracts/visibility-export'
 import { countAnswers } from '@crawlfoundry/core'
 import { featureClient, ok } from '../features.ts'
-import { visibilityModel } from '../visibility-model.ts'
+import { modelProbe, visibilityModel } from '../visibility-model.ts'
 import { product } from './product.ts'
 import { saleClosed } from './sale-closed.ts'
 
 await test('operator-paid requests show the direct maximum once and in the shared schedule', async () => {
   const sent: string[] = []
   const providers: Record<string, unknown> = {
+    externalSend: modelProbe,
     visibility: {
       transports: {
         openrouter: () => {

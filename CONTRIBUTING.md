@@ -14,6 +14,8 @@ On Linux the browsers also need their system libraries.
 `corepack pnpm dev` starts the disposable demo on port 3100, see [the overview](README.md#try-the-demo). `corepack pnpm dev:local` starts a persistent installation on port 3101 for one person. Its database, keys and settings live in `CrawlFoundry/developer` under the local application data directory. Keep that directory private and make your own backup of data you rely on.
 
 - Stop with Ctrl+C or `corepack pnpm dev:stop`.
+- Local automatic backups need PostgreSQL 18 `pg_dump` and `pg_restore`. Setup always reports `backup` from the same state as `GET /operator/backup`. Missing tools mean `unavailable`. Waiting for the first verified backup is normal.
+- Agent and backup notices use the operator account language. An account without a saved choice receives both languages in one email.
 - After a schema change run `corepack pnpm dev:update` while stopped. It refuses outstanding jobs and copies the database inside the same cluster first. If it is interrupted, run it again.
 - The agents of the Action Center run with it. They call models through the account under **Settings → Operator → Providers** and spend real money, but only for a start or schedule somebody confirmed. `CF_AGENT_WORKER=0` leaves them out. The demo has them only with `CF_AGENT_WORKER=1`.
 

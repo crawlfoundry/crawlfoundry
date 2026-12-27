@@ -1,3 +1,4 @@
+import type { StartDetails } from '@crawlfoundry/contracts/reasons'
 import type { SourceFailure } from '@crawlfoundry/contracts/sources'
 import type {
   ConflictReason,
@@ -16,6 +17,7 @@ export type FaultDetails = {
   callWith?: string
   // Why the state changed, only with conflict and detail_expired. consent_missing only with not_shared.
   reason?: ConflictReason
+  start?: StartDetails
   newMaximumCents?: number
   // What fixes the watched keywords, only with forbidden and limit_reached.
   watching?: WatchingIssue

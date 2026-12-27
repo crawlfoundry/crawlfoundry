@@ -9,12 +9,13 @@ import { usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { compact } from './keyword-library-rail.tsx'
 import { useStages } from './keyword-library-stages.ts'
+import type { Quadrant } from './keyword-library-state.ts'
 import { intentKey } from './keyword-library-table.tsx'
 
 // The opportunity matrix: difficulty against search volume (log scale) as
 // bubbles of the folded server grid. The medians split it into four quadrants,
 // each a filter for the table below.
-export type Quadrant = 'quick' | 'big' | 'niche' | 'hold'
+
 const quadrantKey = {
   quick: 'klQuadQuick',
   big: 'klQuadBig',
@@ -41,15 +42,6 @@ export function useScatter(filter: BulkFilter, enabled: boolean) {
     enabled,
   )
 }
-// Volume and difficulty ranges of a quadrant, as the address keeps them.
-export function quadrantRange(q: Quadrant, median: { volume: number; difficulty: number }) {
-  const high = q === 'quick' || q === 'big'
-  const easy = q === 'quick' || q === 'niche'
-  return {
-    volume: high ? [median.volume, null] : [null, Math.max(0, median.volume - 1)],
-    difficulty: easy ? [null, Math.max(0, median.difficulty - 1)] : [median.difficulty, null],
-  } as const
-}
 
 // Ticks of the log volume axis: whole decades, with 2 and 5 between them when
 // the range spans few decades.
@@ -61,7 +53,7 @@ export function volumeTicks(low: number, high: number) {
   return ticks
 }
 // The volume and difficulty a cell covers, to light up its rows in the table.
-export type CellRange = { volume: [number, number]; difficulty: [number, number] | null }
+export type CellRange = { x: number | null; y: number }
 
 export function OpportunityMatrix({
   data,
@@ -116,11 +108,7 @@ export function OpportunityMatrix({
   const ticks = data.volume.length ? volumeTicks(data.volume[0] ?? 1, data.volume.at(-1) ?? 10) : []
   function enter(cell: NonNullable<typeof hover>) {
     setHover(cell)
-    light({
-      volume: [data.volume[cell.y] ?? 0, data.volume[cell.y + 1] ?? 0],
-      difficulty:
-        cell.x === null ? null : [data.difficulty[cell.x] ?? 0, data.difficulty[cell.x + 1] ?? 100],
-    })
+    light(cell)
   }
   function leave() {
     setHover(undefined)
@@ -134,7 +122,7 @@ export function OpportunityMatrix({
           variant="ghost"
           className={'km-quad ' + q}
           aria-pressed={active === q}
-          disabled={!data.median}
+          disabled={!data.median || !data.quadrants[q]}
           onClick={() => pick(active === q ? undefined : q)}
         >
           <span>{t(quadrantKey[q])}</span>

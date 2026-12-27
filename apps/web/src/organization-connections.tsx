@@ -6,7 +6,9 @@ import type {
   Service,
   SiteConnections,
 } from '@crawlfoundry/contracts/connections'
+import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { GoogleProvider } from '@crawlfoundry/contracts/google'
+import type { Provider } from '@crawlfoundry/contracts/sources'
 import {
   Button,
   DataTable,
@@ -27,7 +29,11 @@ import { ConnectionAccounts } from './connection-accounts.tsx'
 import { serviceOrder, services, serviceState, useConnectionOverview } from './connection-overview.ts'
 import { usePage, type Route, type Search } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
-import { GooglePicker } from './google-picker.tsx'
+import { useConnect, windowOf } from './connect-visit.ts'
+import { IndexNowDialog } from './index-now-connection.tsx'
+import { InSite } from './in-site.tsx'
+import { RepositoryWindow } from './repository-connect.tsx'
+import { SiteQuestion } from './site-question.tsx'
 import type { Label } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { pagerText } from './overview-pager.ts'
@@ -58,19 +64,13 @@ function Overview({
   const { t } = page
   const { site } = usePage()
   const query = useConnectionOverview(page.view.organization, {})
-  const [adding, add] = useState<GoogleProvider>()
   const [managing, manage] = useState<GoogleProvider>()
   const [focus, aim] = useState<Focus>({ filter: 'all', service: undefined })
-  const list = useRef<HTMLDivElement>(null)
-  // The tile above answers in the list below, so the list comes into view.
-  const show = (service: Service, filter: Filter) => {
-    aim({ service, filter })
-    list.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }
+  const start = useStart(page)
   return (
     <ResultPanel query={query}>
       {({ counts, waiting, troubled, providers, found }) => {
-        const google = accounts.gsc.length + accounts.ga4.length > 0
+        const signedIn = accounts.gsc.length + accounts.ga4.length > 0
         const used = serviceOrder.some((key) => counts[key] || waiting[key] || troubled[key])
         const measures = !!site.modules?.includes('monitoring')
         const searches = !!site.modules?.includes('googleSearch')
@@ -84,13 +84,10 @@ function Overview({
                 name={t('msSearch')}
                 used={counts.gsc}
                 trouble={troubled.gsc}
-                show={show}
                 off={!searches}
-                action={
-                  accounts.gsc.length
-                    ? { label: 'vbManage', run: () => manage('gsc') }
-                    : searches && { label: 'vbConnect', run: () => add('gsc') }
-                }
+                start={start.open}
+                total={without('gsc')}
+                action={accounts.gsc.length > 0 && { label: 'vbManage', run: () => manage('gsc') }}
               />
               <Tile
                 service="analytics"
@@ -98,13 +95,11 @@ function Overview({
                 text="vbAnalyticsText"
                 used={analytics.connected}
                 trouble={analytics.attention}
-                show={show}
                 off={!measures}
-                action={
-                  accounts.ga4.length
-                    ? { label: 'vbManage', run: () => manage('ga4') }
-                    : measures && { label: 'vbConnect', run: () => add('ga4') }
-                }
+                start={start.open}
+                provider="ga4"
+                total={without('analytics')}
+                action={accounts.ga4.length > 0 && { label: 'vbManage', run: () => manage('ga4') }}
               />
               <Tile
                 service="analytics"
@@ -113,7 +108,7 @@ function Overview({
                 used={counts.analytics - analytics.connected}
                 waiting={waiting.analytics}
                 trouble={troubled.analytics - analytics.attention}
-                show={show}
+                start={start.open}
                 off={!measures}
                 total={without('analytics')}
               />
@@ -125,7 +120,7 @@ function Overview({
                   used={counts[service]}
                   waiting={waiting[service]}
                   trouble={troubled[service]}
-                  show={show}
+                  start={start.open}
                   off={service === 'bing' && !searches}
                   total={without(service)}
                 />
@@ -136,11 +131,14 @@ function Overview({
                 unit="vbProjects"
                 used={counts.github}
                 trouble={troubled.github}
-                show={show}
-                action={{
-                  label: counts.github ? 'vbManage' : 'vbConnect',
-                  to: ['/org/einstellungen', { s: 'github' }],
-                }}
+                start={start.open}
+                total={without('github')}
+                action={
+                  counts.github > 0 && {
+                    label: 'vbManage',
+                    to: ['/org/einstellungen', { s: 'github' }],
+                  }
+                }
               />
               {page.data.directory?.operator && (
                 <>
@@ -163,12 +161,10 @@ function Overview({
         )
         return (
           <>
-            {google || used ? (
+            {signedIn || used ? (
               <>
                 {tiles}
-                <div ref={list}>
-                  <SiteList page={page} focus={focus} aim={aim} />
-                </div>
+                <SiteList page={page} focus={focus} aim={aim} start={start.open} />
               </>
             ) : (
               <>
@@ -186,8 +182,8 @@ function Overview({
                   note={t('vbNoneText')}
                   action={
                     searches && (
-                      <Button variant="primary" icon="plug" onClick={() => add('gsc')}>
-                        {t('vbGoogle')}
+                      <Button variant="primary" icon="plug" onClick={() => start.open('gsc')}>
+                        {t('gcConnect')}
                       </Button>
                     )
                   }
@@ -195,7 +191,6 @@ function Overview({
                 {tiles}
               </>
             )}
-            {adding && <GooglePicker provider={adding} close={() => add(undefined)} />}
             {managing && (
               <ConnectionAccounts
                 provider={managing}
@@ -205,17 +200,67 @@ function Overview({
                   (managing === 'gsc' ? searches : measures) &&
                   (() => {
                     manage(undefined)
-                    add(managing)
+                    start.open(managing === 'gsc' ? 'gsc' : 'analytics', { provider: managing })
                   })
                 }
                 close={() => manage(undefined)}
               />
             )}
+            {start.window}
           </>
         )
       }}
     </ResultPanel>
   )
+}
+
+// Every button of this page opens the window of its service right here, for one website or after
+// the question for which one.
+type Way = { row?: SiteConnections; provider?: Provider; broken?: boolean }
+type Start = (service: Service, way?: Way) => void
+function useStart(page: OrganizationPage) {
+  const { t, data } = page
+  const connect = useConnect()
+  const [here, set] = useState<{
+    service: 'indexNow' | 'github'
+    site: WorkspaceId | undefined
+    broken: boolean
+  }>()
+  const open: Start = (service, { row, provider, broken = false } = {}) => {
+    const how = { site: row?.workspaceId ?? null, change: broken && !row }
+    if (service === 'gsc') connect('google', how)
+    else if (service === 'bing') connect('bing', how)
+    else if (service === 'analytics') {
+      // Whatever already counts there has a window of its own.
+      const [word, more] = windowOf(row ? (row.provider ?? 'tracking') : (provider ?? 'tracking'))
+      connect(broken && !row ? 'visitors' : word, { ...more, ...how })
+    } else if (service !== 'programs') set({ service, site: row?.workspaceId, broken })
+  }
+  const close = () => set(undefined)
+  const site = data.sites.find((item) => item.workspaceId === here?.site)
+  const window =
+    here && !here.site ? (
+      <SiteQuestion
+        name={t(services[here.service].name)}
+        service={here.service}
+        broken={here.broken}
+        organization={page.view.organization}
+        choose={(next) => set({ ...here, site: next })}
+        close={close}
+      />
+    ) : (
+      here &&
+      site && (
+        <InSite site={site}>
+          {here.service === 'github' ? (
+            <RepositoryWindow close={close} />
+          ) : (
+            <IndexNowDialog close={close} />
+          )}
+        </InSite>
+      )
+    )
+  return { open, window }
 }
 
 type Action = { label: Label } & ({ run: () => void } | { to: [Route, Search] })
@@ -230,7 +275,8 @@ function Tile({
   trouble = 0,
   total,
   off = false,
-  show,
+  start,
+  provider,
   action,
 }: {
   service?: Service
@@ -245,11 +291,14 @@ function Tile({
   total?: number
   // The module of this service is switched off for the organization.
   off?: boolean
-  show?: (service: Service, filter: Filter) => void
+  start?: Start
+  provider?: Provider
+  // What the organization manages for this service as a whole.
   action?: Action | false
 }) {
   const { t, href, go, site } = usePage()
-  const missing = service && show && !off && !!total
+  const missing = service && start && !off && !!total
+  const broken = service && start && !off && trouble > 0
   return (
     <li>
       <span className="service-mark">{icon && <Icon name={icon} />}</span>
@@ -258,15 +307,11 @@ function Tile({
         <span className="sub">
           {off ? (
             t('vbOff')
-          ) : trouble > 0 && service && show ? (
-            <Button
-              variant="link"
-              className="service-trouble"
-              title={t('vbTroubleTip')}
-              onClick={() => show(service, 'attention')}
-            >
+          ) : trouble > 0 ? (
+            <span className="service-state" data-tone="bad">
+              <Icon name="error" />
               {t('vbTrouble', { count: trouble })}
-            </Button>
+            </span>
           ) : used ? (
             <span className="service-state" data-tone="good">
               <Icon name="done" />
@@ -295,15 +340,23 @@ function Tile({
           {t(action.label)}
         </Button>
       ) : (
-        missing && (
+        missing &&
+        !broken && (
           <Button
-            title={t('vbConnectTip', { name })}
             aria-label={t('vbConnectOf', { name })}
-            onClick={() => show(service, 'missing')}
+            onClick={() => start(service, { ...(provider && { provider }) })}
           >
             {t('vbConnect')}
           </Button>
         )
+      )}
+      {broken && (
+        <Button
+          aria-label={t('vbActionOf', { action: t('vbFix'), name })}
+          onClick={() => start(service, { broken: true })}
+        >
+          {t('vbFix')}
+        </Button>
       )}
     </li>
   )
@@ -323,10 +376,12 @@ function SiteList({
   page,
   focus: { filter, service },
   aim,
+  start,
 }: {
   page: OrganizationPage
   focus: Focus
   aim: (focus: Focus) => void
+  start: Start
 }) {
   const { t, locale, data } = page
   const org = page.view.organization
@@ -527,7 +582,9 @@ function SiteList({
                   />
                 )}
               </div>
-              {row && <SiteDetail key={row.workspaceId} page={page} row={row} close={close} />}
+              {row && (
+                <SiteDetail key={row.workspaceId} page={page} row={row} start={start} close={close} />
+              )}
             </div>
           </Panel>
         )
@@ -540,10 +597,12 @@ function SiteList({
 function SiteDetail({
   page,
   row,
+  start,
   close,
 }: {
   page: OrganizationPage
   row: SiteConnections
+  start: Start
   close: () => void
 }) {
   const { t, locale, href, data, openSite, go } = page
@@ -551,16 +610,8 @@ function SiteDetail({
   useEffect(() => heading.current?.focus({ preventScroll: true }), [])
   const site = data.sites.find((item) => item.workspaceId === row.workspaceId)
   const org = page.view.organization
-  const place = (key: Service): [Route, Search] | undefined => {
-    if (key === 'github') return ['/org/einstellungen', { org: org.organizationId, s: 'github' }]
-    if (key === 'programs')
-      return org.role === 'owner'
-        ? ['/einstellungen', { site: row.workspaceId, s: 'access' }]
-        : undefined
-    if (key === 'gsc' || key === 'analytics')
-      return ['/uebersicht', { site: row.workspaceId, tab: key === 'gsc' ? 'google' : 'besucher' }]
-    return ['/einstellungen', { site: row.workspaceId, s: 'connections' }]
-  }
+  // Who works on a website is no service to connect, so this one leads to its own page.
+  const programs: [Route, Search] = ['/einstellungen', { site: row.workspaceId, s: 'access' }]
   const visit = ([route, search]: [Route, Search]) => {
     if (search.site && site) openSite(site, route, search)
     else go(route, search)
@@ -598,10 +649,10 @@ function SiteDetail({
           const state = serviceState(t, locale, row, key)
           const { icon, name } = services[key]
           const off = row.services[key].state === 'off'
-          const target = off || !site ? undefined : place(key)
           const label = t(
-            state.tone === 'bad' ? 'vbFix' : state.tone === 'open' ? 'vbConnect' : 'vbView',
+            state.tone === 'bad' ? 'vbFix' : state.tone === 'open' ? 'vbConnect' : 'vbManage',
           )
+          const about = t('vbActionOf', { action: label, name: t(name) })
           return (
             <li key={key}>
               <span className="service-mark">
@@ -613,16 +664,24 @@ function SiteDetail({
                   {state.long}
                 </span>
               </span>
-              {target && (
-                <Button
-                  variant="link"
-                  aria-label={t('vbActionOf', { action: label, name: t(name) })}
-                  href={href(...target)}
-                  onClick={() => visit(target)}
-                >
-                  {label}
-                </Button>
-              )}
+              {off || !site
+                ? null
+                : key === 'programs'
+                  ? org.role === 'owner' && (
+                      <Button
+                        variant="link"
+                        aria-label={about}
+                        href={href(...programs)}
+                        onClick={() => visit(programs)}
+                      >
+                        {label}
+                      </Button>
+                    )
+                  : site.canManage && (
+                      <Button variant="link" aria-label={about} onClick={() => start(key, { row })}>
+                        {label}
+                      </Button>
+                    )}
             </li>
           )
         })}

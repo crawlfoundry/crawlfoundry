@@ -1,5 +1,5 @@
 import { Answer } from '@crawlfoundry/contracts/documents'
-import { answerFindings, answerRule } from '@crawlfoundry/contracts/visibility'
+import { answerFindings, answerPages, answerRule } from '@crawlfoundry/contracts/visibility'
 import { sqlState, visibilityEvidence, type Database } from '@crawlfoundry/database'
 import { logEvent } from './log.ts'
 
@@ -39,13 +39,17 @@ async function countSite(db: Database, site: Site) {
     logEvent('warn', 'visibility.answer_unreadable', { operationId: id })
     return { id, version, unreadable: true as const }
   }
-  const counts = site.answers.map(({ id, version, body, brand }) => {
+  const counts = site.answers.map(({ id, version, body, brand, origin }) => {
     const answer = Answer.safeParse(body)
     return answer.success && brand !== null
       ? {
           id,
           version,
-          ...answerFindings(answer.data, { domain: site.domain, brand, spelling: site.own }, rivals),
+          ...answerFindings(
+            answerPages(answer.data, origin),
+            { domain: site.domain, brand, spelling: site.own },
+            rivals,
+          ),
         }
       : unreadable({ id, version })
   })

@@ -29,13 +29,13 @@ import {
   type IndexStatusFilter,
   type IndexWatch,
 } from '@crawlfoundry/contracts/index-monitor'
-import type { Connection, SourceState } from '@crawlfoundry/contracts/sources'
+import type { Connection } from '@crawlfoundry/contracts/sources'
 import { useWorkspaceSchedules } from './automation-api.ts'
 import { AutomationModal } from './automation-modal.tsx'
 import { usePage, type Search } from './context.ts'
 import { exportRows } from './delimited.ts'
 import { useCommand, ResultPanel } from './feature-state.tsx'
-import { GooglePicker } from './google-picker.tsx'
+import { useConnect } from './connect-visit.ts'
 import { SitemapReport } from './google-index.tsx'
 import { inspectionSource } from './google-index-history.tsx'
 import { CheckDialog, PageDialog, StartDialog } from './index-monitor-dialogs.tsx'
@@ -112,18 +112,16 @@ function Coverage({ watch }: { watch: IndexWatch }) {
 function Progress({
   watch,
   source,
-  state,
   check,
 }: {
   watch: IndexWatch
   source: Connection
-  state: SourceState
   check: () => void
 }) {
   const { t, locale } = usePage()
   const { command } = useIndexCommands()
   const { run, pending, problem } = useCommand(source.id)
-  const [connecting, connect] = useState(false)
+  const connect = useConnect()
   const n = (value: number) => value.toLocaleString(locale)
   const { pause, round, quota } = watch
   const send = (action: 'pause' | 'resume') =>
@@ -163,7 +161,7 @@ function Progress({
                 {t('ixResume')}
               </Button>
             ) : (
-              <Button variant="primary" onClick={() => connect(true)}>
+              <Button variant="primary" onClick={() => connect('google', { change: true })}>
                 {t('ixReconnect')}
               </Button>
             )}
@@ -185,14 +183,6 @@ function Progress({
           </>
         )}
       </div>
-      {connecting && (
-        <GooglePicker
-          provider="gsc"
-          state={state}
-          close={() => connect(false)}
-          complete={() => connect(false)}
-        />
-      )}
     </Panel>
   )
 }
@@ -532,7 +522,7 @@ type Open =
   | { kind: 'start'; offer: NonNullable<IndexState['offer']> }
   | { kind: 'check' }
   | { kind: 'page'; page: number }
-function Monitor({ source, state }: { source: Connection; state: SourceState }) {
+function Monitor({ source }: { source: Connection }) {
   const { t, search, go } = usePage()
   const draft = useInspectionDraft()
   const query = useIndexState(source.id)
@@ -554,12 +544,7 @@ function Monitor({ source, state }: { source: Connection; state: SourceState }) 
               <div className="ix-top">
                 <Coverage watch={watch} />
                 <div className="ix-side">
-                  <Progress
-                    watch={watch}
-                    source={source}
-                    state={state}
-                    check={() => show({ kind: 'check' })}
-                  />
+                  <Progress watch={watch} source={source} check={() => show({ kind: 'check' })} />
                   <Moves watch={watch} />
                 </div>
               </div>
@@ -598,7 +583,7 @@ export function AuditGoogleIndex() {
         return (
           <>
             {source ? (
-              <Monitor key={source.id + (search.entry ?? '')} source={source} state={state} />
+              <Monitor key={source.id + (search.entry ?? '')} source={source} />
             ) : (
               <Notice tone="amber" icon="warning" title={t('giPickAccess')} />
             )}

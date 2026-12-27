@@ -5,6 +5,7 @@ import { Statement, type StatementArea } from '@crawlfoundry/contracts/website-k
 import { CompanyOverview } from '@crawlfoundry/contracts/company'
 import { countOf, keyOf } from '../../apps/web/src/knowledge-brief-api.ts'
 import {
+  editLabel,
   isLong,
   isOpen,
   marked,
@@ -38,6 +39,12 @@ const board = (items: Statement[]) => ({
   })),
 })
 const texts = (rows: Statement[]) => rows.map(({ text }) => text)
+
+await test('old statements have no editor and a change identifies only the viewer', () => {
+  assert.equal(row('offer', 'Rosen').edit, undefined)
+  assert.equal(editLabel(row('offer', 'Rosen', { edit: 'mine' })), 'kxEditedByYou')
+  assert.equal(editLabel(row('offer', 'Rosen', { edit: 'other' })), 'kxEdited')
+})
 
 await test('a changed statement leads its area and stands in for the old one', () => {
   const profile = row('offer', 'Rosen', { state: 'confirmed', field: 'offer', updatedAt: 9 })
@@ -97,11 +104,12 @@ await test('everything is confirmed in parts, a refused one never holds up the o
     change(old, 'Lübeck'),
   ]
   const manager = confirmations(rows, true)
-  assert.deepEqual([manager.items.length, manager.choice, manager.managers], [245, 1, 0])
+  assert.deepEqual([manager.items.length, manager.choice, manager.managers], [244, 2, 0])
+  assert.ok(manager.items.every((item) => item.replace?.id !== old.id))
   // The fields of the profile share a version, so they go together and first.
   assert.deepEqual(manager.items[0]?.replace, key(profile))
   const editor = confirmations(rows, false)
-  assert.deepEqual([editor.items.length, editor.choice, editor.managers], [244, 1, 1])
+  assert.deepEqual([editor.items.length, editor.choice, editor.managers], [243, 2, 1])
 
   const conflict = new Error('conflict')
   const changed = new Set([plain[5]!.id, plain[180]!.id])
@@ -126,9 +134,9 @@ await test('everything is confirmed in parts, a refused one never holds up the o
     assert.ok(sent.every((size) => size <= partSize))
     return { left, done, sent }
   }
-  assert.deepEqual(await run(() => undefined), { left: 0, done: 245, sent: [100, 100, 45] })
+  assert.deepEqual(await run(() => undefined), { left: 0, done: 244, sent: [100, 100, 44] })
   const some = await run((part) => (part.some(({ id }) => changed.has(id)) ? conflict : undefined))
-  assert.deepEqual([some.left, some.done], [2, 243])
+  assert.deepEqual([some.left, some.done], [2, 242])
   assert.ok(some.sent.length < 35, 'halving needs few requests: ' + some.sent.length)
   // Anything else than a conflict ends it.
   await assert.rejects(

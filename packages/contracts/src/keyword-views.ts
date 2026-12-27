@@ -85,6 +85,7 @@ export const SavedViewState = z.strictObject({
   localState: FilterFields.shape.localState,
   positionMin: FilterFields.shape.positionMin,
   positionMax: FilterFields.shape.positionMax,
+  cpcCurrency: FilterFields.shape.cpcCurrency,
   cpcMin: FilterFields.shape.cpcMin,
   cpcMax: FilterFields.shape.cpcMax,
   potentialMin: FilterFields.shape.potentialMin,

@@ -17,6 +17,7 @@ import { downloadBlob } from './delimited.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { rankingOptions } from './period-range.ts'
 import {
+  countryText,
   monthText,
   placeText,
   sameSubject,
@@ -240,7 +241,9 @@ function Course({
   const high = Math.ceil(worst / step) * step
   const missing = data.months.slice(0, -1).some(({ at }) => at === null)
   const blank = months.map(({ at }) => at === null)
-  const newest = data.months.findLast(({ at }) => at !== null)?.at
+  const latest = data.months.findLast(({ at }) => at !== null)
+  const archive = new Set(months.filter((m) => m.archive).map((m) => m.month))
+  const monthLabel = (month: string) => monthText(month, locale) + (archive.has(month) ? ' *' : '')
   const place = placeText({ ...subject, town: data.town }, locale, t)
   return (
     <>
@@ -285,7 +288,10 @@ function Course({
                 ticks: [1, ...(high > 20 ? [10] : [5, 10]), ...(high > 10 ? [high] : [])],
               }}
               format={(value) => String(Math.round(value))}
-              dayText={(month) => monthText(month, locale)}
+              dayText={monthLabel}
+              dayHint={(month) =>
+                monthLabel(month) + (archive.has(month) ? ' · ' + t('srpArchive') : '')
+              }
               label={t('srpMonthly')}
               blank={{ days: blank, text: t('srpNotFetched') }}
               ends
@@ -299,7 +305,10 @@ function Course({
           <CourseTable {...{ months, from }} sites={sites} />
           {command.problem}
           <footer className="srp-foot">
-            <span className="page-stand">{t(blank.some(Boolean) ? 'srpGapsAndBlank' : 'srpGaps')}</span>
+            <span className="page-stand">
+              {t(blank.some(Boolean) ? 'srpGapsAndBlank' : 'srpGaps')}
+              {archive.size > 0 && ' * ' + t('srpArchive')}
+            </span>
             {data.running ? (
               <span className="srp-onway" role="status">
                 <Icon name="loading" />
@@ -329,7 +338,13 @@ function Course({
         </section>
       </div>
       <p className="page-stand">
-        {newest && t('srpCourseStand', { date: displayDate(newest, locale), place })}
+        {latest?.at &&
+          t('srpCourseStand', {
+            date: displayDate(latest.at, locale),
+            place: latest.archive
+              ? countryText(subject.market, locale) + ' · ' + t('srpArchive')
+              : place,
+          })}
       </p>
     </>
   )
@@ -352,9 +367,10 @@ function CourseTable({
         <thead>
           <tr>
             <th scope="col">{t('srpSite')}</th>
-            {months.map(({ month }) => (
+            {months.map(({ month, archive }) => (
               <th key={month} scope="col">
                 {monthText(month, locale)}
+                {archive && ' · ' + t('srpArchive')}
               </th>
             ))}
           </tr>

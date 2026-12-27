@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { capabilities } from '@crawlfoundry/server/capabilities'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import { setup } from '../setup.ts'
 import { changedTables, furnished, storedRows } from './angriff-fixture.ts'
 

@@ -177,10 +177,21 @@ export const paymentMessages = {
   payTested: ['Zuletzt geprüft', 'Last checked'],
   payNotSetUp: ['Nicht eingerichtet', 'Not set up'],
   payRetired: ['Ersetzt', 'Replaced'],
-  payAfterCopy: ['Nach der Wiederherstellung neu speichern', 'Save again after the restore'],
+  payAfterCopy: [
+    'Schlüssel nach der Wiederherstellung neu eintragen',
+    'Enter the key again after the restore',
+  ],
   payOn: ['Eingeschaltet', 'On'],
-  payOff: ['Ausgeschaltet', 'Off'],
   payFailed: ['Prüfung fehlgeschlagen', 'Check failed'],
+  payInvalidKey: ['Der Schlüssel ist ungültig. Ersetze ihn.', 'The key is invalid. Replace it.'],
+  payRefundRead: [
+    'Der Schlüssel darf Erstattungen nicht lesen. Erlaube das beim Anbieter.',
+    'The key cannot read refunds. Allow this at the provider.',
+  ],
+  payRefundRight: [
+    'Der Schlüssel darf kein Geld erstatten. Erlaube Erstattungen beim Anbieter.',
+    'The key cannot issue refunds. Allow refunds at the provider.',
+  ],
   payUnusable: ['{amount}, nicht nutzbar', '{amount}, not usable'],
   payRecent: ['Letzte Zahlungen', 'Recent payments'],
   payEnter: ['Eintragen', 'Enter'],
@@ -266,57 +277,20 @@ export const paymentMessages = {
     'The key was refused, or it lacks permissions.',
   ],
   payDown: [
-    'Der Anbieter ist gerade nicht erreichbar. Der Zugang ist gespeichert, aber ausgeschaltet.',
-    'The provider cannot be reached right now. The access is stored, but switched off.',
+    'Der Anbieter ist gerade nicht erreichbar. Geändert wurde nichts. Versuche es gleich noch einmal.',
+    'The provider cannot be reached right now. Nothing was changed. Try again in a moment.',
   ],
   payInvalid: [
     'Der Anbieter kennt diese Angaben nicht. Prüfe Schlüssel, Produkt und ob beides zu Test oder Echtbetrieb gehört.',
     'The provider does not know these details. Check the key, the product and whether both belong to test or live.',
   ],
   payDisable: ['Ausschalten', 'Switch off'],
-  payDisableText: [
-    'Neue Käufe über {provider} sind dann nicht mehr möglich. Begonnene Zahlungen werden weiter gebucht.',
-    'New purchases with {provider} are no longer possible. Payments already started are still booked.',
-  ],
-  payRetire: ['Zugang ersetzen', 'Replace access'],
-  payRetireText: [
-    'Danach kannst du ein anderes Konto von {provider} einrichten. Das bisherige bleibt für seine Käufe und Erstattungen erhalten.',
-    'You can then set up another {provider} account. The current one stays for its purchases and refunds.',
-  ],
   payForget: ['Schlüssel löschen', 'Delete key'],
   payForgetText: [
     'Der gespeicherte Schlüssel wird gelöscht. Käufe über dieses Konto von {provider} lassen sich hier danach nicht mehr erstatten.',
     'The stored key is deleted. Purchases through this {provider} account can then no longer be refunded here.',
   ],
-  payStored: ['Gespeichert, endet auf {hint}', 'Stored, ends in {hint}'],
-  payStoredPlain: ['Gespeichert', 'Stored'],
   paySave: ['Speichern', 'Save'],
-  paySwitchOn: ['Prüfen und einschalten', 'Check and switch on'],
-  payKeyFrom: ['Zugangsschlüssel aus {provider}', 'Access key from {provider}'],
-  payProduct: ['Kennung des Guthabenprodukts', 'ID of the balance product'],
-  payNoHook: [
-    'Diese Installation ist von außen nicht erreichbar. Zahlungen werden deshalb bei der Rückkehr des Kunden und einmal am Tag bei {provider} abgefragt.',
-    'This installation cannot be reached from outside. Payments are therefore read from {provider} when the customer returns and once a day.',
-  ],
-  payHook: ['Adresse für Meldungen von {provider}', 'Address for messages from {provider}'],
-  payHookSecret: ['Geheimnis für Meldungen', 'Secret for messages'],
-  payHookLater: [
-    'Nach dem Speichern zeigt dir dieses Fenster die Adresse für Meldungen des Anbieters. Sie macht Buchungen schneller, nötig ist sie nicht.',
-    'After saving, this window shows the address for messages from the provider. It makes bookings faster, but is not required.',
-  ],
-  payAgreed: [
-    'Hinweis: Wann hat {provider} das Guthabenmodell bestätigt?',
-    'Note: When did {provider} confirm the balance model?',
-  ],
-  payTestOperator: [
-    'Testkäufe durchlaufen alles, geben aber nie nutzbares Guthaben. Nur du siehst sie.',
-    'Test purchases run through everything, but never add usable balance. Only you see them.',
-  ],
-  payLiveNote: [
-    'Ab dem Einschalten können Kunden mit echtem Geld bezahlen.',
-    'Once switched on, customers can pay with real money.',
-  ],
-  payLiveOn: ['Kunden können mit echtem Geld bezahlen.', 'Customers can pay with real money.'],
   payApproval: ['Klärung mit dem Steuerberater', 'Confirmation from the tax adviser'],
   payApprovalText: ['Echte Verkäufe sind damit erlaubt.', 'This allows real sales.'],
   payApprovalMissing: [

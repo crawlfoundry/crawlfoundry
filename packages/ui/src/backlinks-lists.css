@@ -357,6 +357,7 @@
 }
 .ln-list-foot > .pager {
   flex: 1;
+  border-top: 0;
 }
 .ln-stand {
   flex: none;
@@ -387,4 +388,16 @@
 }
 .ln-duo.open :is(.ln-strength .bl2-meter, .ln-part-bar) {
   display: none;
+}
+/* A list without a column to choose from starts and ends with the title above it. */
+:is(.ca-keyword-gap, .tk-links) .ln-table :is(td, th):first-child {
+  padding-inline-start: var(--pad);
+}
+:is(.ca-keyword-gap, .tk-links) .ln-table :is(td, th):last-child {
+  padding-inline-end: var(--pad);
+}
+@container links (min-width: 49.31rem) {
+  :is(.ca-keyword-gap, .tk-links) .ln-duo.open {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 3fr);
+  }
 }

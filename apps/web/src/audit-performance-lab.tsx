@@ -3,6 +3,7 @@ import { Badge, Loading, Panel } from '@crawlfoundry/ui'
 import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
 import {
   labStatus,
+  labWorking,
   resourceKeys,
   type AuditPerformance,
   type AuditPerformanceQuery,
@@ -26,8 +27,8 @@ export function usePerformance<Q extends AuditPerformanceQuery>(
   const { client, site, search } = usePage()
   // Rule set 13. The lab values of the device in the address.
   const asked = search.device === 'desktop' ? { ...query, device: 'desktop' as const } : query
-  return useSiteQuery(
-    ['audit-performance', auditId, asked],
+  return useSiteQuery<Perf<Q['part']>>(
+    ['audit-performance', auditId, asked.device, asked],
     async (signal) => {
       const value = await client.performance(auditId, asked, signal)
       if (
@@ -39,6 +40,8 @@ export function usePerformance<Q extends AuditPerformanceQuery>(
       return value as Perf<Q['part']>
     },
     enabled,
+    (data: AuditPerformance) =>
+      labWorking(data.part === 'summary' ? data.summary.lab.state : data.labState),
   )
 }
 
@@ -213,7 +216,7 @@ function ttl(seconds: number, locale: string) {
 
 // Lab metrics of one page with its load timeline, bytes and concrete diagnostics.
 export function LabDetail({ detail }: { detail: LabMeasurement }) {
-  const { t, locale } = usePage()
+  const { t, locale, search } = usePage()
   const phases = detail.lcpPhases ? phaseRows(detail.lcpPhases, t) : null
   const bytes = transferRows(detail.transfer)
   return (
@@ -224,7 +227,11 @@ export function LabDetail({ detail }: { detail: LabMeasurement }) {
     >
       <Figures
         items={[
-          [t('pfScore'), detail.score + '/100', scoreTone(detail.score)],
+          [
+            t(search.device === 'desktop' ? 'pfDesktopScore' : 'pfScore'),
+            detail.score + '/100',
+            scoreTone(detail.score),
+          ],
           ['LCP', duration(detail.lcp, locale), metricTone('lcp', detail.lcp)],
           ['TBT', duration(detail.tbt, locale), metricTone('tbt', detail.tbt)],
           ['CLS', cls(detail.cls, locale), metricTone('cls', detail.cls)],
@@ -292,7 +299,7 @@ export function PagePerformance({ auditId, urlId }: { auditId: AuditId; urlId: U
   const query = usePerformance(auditId, { part: 'page', urlId })
   // Shared with the performance tab. Without a lab browser no page is sampled.
   const summary = usePerformance(auditId, { part: 'summary' })
-  const disabled = summary.data?.summary.lab.state === 'disabled'
+  const state = query.data?.labState ?? summary.data?.summary.lab.state
   // Runs before the performance record answer not found. They keep the other blocks.
   if (query.error instanceof RequestError && query.error.code === 'not_found') return null
   if (!query.data) return <QueryState query={query} />
@@ -307,7 +314,11 @@ export function PagePerformance({ auditId, urlId }: { auditId: AuditId; urlId: U
         detail?.state === 'failed' ? (
           <Badge tone="amber">{t(`pfFail_${detail.reason}`)}</Badge>
         ) : (
-          <span className="sub">{t(disabled ? 'pfState_disabled' : 'pfNotSampled')}</span>
+          <span className="sub">
+            {t(
+              state && (labWorking(state) || state === 'disabled') ? `pfState_${state}` : 'pfNotSampled',
+            )}
+          </span>
         )
       }
     >

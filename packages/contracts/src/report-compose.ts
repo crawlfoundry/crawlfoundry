@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AuditId, PackageId, Site, WorkspaceId } from './access.ts'
 import { Window } from './analytics.ts'
-import { ImpactMeasurement } from './agents.ts'
+import { ReportImpact } from './report-sections.ts'
 import { AuditSummary } from './audit.ts'
 import {
   DocumentId,
@@ -11,6 +11,7 @@ import {
   Report,
   type ReportBrand,
   ReportChapter,
+  ReportComparison,
 } from './documents.ts'
 import { SerpType } from './keywords.ts'
 import { comparedWindow } from './measured-calendar.ts'
@@ -60,7 +61,7 @@ export const ReportSettings = z.strictObject({
   depth: z.enum(['changes', 'full']),
   layout: z.enum(['letter', 'ledger', 'cards']),
   chapters: reportChapters,
-  compare: z.enum(['previous', 'year', 'none']),
+  compare: ReportComparison,
 })
 export type ReportSettings = z.infer<typeof ReportSettings>
 export const defaultReportSettings = (language: ReportLanguage): ReportSettings => ({
@@ -220,7 +221,6 @@ export const withheldChapters = (withheld: z.infer<typeof WithheldGroups> = {}) 
     const reason = withheld[group]
     return reason ? groupChapters(group).map((chapter) => ({ chapter, reason })) : []
   })
-const ReportImpact = ImpactMeasurement.pick({ state: true, readAt: true, before: true, after: true })
 export const ReportSnapshot = z.strictObject({
   withheld: WithheldGroups.optional(),
   site: z.strictObject({
@@ -267,6 +267,7 @@ export const ReportSnapshot = z.strictObject({
     ranks: Ranks.optional(),
     rival: z
       .strictObject({
+        id: DocumentId.optional(),
         domain: Site.shape.domain,
         market: z.string().regex(/^[A-Z]{2}$/),
         language: z.string().min(2).max(10),
@@ -301,6 +302,7 @@ export const ReportSnapshot = z.strictObject({
         ),
       })
       .optional(),
+    localTotals: z.strictObject({ total: count, points: count, top: count }).optional(),
     local: z
       .array(
         z.strictObject({
@@ -363,6 +365,14 @@ const comparedDays = (period: Window | undefined, compare: Baseline) =>
     : period && compare !== 'none'
       ? comparedWindow(period, compare)
       : null
+
+export function reportTitle(language: ReportLanguage, theme: Report['theme'], period?: Window) {
+  return (
+    reportText(language)(theme === 'work' ? 'rsTitleWork' : 'rpDefault') +
+    (period ? ' · ' + periodLabel(period, language) : '')
+  )
+}
+
 // The one place a report is put together: create dialog, preview, API and scheduled editions.
 export function composeReport(
   site: ReportSite,
@@ -413,13 +423,22 @@ export function composeReport(
       : found.length
         ? found
         : quiet
+  const defaultIntro = t('rpDefaultIntro', { domain: site.domain })
+  const defaultTitle = reportTitle(language, theme, period)
   const body = Report.safeParse({
     kind: 'report',
+    ...(chosen.some((c) => c.chapter === 'rivals') &&
+      readings.rival?.id && { rival: readings.rival.id }),
     language,
     ...(layout && { layout }),
     theme,
     depth,
-    intro: intro ?? t('rpDefaultIntro', { domain: site.domain }),
+    intro: intro ?? defaultIntro,
+    compare: settings.compare,
+    generatedText:
+      !texts?.length &&
+      (intro ?? defaultIntro) === defaultIntro &&
+      (title ?? defaultTitle) === defaultTitle,
     period,
     sections: chosen.map(({ chapter, section }) => {
       const own = texts?.find((text) => text.chapter === chapter)
@@ -433,10 +452,7 @@ export function composeReport(
     ...(brand && { brand }),
   })
   return {
-    title:
-      title ??
-      t(theme === 'work' ? 'rsTitleWork' : 'rpDefault') +
-        (period ? ' · ' + periodLabel(period, language) : ''),
+    title: title ?? defaultTitle,
     body: body.success ? body.data : null,
     compare: comparedDays(period, settings.compare),
     chapters,

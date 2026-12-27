@@ -34,6 +34,24 @@ services:
       interval: 10s
       timeout: 8s
       retries: 12
+  backup:
+    <<: *locked
+    image: ${CF_APP_IMAGE:?}
+    pull_policy: never
+    user: '1000:1000'
+    command: ['src/backup.mjs']
+    profiles: [backup]
+    secrets: [backup-key, backup-password, backup-profile]
+    networks: [state]
+    volumes:
+      - backups:/var/lib/cf-backups
+      - backup-check:/var/lib/cf-check
+      - ./web/assets:/srv/crawl/assets:ro
+    mem_limit: 768m
+    shm_size: 128m
+    depends_on:
+      postgres: { condition: service_healthy }
+    stop_grace_period: 5m
   valkey:
     <<: *locked
     image: ${CF_VALKEY_IMAGE:?}
@@ -108,6 +126,7 @@ services:
       CF_EPOCH: ${CF_EPOCH:?}
       CF_SERVICE_MODE: ${CF_SERVICE_MODE:-selfhost}
       CF_CONNECT_DISABLED: ${CF_CONNECT_DISABLED:-}
+      CF_JAVASCRIPT_STATE: ${CF_JAVASCRIPT_STATE:-missing}
       CF_CONNECT_TICKET: ${CF_CONNECT_TICKET:-}
       CF_PROXY_ADDRESS: ${CF_PROXY_ADDRESS:-}
       CF_DB_HOST: postgres
@@ -128,6 +147,9 @@ services:
     stop_grace_period: 35s
 
 secrets:
+  backup-key: { file: ./secrets/backup-key }
+  backup-password: { file: ./secrets/backup-password }
+  backup-profile: { file: ./secrets/backup-profile }
   app: { file: ./secrets/app }
   worker: { file: ./secrets/worker }
   mail: { file: ./secrets/mail }
@@ -143,5 +165,7 @@ networks:
   mail-outbound:
     driver: bridge
 volumes:
+  backups:
+  backup-check:
   database:
   bridge:

@@ -44,6 +44,20 @@ await test('only admitted tools appear and unavailable visitor counts stay unkno
   assert.ok(card && typeof card !== 'string')
   assert.equal(card.value, null)
   assert.deepEqual(card.rows, [])
+  assert.ok(traffic.snapshot?.kind === 'traffic')
+  traffic.snapshot.groups.channel = ['Organic Search', 'Direct Entry', 'Search Engines'].map((name) => ({
+    name,
+    value: 1,
+    before: null,
+    share: null,
+  }))
+  const grouped = overviewTiles(t, 'de', site, data).monitoring
+  assert.ok(grouped && typeof grouped !== 'string')
+  assert.equal(grouped.rowUnit, 'Seitenaufrufe')
+  assert.deepEqual(
+    grouped.rows.map(([name]) => name),
+    ['Organische Suche', 'Direkt', 'Suchmaschinen'],
+  )
   assert.doesNotMatch(JSON.stringify(overviewTiles(t, 'de', site, data)), /Google Ads|e-bike|Noindex/)
 })
 

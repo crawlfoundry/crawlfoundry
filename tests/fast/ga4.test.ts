@@ -36,7 +36,7 @@ function batchRequests(input: ProviderRequest) {
 function report(input: Query) {
   const day = input.dateRanges[0]?.endDate === '2026-03-30'
   const dimension = input.dimensions?.[0]?.name
-  if (input.dateRanges[0]?.endDate === '2026-03-31') return { rows: [row([16, 17, 28, 0, 0])] }
+  if (input.dateRanges[0]?.endDate === 'today') return { rows: [row([16, 17, 28, 0, 0])] }
   if (!dimension) return { rows: [row(day ? [20, 31, 53, 0.4, 47.5] : [10, 12, 22, 0.25, 4])] }
   if (dimension === 'date')
     return {
@@ -187,6 +187,25 @@ await test('GA4 checks properties beyond the first 200 and distinguishes denied 
   await assert.rejects(search(1001).sites(domain), { issue: 'quota' })
 })
 
+await test('GA4 preserves explicit thresholds and leaves missing or broken flags unknown', async () => {
+  for (const flag of [true, false, undefined, 'true']) {
+    const send = sample([])
+    const transport: Transport = (input) => {
+      if (!input.url.endsWith(':batchRunReports')) return send(input)
+      const reports = batchRequests(input).map((query) => ({
+        ...report(query),
+        metadata: { subjectToThresholding: flag },
+      }))
+      return Promise.resolve(JSON.stringify({ reports }))
+    }
+    const result = await ga4(token, transport).report('42', domain, now)
+    assert.equal(
+      TrafficReport.parse(result).subjectToThresholding,
+      typeof flag === 'boolean' ? flag : undefined,
+    )
+  }
+})
+
 await test('GA4 reads 30 days and the 30 days before and keeps groups and daily totals aligned', async () => {
   const calls: ProviderRequest[] = []
   const value = TrafficReport.parse(await ga4(token, sample(calls)).report('42', domain, now))
@@ -233,7 +252,7 @@ await test('GA4 reads 30 days and the 30 days before and keeps groups and daily 
     requests.map((batch) => batch.length),
     [4, 5, 4, 5, 1, 1],
   )
-  assert.deepEqual(requests[5]?.[0]?.dateRanges, [{ startDate: '2026-03-31', endDate: '2026-03-31' }])
+  assert.deepEqual(requests[5]?.[0]?.dateRanges, [{ startDate: 'today', endDate: 'today' }])
   const last = calls.at(-1)
   assert.equal(last?.url, 'https://analyticsdata.googleapis.com/v1beta/properties/42:runRealtimeReport')
   for (const call of calls) {

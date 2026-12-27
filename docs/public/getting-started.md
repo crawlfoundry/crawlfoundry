@@ -4,11 +4,11 @@ Crawl Foundry checks websites, keeps each finding with its evidence and shows af
 
 ## Before you begin
 
-Install Crawl Foundry with the [installation guide](installation.md) or sign in to an existing installation. The person who installed it enables crawls of public websites once with `node dist/cf.mjs crawler --contact ADDRESS`. Without that step you can still [check exported HTML files](#check-exported-html-files).
+[Install Crawl Foundry](installation.md) or sign in to an existing installation. New online self-hosted installations enable public crawls by default. A contact address is optional. If crawls are off when you start the first audit, setup shows the operator the command to [enable them](installation.md#crawl-public-websites), `crawler --enable`. You can always [check exported HTML files](#check-exported-html-files).
 
 ## Run the first crawl
 
-A new account starts with the page **Your first website**. Enter the domain and choose **Start audit**. It reads up to 2,000 pages and names the highest price before that. For every further website:
+The operator of a new installation adds the first website at the end of the [setup](installation.md#set-up-your-installation). Every other new account starts with the page **Your first website**. Enter the domain and choose **Start audit**. It reads up to 2,000 pages and names the highest price before that. For every further website:
 
 1. Choose **Add website** on the dashboard and enter the domain. Pick a client if the website belongs to one.
 2. Open **Site Audit** and choose **New crawl**. Check the page limit and choose **Start crawl**. Nothing runs before that.
@@ -37,11 +37,15 @@ Use the same selection for a recheck.
 
 ## Connect your data
 
-- **Overview → Search** connects Search Console. Sign in with Google and confirm the matching property.
-- **Overview → Visitors** starts the built-in tracking or connects Umami, Google Analytics, Matomo, Plausible or Cloudflare Web Analytics.
-- **Organization → Settings → Connections** lists all accounts with their last successful fetch.
+- **Overview → Search** connects Search Console and Google Analytics. Choose **Connect with Google** and sign in once. Back in the app the window shows the matching property of both services, and **Connect** takes them over. If a tick is missing, it says so and catches up on that one alone. You can leave out a service or choose another property.
+- **Overview → Visitors** starts the built-in tracking or connects Umami, Google Analytics, Matomo, Plausible or Cloudflare Web Analytics. The button in the window opens the very page of the provider where you create the access. It counts as connected only once the figures of your website really arrive.
+- **Organization → Settings → Connections** lists all accounts with their last successful fetch. **Connect** and **Fix** open the window of the service in place. If several websites are possible, it first asks which one.
 
-Opening a page or changing [the period](periods.md) only reads saved data. Choose **Fetch trend** for missing history. **Daily report** repeats the fetch on the server without an open browser. It is off until you enable it, and it needs a new confirmation after you change the account or restore a backup.
+If a connection has a problem, the window names the reason in one sentence. **Check again** asks the provider at once, **Connect again** takes a new access. The previous one applies until the new one is checked, and your visitor data stays.
+
+Opening a page or changing [the period](periods.md) only reads saved data. Choose **Fetch trend** for missing history. **Daily report** repeats the fetch on the server without an open browser. It is on after you connect a source in the window, for the built-in tracking you switch it on yourself. It needs a new confirmation after you change the Google account or restore a backup.
+
+**Gone** in the Google search table lists queries or pages that brought clicks in the period before and none now. The line below the table says how many of your clicks the listed queries explain, because Google does not name rare ones.
 
 **Google index** in **Site Audit** monitors up to 50,000 pages of the website. A manager chooses **Start monitoring** first. It is free and shows which pages are indexed, why others are not, and what changed. Google allows 2,000 checks per property and day, so a full round over 50,000 pages takes about a month. New pages come first and pages with clicks are checked every week. A page only counts as dropped after a second check on another day. **Check now** asks Google about up to 25 pages at once. An alert reports pages that dropped out.
 
@@ -55,9 +59,13 @@ Paid data needs an account of the installation or your balance. Every purchase s
 - [Check any domain, brand or question](tools.md) without adding a website.
 - [Follow answers of AI systems](visibility.md).
 
+## Write down a task yourself
+
+Choose **Create task** in the **Action Center**, or **Agents** there if an agent has nothing to do. Say what should happen, on which page and who does it. Title, clicks, position and open findings of the page are added on their own. An agent starts only after you approve it.
+
 ## Report to clients
 
-Under **Reports**, choose **Check coverage** first. Every source ends on its own last measured day. Then create the report, review it and share it. Saved reports keep their figures and dates. **Completed work** counts confirmed corrections and their latest recheck.
+Under **Reports**, choose **Check coverage** first. Every source ends on its own last measured day. Then create the report, review it and share it. Saved reports keep their figures and dates. **Completed work** counts confirmed corrections and their latest recheck. It also compares the Google clicks 28 days before and after each correction, or says why there is no figure yet.
 
 - Save chapters, order and design as a **template** and start the next report from it. All websites of the organization can use it.
 - Load a finished report as HTML, CSV, Excel or JSON, and as PDF if the operator enabled the [renderer](renderer.md).

@@ -1,29 +1,35 @@
-import { modelTests } from '@crawlfoundry/core/agent-model-catalog-tests'
-import { logError } from '@crawlfoundry/core/log'
+import { refreshModels } from '@crawlfoundry/core/agent-model-catalog-service'
+import { catalogEvery } from '@crawlfoundry/core/agent-model-catalog-source'
+import { logError, logEvent } from '@crawlfoundry/core/log'
 import type { ProviderHub } from '@crawlfoundry/core/provider-settings'
 import type { Database } from '@crawlfoundry/database'
 
-type Transport = Parameters<typeof modelTests>[2]
-export type ModelOptions = { send: Transport; chat?: Transport; interval?: number }
-const offline: Transport = () => Promise.reject(new Error('No model list'))
+export type ModelOptions = { send: Parameters<typeof refreshModels>[1]; interval?: number }
 
-// Runs a model test the operator confirmed and keeps the model list current.
-// Two servers may run it at once: the database hands every order out once.
+// One owner, independent of the agent worker. A saved account wakes it immediately.
 export function modelService(db: Database, hub: ProviderHub, options?: ModelOptions) {
-  const tests = modelTests(db, hub, options?.send ?? offline, options)
-  if (!options) return { tests, close: () => Promise.resolve() }
   let running: Promise<void> | undefined
-  const timer = setInterval(() => {
-    running ??= tests
-      .run()
+  let next = 0
+  function refresh() {
+    const now = Date.now()
+    if (!options || running || now < next || !hub.profile().ai.openrouter) return
+    next = now + 30 * 60_000
+    running = refreshModels({ process: db.entry }, options.send, now)
+      .then((result) => {
+        if ('catalog' in result) next = result.catalog.fetchedAt + catalogEvery
+        else if (result.status !== 'outrun')
+          logEvent('warn', 'agents.models_kept', { code: result.status })
+      })
       .catch((error: unknown) => logError('agents.models_failed', error))
       .finally(() => {
         running = undefined
       })
-  }, options.interval ?? 5000)
-  timer.unref()
+  }
+  refresh()
+  const timer = options && setInterval(refresh, options.interval ?? 60_000)
+  timer?.unref()
   return {
-    tests,
+    refresh,
     async close() {
       clearInterval(timer)
       await running

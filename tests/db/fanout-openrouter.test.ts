@@ -1,3 +1,4 @@
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -19,7 +20,7 @@ await test('rotation after intent blocks a stale account and uncertain BYOK spen
   const key = randomBytes(32)
   const worker = await t.worker()
   life.defer(() => worker.close())
-  const settings = providerSettingsService(t.app, key, providerHub(t.app, key))
+  const settings = providerSettingsService(t.app, key, providerHub(t.app, key), modelProbe)
   const hub = providerHub(worker, key)
   const meter = installationMeter(worker)
   const model = 'openai/gpt-6-luna'

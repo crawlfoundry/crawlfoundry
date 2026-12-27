@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Icon, type SymbolName } from '@crawlfoundry/ui'
 import type { DiscoveryOrder } from '@crawlfoundry/contracts/keyword-discovery'
 import { usePage } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import { active, orderStatus } from './keyword-discovery-result.ts'
 
 // Purchases this browser tab started and the person has not closed yet. A reload
@@ -115,6 +116,7 @@ export function PurchaseLine({
         )}
         {note && <span className="sub">{note}</span>}
         <div className="kd-status-links">
+          {note && <MarketLink issue={order} />}
           {results && (
             <Button variant="link" onClick={results}>
               {t('kdShowNew')}

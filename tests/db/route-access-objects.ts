@@ -676,15 +676,7 @@ export async function routeObjects(
     {
       const known = buildCatalog(models, [], null, 1)
       assert.ok(known)
-      const probes = known.untested.map(({ release }) => ({
-        release,
-        passed: true as const,
-        costUsd: '0.001',
-        testedAt: 5,
-      }))
-      const tested = buildCatalog(models, probes, null, 1)
-      assert.ok(tested)
-      await worker.process((tx) => agentModels.save(tx, tested.catalog, null))
+      await worker.process((tx) => agentModels.save(tx, known.catalog, null))
     }
     await call(
       'POST',
@@ -693,7 +685,7 @@ export async function routeObjects(
         kind: 'openrouter',
         version: 0,
         secret: 'local-synthetic-key',
-        settings: { models: [platformModels[1].model], eurPerUsd: '1', monthlyLimitCents: 500 },
+        settings: { models: [platformModels[2].model], eurPerUsd: '1', monthlyLimitCents: 500 },
       },
       {},
       people.operator,
@@ -718,14 +710,16 @@ export async function routeObjects(
       },
     )
     const connections = await connectionObjects(t, { call, post, send }, keywordId)
-    const releaseBefore = await call('GET', 'site/report-release/' + reportId)
-    await post('site/report-release', {
-      id: reportId,
-      version: releaseBefore.version,
-      siteRevision: releaseBefore.siteRevision,
-      action: 'release',
-      confirmed: true,
-    })
+    // Background work may raise the site revision between both calls. The app reloads then as well.
+    for (let left = 3; ; left--) {
+      const { version, siteRevision } = await call('GET', 'site/report-release/' + reportId)
+      const answer = await send(owner, 'POST', 'site/report-release', {
+        ...{ id: reportId, version, siteRevision, action: 'release', confirmed: true },
+      })
+      if (answer.status === 409 && left) continue
+      assert.ok(answer.status < 300, 'report-release ' + answer.text.slice(0, 300))
+      break
+    }
     const customer = await post('site/repository/invite', { action: 'create' })
     const link = await post('site/report-links/' + reportId, { expiry: '90d', confirmed: true })
     const shared = await call('POST', 'team/shared-reports/browse', { page: 1 }, {}, people.client)

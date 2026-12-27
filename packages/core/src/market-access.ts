@@ -27,6 +27,9 @@ export async function across<T>(
   } catch (error) {
     const refused = error instanceof Fault || error instanceof StorageError
     if (refused && error.code === 'forbidden') return 'no_right'
+    // A run identifies itself with the capability and area together.
+    if (refused && actor.kind === 'own_agent' && area !== actor.area && error.code === 'unauthorized')
+      return 'no_right'
     throw error
   }
 }

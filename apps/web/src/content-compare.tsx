@@ -8,7 +8,7 @@ import type { PageKind } from '@crawlfoundry/contracts/agent/serp-benchmarks'
 import { Button, EmptyState, Icon, Popover, Share, Table } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { announce } from './closure-api.ts'
-import { GhostFacts } from './content-parts.tsx'
+import { GhostFacts, useFigures } from './content-parts.tsx'
 import { usePage } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
 import { LoadProblem, useExpired } from './evidence.tsx'
@@ -43,7 +43,11 @@ const openState = (stored: boolean, only: boolean, starts: boolean) =>
 // The own page beside the first page of Google for one query. Reading those pages is free.
 // Only a result page nobody stored yet is bought, with one click on its price.
 // Undefined: the query is not known yet. Without a page only the result page itself is wanted.
-export function useComparison(phrase: string | null | undefined, url: string | null) {
+export function useComparison(
+  phrase: string | null | undefined,
+  url: string | null,
+  market?: Omit<Subject, 'phrase'>,
+) {
   const { site } = usePage()
   const api = useResultPages()
   const options = useSiteOptions()
@@ -51,8 +55,15 @@ export function useComparison(phrase: string | null | undefined, url: string | n
   const command = useCommand('content-compare')
   const orders = useOrders((text) => announce({ text }))
   const on = !!site.modules?.includes('keywords')
-  const place = placeOf(options.data)
-  const subject: Subject | null = on && phrase && options.data ? { phrase, ...place } : null
+  const place = market
+    ? {
+        market: market.market,
+        language: market.language,
+        device: market.device,
+        location: market.location,
+      }
+    : placeOf(options.data)
+  const subject: Subject | null = on && phrase && (market || options.data) ? { phrase, ...place } : null
   const key = subject ? subjectKey(subject) : ''
   const query = useSiteQuery(
     [stored, { part: 'compare ' + key }],
@@ -81,7 +92,7 @@ export function useComparison(phrase: string | null | undefined, url: string | n
   }
   // Whoever paid for the result page wanted the comparison, so it starts by itself.
   const bought = useRef('')
-  const arrived = !!url && !!found?.source && !mine && !!key
+  const arrived = !!url && !!found?.source && !found.source.empty && !mine && !!key
   useEffect(() => {
     if (!arrived || bought.current !== key) return
     bought.current = ''
@@ -98,26 +109,24 @@ export function useComparison(phrase: string | null | undefined, url: string | n
         orders.add(order)
       },
     )
-  const failed = options.isError ? options : query.isError ? query : undefined
-  const state = !on
-    ? 'off'
-    : phrase === null
-      ? 'nothing'
-      : failed
-        ? 'failed'
-        : !found
-          ? 'loading'
-          : orders.waiting || running
-            ? 'running'
-            : mine
-              ? 'done'
-              : openState(!!found.source, !url, site.canStart)
+  const failed = !market && options.isError ? options : query.isError ? query : undefined
+  function comparisonState() {
+    if (!on) return 'off'
+    if (phrase === null) return 'nothing'
+    if (failed) return 'failed'
+    if (!found) return 'loading'
+    if (orders.waiting || running) return 'running'
+    if (mine) return 'done'
+    return openState(!!found.source, !url || !!found.source?.empty, site.canStart)
+  }
+  const state = comparisonState()
   return {
     ...{ state, subject, wish, quote, command, start, confirm, failed },
     label: url ? ('coCompare' as const) : ('coFetchResults' as const),
     done: state === 'done' ? mine : undefined,
     progress: running && mine ? { done: mine.done, total: mine.total } : undefined,
     measuredAt: found?.source?.measuredAt ?? null,
+    empty: found?.source?.empty,
   }
 }
 export type Comparing = ReturnType<typeof useComparison>
@@ -141,7 +150,11 @@ export function CompareAction({ compare }: { compare: Comparing }) {
     </Button>
   )
   if (command.error) return command.retryable ? command.problem : again
-  if (state === 'free' || (state === 'offer' && found && !offer && !found.running))
+  if (compare.label === 'coFetchResults' && !offer && !quote.isError) return null
+  if (
+    state === 'free' ||
+    (state === 'offer' && found && !offer && !found.running && compare.label === 'coCompare')
+  )
     return (
       <Button icon="search" disabled={command.pending} onClick={compare.start}>
         {t(compare.label)}
@@ -207,6 +220,7 @@ export function CompareTerms({ compare }: { compare: Comparing }) {
   if (failed) return <>{t(errorLabel(failed))}</>
   const offer = found?.offer
   if (state === 'offer' && found && !offer && found.running) return <>{t('srpRunning')}</>
+  if (compare.label === 'coFetchResults' && !offer) return null
   if (state === 'free' || (state === 'offer' && found && !offer)) return <>{t('coCompareFree')}</>
   if (state !== 'offer' || !found || !offer) return null
   if (offer.blocked)
@@ -241,10 +255,19 @@ export function CompareGate({
   ask?: ReactNode
 }) {
   const { t } = usePage()
+  const { day } = useFigures()
   const { state, progress, failed } = compare
   const { ask: locked } = useLocked(state === 'locked')
   const backdrop = <GhostFacts />
   if (failed) return <LoadProblem query={failed} />
+  if (compare.empty && compare.measuredAt && state === 'stored')
+    return (
+      <EmptyState
+        state="empty"
+        backdrop={backdrop}
+        title={t('coEmptyResults', { date: day(compare.measuredAt) })}
+      />
+    )
   if (state === 'loading') return <EmptyState state="running" backdrop={backdrop} title={t('loading')} />
   if (state === 'running')
     return (

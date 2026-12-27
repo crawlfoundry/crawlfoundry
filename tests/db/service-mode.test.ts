@@ -1,3 +1,4 @@
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -10,7 +11,7 @@ import {
   providerHub,
   providerSettingsService,
 } from '@crawlfoundry/core/provider-settings'
-import { openDatabase } from '@crawlfoundry/database'
+import { installation as services, openDatabase } from '@crawlfoundry/database'
 import { migrate, restore } from '@crawlfoundry/database/migrate'
 import { bindConnect, releaseConnect } from '@crawlfoundry/database/operator'
 import { assertMarketMode } from '@crawlfoundry/database/runtime'
@@ -74,7 +75,11 @@ await test('cloud rejects direct credentials before body parsing, through the hu
   const key = randomBytes(32)
   const hub = providerHub(db, key)
   await assert.rejects(runInstallationSupplier(db, hub), /Direct supplier unavailable/)
-  const job = selectedOrder({ CF_ORDER_ID: randomUUID(), CF_ORGANIZATION_ID: org, CF_WORKSPACE_ID: a })
+  const job = selectedOrder({
+    CF_ORDER_ID: randomUUID(),
+    CF_ORGANIZATION_ID: org,
+    CF_WORKSPACE_ID: a,
+  })
   assert.equal(
     await redeliverFromHub(
       db,
@@ -98,7 +103,13 @@ await test('cloud rejects direct credentials before body parsing, through the hu
     runImport(
       'DATAFORSEO_LOGIN=test@example.org\nDATAFORSEO_PASSWORD=demo',
       ['--production', '--daily-eur', '1', '--monthly-eur', '5', '--areas', 'keywords'],
-      () => Promise.resolve({ epoch, migrate: urls.migrate, signing: key.toString('hex'), serviceMode }),
+      () =>
+        Promise.resolve({
+          epoch,
+          migrate: urls.migrate,
+          signing: key.toString('hex'),
+          serviceMode,
+        }),
     ),
     /does not accept a direct market account/,
   )
@@ -112,7 +123,7 @@ await test('cloud rejects direct credentials before body parsing, through the hu
     (await client.query("SELECT FROM app.provider_setting WHERE kind='dataforseo'")).rowCount,
     0,
   )
-  const optsApp = { origin, db, auth: sessions(owner) }
+  const optsApp = { origin, db, auth: sessions(owner), providers: { externalSend: modelProbe } }
   await assert.rejects(createApp({ ...optsApp, origin: 'http://localhost' }), /Invalid market/)
   const server = await createApp(optsApp)
   stack.defer(() => server.close())
@@ -137,6 +148,36 @@ await test('cloud rejects direct credentials before body parsing, through the hu
   const result = await server.app.request(new Request(url, { headers }))
   assert.equal(result.status, 200)
   assert.equal(ProviderSettings.parse(await result.json()).directMarket, false)
+  const savedState = process.env.CF_JAVASCRIPT_STATE
+  const enabled = process.env.CF_RENDER_ENABLED
+  const renderer = async () => {
+    const response = await server.app.request(new Request(url, { headers }))
+    assert.equal(response.status, 200)
+    return ProviderSettings.parse(await response.json()).renderer
+  }
+  try {
+    delete process.env.CF_RENDER_ENABLED
+    process.env.CF_JAVASCRIPT_STATE = 'memory'
+    assert.equal(await renderer(), 'memory')
+    process.env.CF_JAVASCRIPT_STATE = 'unexpected'
+    assert.equal(await renderer(), undefined)
+    process.env.CF_RENDER_ENABLED = '1'
+    assert.equal(await renderer(), 'stopped')
+    const worker = await openDatabase({ ...opts, url: urls.worker, role: 'worker', serviceMode })
+    stack.defer(() => worker.close())
+    await services.heartbeat(worker, true, false, true)
+    assert.equal(await renderer(), 'ready')
+    await services.heartbeat(worker, true, false, false)
+    assert.equal(await renderer(), 'stopped')
+    await services.heartbeat(worker, true, false, true)
+    await client.query("UPDATE app.service_check SET seen=0 WHERE name='renderer'")
+    assert.equal(await renderer(), 'stopped')
+  } finally {
+    if (savedState === undefined) delete process.env.CF_JAVASCRIPT_STATE
+    else process.env.CF_JAVASCRIPT_STATE = savedState
+    if (enabled === undefined) delete process.env.CF_RENDER_ENABLED
+    else process.env.CF_RENDER_ENABLED = enabled
+  }
   for (const path of ['', '/test', '/remove']) {
     for (const kind of [undefined, 'dataforseo']) {
       const { req, response } = post(path, 'invalid body', kind)
@@ -219,7 +260,9 @@ await test('Connect binding is explicit, one way, restartable and fences already
   // The browser learns the former pairing here and then names a next step that exists.
   const capabilities = Capabilities.parse(
     await (
-      await server.app.request(origin + '/api/v1/capabilities', { headers: { host: 'crawl.example' } })
+      await server.app.request(origin + '/api/v1/capabilities', {
+        headers: { host: 'crawl.example' },
+      })
     ).json(),
   )
   assert.deepEqual([capabilities.formerConnect, capabilities.connect], [true, undefined])

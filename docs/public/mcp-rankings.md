@@ -11,6 +11,8 @@ A [connected program](mcp.md) reads the measured positions of your watched keywo
 
 ## Tools
 
+With `rankings_keywords`, `absolute` is the position among all results. `above` lists the recorded first-page elements above it in order. It is empty if none were above it and `null` if that page or position is unavailable.
+
 | Tool                  | What it does                                                                                                                                                                                                                                   | Right   |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | `rankings_get`        | `summary`, `timeline`, `movers`, `groups` by page, directory, topic, list or tag, `cannibalization`, competitors in four views, `heatmap`, `scatter`, elements of the result pages                                                             | `read`  |

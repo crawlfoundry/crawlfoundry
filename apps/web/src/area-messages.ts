@@ -97,7 +97,11 @@ export const areaMessages = {
   amMostTotal: ['Höchstens insgesamt', 'Maximum in total'],
   amNoReuse: [
     'Jede Abfrage ist neu. Auch Punkte und Suchen ohne Treffer werden berechnet.',
-    'Every lookup is new. Points and searches without a result are charged as well.',
+    'Every lookup is new. Points and searches without a match are charged as well.',
+  ],
+  amOwnNoReuse: [
+    'Jede Abfrage ist neu. Dein Anbieter berechnet angenommene Abfragen auch ohne Treffer oder Ergebnis.',
+    'Every lookup is new. Your provider charges for accepted requests even if there is no match or no result.',
   ],
   amNextOff: ['Findet nicht statt. {reason}', 'Will not take place. {reason}'],
   amCharged: ['Berechnet: {amount}', 'Charged: {amount}'],

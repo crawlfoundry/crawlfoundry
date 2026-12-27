@@ -109,10 +109,10 @@ export const helpMessages = {
     'Wähle Klicks, Impressionen oder eine andere Kennzahl für den Tagesverlauf. Suchklicks und Websitebesuche werden getrennt gemessen.',
     'Choose clicks, impressions or another metric for the daily chart. Search clicks and website visits are measured separately.',
   ],
-  hpConnectGoogle: ['Search Console einrichten', 'Set up Search Console'],
+  hpConnectGoogle: ['Mit Google verbinden', 'Connect with Google'],
   hpConnectGoogleText: [
-    'Öffne die Einrichtung, um den Google-Zugang und die passende Website in der Search Console zu wählen.',
-    'Open setup to choose a Google connection and the matching Search Console property.',
+    'Melde dich einmal bei Google an. Danach siehst du die passenden Properties der Search Console und von Analytics und verbindest beide mit einem Klick.',
+    'Sign in to Google once. You then see the matching properties of Search Console and Analytics and connect both with one click.',
   ],
   hpConnectVisit: ['Besucher messen', 'Measure traffic'],
   hpConnectVisitText: [

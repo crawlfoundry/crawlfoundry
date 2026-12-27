@@ -64,7 +64,7 @@ export const GoalReading = z.strictObject({
       z.strictObject({
         name: EventName,
         count,
-        before: count,
+        before: count.nullable(),
         marked: z.boolean(),
         // The source counts it once for a visit. Here every event counts.
         once: z.boolean(),

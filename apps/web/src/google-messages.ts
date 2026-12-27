@@ -1,4 +1,82 @@
+import type { GoogleReason } from '@crawlfoundry/contracts/provider-settings'
+
+export const signInLabels = {
+  cancelled: 'oauthCancelled',
+  redirect_mismatch: 'oauthRedirect',
+  invalid_client: 'oauthClient',
+  check_unavailable: 'oauthCheckUnavailable',
+  check_inconclusive: 'oauthCheckInconclusive',
+  missing_refresh: 'oauthRefresh',
+  missing_scope: 'oauthScope',
+  client_changed: 'oauthChanged',
+  grant_expired: 'oauthExpired',
+  unavailable: 'oauthUnavailable',
+  external_disabled: 'oauthExternal',
+  not_tester: 'oauthTester',
+  no_return: 'oauthNoReturn',
+  other_account: 'oauthOther',
+  search_console_disabled: 'oauthSearch',
+  analytics_admin_disabled: 'oauthAdmin',
+  analytics_data_disabled: 'oauthData',
+} as const satisfies Record<GoogleReason, keyof typeof googleMessages>
+
 export const googleMessages = {
+  oauthCheckUnavailable: [
+    'Versuche es später erneut, wenn der Anbieter wieder erreichbar ist.',
+    'Try again later when the provider is available.',
+  ],
+  oauthCheckInconclusive: [
+    'Prüfe Kennung und Schlüssel, weil der Anbieter das Paar nicht bestätigen konnte.',
+    'Check the ID and secret because the provider could not confirm the pair.',
+  ],
+  oauthNoReturn: [
+    'Falls Google dich nicht zurückleitet, prüfe die Rückgabeadresse, die Kennung und die Liste der Testkonten.',
+    'If Google does not send you back, check the return address, client ID and list of test users.',
+  ],
+  oauthOther: [
+    'Wähle das bisher verbundene Google-Konto oder füge das andere als neues Konto hinzu.',
+    'Choose the Google account connected before, or add the other one as a new account.',
+  ],
+  oauthCancelled: ['Starte die abgebrochene Anmeldung erneut.', 'Start the cancelled sign-in again.'],
+  oauthRedirect: [
+    'Kopiere die Rückgabeadresse genau wie angezeigt.',
+    'Copy the return address exactly as shown.',
+  ],
+  oauthClient: ['Prüfe die Kennung und den Schlüssel.', 'Check the client ID and secret.'],
+  oauthRefresh: [
+    'Melde dich erneut an und erlaube den dauerhaften Zugriff.',
+    'Sign in again and allow long-term access.',
+  ],
+  oauthScope: [
+    'Melde dich erneut an und erlaube den Lesezugriff.',
+    'Sign in again and allow read access.',
+  ],
+  oauthChanged: [
+    'Melde dich nach dem Wechsel der Kennung erneut an.',
+    'Sign in again with the new client ID.',
+  ],
+  oauthExpired: ['Melde dich erneut an, um die Freigabe zu erneuern.', 'Sign in again to renew access.'],
+  oauthTester: [
+    'Trage das Konto bei Google als Testkonto ein.',
+    'Add the account as a test user in Google.',
+  ],
+  oauthSearch: [
+    'Schalte die Search Console im Google-Projekt ein.',
+    'Enable Search Console in the Google project.',
+  ],
+  oauthAdmin: [
+    'Schalte die Verwaltung von Analytics im Google-Projekt ein.',
+    'Enable Analytics Admin in the Google project.',
+  ],
+  oauthData: [
+    'Schalte den Datenabruf für Analytics im Google-Projekt ein.',
+    'Enable Analytics Data in the Google project.',
+  ],
+  oauthUnavailable: ['Versuche die Anmeldung später erneut.', 'Try signing in again later.'],
+  oauthExternal: [
+    'Erlaube zuerst externe Dienste für diese Installation.',
+    'Allow external services for this installation first.',
+  ],
   gcAwaitingReport: [
     'Erster Abruf mit dem neuen Zugang steht aus.',
     'Waiting for the first report from the new account.',
@@ -15,7 +93,6 @@ export const googleMessages = {
     'Wähle Crawl Foundry Tracking oder einen eigenen Analysedienst.',
     'Choose Crawl Foundry tracking or your own analytics service.',
   ],
-  gcNoAccount: ['Kein Google-Konto verbunden', 'No connected Google account'],
   gcDisabled: ['Modul ausgeschaltet', 'Module disabled'],
   gcLinked: ['Verbunden', 'Connected'],
   gcScope: ['Für diese Website', 'For this website'],
@@ -24,38 +101,22 @@ export const googleMessages = {
     'Connect an account or use an existing one.',
   ],
 
-  gcAccounts: ['Google-Konten', 'Google accounts'],
   gcSetup: ['Google-Zugang einrichten', 'Set up Google access'],
-  gcTitle: ['{service} für {domain}', '{service} for {domain}'],
-  gcNew: ['Anderes Konto hinzufügen', 'Add another account'],
+  gcConnect: ['Mit Google verbinden', 'Connect with Google'],
+  gcSoon: ['Google ist gleich wieder bereit', 'Google will be ready again in a moment'],
+  gcSoonNote: [
+    'Ein entfernter Zugang wird gerade abgemeldet. Das dauert nur ein paar Sekunden.',
+    'An access you removed is being signed out. This takes only a few seconds.',
+  ],
+  gcOtherKept: [
+    'Dein bisheriger Zugang bleibt bestehen. Melde dich mit dem verbundenen Konto an oder füge das andere hinzu.',
+    'Your previous access stays in place. Sign in with the connected account or add the other one.',
+  ],
+  gcProperty: ['Property für {service}', 'Property for {service}'],
+  gcPick: ['Property wählen', 'Choose a property'],
+  gcSkip: ['Nicht verbinden', 'Do not connect'],
   gcCreate: ['Google-Konto hinzufügen', 'Add Google account'],
-  gcSign: ['Mit Google anmelden', 'Sign in with Google'],
   gcOwnName: ['Google-Konto von {name}', 'Google account of {name}'],
-  gcThen: [
-    'Nach der Anmeldung suchen wir die passende Property für {domain}.',
-    'After you sign in, we look for the matching property for {domain}.',
-  ],
-  gcWho: [
-    'Dein Google-Zugang bleibt privat. Du kannst ihn später in den Einstellungen teilen.',
-    'Your Google access stays private. You can share it later in the settings.',
-  ],
-  gcTest: [
-    'Google-Testmodus: Google kann den Zugriff nach sieben Tagen beenden.',
-    'Google testing mode: Google may end access after seven days.',
-  ],
-
-  gcSearching: ['Suche nach {domain}', 'Looking for {domain}'],
-  gcSearchingIn: [
-    'Wir prüfen {service} in deinen Google-Konten.',
-    'Checking {service} in your Google accounts.',
-  ],
-  gcAgain: ['Erneut suchen', 'Search again'],
-  gcFound: ['Passende Property gefunden', 'Found the matching property'],
-  gcChoose: ['Property für {domain} wählen', 'Choose the property for {domain}'],
-  gcOnlyParts: [
-    'Keine Property für die ganze Website {domain}. Diese decken nur einen Teil ab:',
-    'No property covers all of {domain}. These cover only a part:',
-  ],
   gcReachDomain: ['Ganze Domain mit allen Unterdomains', 'Whole domain with all subdomains'],
   gcReachHttps: [
     'Nur Adressen mit https:// auf genau diesem Host',
@@ -65,32 +126,6 @@ export const googleMessages = {
   gcReachPart: ['Nur der Bereich {path}', 'Only the section {path}'],
   gcReachAnalytics: ['Property {id}', 'Property {id}'],
   gcConfirm: ['Verbinden', 'Connect'],
-  gcNone: ['Keine passende Property', 'No matching property'],
-  gcNoneAll: [
-    'Keines der verbundenen Google-Konten hat Zugriff auf {domain}.',
-    'None of the connected Google accounts can access {domain}.',
-  ],
-  gcNoneSome: [
-    'In den erreichbaren Google-Konten gibt es keine Property für {domain}.',
-    'The accounts we could reach have no property for {domain}.',
-  ],
-  gcNoneTarget: [
-    'Kein weiteres Google-Konto hat Zugriff auf die verbundene Property {property}.',
-    'No other Google account can access the connected property {property}.',
-  ],
-  gcMissing: [
-    'Vielleicht ist die Website in der Search Console noch nicht angelegt oder nicht bestätigt.',
-    'The website may not be added or verified in Search Console yet.',
-  ],
-  gcMissingStream: [
-    'Der Web-Datenstream der Property muss genau diese Domain nennen.',
-    'The web data stream of the property has to name exactly this domain.',
-  ],
-  gcUnread: ['Suche nicht möglich', 'Search not possible'],
-  gcUnreadHint: [
-    'Ob es eine Property für {domain} gibt, ist deshalb noch offen.',
-    'We cannot tell yet whether there is a property for {domain}.',
-  ],
   gcExpired: ['Zugriff abgelaufen oder widerrufen', 'Access expired or revoked'],
   gcExpiredOther: [
     'Zugriff abgelaufen. Die Person, die es verbunden hat, muss sich neu anmelden.',
@@ -102,14 +137,10 @@ export const googleMessages = {
     'Google does not allow more requests right now. Try again in a few minutes.',
   ],
   gcApi: [
-    'Die Schnittstelle ist im Google-Projekt nicht aktiviert. Das richtet der Betreiber ein.',
-    'The API is not enabled in the Google project. The operator can set it up.',
+    'Bitte den Betreiber, den Zugang und die freigeschalteten Dienste bei Google zu prüfen.',
+    'Ask the operator to check the Google sign-in and enabled services.',
   ],
   gcOdd: ['Google hat unerwartet geantwortet.', 'Google sent an unexpected answer.'],
-  gcRenewLogin: ['Neu anmelden', 'Sign in again'],
-  gcRenewed: ['Zugriff erneuert', 'Access renewed'],
-  gcSteady: ['Diese Website ist verbunden', 'This website is connected'],
-  gcReadNow: ['Daten abrufen', 'Load data'],
 
   gcEdit: ['Konto bearbeiten', 'Edit account'],
   gcName: ['Name', 'Name'],
@@ -125,34 +156,7 @@ export const googleMessages = {
   gcPrivate: ['Nur für mich', 'Only me'],
   gcShared: ['Geteilt', 'Shared'],
   gcBound: ['in Verwendung', 'in use'],
-
-  gcReadSearch: [
-    'Crawl Foundry liest Suchleistung, Sitemaps und Indexstatus. An deiner Website ändert sich nichts.',
-    'Crawl Foundry reads search performance, sitemaps and indexing status. Your website stays unchanged.',
-  ],
-  gcReadAnalytics: [
-    'Crawl Foundry liest die Besucherzahlen der gewählten Google Analytics 4-Property.',
-    'Crawl Foundry reads traffic data for the Google Analytics 4 property you choose.',
-  ],
-  gcOperator: [
-    'Für diese Installation fehlt der Google-Zugang. Bitte den Betreiber, den OAuth-Client für {service} einzurichten.',
-    'Google access has not been configured. Ask the operator to set up the OAuth client for {service}.',
-  ],
-  gcSteps: [
-    'Aktiviere die {api} im Google-Projekt. Richte den Zustimmungsbildschirm und einen OAuth-Client für eine Webanwendung ein. Registriere diese Weiterleitungsadresse exakt.',
-    'Enable the {api} in the Google project. Configure the consent screen and a web application OAuth client. Register this exact redirect URI.',
-  ],
-  gcGrant: [
-    'Hinterlege Client-ID, Client-Secret und Teststatus außerhalb der Anwendung in der Betreiberkonfiguration. Starte den Server anschließend neu. Prüfe bei Google, ob eine Verifizierung erforderlich ist.',
-    'Store the client ID, client secret and testing status outside the app in the operator configuration. Restart the server. Check with Google whether verification is required.',
-  ],
-  gcCallback: ['Weiterleitungsadresse', 'Redirect URI'],
-  gcCancel: ['Du hast die Anmeldung bei Google abgebrochen.', 'You cancelled Google sign-in.'],
-  gcFailure: [
-    'Die Anmeldung ist abgelaufen oder Google hat den Lesezugriff nicht erteilt. Starte die Verbindung noch einmal.',
-    'Sign-in expired or Google did not grant read access. Start again.',
-  ],
-  gcRenew: ['Google-Zugang wechseln', 'Change Google access'],
+  gcFailure: ['Starte die Anmeldung bei Google erneut.', 'Try signing in to Google again.'],
   gcRemove: ['Zugang entfernen', 'Remove access'],
   gcRemoveHint: [
     'Den Zugang „{name}“ aus der Organisation entfernen? Der gespeicherte Schlüssel wird gelöscht. Die Freigabe bei Google kannst du in deinem Google-Konto widerrufen.',

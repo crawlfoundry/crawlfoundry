@@ -160,14 +160,20 @@ function historyStart(now: number) {
   return dayName(Date.UTC(end.getUTCFullYear(), month, Math.min(last, end.getUTCDate())))
 }
 export function searchRowWindows(span: SearchRowSpan, now: number) {
-  // The row import stores exactly the days it read: it ends on the final day.
-  const last = finalDay(now)
-  const windows = dashboardWindows(last, span)
+  const { current, previous } = dashboardWindows(lastDay(now), span)
   const earliest = historyStart(now)
-  const clipped = windows.current.from < earliest
-  const current = clipped ? { from: earliest, to: last } : windows.current
-  const previous = span >= 365 || windows.previous.from < earliest ? null : windows.previous
-  return { period: current, previous, clipped }
+  const clipped = current.from < earliest
+  const prior = span >= 365 || previous.from < earliest ? null : previous
+  const through = finalDay(now)
+  return {
+    period: current,
+    previous: prior,
+    clipped,
+    delivered: {
+      period: { ...deliveredPart(current, current, through), ...(clipped && { from: earliest }) },
+      previous: prior && deliveredPart(prior, current, through),
+    },
+  }
 }
 function metrics(row: NonNullable<z.infer<typeof Results>['rows']>[number], feed = false) {
   const measured = SearchValue.safeParse({

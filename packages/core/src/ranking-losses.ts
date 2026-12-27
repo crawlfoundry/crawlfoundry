@@ -19,7 +19,7 @@ import {
 } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import { diagnose, lossCauses, lossMoments, withLinks } from './ranking-diagnosis.ts'
-import type { Query } from './rankings-depth.ts'
+import { traffic, type Query } from './rankings-depth.ts'
 
 type Row = z.input<typeof RankingRow>
 // Volume, Search Console and sparkline points of rows (rankings.ts).
@@ -68,14 +68,20 @@ export const lossQueries = (db: Database, query: Query, enrich: Enrich) => ({
           ? []
           : await lossMoments(tx, s, [{ id, from: bday ?? day, to: day }])
       const [row] = await enrich(tx, s, q.period, [found])
-      return {
-        workspaceId: s.site,
-        ...{ row: row!, twin },
-        diagnosis: await diagnose(tx, s, {
-          ...{ ids: [id], detected: moment !== undefined, days: 28, from, to },
-          at: moment ? { day: moment.day, days: moment.days } : noLoss(found),
-        }),
-      }
+      const diagnosis = await diagnose(tx, s, {
+        ...{ ids: [id], detected: moment !== undefined, days: 28, from, to },
+        at: moment ? { day: moment.day, days: moment.days } : noLoss(found),
+      })
+      // The cause can refer to an earlier dip. The estimate compares the displayed positions.
+      const estimate =
+        diagnosis.estimate && row?.baseline && row.measuredAt !== null
+          ? {
+              volume: diagnosis.estimate.volume,
+              before: traffic(diagnosis.estimate.volume, row.baseline.position, true)!,
+              after: traffic(diagnosis.estimate.volume, row.position, true)!,
+            }
+          : null
+      return { workspaceId: s.site, row: row!, twin, diagnosis: { ...diagnosis, estimate } }
     })
     return detail.then(async (value) => ({
       ...value,

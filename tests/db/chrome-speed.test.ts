@@ -171,7 +171,12 @@ await test('loading times of Chrome users for one website', async (suite) => {
   await suite.test('programs read and ask with their own rights', async () => {
     const connectionKey = randomBytes(32)
     await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-    const settings = providerSettingsService(t.app, connectionKey, providerHub(t.app, connectionKey))
+    const settings = providerSettingsService(
+      t.app,
+      connectionKey,
+      providerHub(t.app, connectionKey),
+      api.send,
+    )
     const saved = await settings.save(owner, {
       ...{ kind: 'crux', version: 0, settings: {}, secret: chromeKey },
     })

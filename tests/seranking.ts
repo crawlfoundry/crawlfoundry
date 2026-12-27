@@ -26,6 +26,19 @@ export function seRankingStub(unknown: readonly string[] = []) {
     // The balance cannot be read while this is set.
     silent: false,
     requests: [] as ProviderRequest[],
+    checks: [] as string[],
+    check: (request: ProviderRequest) => {
+      assert.equal(request.method, 'GET')
+      if (request.url === 'https://api.dataforseo.com/v3/appendix/user_data') {
+        stub.checks.push('dataforseo')
+        return Promise.resolve('{"status_code":20000}')
+      }
+      assert.equal(request.url, 'https://api.seranking.com/v1/account/subscription')
+      const key = request.headers?.authorization
+      assert.ok(key === 'Token ' + seRankingKey || key === 'Token ' + seRankingKey + '1')
+      stub.checks.push('seranking')
+      return subscription()
+    },
     // Keywords it knows around a term, whatever kind of request asks for them.
     ideas: {} as Record<string, object[]>,
     paid: () => stub.requests.filter((r) => !r.url.endsWith('/account/subscription')),
@@ -46,11 +59,7 @@ export function seRankingStub(unknown: readonly string[] = []) {
       const url = new URL(request.url)
       assert.equal(url.origin, 'https://api.seranking.com')
       assert.ok(!request.url.includes(seRankingKey))
-      if (url.pathname === '/v1/account/subscription') {
-        if (stub.silent) return Promise.reject(new ProviderError('unavailable'))
-        const info = { status: stub.status, units_limit: 250000, units_left: stub.balance }
-        return Promise.resolve(JSON.stringify({ subscription_info: info }))
-      }
+      if (url.pathname === '/v1/account/subscription') return subscription()
       if (url.pathname.startsWith('/v1/domain/')) {
         assert.equal(request.method, 'GET')
         assert.ok(url.searchParams.get('domain'))
@@ -127,6 +136,11 @@ export function seRankingStub(unknown: readonly string[] = []) {
         ),
       )
     },
+  }
+  function subscription(): Promise<string> {
+    if (stub.silent) return Promise.reject(new ProviderError('unavailable'))
+    const info = { status: stub.status, units_limit: 250000, units_left: stub.balance }
+    return Promise.resolve(JSON.stringify({ subscription_info: info }))
   }
   return stub
 }

@@ -499,7 +499,7 @@ dialog:has(.rs-opening) {
 .rp-document.rp-cards .rp-cover-top strong {
   color: #fff;
 }
-.rp-document.rp-cards .rp-cover :is(.rp-kicker, dt) {
+.rp-document.rp-cards .rp-cover :is(.rp-kicker, dt, .badge) {
   color: #ffffffb3;
 }
 .rp-document.rp-branded section > :first-child span {
@@ -730,6 +730,83 @@ dialog:has(.rs-opening) {
 }
 .rp-table .num {
   text-align: right;
+}
+/* The figures of one row before and after a change. */
+.rp-pair-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-end: 14px;
+}
+.rp-pair-key i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.rp-pair {
+  display: grid;
+  gap: 4px;
+  & > span {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 3.6em;
+    align-items: center;
+    gap: 8px;
+  }
+  & .rp-bar {
+    min-width: 2px;
+    height: 10px;
+    border-radius: 2px;
+  }
+  & b {
+    color: var(--sub);
+    font-weight: 400;
+    line-height: 1.1;
+    text-align: end;
+  }
+  & .now b {
+    color: var(--fg);
+    font-weight: 600;
+  }
+}
+.rp-table :is(.rp-pair, .rp-pair-key) {
+  & :is(i, .rp-bar) {
+    background: var(--viz-prev);
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  & .now :is(i, .rp-bar) {
+    background: var(--viz-source-search-clicks);
+  }
+}
+@container (max-width: 560px) {
+  .rp-table:has(.rp-pair-key) {
+    & table {
+      table-layout: fixed;
+    }
+    & th {
+      width: 28%;
+      overflow-wrap: normal;
+    }
+    & th:first-child {
+      width: 35%;
+    }
+    & .rp-pair-key {
+      width: 37%;
+    }
+    & :is(th, td):last-child {
+      padding-right: 0;
+    }
+  }
+  .rp-pair-key > span {
+    display: flex;
+    margin-inline-end: 0;
+    & i {
+      flex: none;
+    }
+  }
+  .rp-pair > span {
+    grid-template-columns: minmax(0, 1fr) 2.8em;
+  }
 }
 .rp-brand-footer {
   margin-top: 26px;

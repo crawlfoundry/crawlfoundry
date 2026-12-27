@@ -13,8 +13,11 @@ const outstanding = new Map([
   ['operation', 'operations that cannot be abandoned on recovery'],
 ])
 
+const waitForSales = 'Wait for Connect sales to finish. Run check-recovery again.'
+
 export function requireRecoveryReady(result: string) {
   if (result === 'ok') return
+  if (result === 'connect_sent') throw new Error(waitForSales)
   const reason = outstanding.get(result)
   if (!reason) throw new Error('Cannot verify recovery readiness. Check the controller and schema.')
   throw new Error('Reconcile pending ' + reason + ' on the source and use a new backup.')
@@ -52,6 +55,7 @@ export function previewRecovery(schema: number, read: () => unknown) {
       next: 'No blocking operations found. Run snapshot to create and verify a new backup.',
     }
   }
+  if (recovery === 'connect_sent') return { status: 'blocked', reason: recovery, next: waitForSales }
   const reason = outstanding.get(recovery)
   if (!reason) return unknown
   let next = 'Check status and wait for active work to finish.'

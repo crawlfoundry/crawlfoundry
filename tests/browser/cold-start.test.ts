@@ -28,6 +28,8 @@ const areas: [address: string, heading: string | RegExp][] = [
   ['/jobs/schedules', 'Alle Aufträge'],
   // Whoever has a website already lands on the dashboard.
   ['/start', 'Dashboard'],
+  // Once an installation is set up, its tiles are in the overview of the operator.
+  ['/setup', settings],
   ['/account', settings],
   ['/admin', settings],
   ['/operator', settings],

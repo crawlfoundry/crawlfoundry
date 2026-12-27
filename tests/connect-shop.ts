@@ -19,14 +19,14 @@ export const refused = ({ status, body }: Reply) => [status, body.error]
 export const closed = [403, 'not_shared']
 const autocomplete = { direct: 'google-web' as const }
 
-export async function connectShop(stack: AsyncDisposableStack, ways: string[]) {
+export async function connectShop(stack: AsyncDisposableStack, ways: string[], metricDate?: string) {
   const market = supplier()
   const search = rankings()
   const asked: string[] = []
   const answer: Transport = async (request) => {
     if (request.url.endsWith('/keyword_overview/live')) {
       asked.push('metrics')
-      return metrics(request, { cost: 0.01212 })
+      return metrics(request, { cost: 0.01212, ...(metricDate && { at: metricDate }) })
     }
     if (request.url.includes('/related_keywords/')) {
       asked.push('related')

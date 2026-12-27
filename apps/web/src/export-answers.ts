@@ -12,6 +12,7 @@ const states = ['delivered', 'sending', 'ordered', 'failed', 'unresolved'] as co
 const reasons: Record<VisibilityGap, Label> = {
   limit: 'vsGapLimit',
   provider_limit: 'vsGapProviderLimit',
+  price_changed: 'vsPriceChanged',
   balance: 'vsGapBalance',
   busy: 'vsGapBusy',
   access: 'vsGapAccess',

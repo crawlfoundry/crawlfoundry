@@ -61,9 +61,12 @@ export async function attach(
   },
 ) {
   const result = await tx.execute(
-    record.replace
-      ? sql`SELECT data.reconnect_google(${s.site},${feature},${record.replace},${record.id},${record.provider},${record.target},${record.label},${record.sealed},${record.fingerprint}) AS id`
-      : sql`SELECT data.attach_source(${s.site},${feature},${record.id},${record.provider},${record.target},${record.label},${record.sealed},${record.fingerprint}) AS id`,
+    // The same source with a new access. Google replaces the source, because it is bound anew.
+    record.replace === record.id
+      ? sql`SELECT data.renew_source(${s.site},${feature},${record.id},${record.provider},${record.target},${record.label},${record.sealed}) AS id`
+      : record.replace
+        ? sql`SELECT data.reconnect_google(${s.site},${feature},${record.replace},${record.id},${record.provider},${record.target},${record.label},${record.sealed},${record.fingerprint}) AS id`
+        : sql`SELECT data.attach_source(${s.site},${feature},${record.id},${record.provider},${record.target},${record.label},${record.sealed},${record.fingerprint}) AS id`,
   )
   return SourceId.nullable().parse(result.rows[0]?.id)
 }

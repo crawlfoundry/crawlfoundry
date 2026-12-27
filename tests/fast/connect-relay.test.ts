@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { inspect } from 'node:util'
+import { finishPurchases } from '@crawlfoundry/core/purchase-stop'
 import {
   ProviderResponse,
   type ProviderRequest,
@@ -22,6 +23,7 @@ import { digest } from '../../packages/core/src/digest.ts'
 import { ProviderError } from '../../packages/core/src/fault.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { envelope, rankings } from '../keyword-supplier.ts'
+import { textBodies } from '../../packages/core/src/connect-relay/texts.ts'
 import { checkRequest } from '../../packages/core/src/connect-relay/catalogue.ts'
 import { linkClient, pairing, RelayUnavailable } from '../../packages/core/src/connect-relay/client.ts'
 import { relayConfig, RelaySettingsError } from '../../packages/core/src/connect-relay/config.ts'
@@ -531,14 +533,8 @@ await test('the lost answer of a search returns from the receipt', async () => {
 })
 
 const view = (parts: connectLinks.SaleView['parts']): connectLinks.SaleView => ({
-  saleId: randomUUID(),
-  operation: randomUUID(),
-  state: 'sent',
-  product: 'organic',
-  maximumCents: 10,
-  chargedCents: null,
-  receipt: null,
-  parts,
+  ...{ saleId: randomUUID(), operation: randomUUID(), state: 'sent' as const, product: 'organic' },
+  ...{ maximumCents: 10, chargedCents: null, receipt: null, parts },
   offer: { externalUsd: '0.07', eurPerUsd: '0.9', maximumCents: 10, supplier: 'dataforseo' },
 })
 const row = (
@@ -568,6 +564,36 @@ await test('the customer pays for delivered data, rounded once and never above t
     'never collected costs nothing',
   )
   assert.deepEqual(pick(settlement(view([]), true)), ['failed', 0, 0])
+})
+
+await test('only text data crosses the link and collection fixes the price even after expiry', () => {
+  const common = { language: 'de', model: 'test/model', priceHash: 'a'.repeat(64) }
+  const data = { kind: 'document', data: 'A company' }
+  const schema = textBodies['text/brief']
+  assert.ok(schema.safeParse({ ...common, data }).success)
+  for (const extra of [{ messages: [] }, { max_tokens: 5 }, { provider: {} }, { tools: [] }])
+    assert.equal(schema.safeParse({ ...common, data, ...extra }).success, false)
+  assert.equal(schema.safeParse({ ...common, data: { ...data, prompt: 'x' } }).success, false)
+  assert.equal(
+    textBodies['text/knowledge'].safeParse({ ...common, data: [{ path: '/', text: 'x', tools: [] }] })
+      .success,
+    false,
+  )
+  assert.equal(checkRequest('text', 'openrouter', 'chat/completions', {}), null)
+  const sale = { ...view([row(1, 'answered', '0.01')]), product: 'text' }
+  assert.equal(settlement(sale, true).chargedCents, 2)
+  assert.equal(settlement(sale, false).chargedCents, 2)
+  assert.equal(
+    settlement({ ...sale, parts: [row(1, 'answered', '0.01', false)] }, false).chargedCents,
+    0,
+  )
+  assert.equal(settlement({ ...sale, parts: [row(1, 'lost', null)] }, false).chargedCents, 0)
+  for (const expired of [true, false]) {
+    for (const part of [row(1, 'failed', '0.01'), row(1, 'answered', '0.01', false)]) {
+      const result = settlement({ ...sale, parts: [part] }, expired)
+      assert.deepEqual([result.chargedCents, result.supplierCents], [0, 1])
+    }
+  }
 })
 
 await test('the queue is fair and ends in time', async () => {
@@ -622,6 +648,82 @@ await test('settings: errors name the field, never the value', () => {
 
 const partial = <T>(value: Partial<T>) => value as T
 
+await test('stopping cancels a receipt lookup without writing off the missing answer', async () => {
+  const db = partial<Database>({})
+  const checking = Promise.withResolvers<AbortSignal | undefined>()
+  const reply = Promise.withResolvers<string>()
+  const supplier = supplierAccount(config, (request) => {
+    checking.resolve(request.signal)
+    return reply.promise
+  })
+  const part: connectLinks.Part = {
+    saleId: randomUUID(),
+    n: 1,
+    path: products.metrics.path,
+    tags: [tag],
+    sentAt: Date.now() - 1000,
+    supplier: 'dataforseo',
+    maximumUsd: '0.02',
+  }
+  let writes = 0
+  const store = partial<connectLinks.RelayStore>({
+    partsDue: () => Promise.resolve([part]),
+    partClose: () => {
+      writes++
+      return Promise.resolve(true)
+    },
+    salesDue: () => Promise.resolve([]),
+  })
+  const relay = createRelay({ config, db, store, supplier })
+  const sweeping = relay.sweep(Date.now() + 86_400_000)
+  const signal = await checking.promise
+  assert.equal(signal?.aborted, false)
+  await finishPurchases(db)
+  assert.equal(signal?.aborted, true)
+  reply.reject(new Error('Interrupted'))
+  await sweeping
+  assert.equal(writes, 0)
+})
+
+await test('a broken sale cannot stop the remaining expirations', async () => {
+  const db = partial<Database>({})
+  const sales = [view([]), view([])]
+  const visited: string[] = []
+  const store = partial<connectLinks.RelayStore>({
+    partsDue: () => Promise.resolve([]),
+    salesDue: () => Promise.resolve(sales),
+    close: (id) =>
+      visited.push(id) === 1 ? Promise.reject(new Error('Unavailable')) : Promise.resolve(true),
+  })
+  const supplier = supplierAccount(config, () => Promise.reject(new Error('no network')))
+  await createRelay({ config, db, store, supplier }).sweep()
+  const expected = sales.map((s) => s.saleId)
+  assert.deepEqual(visited, expected)
+})
+await test('stopping waits for a settlement already being written', async () => {
+  const db = partial<Database>({})
+  const writing = Promise.withResolvers<void>()
+  const stored = Promise.withResolvers<boolean>()
+  const store = partial<connectLinks.RelayStore>({
+    partsDue: () => Promise.resolve([]),
+    salesDue: () => Promise.resolve([view([])]),
+    close: () => {
+      writing.resolve()
+      return stored.promise
+    },
+  })
+  const supplier = supplierAccount(config, () => Promise.reject(new Error('no network')))
+  const sweeping = createRelay({ config, db, store, supplier }).sweep()
+  await writing.promise
+  let ended = false
+  const closing = finishPurchases(db).then(() => (ended = true))
+  await new Promise(setImmediate)
+  assert.equal(ended, false)
+  stored.resolve(true)
+  await Promise.all([closing, sweeping])
+  assert.equal(ended, true)
+})
+
 await test('envelope: signature, clock, replay and throttling', async () => {
   const mine = identity(),
     me = { link: randomUUID(), installation: randomUUID(), epoch: randomUUID() }
@@ -662,15 +764,23 @@ await test('envelope: signature, clock, replay and throttling', async () => {
     supplier: supplierAccount(config, () => Promise.reject(new Error('no network'))),
   })
   let last: unknown
-  const post = async (path: string, body: unknown, address = '198.51.100.7') => {
+  const fromAddress = (address: string) => async (path: string, body: unknown, signal?: AbortSignal) => {
+    signal?.throwIfAborted()
     last = body
     const reply = await relay.app.request(path, {
       method: 'POST',
       body: typeof body === 'string' ? body : JSON.stringify(body),
       headers: { 'x-real-ip': address },
+      ...(signal && { signal }),
     })
-    return { status: reply.status, body: (await reply.json()) as unknown }
+    const result: unknown = await reply.json()
+    signal?.throwIfAborted()
+    return { status: reply.status, body: result }
   }
+  const post = fromAddress('198.51.100.7')
+  const alternate = fromAddress('192.0.2.4')
+  const limited = fromAddress('203.0.113.9')
+  await assert.rejects(post('/v1/link', {}, AbortSignal.abort()), { name: 'AbortError' })
   const pinned = [{ publicKey: secret.publicKey }]
   const status = await linkClient(post, pinned, { ...me, key: mine }).status()
   assert.deepEqual(
@@ -699,27 +809,21 @@ await test('envelope: signature, clock, replay and throttling', async () => {
     const asked = await linkClient(post, pinned, { ...me, key: mine }).status()
     assert.equal(asked.sellableCents, sellable)
   }
-  assert.equal(
-    (
-      await linkClient(
-        post,
-        pinned,
-        { ...me, key: mine },
-        { clock: () => Date.now() - 86_400_000 },
-      ).status()
-    ).state,
-    'active',
-    'a clock wrong by one day',
-  )
+  const behind = linkClient(post, pinned, { ...me, key: mine }, { clock: () => Date.now() - 86_400_000 })
+  assert.equal((await behind.status()).state, 'active', 'a clock wrong by one day')
   const before = seen
   await assert.rejects(linkClient(post, pinned, { ...me, key: identity() }).status(), RelayUnavailable)
   await assert.rejects(
     linkClient(
-      (path, body) =>
-        post(path, {
-          ...(body as object),
-          envelope: { ...(body as { envelope: object }).envelope, link: randomUUID() },
-        }),
+      (path, body, signal) =>
+        post(
+          path,
+          {
+            ...(body as object),
+            envelope: { ...(body as { envelope: object }).envelope, link: randomUUID() },
+          },
+          signal,
+        ),
       pinned,
       { ...me, key: mine },
     ).status(),
@@ -730,48 +834,41 @@ await test('envelope: signature, clock, replay and throttling', async () => {
   // Pairing needs a signature too. The store of this test has no pairing, so a request that
   // passed the check would answer 503.
   const other = identity()
+  const installation = { installation: me.installation, epoch: me.epoch, origin: 'https://seo.example' }
   const forged = pairing(
-    (path, body) =>
-      post(
+    (path, body, signal) =>
+      alternate(
         path,
         {
           ...(body as object),
           pair: { ...(body as { pair: object }).pair, publicKey: other.publicKey },
         },
-        '192.0.2.4',
+        signal,
       ),
     pinned,
-    { installation: me.installation, epoch: me.epoch, origin: 'https://seo.example' },
+    installation,
     mine,
   )
   await assert.rejects(forged.open(), /401/, 'pairing with the key of somebody else')
   await assert.rejects(forged.collect(), /401/, 'collecting with the key of somebody else')
-  const renewal = pairing(
-    (path, body) => post(path, body, '192.0.2.4'),
-    pinned,
-    { installation: me.installation, epoch: me.epoch, origin: 'https://seo.example' },
-    mine,
-    { link: me.link, key: { ...other, publicKey: mine.publicKey, keyHash: mine.keyHash } },
-  )
+  const renewal = pairing(alternate, pinned, installation, mine, {
+    link: me.link,
+    key: { ...other, publicKey: mine.publicKey, keyHash: mine.keyHash },
+  })
   await assert.rejects(renewal.open(), /401/, 'renewing a link without its key')
   // Without a signature neither way even looks at the request.
-  const bare = (path: string, body: unknown) =>
-    post(path, { ...(body as object), signature: undefined }, '192.0.2.4')
+  const bare = (path: string, body: unknown, signal?: AbortSignal) =>
+    alternate(path, { ...(body as object), signature: undefined }, signal)
   await assert.rejects(linkClient(bare, pinned, { ...me, key: mine }).status(), /400/)
-  const unsigned = pairing(
-    bare,
-    pinned,
-    { installation: me.installation, epoch: me.epoch, origin: 'https://seo.example' },
-    mine,
-  )
+  const unsigned = pairing(bare, pinned, installation, mine)
   await assert.rejects(unsigned.open(), /400/)
   await assert.rejects(unsigned.collect(), /400/)
   // A signature runs out after 30 seconds. The reply only tells the time. How a pairing runs out
   // is a matter of the database (tests/db/connect-relay.test.ts).
   const old: unknown[] = []
   await linkClient(
-    async (path, body) => {
-      const reply = await post(path, body)
+    async (path, body, signal) => {
+      const reply = await post(path, body, signal)
       old.push((reply.body as { reply: { body: unknown } }).reply.body)
       if (old.length === 1) assert.equal(seen, before)
       return reply
@@ -793,11 +890,11 @@ await test('envelope: signature, clock, replay and throttling', async () => {
   assert.equal((await post('/v1/link', '{')).status, 400)
   assert.equal((await post('/v1/link', 'x'.repeat(1_000_001))).status, 413)
   for (let i = 0; i < 60; i++)
-    await linkClient((p, b) => post(p, b, '203.0.113.9'), pinned, { ...me, key: identity() })
+    await linkClient(limited, pinned, { ...me, key: identity() })
       .status()
       .catch(() => undefined)
   await assert.rejects(
-    linkClient((p, b) => post(p, b, '203.0.113.9'), pinned, { ...me, key: mine }).status(),
+    linkClient(limited, pinned, { ...me, key: mine }).status(),
     /429/,
     'guessing is throttled',
   )

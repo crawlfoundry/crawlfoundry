@@ -3,7 +3,7 @@ import type { CheckKind } from '@crawlfoundry/contracts/domain-checks'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import { EmptyState, Loading, Notice, Panel } from '@crawlfoundry/ui'
-import { checkPlaces, checkTeams, emptyDraft, type Draft } from './checks-data.ts'
+import { checkPlaces, checkTeams, emptyDraft, previousOffer, type Draft } from './checks-data.ts'
 import { useCheckEntry, useCheckList, useBuyer, useCheckTerms } from './checks-query.ts'
 import { useSessionPage, type Search } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
@@ -74,6 +74,7 @@ function Start({
     brand: area.site?.domain ?? begin.brand ?? '',
     place: place ? knownPlace(place) : (begin.place ?? null),
   })
+  const [edited, edit] = useState(begin.facts !== undefined)
   const [tried, setTried] = useState(false)
   const [page, turn] = useState(1)
   const terms = useCheckTerms(team, kind)
@@ -97,8 +98,12 @@ function Start({
     sites,
     websites,
     clients,
-    draft,
+    draft:
+      kind === 'brand' && !edited
+        ? { ...draft, facts: t('ckOffer') + ': ' + previousOffer(draft, list.data.items) }
+        : draft,
     change: (part) => {
+      if (part.facts !== undefined) edit(true)
       setDraft((before) => ({ ...before, ...part }))
       setTried(false)
     },
@@ -219,12 +224,12 @@ export function useCheckTarget(): CheckTarget | undefined {
 export function OpenCheck({
   target: { team, number },
   tied,
-  opened,
+  render,
   ask,
 }: {
   target: CheckTarget
   tied: boolean
-  opened?: (kind: CheckKind) => void
+  render: (kind: CheckKind, check: ReactNode) => ReactNode
   ask?: (question: string) => void
 }) {
   const { t, site } = useSessionPage()
@@ -232,12 +237,9 @@ export function OpenCheck({
   const entry = query.data
   const kind = entry?.kind
   const area = useArea(team, kind ?? 'links', tied)
-  useEffect(() => {
-    if (kind) opened?.(kind)
-  }, [kind, opened])
   if (query.isError && !entry) return <LoadProblem query={query} />
   if (!entry) return <Loading label={t('loading')} />
-  return <Check key={entry.number} {...{ entry, team, area, ask }} />
+  return render(entry.kind, <Check key={entry.number} {...{ entry, team, area, ask }} />)
 }
 
 const nothing: Partial<Draft> = {}

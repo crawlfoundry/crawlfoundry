@@ -1,8 +1,10 @@
 import {
   pageKey,
+  searchPageMap,
   type BacklinkMergedQuery,
   type BacklinkPrices,
   type BacklinkQuery,
+  type SearchPage,
 } from '@crawlfoundry/contracts/backlinks'
 import { useMemo } from 'react'
 import type { DashboardSpan } from '@crawlfoundry/contracts/monitoring'
@@ -45,11 +47,15 @@ export function useBacklinks() {
   )
 }
 
-export function useBacklinkView(target: BacklinkTarget) {
+export function useBacklinkView(target: BacklinkTarget, pages?: Map<string, SearchPage> | 'loading') {
   const api = useBacklinks()
   const { domain, span, at } = target
-  return useSiteQuery(['backlinks-view', domain, span, at ?? null], (signal) =>
-    api.view({ domain, span, ...(at && { at }) }, signal),
+  const stored = pages instanceof Map
+  return useSiteQuery(
+    ['backlinks-view', domain, span, at ?? null, stored],
+    (signal) =>
+      api.view({ domain, span, ...(at && { at }), clicked: stored ? 'stored' : undefined }, signal),
+    pages !== 'loading',
   )
 }
 
@@ -137,10 +143,9 @@ export const authorityTone = (value: number): Tone =>
   value >= 60 ? 'good' : value >= 30 ? 'warn' : 'bad'
 export const spamTone = (value: number): Tone => (value >= 60 ? 'bad' : value >= 30 ? 'warn' : 'good')
 
-export { pageKey }
+export { pageKey, type SearchPage }
 
 // Clicks and position of the own pages from the Search Console in the period.
-export type SearchPage = { url: string; clicks: number; position: number | null }
 export function useSearchPages(span: DashboardSpan, enabled: boolean) {
   const { site, client } = usePage()
   const on = enabled && site.modules?.includes('googleSearch') === true
@@ -187,11 +192,5 @@ export function useSearchPages(span: DashboardSpan, enabled: boolean) {
     indicator: site.indicators?.search,
     periodResult: request ? period.data : undefined,
   })
-  if (pages.status !== 'ready') return undefined
-  const map = new Map<string, SearchPage>()
-  for (const page of pages.pages) {
-    const key = pageKey(page.name)
-    if (key) map.set(key, { url: page.name, clicks: page.clicks, position: page.position })
-  }
-  return map
+  return pages.status === 'ready' ? searchPageMap(pages.pages) : undefined
 }

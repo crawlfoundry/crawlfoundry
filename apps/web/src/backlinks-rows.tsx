@@ -12,7 +12,7 @@ import {
   type LinkState,
 } from '@crawlfoundry/contracts/backlinks'
 import { Button, Icon, Share, type Column } from '@crawlfoundry/ui'
-import { usePage } from './context.ts'
+import { usePage, useSessionPage } from './context.ts'
 import { Mark, Meter, OriginMarks } from './backlinks-charts.tsx'
 import type { useRowSource } from './backlinks-second.tsx'
 import {
@@ -28,6 +28,7 @@ import type { Locale, Translate } from './messages.ts'
 
 // The rows of the four link lists: their names, cells and columns.
 
+export type PanePage = Omit<BacklinkPageRow, 'links'> & { links: number | null }
 export type AnyRow = BacklinkDomainRow | BacklinkLinkRow | BacklinkAnchorRow | BacklinkPageRow
 
 export const kindLabels = {
@@ -79,7 +80,7 @@ export const rowId = (row: AnyRow) =>
       : 'url' in row
         ? row.url
         : (row.anchor ?? '')
-export const rowName = (row: AnyRow, t: Translate) =>
+export const rowName = (row: AnyRow | PanePage, t: Translate) =>
   'from' in row
     ? (row.title ?? shortUrl(row.from))
     : 'domain' in row
@@ -147,8 +148,15 @@ export function kindText(row: BacklinkLinkRow, t: Translate) {
 export const placeText = (row: BacklinkLinkRow, t: Translate) =>
   row.type === 'redirect' ? t('b2Type_redirect') : t(placeLabels[row.position ?? 'unknown'])
 
-export function Goal({ row }: { row: Pick<BacklinkLinkRow, 'to' | 'toCut' | 'status'> }) {
-  const { t } = usePage()
+export function Goal({
+  row,
+  code = true,
+}: {
+  row: Pick<BacklinkLinkRow, 'to' | 'toCut' | 'status'>
+  // Off where the words beside it say that the page is missing.
+  code?: boolean
+}) {
+  const { t } = useSessionPage()
   if (row.toCut) return <CutAddress />
   const broken = row.status !== null && row.status >= 400
   return (
@@ -157,18 +165,46 @@ export function Goal({ row }: { row: Pick<BacklinkLinkRow, 'to' | 'toCut' | 'sta
       title={broken ? t('lnGoalBroken', { status: row.status! }) : pathOf(row.to)}
     >
       {pathOf(row.to)}
-      {broken && ` (${String(row.status)})`}
+      {broken && code && ` (${String(row.status)})`}
     </span>
   )
 }
 // The words around the link with its text marked.
 export function Quote({ row, big = false }: { row: BacklinkLinkRow; big?: boolean }) {
-  const { t } = usePage()
+  const { t } = useSessionPage()
   const text = row.anchor ?? t(row.type === 'image' ? 'b2ImageNoText' : 'b2NoText')
   return (
     <p className={'ln-quote' + (big ? ' big' : '')}>
       {row.before} <mark>{text}</mark> {row.after}
     </p>
+  )
+}
+
+// What is known about one link.
+export function LinkFacts({ row }: { row: BacklinkLinkRow }) {
+  const { t, locale } = useSessionPage()
+  const day = (value: string | null) => (value ? longDay(value, locale) : '–')
+  const land =
+    row.country && new Intl.DisplayNames(locale, { type: 'region' }).of(row.country.toUpperCase())
+  const facts: [string, ReactNode, string?][] = [
+    [t('lnAuthorityPage'), <Strength key="p" value={row.authority} />],
+    [t('lnAuthorityDomain'), <Strength key="d" value={row.domainAuthority} />],
+    [t('lnOutbound'), row.outbound === null ? '–' : number(row.outbound, locale), t('lnOutboundHint')],
+    [t('lnKind'), kindText(row, t)],
+    [t('lnPlace'), placeText(row, t)],
+    [t('b2FirstSeen'), day(row.first)],
+    [t('lnLastSeen'), day(row.seen)],
+    [t('lnLand'), land || '–'],
+  ]
+  return (
+    <dl className="ln-facts">
+      {facts.map(([label, value, title]) => (
+        <div key={label} title={title}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 
@@ -315,7 +351,14 @@ export function useColumns({
       col<BacklinkDomainRow>(
         'links',
         t('b2Links'),
-        (row) => sourceOf(row, 'links', row.links, <b className="bl2-num">{count(row.links)}</b>),
+        (row) => (
+          <span className="ln-two">
+            {sourceOf(row, 'links', row.links, <b className="bl2-num">{count(row.links)}</b>)}
+            {!!row.broken && (
+              <small className="ln-bad">{t('lnNoTarget', { count: count(row.broken) })}</small>
+            )}
+          </span>
+        ),
         main,
       ),
       col<BacklinkDomainRow>('mix', t('lnKind'), (row) => (

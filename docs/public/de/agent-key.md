@@ -2,13 +2,39 @@
 
 Eine neue Installation läuft ohne Agentendienst. Die App liest den Modellschlüssel mit der gemeinsamen Verschlüsselung der Anbieter, bis du ihn trennst. Mit den folgenden Schritten bekommt der Agentendienst einen eigenen Schlüssel für die Verschlüsselung und einen eigenen Datenbankzugang. Sobald er läuft, kann er freigegebene, kostenpflichtige Aufträge ausführen. Prüfe deshalb zuerst Zeitpläne, Höchstbeträge und Budgets.
 
+## Wenn ein Start scheitert
+
+Öffne eine Aufgabe im Plan. Du kannst die Adresse mit der Aufgabennummer als Lesezeichen speichern. Mit „Zurück“ schließt du die Aufgabe neben der Liste.
+
+Wenn du die Website verwaltest, siehst du unter **Grenze ändern** die aktuelle Monatsgrenze für Agenten. Ein leeres Feld bedeutet, dass es keine Grenze gibt. Bei null Euro bleibt kein Budget. Einzelheiten zu Problemen mit dem Anbieterzugang sieht nur der Betreiber.
+
+Connect sucht automatisch nach dem fehlenden Beleg. Bei einem direkten Kauf kannst du als Betreiber [die Originalrechnung abgleichen](invoice-check.md). Auch nach längerer Zeit belegt eine fehlende Rechnung keine Ablehnung.
+
+Das Action Center nennt den Grund, wer ihn behebt und den Knopf, der dorthin führt. Kann nur der Betreiber helfen, steht das statt eines Knopfs da. Prüfe den Grund beim gewählten Agenten und den letzten Versuch des Zeitplans für die Website. Auch wenn alle Plätze belegt sind, kannst du einen Start anfragen. Holt niemand den Auftrag ab, endet die Anfrage mit deiner Freigabe. Prüfe nach einer Ablehnung den Grund und bestätige für einen neuen Versuch die aktuelle Vorschau.
+
+Die Wochenkosten zeigen getrennt, was abgerechnet und was noch reserviert ist. Lehnt der Anbieter einen Aufruf vor der Arbeit eindeutig ab, kostet dieser Aufruf nichts. Frühere Arbeit kann bereits Geld gekostet haben. Ist die Annahme unklar, bleibt der Betrag reserviert. Der Betreiber bekommt die Laufkennung und kann die Rechnung prüfen. Wiederhole keinen Aufruf, um die Kosten zu klären.
+
+## Modelle bei Connect und in der Cloud
+
+Der Betreiber ruft die öffentliche Liste des Anbieters täglich ab. Dafür fallen keine bezahlten Probeläufe an. Connect übernimmt Modelle, Preise und Stand der Liste vom Vermittler. Bei älteren Vermittlern bleibt die bisherige Auswahl. Die Liste allein schaltet keine Käufe frei. Wenn du den Status des Schlüssels nicht sehen darfst, steht im Action Center „Verfügbarkeit unbekannt“. Das bedeutet nicht, dass der Schlüssel fehlt.
+
+Die Empfehlung folgt der neuesten angebotenen Fassung der empfohlenen Reihe. Die automatische Wahl beachtet deine Grenzen und überspringt Modelle, die Daten speichern. Für ein solches Modell musst du die Speicherung erlauben und es selbst auswählen. Deine feste Wahl bleibt erhalten. Fällt das Modell weg, wählst du selbst ein anderes.
+
+In der Vorschau bestätigst du die Modellfassung, die Preise, die beteiligten Anbieter, die Speicherung, den Wechselkurs und den Höchstbetrag in Euro. Ändert sich davon etwas vor dem Start, bestätigst du eine neue Vorschau. Änderungen an anderen Modellen haben keinen Einfluss. Ein laufender Auftrag behält den bestätigten Preis, solange der Verkäufer ihn noch kennt. Danach stoppt der Auftrag. Du zahlst höchstens den bestätigten Betrag.
+
 ## Schlüssel trennen
 
-Der Eintrag für OpenRouter unter **Einstellungen** → **Betreiber** → **Anbieter** braucht einen Schlüssel, die erlaubten Modelle, ein Monatslimit und einen erfolgreichen Verbindungstest. Teste nach jeder Änderung erneut. Der Test belegt nicht, dass jedes Modell gerade erreichbar ist. Persönliche Abos gehören nicht hierher. Für eigene Modelle oder dein eigenes KI-Konto gibt es [den eigenen Computer oder Server](external-agent.md).
+Richte OpenRouter unter **Einstellungen** → **Betreiber** → **Anbieter** ein. Gib deinen Schlüssel und die Monatsgrenze an. Crawl Foundry prüft einen neuen Schlüssel vor dem Speichern kostenlos. Die Modelle für Messungen haben keinen Einfluss auf deine Agenten. Für persönliche Abos gibt es [den eigenen Computer oder Server](external-agent.md).
 
-Crawl Foundry liest täglich die öffentliche Modellliste von OpenRouter. Ein neues Modell steht deinen Agenten erst nach einem kurzen Test mit einer erfundenen Website zur Verfügung. Wähle dafür auf derselben Seite unter **Modelle der Agenten** den Knopf **Modelle testen**, prüfe Modelle und Höchstbetrag und bestätige. Der Test läuft einmal, OpenRouter rechnet ihn direkt ab, und alle Tests eines Monats kosten zusammen höchstens 1 EUR. Bestandene Modelle ersetzen ältere derselben Reihe. Bis zum ersten Test gelten die eingebauten Modelle.
+Sobald du den Zugang speicherst, holt Crawl Foundry kostenlos die öffentliche Modellliste von OpenRouter. Danach wird sie täglich aktualisiert. Schlägt das fehl, bleibt die letzte Liste erhalten. Der nächste Versuch folgt innerhalb einer Stunde. Bis zur ersten Liste steht im Action Center, dass die Liste der KI-Modelle noch geladen wird. Bei Problemen zeigt dir die Einrichtung den Grund und den nächsten Schritt.
 
-Darunter steht für **Stratege**, **Beobachter**, **Erstellen** und **Prüfer** jeweils **Immer das neueste**. Legst du ein Modell fest, nutzen es alle Agenten mit dieser Aufgabe, für die kein eigenes gewählt ist. Modelle, die Eingaben speichern, wählt Crawl Foundry nie von selbst. Das gilt auch für Claude Opus 5.6, dessen Eingaben Anthropic 30 Tage aufbewahrt.
+**Automatisch** wählt je nach Aufgabe ein geeignetes Modell eines bekannten Herstellers ohne Speicherung. Unter **Modelle der Agenten** kannst du für jede Aufgabe ein Modell ohne Speicherung festlegen. Ein festes Modell eines Agenten hat Vorrang. Neuere Fassungen derselben Reihe ersetzen ältere in der Auswahl. Ist dein Modell als abgelöst markiert, entscheidest du, wann du wechselst.
+
+Unter **Modelle selbst wählen** kannst du auch andere Hersteller wählen. Speichert ein Anbieter Eingaben, siehst du vor der Auswahl seinen Namen und die bekannte Dauer. Bei Claude Opus 5.6 sind es bis zu 30 Tage. Mit dem Häkchen stimmst du für dieses Modell zu. Weise es anschließend einem Agenten fest zu. Ist die Speicherung gesperrt, kannst du als Betreiber sie im selben Fenster für alle Teams freigeben. Jedes Team muss weiterhin selbst zustimmen.
+
+Einen einzelnen Agenten stellst du im Action Center unter **Agenten** um. Klicke dort auf sein Modell. Das Fenster zeigt **Auto**, den Nachfolger seines Modells und alle weiteren Modelle mit dem ungefähren Preis je Lauf. Speichert ein Modell Eingaben, stimmst du mit dem Speichern der Auswahl nur für dieses Modell zu. Die anderen Agenten behalten ihre Einstellung. Nutzt dein Team eine feste Modellliste, kommt das Modell dort hinzu. Das gilt genauso bei Connect und in der Cloud.
+
+Bei einem starken Preisanstieg pausieren neue Aufträge für das Modell. Für jeden Lauf bleiben der bestätigte Höchstbetrag, der gespeicherte Preis und die Monatsgrenze des Zugangs verbindlich.
 
 Sichere die Installation, pausiere Importe und Agenten und lass laufende Aufträge abschließen. Halte den API-Schlüssel bereit. Führe die Befehle auf dem Installationsrechner im passenden Quellverzeichnis aus.
 
@@ -55,7 +81,17 @@ node dist/cf.mjs agent-stop --home "$dir"
 
 Prüfe `agent.state` in der Statusausgabe. Ein laufender Prozess belegt noch keinen Zugang zum Modellanbieter. Der reguläre Worker muss weiterlaufen, denn er überwacht die Warteschlange und die Monatslimits. Führe `agent-stop` aus, wenn die Aufträge abgeschlossen sind.
 
+## Was deine Agenten lesen können
+
+Agenten, die in Crawl Foundry laufen, können weitere gespeicherte Daten der Website aus ihrem Auftrag nachschlagen. So kann dein Wächter einzelne Audit-Befunde prüfen und dein Agent für Inhalte die Vorgaben für einen Artikel nachlesen. Welche Ansichten verfügbar sind, hängt von der Aufgabe des Agenten und den eingeschalteten Bereichen ab. Für gekaufte Zahlen brauchst du dieselbe Freigabe wie bei MCP.
+
+Über diese Abfragen können Agenten nichts ändern, löschen, kaufen oder exportieren. Die zusätzlichen Werkzeugbeschreibungen zählen bei den Modellkosten mit. Fällt eine Abfrage aus, kann der Agent mit seinen bisherigen Werkzeugen weiterarbeiten. Für Connect, deinen eigenen Computer und einzelne Anweisungen in der Cloud bleibt alles wie bisher.
+
 ## Einen Lauf bezahlen
+
+Ist der Anbieter ausgelastet und bestätigt, dass der Aufruf kostenlos war, kann der Agent es im selben Lauf und Budget einmal erneut versuchen. Fehlt dir die Startbestätigung, sende dieselbe Anfrage mit demselben Schlüssel erneut. Nach einer Ablehnung oder nach Ablauf prüfst du ein neues Angebot.
+
+Nur als Betreiber siehst du Einzelheiten zu Zugang, Guthaben, Grenzen und Wechselkurs beim Anbieter. Verbindungen verbergen auch persönliche Ausgabengrenzen. Als Betreiber bekommst du je Ablehnungsgrund höchstens eine E-Mail pro Tag nach UTC. Bei unklarer Abrechnung bekommst du für jeden betroffenen Lauf eine eigene E-Mail.
 
 Im Eigenbetrieb bezahlt der Betreiber den Modellanbieter direkt. Er muss aktiver Inhaber der Organisation mit Zugriff auf alle ihre Websites sein und das lokale Guthaben muss unbenutzt sein. Crawl Foundry schlägt nichts auf und verändert das Guthaben nie.
 

@@ -5,7 +5,7 @@ import {
   type CatalogModel,
   type EarlierPrice,
   type HeldPrice,
-  type ModelProbe,
+  familiarModel,
   type ModelRates,
   type ModelStorage,
   type RetiredModel,
@@ -120,9 +120,8 @@ export const catalogRules = {
   // How long an order at a price of the previous list is still accepted.
   earlierMs: 2 * 86_400_000,
 }
-// Shown even when a rival is cheaper and better. Others must earn their place.
-const familiar = new Set(['anthropic', 'openai', 'google', 'deepseek', 'mistralai'])
-const unfinished = /(^|-)(alpha|beta|exp|experimental|preview)(-|$)/
+// Some makers name a preview only in the release or in the title.
+const unfinished = /(^|[^a-z])(alpha|beta|exp|experimental|preview)([^a-z]|$)/i
 
 const makerOf = (id: string) => id.slice(0, id.indexOf('/'))
 // The name without version numbers and dates: gpt-6.3-astra becomes gpt-astra.
@@ -166,7 +165,11 @@ function tariff(p: Pricing): Tariff {
   for (const o of all) if (o.from) steps.set(o.from, highestRates(steps.get(o.from) ?? base, o.rates))
   return { base, steps }
 }
-function toPrice(model: Model, route: AgentModelPrice['route'], offers: Tariff[]): AgentModelPrice {
+export function toPrice(
+  model: Pick<Model, 'id' | 'canonical_slug'>,
+  route: AgentModelPrice['route'],
+  offers: Tariff[],
+): AgentModelPrice {
   const [first, ...rest] = offers
   const base = rest.reduce((a, b) => highestRates(a, b.base), first!.base)
   const from = [...new Set(offers.flatMap((o) => [...o.steps.keys()]))].sort((a, b) => a - b)
@@ -183,6 +186,8 @@ function toPrice(model: Model, route: AgentModelPrice['route'], offers: Tariff[]
     }),
   }
 }
+
+export { Model, Endpoint, Reviewed, tariff, unfinished, covers }
 
 const stores = (m: { storage: ModelStorage }) => m.storage.kind !== 'none'
 const cost = (price: AgentModelPrice) => units(typicalRunUsd(price))
@@ -274,7 +279,7 @@ export function usableModels(data: CatalogData): Usable[] {
       !/^[a-z0-9][^:]*\/[^:]+$/i.test(m.id) ||
       m.alias_target ||
       m.expiration_date ||
-      unfinished.test(m.id.split('/')[1]!) ||
+      [m.id, m.canonical_slug, '/' + m.name].some((name) => unfinished.test(name.split('/')[1]!)) ||
       m.architecture.output_modalities.join() !== 'text' ||
       !m.supported_parameters.includes('tools') ||
       m.context_length < catalogRules.contextTokens
@@ -307,16 +312,15 @@ export function usableModels(data: CatalogData): Usable[] {
   })
 }
 
-// A newer release still has to pass the probe and the price checks.
+// Preserve a place for the newest release in these families.
 const familyOf = (m: Usable) =>
   /^(anthropic\/claude-(?:opus|sonnet|haiku)|openai\/gpt|google\/gemini)(?:-|$)/.exec(m.series)?.[1]
 function replaces(next: Usable, old: Usable) {
   if (next.makerId !== old.makerId || next.model === old.model) return false
   if (stores(next) && !stores(old)) return false
-  if (next.series === old.series && familyOf(old)) return next.createdAt > old.createdAt
   if (cost(next.price) > cost(old.price)) return false
   if (old.series === next.series + '-pro' && next.createdAt >= old.createdAt) return true
-  return next.createdAt > old.createdAt && (next.series === old.series || next.score >= old.score)
+  return next.createdAt > old.createdAt && next.score >= old.score
 }
 const byScore = (a: Usable, b: Usable) => b.score - a.score || b.createdAt - a.createdAt
 
@@ -329,11 +333,19 @@ const tierOf = (m: Usable, best: number): CatalogModel['tier'] =>
       : 'balanced'
 export function reduceModels(all: readonly Usable[]) {
   const best = bestScore(all)
+  // Compare releases before splitting by storage. A newer release needs its own consent.
+  const eligible = all.filter((m) => m.score >= best * catalogRules.minimumScore)
+  const latest = [...Map.groupBy(eligible, (m) => m.series).values()].map(
+    (series) =>
+      series.sort(
+        (a, b) => b.createdAt - a.createdAt || b.model.localeCompare(a.model, 'en', { numeric: true }),
+      )[0]!,
+  )
   const free = rank(
-    all.filter((m) => !stores(m)),
+    latest.filter((m) => !stores(m)),
     best,
   )
-  const storing = rank(all, best).filter(stores)
+  const storing = rank(latest, best).filter(stores)
   const makers = new Set([...free, ...storing].map((m) => m.makerId))
   // Models with storage only take the room the others leave. One is always shown.
   return [...makers].flatMap((maker) => {
@@ -344,12 +356,10 @@ export function reduceModels(all: readonly Usable[]) {
 }
 // The best of every group of a maker first, then its next best.
 function rank(all: readonly Usable[], best: number) {
-  const least = bestScore(all) * catalogRules.minimumScore
-  const eligible = all.filter((m) => m.score >= least)
-  const current = eligible.filter((m) => !eligible.some((other) => replaces(other, m)))
+  const current = all.filter((m) => !all.some((other) => replaces(other, m)))
   const earned = current.filter(
     (m) =>
-      familiar.has(m.makerId) ||
+      familiarModel(m.model) ||
       !current.some((o) => o !== m && cost(o.price) <= cost(m.price) && o.score >= m.score),
   )
   const tiered = earned.sort(byScore).map((m) => ({ ...m, tier: tierOf(m, best) }))
@@ -374,15 +384,11 @@ function entry(model: Usable & { tier: CatalogModel['tier'] }): CatalogModel {
 const samePrice = (a: AgentModelPrice, b: AgentModelPrice) =>
   priceProof({ ...a, route: null }).hash === priceProof({ ...b, route: null }).hash
 
-export type CatalogUpdate = {
-  catalog: AgentModelCatalog
-  // Good models that still need the agent test.
-  untested: CatalogModel[]
-}
+export type CatalogUpdate = { catalog: AgentModelCatalog }
 // Null keeps the last good list: the answer was unusable or lost half the models.
 export function buildCatalog(
   data: CatalogData,
-  probes: readonly ModelProbe[],
+  excluded: readonly string[],
   previous: AgentModelCatalog | null,
   now: number,
   // Models fixed or selected somewhere. They stay known when superseded.
@@ -390,38 +396,32 @@ export function buildCatalog(
 ): CatalogUpdate | null {
   let usable: Usable[]
   try {
-    usable = usableModels(data)
+    usable = usableModels(data).filter((m) => !excluded.includes(m.release))
   } catch {
     return null
   }
-  const wanted = reduceModels(usable)
-  if (!wanted.length) return null
-  const results = new Map(probes.map((p) => [p.release, p.passed]))
-  // An untested model must not push out the tested one it would replace.
-  const tested = usable.filter((m) => results.get(m.release) === true)
-  const models = reduceModels(tested).map(entry)
-  if (previous && models.length * 2 < previous.models.length) return null
+  const models = reduceModels(usable).map(entry)
+  if (!models.length || (previous && models.length * 2 < previous.models.length)) return null
 
-  const best = bestScore(tested)
+  const best = bestScore(usable)
   const before = new Map([
-    ...tested
+    ...usable
       .filter((m) => inUse.includes(m.model))
       .map((m) => [m.model, entry({ ...m, tier: tierOf(m, best) })] as const),
     ...(previous?.retired ?? []).map((r) => [r.model, r.entry] as const),
     ...(previous?.models ?? []).map((m) => [m.model, m] as const),
   ])
   const successorOf = (old: CatalogModel) => {
-    const same = models.filter((m) => m.maker === old.maker && (stores(old) || !stores(m)))
-    return (
-      same.find((m) => m.series === old.series) ??
-      same.find((m) => m.tier === old.tier) ??
-      same[0]
-    )?.model
+    const same = models.filter((m) => m.maker === old.maker)
+    const successor = same.find((m) => m.series === old.series)
+    if (successor) return successor.model
+    const alternatives = same.filter((m) => stores(old) || !stores(m))
+    return (alternatives.find((m) => m.tier === old.tier) ?? alternatives[0])?.model
   }
   const retired = [...before.values()]
     .filter((old) => !models.some((m) => m.model === old.model))
     .map((old): RetiredModel => {
-      const live = tested.find((m) => m.model === old.model)
+      const live = usable.find((m) => m.model === old.model)
       return {
         model: old.model,
         name: old.name,
@@ -451,18 +451,18 @@ export function buildCatalog(
     const since = waiting && samePrice(old.price, m.price) ? waiting.since : now
     return now - since >= catalogRules.heldMs ? [] : [{ model: m.model, price: accepted, since }]
   })
-  const earlier = earlierPrices(previous, { models, retired, held }, now)
-  return {
-    catalog: AgentModelCatalog.parse({ version: 1, fetchedAt: now, models, retired, held, earlier }),
-    untested: [
-      ...wanted,
-      ...usable
-        .filter((m) => inUse.includes(m.model) && !wanted.some((w) => w.model === m.model))
-        .map((m) => ({ ...m, tier: tierOf(m, bestScore(usable)) })),
-    ]
-      .filter((m) => !results.has(m.release))
-      .map(entry),
-  }
+  const earlier = earlierPrices(previous, { models, retired, held }, now).filter(
+    ({ price }) => !excluded.includes(price.release),
+  )
+  const result = AgentModelCatalog.safeParse({
+    version: 1,
+    fetchedAt: now,
+    models,
+    retired,
+    held,
+    earlier,
+  })
+  return result.success ? { catalog: result.data } : null
 }
 
 // Prices a run may have been ordered at shortly before this list. An order
@@ -509,7 +509,7 @@ export async function fetchCatalogData(send: Transport): Promise<CatalogData> {
 
 export type CatalogStore = {
   // `used` names the models of agents and selections of any organization.
-  state(): Promise<{ catalog: AgentModelCatalog | null; probes: ModelProbe[]; used: string[] }>
+  state(): Promise<{ catalog: AgentModelCatalog | null; excluded: string[]; used: string[] }>
   // False when another worker stored a newer list meanwhile.
   save(catalog: AgentModelCatalog, expected: number | null): Promise<boolean>
 }
@@ -520,18 +520,19 @@ export async function refreshCatalog(deps: {
   send: Transport
   now: number
 }): Promise<
-  { status: 'current' | 'unavailable' | 'invalid' | 'outrun' } | ({ status: 'updated' } & CatalogUpdate)
+  { status: 'unavailable' | 'invalid' | 'outrun' } | ({ status: 'updated' | 'current' } & CatalogUpdate)
 > {
   const { store, send, now } = deps
-  const { catalog: previous, probes, used } = await store.state()
-  if (previous && now - previous.fetchedAt < catalogEvery) return { status: 'current' }
+  const { catalog: previous, excluded, used } = await store.state()
+  if (previous?.models.length && now - previous.fetchedAt < catalogEvery)
+    return { status: 'current', catalog: previous }
   let data: CatalogData
   try {
     data = await fetchCatalogData(send)
   } catch {
     return { status: 'unavailable' }
   }
-  const update = buildCatalog(data, probes, previous, now, used)
+  const update = buildCatalog(data, excluded, previous, now, used)
   if (!update) return { status: 'invalid' }
   if (!(await store.save(update.catalog, previous?.fetchedAt ?? null))) return { status: 'outrun' }
   return { status: 'updated', ...update }

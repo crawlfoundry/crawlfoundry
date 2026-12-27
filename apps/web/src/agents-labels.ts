@@ -11,6 +11,7 @@ import type {
   TaskLinkKind,
   TaskPriority,
 } from '@crawlfoundry/contracts/agents'
+import type { TextPreview } from '@crawlfoundry/contracts/connect-installation'
 import type { Label, Locale, Translate } from './messages.ts'
 
 // Plain names of the catalog. The card names the requester, the detail the worker.
@@ -35,6 +36,8 @@ export const agentName = {
   reporter: 'agReporter',
   custom: 'agCustom',
 } as const satisfies Record<AgentType, Label>
+export const displayName = (t: Translate, agent: { name: string | null; type: AgentType }) =>
+  agent.name ?? t(agentName[agent.type])
 
 export const agentRole = {
   strategist: 'agStrategistRole',
@@ -156,6 +159,28 @@ export function initials(name: string) {
 
 export function euro(locale: Locale, cents: number) {
   return new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' }).format(cents / 100)
+}
+
+export function connectTextPrice(t: Translate, locale: Locale, offer: TextPreview) {
+  return t('abConnect', {
+    payer: offer.payer,
+    price: euro(locale, offer.unitCents),
+    budget: euro(locale, offer.availableCents),
+    until: new Date(offer.expiresAt).toLocaleTimeString(locale),
+  })
+}
+export function textConsent({ request, proof, expiresAt }: TextPreview) {
+  return { request, connect: { proof, expiresAt, confirmed: true as const } }
+}
+
+// "January 1": the day a budget pause ends, in the viewer's time zone and never broken in two.
+// The worker ends it within minutes, so a day that has passed names nothing anymore.
+export function pauseEnd(locale: Locale, until: number | null | undefined, now = Date.now()) {
+  return until && until > now
+    ? new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long' })
+        .format(until)
+        .replaceAll(' ', '\u00a0')
+    : undefined
 }
 
 // "Mon 06:00", "Today 18:00" or "Tomorrow 06:00" in the viewer's time zone.

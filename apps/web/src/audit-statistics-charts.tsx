@@ -6,7 +6,7 @@ import { useSessionPage as usePage } from './context.ts'
 export type Tone = 'teal' | 'blue' | 'amber' | 'red' | 'neutral' | 'purple'
 // The parts of a whole that are no rating take steps of the audit colour.
 export type PartTone = Tone | 'part1' | 'part2' | 'part3' | 'part4'
-export type Point = { time: number; value: number }
+export type Point = { time: number; value: number; note?: string | undefined }
 
 const shortDate = (time: number, locale: string) =>
   new Intl.DateTimeFormat(locale, { day: '2-digit', month: 'short' }).format(time)
@@ -157,7 +157,7 @@ export function RunChart({
     points.length,
     (i) => [x(i), y(points[i]?.value ?? 0)],
     (i) => ({
-      title: when(points[i]!.time, locale),
+      title: [when(points[i]!.time, locale), points[i]!.note].filter(Boolean).join(' · '),
       rows: [{ label: name ?? label, value: points[i]!.value.toLocaleString(locale), tone }],
     }),
   )
@@ -231,7 +231,7 @@ export function RunChart({
             className={i === hover.active ? 'as-point active' : 'as-point'}
             cx={x(i)}
             cy={y(p.value)}
-            r={i === hover.active ? 4 : 2.4}
+            r={i === hover.active || p.note ? 4 : 2.4}
             fill="currentColor"
           />
         ))}

@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { DocumentId, Prompt } from '@crawlfoundry/contracts/documents'
-import { BrandSpelling, type AnswerFindings } from '@crawlfoundry/contracts/visibility'
+import { AnswerOrigin, BrandSpelling, type AnswerFindings } from '@crawlfoundry/contracts/visibility'
 import type { Tx } from './connection.ts'
 
 const Waiting = z.strictObject({
@@ -18,6 +18,7 @@ const Waiting = z.strictObject({
       version: z.int().nonnegative(),
       // Read by the caller. One unreadable answer must not hold up the others.
       body: z.unknown(),
+      origin: AnswerOrigin,
       brand: Prompt.shape.brand.nullable(),
     }),
   ),

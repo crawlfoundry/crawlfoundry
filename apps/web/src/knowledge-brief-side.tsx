@@ -28,6 +28,9 @@ import {
   pageLink,
   type Mark,
   type Row,
+  confirmedCount,
+  expired,
+  editLabel,
   originOf,
 } from './knowledge-brief-view.ts'
 
@@ -116,7 +119,7 @@ export function StatementSide({
   useEffect(() => {
     if (walk) first.current?.querySelector('button')?.focus({ preventScroll: true })
   }, [])
-  const [editing, edit] = useState(false)
+  const [editing, edit] = useState<Row>()
   const { name, icon } = areaView[row.area]
   const link = pageLink(row.page, site)
   const locked = hands.waits(row)
@@ -156,18 +159,17 @@ export function StatementSide({
         {editing ? (
           <StatementForm
             label={t('kxEditText')}
-            text={row.text}
-            most={mostOf(row)}
-            cancel={() => edit(false)}
-            save={(text) => {
-              edit(false)
-              hands.write(row, text)
-            }}
+            text={editing.text}
+            most={mostOf(editing)}
+            busy={hands.saving}
+            cancel={() => edit(undefined)}
+            save={(text) => hands.write(editing, text, () => edit(undefined))}
           />
         ) : (
           <div className="big" id={said}>
             {row.previous && <del>{row.previous.text}</del>}
             <p>{row.text}</p>
+            {expired(row) && <small>{t('kxExpiredEntry')}</small>}
           </div>
         )}
         {row.quote ? (
@@ -201,7 +203,10 @@ export function StatementSide({
           )}
           <div>
             <dt>{t('kxFrom')}</dt>
-            <dd>{t(originOf(row))}</dd>
+            <dd>
+              {t(originOf(row))}
+              {row.edit && ' · ' + t(editLabel(row))}
+            </dd>
           </div>
           <div>
             <dt>{t(row.readAt ? 'kxRead' : 'kxUpdated')}</dt>
@@ -245,7 +250,7 @@ export function StatementSide({
                 <Button
                   icon="edit"
                   disabled={locked}
-                  onClick={() => (isLong(row) ? hands.elsewhere(row) : edit(true))}
+                  onClick={() => (isLong(row) ? hands.elsewhere(row) : edit(row))}
                 >
                   {t('kxEdit')}
                 </Button>
@@ -260,7 +265,7 @@ export function StatementSide({
                   <Button
                     icon="edit"
                     disabled={locked}
-                    onClick={() => (isLong(row) ? hands.elsewhere(row) : edit(true))}
+                    onClick={() => (isLong(row) ? hands.elsewhere(row) : edit(row))}
                   >
                     {t('kxEdit')}
                   </Button>
@@ -332,7 +337,13 @@ export function ListSide({
           value={state}
           options={states.map(([value, label]) => ({
             value,
-            label: t('kxTab', { label: t(label), count: countOf(board.counts, value, area) }),
+            label: t('kxTab', {
+              label: t(label),
+              count:
+                value === 'confirmed'
+                  ? confirmedCount(board.counts, area)
+                  : countOf(board.counts, value, area),
+            }),
           }))}
           change={(next) => show(next, 1)}
         />

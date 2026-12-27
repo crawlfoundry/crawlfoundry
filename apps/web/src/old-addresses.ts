@@ -30,12 +30,13 @@ export function readLegacyHash(hash: string): Legacy | undefined {
 }
 
 // A translated old address waits here until the session data can place it.
-let pending: Decoded | undefined
+let pending: (Decoded & { stay: boolean }) | undefined
 let since = 0
 const waiting = new Set<() => void>()
 export const pendingView = {
-  set(route: Route, search: Search) {
-    pending = { route, search }
+  // `stay` keeps the open page on screen meanwhile.
+  set(route: Route, search: Search, stay = false) {
+    pending = { route, search, stay }
     since = Date.now()
     for (const listener of waiting) listener()
   },

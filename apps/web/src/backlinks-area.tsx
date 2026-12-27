@@ -23,7 +23,7 @@ import { FetchDialog, useReferrerFetch } from './backlinks-fetch.tsx'
 import { AreaHead, AreaStand, areaTab, EarlierDays, OtherDomain } from './backlinks-head.tsx'
 import { SearchImport } from './backlinks-import.tsx'
 import { LinksTab } from './backlinks-links.tsx'
-import { packOf, type Packs } from './backlinks-parts.tsx'
+import { FetchFailure, packOf, type Packs } from './backlinks-parts.tsx'
 import { SecondLinksOrder, useSecondLinks, withView, type SecondLinks } from './backlinks-second.tsx'
 import {
   backlinkSearch,
@@ -121,13 +121,13 @@ const undecided = (empty: boolean, target: BacklinkTarget, waiting: boolean) =>
 function Area({ target }: { target: BacklinkTarget }) {
   const { t, site, search, go } = usePage()
   const refresh = useRefresh()
-  const view = useBacklinkView(target)
+  const pages = useSearchPages(target.span, target.own && !target.at)
+  const view = useBacklinkView(target, pages)
   const prices = useBacklinkPrices(target.domain, true)
   const links = useTargetLinks(target, prices.data?.market)
   const { data } = view
   const second = withView(useSecondLinks(target), data)
   const merged = useBacklinkMerged(ownSources, target.own && !target.at)
-  const pages = useSearchPages(target.span, target.own && !target.at)
   const actions = useLinkActions(target, refresh)
   const referrer = useReferrerFetch(target, refresh)
   const [dialog, setDialog] = useState<DialogName>()
@@ -358,7 +358,9 @@ function Start({
 }) {
   const { t, search, go } = usePage()
   const { fetch, prices } = packs
-  const failed = !waiting && prices?.packages?.some(({ parts }) => parts.some(({ failure }) => failure))
+  const failed = waiting
+    ? undefined
+    : prices?.packages?.flatMap(({ parts }) => parts).find(({ failure }) => failure)?.failure
   const locked = !!prices && !fetch && !children && !waiting
   const lock = useLocked(locked)
   const lists = (patch: Partial<Search>) =>
@@ -386,13 +388,15 @@ function Start({
             : t('lnWhoLinks', { domain: target.domain })
       }
       note={
-        waiting
-          ? t('lnComingText')
-          : failed
-            ? t('lnSupplierSilent')
-            : prices?.withheld.length
-              ? t('lnWithheldText')
-              : t('lnWhoLinksText')
+        waiting ? (
+          t('lnComingText')
+        ) : failed ? (
+          <FetchFailure issue={failed} />
+        ) : prices?.withheld.length ? (
+          t('lnWithheldText')
+        ) : (
+          t('lnWhoLinksText')
+        )
       }
       action={
         waiting

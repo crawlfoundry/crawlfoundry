@@ -6,6 +6,7 @@ import type { DomainKeyword } from './market-snapshots.ts'
 import {
   emptyDocs,
   kpis,
+  pageKey,
   pageList,
   rankedRows,
   type Docs,
@@ -32,7 +33,7 @@ export function secondDocs(
   if (overview)
     docs.totals = report(overview.observedAt, {
       type: 'totals',
-      rows: [{ organic: overview.value.organic }],
+      rows: [{ organic: overview.value.organic, paid: overview.value.paid ?? undefined }],
     })
   if (history)
     docs.history = report(history.observedAt, {
@@ -128,6 +129,8 @@ export function shownDocs(first: Docs, second: Docs): Docs {
   const own = new Map(first.ranked?.rows.map((row) => [normalize(row.phrase), row]))
   return {
     ...first,
+    history: first.history ?? second.history,
+    ...(totals && { totals }),
     ...(rivals && { rivals }),
     ...(ranked && {
       ranked: {
@@ -152,7 +155,9 @@ export const wholeList = (docs: Docs) => !!docs.ranked && !docs.ranked.partial
 
 // Pages by address, to set one supplier beside the other.
 export const pagesOf = (docs: Docs): Map<string, PageRow> =>
-  new Map(pageList({ ...docs, linkPages: undefined }, rankedRows(docs.ranked)).map((p) => [p.path, p]))
+  new Map(
+    pageList({ ...docs, linkPages: undefined }, rankedRows(docs.ranked)).map((p) => [pageKey(p.url), p]),
+  )
 
 export type SecondKpi = { value: number | null; at: number; months: Map<string, number> }
 // Key figures of the second supplier by name, with their course by month.

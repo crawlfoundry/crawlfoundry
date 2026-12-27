@@ -59,9 +59,23 @@ export function usePoolMembers() {
 export function usePoolSuggestions() {
   return usePoolPage('suggested')
 }
-// Hidden hosts of the first page, for views with their own suggestions.
+export function useHiddenHosts() {
+  const { api, base } = usePoolApi()
+  return useQuery({
+    queryKey: [...base, 'hidden', 'all'],
+    queryFn: async ({ signal }) => {
+      const hosts = new Set<string>()
+      for (let page = 1; ; page++) {
+        const list = await api.list({ state: 'hidden', page }, signal)
+        for (const row of list.items) hosts.add(row.host)
+        if (!list.items.length || page * list.pageSize >= list.counts.hidden) return hosts
+      }
+    },
+    retry: false,
+  })
+}
 export function usePoolHidden() {
-  return usePoolPage('hidden')
+  return useHiddenHosts().data ?? new Set<string>()
 }
 function usePoolPage(state: PoolState) {
   const { api, base } = usePoolApi()

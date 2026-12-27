@@ -9,6 +9,15 @@ import { usePage } from './context.ts'
 // the server's answer. Texts of a newer server never break the page.
 export const ProgramId = z.enum(['claude', 'codex', 'gemini'])
 export type ProgramId = z.infer<typeof ProgramId>
+export const programs = {
+  claude: { program: 'Claude Code', maker: 'Anthropic', plan: true },
+  codex: { program: 'Codex', maker: 'OpenAI', plan: true },
+  gemini: { program: 'Gemini CLI', maker: 'Google', plan: false },
+} as const satisfies Record<ProgramId, { program: string; maker: string; plan: boolean }>
+export const names = (program: ProgramId) => ({
+  program: programs[program].program,
+  maker: programs[program].maker,
+})
 const time = z.int().nonnegative()
 const Computer = z.object({
   computerId: z.uuid(),

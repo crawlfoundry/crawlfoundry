@@ -59,6 +59,27 @@ const bands = (column: string) =>
     count(*) FILTER (WHERE ${column} BETWEEN 21 AND 50) AS b4,
     count(*) FILTER (WHERE ${column} BETWEEN 51 AND 100) AS b5`)
 
+const grouped = (source: SQL) => sql`(SELECT coalesce(jsonb_agg(jsonb_build_object(
+    'topic',t.topic,'keywords',t.keywords,'own',t.own10,'gap',t.gap,
+    'hosts',(SELECT coalesce(jsonb_object_agg(b.host,b.cnt),'{}') FROM (
+      SELECT nb.host,count(*) AS cnt FROM ${source} c JOIN now_best nb ON nb.id=c.id AND nb.pos<=10
+      WHERE c.topic IS NOT DISTINCT FROM t.topic GROUP BY nb.host) b))
+    ORDER BY t.keywords DESC,t.topic NULLS LAST),'[]') FROM (
+      SELECT c.topic,count(*) AS keywords,count(*) FILTER (WHERE c.pos<=10) AS own10,
+        coalesce(sum(c.volume) FILTER (WHERE coalesce(c.pos,999)>10
+          AND EXISTS (SELECT FROM now_best b WHERE b.id=c.id AND b.pos<=10)),0) AS gap
+      FROM ${source} c GROUP BY c.topic ORDER BY count(*) DESC,c.topic NULLS LAST LIMIT 50) t)`
+
+const Groups = z.array(
+  z.object({
+    topic: z.string().nullable(),
+    keywords: n,
+    own: n,
+    gap: n,
+    hosts: z.record(z.string(), n),
+  }),
+)
+
 export async function standing(tx: Tx, s: Scope, q: Selection) {
   const w = span(q.period)
   const own = ownSql(s, sql`f.host`)
@@ -102,21 +123,15 @@ export async function standing(tx: Tx, s: Scope, q: Selection) {
           coalesce((SELECT cnt FROM own_feat WHERE feature='snippet'),0) AS snippet,
           coalesce((SELECT cnt FROM own_feat WHERE feature='local'),0) AS local
         FROM cur c),
-      topics AS MATERIALIZED (SELECT c.topic,count(*) AS keywords,count(*) FILTER (WHERE c.pos<=10) AS own10,
-          coalesce(sum(c.volume) FILTER (WHERE coalesce(c.pos,999)>10
-            AND EXISTS (SELECT FROM now_best b WHERE b.id=c.id AND b.pos<=10)),0) AS gap
-        FROM cur c GROUP BY c.topic ORDER BY count(*) DESC,c.topic NULLS LAST LIMIT 50)
+      listed AS MATERIALIZED (SELECT c.id,c.pos,c.volume,l.topic
+        FROM cur c LEFT JOIN LATERAL unnest(c.lists) AS l(topic) ON true)
     SELECT (SELECT max(day) FROM cur) AS day,(SELECT count(*) FROM cur) AS sample,
       (SELECT count(*) FROM first) AS compared,
       (SELECT coalesce(jsonb_agg(to_jsonb(h) ORDER BY h.ord),'[]') FROM (
         SELECT * FROM mine UNION ALL SELECT * FROM hosts) h) AS hosts,
       (SELECT EXISTS (SELECT FROM cur WHERE serp IS NOT NULL)) AS features,
-      (SELECT coalesce(jsonb_agg(jsonb_build_object('topic',t.topic,'keywords',t.keywords,'own',t.own10,
-          'gap',t.gap,'hosts',(SELECT coalesce(jsonb_object_agg(b.host,b.cnt),'{}') FROM (
-            SELECT nb.host,count(*) AS cnt FROM cur c JOIN now_best nb ON nb.id=c.id AND nb.pos<=10
-            WHERE c.topic IS NOT DISTINCT FROM t.topic GROUP BY nb.host) b))
-        ORDER BY t.keywords DESC,t.topic NULLS LAST),'[]') FROM topics t) AS topics,
-      (SELECT coalesce(jsonb_agg(jsonb_build_object('phrase',w.phrase,'lists',w.lists,'volume',w.volume,
+      ${grouped(sql`cur`)} AS topics, ${grouped(sql`listed`)} AS lists,
+      (SELECT coalesce(jsonb_agg(jsonb_build_object('phrase',w.phrase,'volume',w.volume,
           'own',coalesce(w.pos,999)<=10,'hosts',(SELECT coalesce(jsonb_agg(nb.host),'[]') FROM now_best nb
             WHERE nb.id=w.id AND nb.pos<=10))),'[]')
         FROM (SELECT * FROM cur ORDER BY volume DESC NULLS LAST,phrase LIMIT ${wordLimit}) w) AS words`)
@@ -127,25 +142,17 @@ export async function standing(tx: Tx, s: Scope, q: Selection) {
       compared: n,
       hosts: z.array(Standing),
       features: z.boolean(),
-      topics: z.array(
-        z.object({
-          topic: z.string().nullable(),
-          keywords: n,
-          own: n,
-          gap: n,
-          hosts: z.record(z.string(), n),
-        }),
-      ),
+      topics: Groups,
+      lists: Groups,
       words: z.array(Word),
     })
     .parse(result.rows[0])
 }
 
-// Keywords of the newest measurement for the list and term groups, the largest first.
+// Keywords of the newest measurement for the term groups, the largest first.
 const wordLimit = 5000
 const Word = z.object({
   phrase: z.string(),
-  lists: z.array(z.string()).nullable().catch([]),
   volume: n.nullable(),
   own: z.boolean(),
   hosts: z.array(z.string()),
@@ -173,18 +180,6 @@ function groupOf(name: string | null, words: Word[]): Group {
 const byName = (a: Group, b: Group) =>
   b.keywords - a.keywords ||
   (a.topic === null ? 1 : b.topic === null ? -1 : a.topic.localeCompare(b.topic))
-
-// Rankings lists as groups. A keyword in several lists counts in each.
-export function listGroups(words: Word[], limit = 50): Group[] {
-  const lists = new Map<string | null, Word[]>()
-  for (const w of words)
-    for (const name of w.lists?.length ? w.lists : [null])
-      lists.set(name, [...(lists.get(name) ?? []), w])
-  return [...lists]
-    .map(([name, ws]) => groupOf(name, ws))
-    .sort(byName)
-    .slice(0, limit)
-}
 
 // Function words that never name a group.
 const stop = new Set(
@@ -307,6 +302,9 @@ export async function duel(
           AND ${b === null ? sql`false` : belongs(sql`h.host`, sql`${b}::text`)}
         ORDER BY r.id,data.rank_page(h.url),h.organic)
     SELECT (SELECT count(*) FROM latest) AS total,(SELECT max(day) FROM pts) AS day,
+      (SELECT count(*) FROM latest WHERE coalesce(a,999)<coalesce(b,999)) AS "winsA",
+      (SELECT count(*) FROM latest WHERE coalesce(b,999)<coalesce(a,999)) AS "winsB",
+      (SELECT count(*) FROM latest WHERE a IS NOT NULL AND b IS NOT NULL) AS shared,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('url',g.url,'keywords',g.keywords,'top10',g.top10,
           'best',g.best,'volume',g.volume,'shared',g.shared) ORDER BY g.volume DESC,g.keywords DESC,g.url),'[]')
         FROM (SELECT min(url) AS url,count(*) AS keywords,count(*) FILTER (WHERE organic<=10) AS top10,
@@ -324,6 +322,9 @@ export async function duel(
   return z
     .object({
       total: n,
+      winsA: n,
+      winsB: n,
+      shared: n,
       day: n.nullable(),
       points: z.array(
         z.object({ id: z.uuid(), phrase: z.string(), volume: n.nullable(), a: side_, b: side_ }),

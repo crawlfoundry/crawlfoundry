@@ -161,3 +161,20 @@ await test('chances: missing, lost and own pages open beside the list and become
   await accessibility(page)
   p.clean()
 })
+
+await test('own pages include all 101 broken targets in the count, search and file', async () => {
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  const { site, page } = p
+  const { ws, own } = await backlinkWorkspace(p)
+  await seedBacklinks(site.urls.migrate, ws, own.domain, [], { large: true })
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blView=chances&blWin=pages')
+  await page.getByText('1 bis 10 von 101').waitFor()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Exportieren' }).click()
+  const csv = await readFile(await (await download).path(), 'utf8')
+  assert.equal(csv.trim().split(/\r?\n/).length, 102)
+  assert.ok(csv.includes('/missing-100'))
+  await page.getByRole('searchbox', { name: 'Suchen' }).fill('missing-100')
+  await page.locator('.ln-table tbody').getByText('/missing-100', { exact: true }).waitFor()
+  p.clean()
+})

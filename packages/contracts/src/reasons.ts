@@ -1,3 +1,7 @@
+import { agentStartFamily } from './agent-start-reasons.ts'
+export { AgentStartReason, agentStartFamily, StartDetails } from './agent-start-reasons.ts'
+import { backupFailureFamily } from './session.ts'
+import { paymentFailureFamily } from './payments.ts'
 import { z } from 'zod'
 import { knowledgeFailureFamily } from './website-knowledge.ts'
 import type { FailureFamily } from './errors.ts'
@@ -24,6 +28,8 @@ import { supplierFailureFamily } from './data-suppliers.ts'
 // Each enum is derived from its map where it is defined. This index lets the
 // worker, the operator notice and the database parity test read all of them.
 export const reasonFamilies = {
+  agentStart: agentStartFamily,
+  backup: backupFailureFamily,
   knowledge: knowledgeFailureFamily,
   market: marketFailureFamily,
   keyword: keywordFailureFamily,
@@ -44,6 +50,7 @@ export const reasonFamilies = {
   reportSend: reportSendFamily,
   indexPing: pingIssueFamily,
   supplier: supplierFailureFamily,
+  payment: paymentFailureFamily,
 } as const satisfies Record<string, Readonly<Record<string, FailureFamily>>>
 export type ReasonArea = keyof typeof reasonFamilies
 export type Reason<A extends ReasonArea> = keyof (typeof reasonFamilies)[A] & string

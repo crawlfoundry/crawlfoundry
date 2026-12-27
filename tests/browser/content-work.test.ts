@@ -1,12 +1,15 @@
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from 'pg'
+import { randomUUID } from 'node:crypto'
+import { ContentBriefs, Opportunities, PageClicks } from '@crawlfoundry/contracts/agent/content'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { SourceState, type SourceFailure } from '@crawlfoundry/contracts/sources'
-import { addReading, importKeywords, registerSite } from '@crawlfoundry/core'
+import { addReading, createBrief, importKeywords, listBriefs, registerSite } from '@crawlfoundry/core'
 import { defaultAgentModel } from '@crawlfoundry/core/agent-loop'
 import { agents } from '@crawlfoundry/database'
-import { agent } from '../db/action-agent-fixture.ts'
+import { agent, installAgentCatalog } from '../db/action-agent-fixture.ts'
 import { featureClient } from '../features.ts'
 import { connectSearch, pageFiles, readPages, searchPages, type SearchPage } from './content-site.ts'
 import { product } from './product.ts'
@@ -69,7 +72,7 @@ async function garden(t: Awaited<ReturnType<typeof product>>) {
         },
       },
     })
-  return { workspaceId, start: site.origin + '/#/content?site=' + workspaceId }
+  return { workspaceId, keywordId: saved.ids[0], start: site.origin + '/#/content?site=' + workspaceId }
 }
 
 await test('pages are weighed in a list or a map, with one of them beside it and never below', async () => {
@@ -161,6 +164,17 @@ await test('pages are weighed in a list or a map, with one of them beside it and
   await row('Beetumrandung').getByRole('checkbox').check()
   await bar.getByRole('button', { name: 'In Planung' }).click()
   await visible('2 Seiten in die Planung übernommen.')
+  // One task exists, the other request fails. Only that page stays selected.
+  await row('Hochbeete vom Tischler').getByRole('checkbox').check()
+  await row('Beetumrandung').getByRole('checkbox').check()
+  let calls = 0
+  await page.route('**/content/step-tasks', (route) =>
+    ++calls === 2 ? route.abort() : route.continue(),
+  )
+  await bar.getByRole('button', { name: 'In Planung' }).click()
+  await visible('0 angelegt, 1 schon vorhanden, 0 ohne offene Schritte, 1 fehlgeschlagen.')
+  assert.equal(await row('Hochbeete vom Tischler').getByRole('checkbox').isChecked(), false)
+  assert.equal(await row('Beetumrandung').getByRole('checkbox').isChecked(), true)
   await click('Ansehen')
   await page.waitForURL((url) => url.pathname.includes('/actions'))
 
@@ -197,7 +211,16 @@ await test('pages are weighed in a list or a map, with one of them beside it and
 
 await test('one page names its parts, its next steps and its way since the last audits', async () => {
   const { providers, calls } = searchPages(domain, pages)
-  await using t = await product(providers, undefined, undefined, { open: false })
+  await using t = await product(
+    {
+      ...providers,
+      externalSend: (req) =>
+        req.url.startsWith('https://openrouter.ai/') ? modelProbe(req) : providers.externalSend!(req),
+    },
+    undefined,
+    undefined,
+    { open: false },
+  )
   const { page, visible, click, screens, dialog, site, context } = t
   const { owner, org } = site.fixture
   const { start, workspaceId } = await garden(t)
@@ -260,8 +283,19 @@ await test('one page names its parts, its next steps and its way since the last 
   // The clicks of this one page come from the stored periods and are fetched once.
   const reads = () => calls.length
   const loaded = reads()
+  await page.route('**/content/clicks', async (route) => {
+    const response = await route.fetch()
+    const value = PageClicks.parse(await response.json())
+    if (value.current && value.weeks[0]) {
+      value.weeks[0].days = 3
+      value.weeks[0].clicks = 500 - value.weeks.slice(1).reduce((sum, week) => sum + week.clicks, 0)
+      value.current.clicks = 500
+    }
+    await route.fulfill({ response, json: value })
+  })
   await page.locator('main .tabs').getByText('Verlauf', { exact: true }).click()
   await page.getByText(/^\d+ Klicks von .+ bis/).waitFor()
+  await page.getByText(/^500 Klicks von .+ bis/).waitFor()
   const once = reads()
   assert.ok(once > loaded)
   await screens('content-page-course')
@@ -276,7 +310,10 @@ await test('one page names its parts, its next steps and its way since the last 
   await page.keyboard.press('Escape')
   const fixedModel = { provider: 'crawlfoundry', model: defaultAgentModel } as const
   for (const type of ['strategist', 'content_maker'] as const) {
-    const member = { ...agent(type, 500, workspaceId), model: { policy: 'fixed', fixedModel } as const }
+    const member = {
+      ...agent(type, 500, workspaceId),
+      model: { policy: 'fixed', fixedModel } as const,
+    }
     await site.db.write(owner, (tx) => agents.configureAgent(tx, org, member))
   }
   await using cleanup = new AsyncDisposableStack()
@@ -295,17 +332,21 @@ await test('one page names its parts, its next steps and its way since the last 
     },
   })
   assert.equal(saved.status(), 200)
-  // Testing the key would ask its supplier. Here it counts as tested, and a service as running.
-  await pg.query(
-    "UPDATE app.provider_setting SET test_outcome='ok',tested_at=updated_at WHERE kind='openrouter'",
+  const { rows: outcomes } = await pg.query<{ test_outcome: string | null }>(
+    "SELECT test_outcome FROM app.provider_setting WHERE kind='openrouter'",
   )
+  assert.equal(outcomes[0]?.test_outcome, 'ok')
+  // The worker loads the public model list. None runs here.
+  await installAgentCatalog(site.db)
   await pg.query('INSERT INTO app.agent_service VALUES (gen_random_uuid(),1,0,true,$1,$1)', [Date.now()])
   await pg.query('UPDATE billing.wallet SET balance=10000 WHERE organization_id=$1', [org])
   await page.goto(address)
   await click('Agent beauftragen')
   // The window opens outside the agents view as well, with its price in one line.
   await page.setViewportSize({ width: 1440, height: 900 })
-  await dialog.getByText(/^höchstens \d+,\d\d\s€$/).waitFor()
+  const price = dialog.getByText(/^höchstens \d+,\d\d\s€ für diesen Lauf$/)
+  await price.waitFor()
+  assert.ok((await price.boundingBox())!.height < 30)
   await screens('content-agent-start')
   let runs = 0
   page.on('request', (sent) => {
@@ -323,15 +364,103 @@ await test('one page names its parts, its next steps and its way since the last 
   t.clean()
 })
 
+await test('planning explains missing access and expired details in the empty state', async () => {
+  const { providers } = searchPages(domain, pages)
+  await using t = await product(providers, undefined, undefined, { open: false })
+  const { page } = t
+  const { start } = await garden(t)
+  let reason: 'no_right' | 'expired' = 'no_right'
+  await page.route('**/content/opportunities', async (route) => {
+    const response = await route.fetch()
+    const data = Opportunities.parse(await response.json())
+    data.countReasons.missing = reason
+    data.counts.missing = null
+    await route.fulfill({ response, json: { ...data, total: 0, items: [] } })
+  })
+  await page.goto(start)
+  await page.locator('main .tabs').getByText('Planung', { exact: true }).click()
+  await page.getByText(/^Bitte die Verwaltung um Zugriff auf Keywords/).waitFor()
+  reason = 'expired'
+  await page.reload()
+  await page.getByText(/^Prüfe deine Website erneut, um fehlende Seiten zu sehen/).waitFor()
+  await page.getByRole('button', { name: 'Thema hinzufügen' }).waitFor()
+  t.clean()
+})
+
+await test('planning keeps the saved outline and notes and reopens the same task', async () => {
+  const { providers } = searchPages(domain, pages)
+  await using t = await product(providers, undefined, undefined, { open: false })
+  const { page, site, visible, click, dialog } = t
+  const { workspaceId, start } = await garden(t)
+  const { owner } = site.fixture
+  const keyword = 'Hochbeet streichen'
+  const original = await createBrief(site.db, owner, workspaceId, {
+    keyword,
+    notes: 'Nur wasserbasierte Farben empfehlen.',
+    outline: [{ heading: 'Welche Lasur hält?', note: 'Trocknungszeit nennen' }],
+  })
+  // A full page of newer topics precedes this one.
+  const stored = await listBriefs(site.db, owner, workspaceId, {})
+  const newer = Array.from({ length: 501 }, (_, i) => ({
+    ...stored.items[0]!,
+    briefId: randomUUID(),
+    keyword: 'Neues Thema ' + i,
+  }))
+  const all = [...newer, ...stored.items]
+  await page.route('**/content/briefs/list', async (route) => {
+    const response = await route.fetch()
+    const data = ContentBriefs.parse(await response.json())
+    const { limit, offset } = route.request().postDataJSON() as { limit: number; offset: number }
+    await route.fulfill({
+      response,
+      json: { ...data, total: all.length, items: all.slice(offset, offset + limit) },
+    })
+  })
+  const tasks: string[] = []
+  let runs = 0
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (path.endsWith('/content/tasks'))
+      tasks.push((request.postDataJSON() as { briefId: string }).briefId)
+    if (path.endsWith('/start') && !request.postData()?.includes('quote')) runs++
+  })
+  await page.goto(start)
+  await page.locator('main .tabs').getByText('Planung', { exact: true }).click()
+  await page.getByRole('button', { name: /^Hochbeet streichen/ }).click()
+  await visible('Nur wasserbasierte Farben empfehlen.')
+  await page.getByRole('group', { name: 'Briefing' }).getByRole('button', { name: 'Aufbau' }).click()
+  await page.getByText(/Welche Lasur hält/).waitFor()
+  await page.getByText(/Trocknungszeit nennen/).waitFor()
+  for (let i = 0; i < 2; i++) {
+    await click('Agent beauftragen')
+    await dialog.getByRole('button', { name: 'Agenten einrichten' }).waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  assert.deepEqual(tasks, [original.briefId])
+  assert.equal(runs, 0)
+  assert.equal((await listBriefs(site.db, owner, workspaceId, {})).total, 1)
+  t.clean()
+})
+
 await test('a missing page gets its brief, its facts and its place in the bin on the spot', async () => {
   const { providers } = searchPages(domain, pages)
   await using t = await product(providers, undefined, undefined, { open: false })
   const { page, visible, click, screens, dialog } = t
-  const { start } = await garden(t)
+  const { start, workspaceId, keywordId } = await garden(t)
+  assert.ok(keywordId)
+  await page.route('**/keywords/' + keywordId, (route) => route.abort(), { times: 1 })
+  const { db, fixture } = t.site
+  const keyword = 'Hochbeet streichen'
+  await createBrief(db, fixture.owner, workspaceId, { keyword })
   await page.goto(start)
   await page.locator('main .tabs').getByText('Planung', { exact: true }).click()
   const topic = (phrase: string) => page.getByRole('button', { name: new RegExp('^' + phrase) })
   await topic('gewächshaus ratenzahlung').waitFor()
+  // The trend is read by ID, even when a text search would have many matches.
+  const trend = page.locator('.cx-demand')
+  await trend.getByRole('button').click()
+  await trend.getByText(/noch keinen Jahresverlauf/).waitFor()
   // The strongest one is open, the easy one first when somebody asks for it.
   assert.equal(await topic('gewächshaus ratenzahlung').getAttribute('aria-pressed'), 'true')
   await click('Leicht')
@@ -354,11 +483,15 @@ await test('a missing page gets its brief, its facts and its place in the bin on
   await dialog.getByRole('button', { name: 'Briefing erstellen' }).click()
   await dialog.waitFor({ state: 'hidden' })
   await topic('Hochbeet streichen').getByText('Briefing gespeichert').waitFor()
+  const versions = async () => (await listBriefs(db, fixture.owner, workspaceId, { keyword })).total
+  assert.equal(await versions(), 2)
   await screens('content-planning')
   await click('Briefing löschen')
   await topic('Hochbeet streichen').waitFor({ state: 'detached' })
+  assert.equal(await versions(), 0)
   await click('Rückgängig')
   await topic('Hochbeet streichen').waitFor()
+  assert.equal(await versions(), 2)
   assert.equal(await page.getByRole('main').getByRole('table').count(), 0)
   t.clean()
 })

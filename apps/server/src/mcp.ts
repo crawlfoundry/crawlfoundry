@@ -14,11 +14,14 @@ import { readerTools } from './reader-tools.ts'
 import { repositoryTools } from './repository-tools.ts'
 import { writerTools } from './writer-tools.ts'
 import type { Database, Principal } from '@crawlfoundry/database'
-import { closest } from './field-issues.ts'
-import { openCaller, wrong, type Caller } from './capabilities/execute.ts'
-import { capabilities } from './capabilities/index.ts'
-import { agentTools, instructions, registerOffer, type ToolMode } from './capabilities/tools.ts'
-import { registerDisplays, type Display } from './displays.ts'
+import { closest } from '@crawlfoundry/core/capabilities/field-issues'
+import { openCaller } from './execute.ts'
+import { wrong, type ConnectionCaller } from '@crawlfoundry/core/capabilities/execute'
+import { capabilities } from '@crawlfoundry/core/capabilities'
+import { agentTools, instructions, type ToolMode } from '@crawlfoundry/core/capabilities/tools'
+import { registerOffer } from './tools.ts'
+import { registerDisplays } from './displays.ts'
+import type { Display } from '@crawlfoundry/core/capabilities/displays'
 import { guideSkills } from './guides.ts'
 import type { McpTool } from './mcp-tool.ts'
 import type { Services } from './services.ts'
@@ -145,6 +148,7 @@ function unknownTool(name: unknown, tools: readonly { name: string }[]) {
 
 // A key of one website keeps its tools and its header with the name of the client.
 async function websiteKey(services: Services, actor: Principal, request: Request, raw: unknown) {
+  if (actor.kind === 'own_agent') throw new Fault('forbidden')
   const tools = await toolsFor(services, actor)
   return (): Accepted => {
     const checked = checkBody(request, raw)
@@ -182,7 +186,7 @@ function modeOf(request: Request): ToolMode {
 type Offered = { offers: ReturnType<typeof agentTools>; displays: Display[] }
 function connected(
   { offers, displays }: Offered,
-  caller: Caller,
+  caller: ConnectionCaller,
   request: Request,
   raw: unknown,
 ): Accepted {

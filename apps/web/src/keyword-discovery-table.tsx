@@ -6,6 +6,7 @@ import {
   Field,
   Icon,
   Pager,
+  SourcedValue,
   TableFilters,
   UrlLink,
   type Column,
@@ -23,8 +24,15 @@ import {
   type CandidatePage,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Intent } from '@crawlfoundry/contracts/keywords'
-import { aiModels, difficultyBand, trendChange, type AiModel } from '@crawlfoundry/contracts/research'
+import {
+  aiModels,
+  difficultyBand,
+  trendChange,
+  trendStart,
+  type AiModel,
+} from '@crawlfoundry/contracts/research'
 import { usePage, type Search } from './context.ts'
+import { dayText } from './evaluations-api.ts'
 import { Meter } from './audit-statistics-charts.tsx'
 import { LocalSource, LocalValue, shortTown, type ShownTown } from './local-volume-cells.tsx'
 import {
@@ -32,6 +40,7 @@ import {
   filtered,
   listOf,
   pageSizes,
+  ownSearch,
   quickFilters,
   quickOf,
   rangeAddress,
@@ -136,6 +145,13 @@ export function Difficulty({ value }: { value: number }) {
   )
 }
 
+export function trendPeriod(trend: { month: string; volume: number }[], locale: string) {
+  const format = (iso: string) =>
+    new Date(iso).toLocaleDateString(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+  const first = trendStart(trend)
+  return first ? format(first.month) + ' – ' + format(trend.at(-1)!.month) : undefined
+}
+
 export function TrendCell({
   trend,
   from,
@@ -150,7 +166,10 @@ export function TrendCell({
     <span className="kd-trend">
       <MonthSpark label={t('kdTrendLabel')} trend={trend} from={from} />
       {change !== null && (
-        <small className={change > 0 ? 'up' : change < 0 ? 'down' : ''}>
+        <small
+          title={trendPeriod(trend, locale)}
+          className={change > 0 ? 'up' : change < 0 ? 'down' : ''}
+        >
           {change.toLocaleString(locale, { signDisplay: 'exceptZero' })} %
         </small>
       )}
@@ -163,9 +182,49 @@ export function cpcText(cpc: { minor: number; currency: string } | null, locale:
   return (cpc.minor / 100).toLocaleString(locale, { style: 'currency', currency: cpc.currency })
 }
 
+// Clicks over how often the website was seen. Many views with few clicks stand out.
+function OwnClicks({ row }: { row: Row }) {
+  const { t, locale } = usePage()
+  const own = ownSearch(row)
+  if (!own)
+    return (
+      <span className="sub" title={t('kdOwnNone')}>
+        –
+      </span>
+    )
+  const { clicks, impressions } = own
+  const n = (value: number) => value.toLocaleString(locale)
+  const rate = impressions ? clicks / impressions : null
+  const weak = impressions !== null && impressions >= 300 && clicks / impressions < 0.04
+  return (
+    <SourcedValue
+      tip={{
+        title: 'Google Search Console',
+        rows: [
+          { name: t('kdOwnClicks'), value: n(clicks) },
+          ...(impressions === null ? [] : [{ name: t('kdOwnViews'), value: n(impressions) }]),
+          ...(rate === null
+            ? []
+            : [
+                {
+                  name: t('kdOwnRate'),
+                  value: rate.toLocaleString(locale, { style: 'percent', maximumFractionDigits: 1 }),
+                },
+              ]),
+        ],
+        note: t('kdOwnAt', { date: dayText(row.createdAt, locale) }),
+      }}
+      className="kd-own"
+    >
+      <b className={weak ? 'weak' : undefined}>{n(clicks)}</b>
+      {impressions !== null && <small>{t('kdOwnSeen', { count: n(impressions) })}</small>}
+    </SourcedValue>
+  )
+}
 // The candidate table: selection, sorting in the head, one click opens the detail.
 export function CandidateTable({
   page,
+  console,
   town,
   topics,
   selection,
@@ -174,6 +233,8 @@ export function CandidateTable({
   save,
 }: {
   page: CandidatePage
+  // The run found keywords in the Search Console. Without it nobody clicked anything we know of.
+  console: boolean
   town: ShownTown | undefined
   // Topic names of the run by id.
   topics: Map<string, string>
@@ -336,6 +397,7 @@ export function CandidateTable({
     },
     {
       id: 'trend',
+      sort: sortable,
       ...place('kdTrend', town?.name),
       display: (row) =>
         town ? (
@@ -385,6 +447,19 @@ export function CandidateTable({
             : dash
           : measured(row, (m) => cpcText(m.cpc, locale), 'cpc'),
     },
+    ...(console
+      ? [
+          {
+            id: 'clicks',
+            title: t('kdOwnClicks'),
+            numeric: true,
+            mobile: true,
+            sort: sortable,
+            sortLabel: t('kdSortBy', { column: t('kdOwnClicks') }),
+            display: (row: Row) => <OwnClicks row={row} />,
+          },
+        ]
+      : []),
     {
       id: 'position',
       title: t('kdPosition'),
@@ -393,7 +468,9 @@ export function CandidateTable({
       display: (row) =>
         row.position ? (
           <span className="kd-position">
-            <b>{Math.round(row.position.position)}</b>
+            <b title={t(row.position.source === 'ranking' ? 'kdPositionRanking' : 'kdPositionConsole')}>
+              {Math.round(row.position.position)}
+            </b>
             {row.position.url && <UrlLink url={row.position.url} />}
           </span>
         ) : (
@@ -596,6 +673,7 @@ export function FilterBar({
   const tabs = shown === 'hidden' ? undefined : counts?.tabs
   const quick: QuickFilter[] = [
     { id: 'all', label: t('kdQuickAll'), count: tabs?.all },
+    { id: 'chances', label: t('kdQuickChances'), count: tabs?.chances },
     { id: 'new', label: t('kdOnlyNew'), count: tabs?.new },
     { id: 'questions', label: t('kdTabQuestions'), count: tabs?.questions },
     { id: 'ai', label: t('kdAiShort'), count: tabs?.fanout },
@@ -618,6 +696,7 @@ export function FilterBar({
     { id: 'volume', label: t('kdVolume'), kind: 'range', min: 0 },
     { id: 'difficulty', label: t('kdDifficulty'), kind: 'range', min: 0, max: 100 },
     { id: 'cpc', label: t('kdCpc'), kind: 'range', min: 0, step: 0.01, unit: '€' },
+    { id: 'trend', label: t('kdTrendYear'), kind: 'range', min: -100, unit: '%' },
     { id: 'words', label: t('kdWords'), kind: 'range', min: 1, max: 40 },
     {
       id: 'intent',
@@ -675,6 +754,7 @@ export function FilterBar({
   else if (search.kwOut) values.phrase = { kind: 'text', op: 'excludes', text: search.kwOut }
   const ranges = {
     volume: rangeValue(search.kwVolume),
+    trend: rangeValue(search.kwTrend),
     difficulty: rangeValue(search.kwDifficulty),
     cpc: euros(rangeValue(search.kwCpc)),
     words: rangeValue(search.kwWords),
@@ -733,6 +813,8 @@ export function FilterBar({
           kwOut: phrase?.op === 'excludes' ? term : undefined,
           ...compared,
           kwVolume: rangeOf(next.volume),
+          kwTrend:
+            next.trend?.kind === 'range' ? [next.trend.from, next.trend.to].join('..') : undefined,
           kwDifficulty: rangeOf(next.difficulty),
           kwCpc: cents(next.cpc),
           kwWords: rangeOf(next.words),

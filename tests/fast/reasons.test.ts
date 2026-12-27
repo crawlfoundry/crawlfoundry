@@ -1,7 +1,8 @@
 import { test } from 'node:test'
+import { PaymentFailure } from '@crawlfoundry/contracts/payments'
 import assert from 'node:assert/strict'
 import type { Job } from 'pg-boss'
-import { FailureFamily } from '@crawlfoundry/contracts/errors'
+import { FailureFamily, Problem, problemBody } from '@crawlfoundry/contracts/errors'
 import { ImpactReason } from '@crawlfoundry/contracts/agents'
 import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import { ModuleReason } from '@crawlfoundry/contracts/domain-profile'
@@ -20,21 +21,27 @@ import { LabFailure } from '@crawlfoundry/contracts/audit-performance'
 import { DiscoveryIssue, SourceIssue } from '@crawlfoundry/contracts/keyword-discovery'
 import { KeywordFailure } from '@crawlfoundry/contracts/keyword-orders'
 import { AnalysisReason } from '@crawlfoundry/contracts/website-knowledge'
+import { BackupFailure } from '@crawlfoundry/contracts/session'
 import { VisibilityFailure } from '@crawlfoundry/contracts/orders'
 import { BlockedReason } from '@crawlfoundry/contracts/cancellation'
 import {
+  AgentStartReason,
   familyOf,
   operatorReasons,
   reasonFamilies,
   type ReasonArea,
 } from '@crawlfoundry/contracts/reasons'
 import { activityKinds } from '@crawlfoundry/contracts/organization'
+import { Fault } from '@crawlfoundry/core'
+import { toolFailure } from '../../apps/server/src/mcp-errors.ts'
 import { logEvent, logOutput } from '@crawlfoundry/core/log'
 import { reportDatabase, setDatabaseLog } from '../../packages/database/src/log.ts'
 import { operatorMail, operatorRemedies } from '@crawlfoundry/core/worker'
 import { logged, RetryLater, runJob } from '../../apps/worker/src/job.ts'
 
 const enums = {
+  agentStart: AgentStartReason,
+  backup: BackupFailure,
   market: MarketFailure,
   keyword: KeywordFailure,
   knowledge: AnalysisReason,
@@ -55,6 +62,7 @@ const enums = {
   reportSend: ReportSendFailure,
   indexPing: PingIssue,
   supplier: SupplierFailure,
+  payment: PaymentFailure,
 } satisfies Record<ReasonArea, { options: readonly string[] }>
 
 function capture() {
@@ -93,6 +101,24 @@ await test('every reason enum is its family map, and every value has a family', 
   assert.equal(familyOf('module', 'stalled'), 'transient')
   assert.equal(familyOf('source', 'setup'), 'operator')
   assert.equal(familyOf('fetch', 'robots'), 'site')
+})
+
+await test('start reasons and IDs survive the common HTTP and tool problem shape', () => {
+  const requestId = 'c4b1373d-f355-47fa-8a8b-467535b183ed'
+  const start = { provider: 'openrouter' as const, agentId: requestId, at: 123 }
+  const problem = Problem.parse(
+    problemBody('conflict', requestId, { reason: 'provider_balance', start }),
+  )
+  assert.equal(problem.reason, 'provider_balance')
+  assert.deepEqual(problem.start, start)
+  const tool = toolFailure(new Fault('conflict', { reason: 'provider_balance', start }), 'agents_list')
+  assert.deepEqual(tool.structuredContent, { ...problem, requestId: tool.structuredContent.requestId })
+  assert.equal(problemBody('not_found', requestId, { reason: 'task_removed' }).reason, 'task_removed')
+  assert.equal(Problem.safeParse({ ...problem, start: { ...start, raw: 'private' } }).success, false)
+  assert.equal(familyOf('agentStart', 'acceptance_unknown'), 'operator')
+  assert.equal(familyOf('agentStart', 'operator_not_owner'), 'owner')
+  assert.equal(familyOf('agentStart', 'provider_busy'), 'transient')
+  assert.equal(familyOf('agentStart', 'task_removed'), 'user')
 })
 
 await test('only operator reasons notify the operator, each with its remedy', () => {

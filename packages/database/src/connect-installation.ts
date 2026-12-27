@@ -125,7 +125,35 @@ export const findAnswer = (db: Database, ref: string) =>
   db.entry(async (tx) =>
     AnswerPart.nullable().parse(await value(tx, sql`billing.connect_answer_find(${ref}::uuid)`)),
   )
-const Due = z.array(z.strictObject({ id: z.uuid(), link: z.uuid() }))
+export const saveText = (db: Database, ref: string, answer: string | string[] | null) =>
+  system(db, async (tx) => {
+    const saved = await value(
+      tx,
+      sql`jobs.save_connect_text(${ref}::uuid,${answer === null ? null : JSON.stringify(answer)}::jsonb)`,
+    )
+    return z.enum(['ready', 'failed']).nullable().parse(saved)
+  })
+export const settleText = (
+  db: Database,
+  id: string,
+  sale: string | null,
+  cents: number,
+  state: 'completed' | 'failed' | 'unresolved',
+) =>
+  system(db, (tx) =>
+    value(
+      tx,
+      sql`jobs.settle_connect_text(${id}::uuid,${sale}::uuid,${cents}::integer,${state === 'completed' ? 'complete' : state})`,
+    ),
+  )
+
+const Due = z.array(
+  z.strictObject({
+    id: z.uuid(),
+    link: z.uuid(),
+    text: z.enum(['brief', 'review', 'saved']).optional(),
+  }),
+)
 export const due = (db: Database) =>
   db.process(async (tx) => Due.parse(await value(tx, sql`billing.connect_orders_due()`)))
 export const settle = (

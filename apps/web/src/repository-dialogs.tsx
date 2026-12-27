@@ -2,21 +2,15 @@ import './repository.css'
 import { useId, useState, type ReactNode } from 'react'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import type { RepositoryConnection, RepositoryView } from '@crawlfoundry/contracts/repository'
-import {
-  Button,
-  ChoiceCard,
-  Dialog,
-  Field,
-  Icon,
-  Notice,
-  Radio,
-  Segments,
-  Select,
-} from '@crawlfoundry/ui'
-import { AgentProblem } from './agents-dialogs.tsx'
+import { Button, ChoiceCard, Dialog, Field, Icon, Notice, Radio, Select } from '@crawlfoundry/ui'
+import { AgentProblem } from './agent-problem.tsx'
+import { projectOrder } from './github-projects.ts'
 import { when } from './agents-labels.ts'
 import { useSessionPage } from './context.ts'
 import { useCommand } from './evidence.tsx'
+import { GithubSetUp } from './github-guide.tsx'
+import { ProviderLink } from './provider-link.tsx'
+import { serviceLinks } from './provider-links.ts'
 import {
   useGithubAccounts,
   useRepositoryCommands,
@@ -105,79 +99,23 @@ export function SetUp({
   view: Pick<RepositoryView, 'service' | 'canSetUp'> & { canManage?: boolean }
 }) {
   const { t } = useSessionPage()
-  const { register } = useRepositoryCommands(place, from)
-  const command = useCommand('repository-setup')
-  const [where, setWhere] = useState<'mine' | 'org'>('mine')
-  const [way, setWay] = useState<'me' | 'customer'>('me')
-  const canInvite = from === 'settings' && view.canManage === true
-  const customer = canInvite && way === 'customer'
-  const [name, setName] = useState('')
-  const account = name.trim()
   if (!view.canSetUp)
     return (
       <Frame
         title={t(view.service === 'off' ? 'ghStill' : 'ghWaitTitle')}
-        command={command}
+        command={{ busy: false, error: undefined }}
         close={close}
       >
         <p>{t(view.service === 'off' ? 'ghWaitOff' : 'ghWaitText')}</p>
       </Frame>
     )
-  // Nobody can start a service from here, so the dialog names the command.
-  if (view.service === 'off')
-    return (
-      <Frame title={t('ghOffTitle')} command={command} close={close}>
-        <p>{t('ghOffText')}</p>
-        <code className="gh-command">{'node dist/cf.mjs github --home "$HOME/crawl/instance"'}</code>
-        <p className="hint">{t('ghOffWhere')}</p>
-      </Frame>
-    )
   return (
-    <Frame
-      title={t('ghSetupTitle')}
-      command={command}
+    <GithubSetUp
+      place={place}
+      from={from}
+      canInvite={from === 'settings' && !!view.canManage}
       close={close}
-      actions={
-        <Button
-          variant="primary"
-          icon={command.busy ? 'loading' : 'external'}
-          disabled={command.busy || (where === 'org' && !account)}
-          onClick={() => command.run(() => register(where === 'org' ? account : undefined, customer))}
-        >
-          {t('ghSetupGo')}
-        </Button>
-      }
-    >
-      <p>{t('ghSetupText')}</p>
-      {canInvite && (
-        <>
-          <strong>{t('gkWho')}</strong>
-          <Segments
-            label={t('gkWho')}
-            value={way}
-            change={setWay}
-            options={[
-              { value: 'me', label: t('gkMe') },
-              { value: 'customer', label: t('gkCustomer') },
-            ]}
-          />
-          <p>{t(customer ? 'gkCustomerHint' : 'gkMeHint')}</p>
-        </>
-      )}
-      <strong>{t('ghSetupWhere')}</strong>
-      <Segments
-        label={t('ghSetupWhere')}
-        value={where}
-        change={setWhere}
-        options={[
-          { value: 'mine', label: t('ghSetupMine') },
-          { value: 'org', label: t('ghSetupOrg') },
-        ]}
-      />
-      {where === 'org' && (
-        <Field type="text" label={t('ghSetupName')} value={name} change={setName} maxLength={39} />
-      )}
-    </Frame>
+    />
   )
 }
 
@@ -231,6 +169,9 @@ function Connected({ view, place, from, close, change }: Part & { change: () => 
         }
       >
         <p>{t('ghDisconnectText')}</p>
+        <div className="gp-links">
+          <ProviderLink t={t} to={serviceLinks.github} page="grants" />
+        </div>
       </Frame>
     )
   const silent = probe?.reachable === false
@@ -310,18 +251,6 @@ function Connected({ view, place, from, close, change }: Part & { change: () => 
   )
 }
 
-// The project whose name fits the website. Two that fit equally well stay open.
-function fitting(domain: string, projects: Choice[]) {
-  const host = domain.toLowerCase().replace(/^www\./, '')
-  const names = [host, host.replaceAll('.', '-'), host.split('.')[0]!]
-  const score = ({ owner, repo }: Choice) =>
-    (names.includes(repo.toLowerCase()) ? 2 : 0) + (names.includes(owner.toLowerCase()) ? 1 : 0)
-  if (projects.length === 1) return projects[0]
-  const best = Math.max(0, ...projects.map(score))
-  const hits = best ? projects.filter((project) => score(project) === best) : []
-  return hits.length === 1 ? hits[0] : undefined
-}
-
 const ways = [
   ['pull_request', 'ghApprovedOff', 'ghApprovedOffHint'],
   ['merge', 'ghApprovedOn', 'ghApprovedOnHint'],
@@ -345,7 +274,7 @@ function Pick({
   add: () => void
   saved: () => void
 }) {
-  const { t } = useSessionPage()
+  const { t, search: address } = useSessionPage()
   const commands = useRepositoryCommands(place, from)
   const command = useCommand('repository-pick')
   const list = useId()
@@ -355,41 +284,76 @@ function Pick({
   const same = (project: Choice) =>
     project.repositoryId === current?.repositoryId && project.installationId === current.installationId
   // Whoever manages the website keeps its project, even if a colleague confirmed it.
-  const projects =
+  const available: Choice[] =
     current &&
     !confirmed.some(same) &&
-    accounts.some(
-      ({ installationId, state }) => state === 'ready' && installationId === current.installationId,
-    )
+    accounts.some(({ installationId }) => installationId === current.installationId)
       ? [current, ...confirmed]
       : confirmed
+  const { rows: fitting, suggested, compare } = projectOrder(place.domain, available)
+  // The current project first, so a long list never hides what is chosen.
+  const order = (a: Choice, b: Choice) => Number(same(b)) - Number(same(a)) || compare(a, b)
+  const projects = fitting.toSorted(order)
+  const refresh = accounts.some(({ state }) => state === 'all')
   // Another project is never chosen silently in place of the current one.
   const [chosen, choose] = useState<Choice | undefined>(() =>
     current
       ? (projects.find(same) ??
         projects.find(({ repositoryId }) => repositoryId === current.repositoryId))
-      : fitting(place.domain, projects),
+      : suggested,
   )
   // Going live is never the default. A person has to choose it.
   const before: LiveAccess = current?.access === 'merge' ? 'merge' : 'pull_request'
   const [access, setAccess] = useState(before)
-  const changed = !!chosen && (!same(chosen) || access !== before)
+  // Renamed at GitHub it is still the same project. Saving takes over the new name.
+  const renamed = chosen?.owner !== current?.owner || chosen?.repo !== current?.repo
+  const changed = !!chosen && (!same(chosen) || renamed || access !== before)
   const term = text.trim().toLowerCase()
   const nameOf = (project: Choice) => (project.owner + '/' + project.repo).toLowerCase()
-  const groups = accounts.flatMap((account) => {
-    const all = account.state === 'all'
-    const rows = projects.filter(
-      (project) => project.installationId === account.installationId && nameOf(project).includes(term),
-    )
-    return rows.length || (all && (account.account ?? '').toLowerCase().includes(term))
-      ? [{ account, all, rows }]
-      : []
-  })
+  const selected = (row: Choice) =>
+    row.repositoryId === chosen?.repositoryId && row.installationId === chosen.installationId
+  const groups = accounts
+    .flatMap((account) => {
+      const rows = projects.filter(
+        (row) => row.installationId === account.installationId && nameOf(row).includes(term),
+      )
+      return rows.length ? [{ account, rows }] : []
+    })
+    .sort((a, b) => order(a.rows[0]!, b.rows[0]!))
   const owner = ({ repositoryId }: Choice) =>
     accounts
       .flatMap(({ sites }) => sites)
       .find((site) => site.repositoryId === repositoryId && site.workspaceId !== place.workspaceId)
   const more = () => command.run(() => commands.authorize(true))
+  const load = () => command.run(() => commands.authorize())
+  const occupied = taken && (
+    <Notice icon="warning" tone="amber" title={t('ghTaken')} description={t('ghTakenHint')} />
+  )
+  // GitHub first has to confirm what this person manages. After a sign-in that brought
+  // nothing, the usual window says so and offers another account.
+  const empty = refresh && !available.length
+  if (empty && address.github !== 'choose')
+    return (
+      <Frame
+        title={t('ghPickTitle', { domain: place.domain })}
+        command={command}
+        close={close}
+        back={close}
+        actions={
+          <Button
+            variant="primary"
+            icon={command.busy ? 'loading' : 'external'}
+            disabled={command.busy}
+            onClick={load}
+          >
+            {t('ghPickLoad')}
+          </Button>
+        }
+      >
+        {occupied}
+        <p>{t('ghPickLoadText')}</p>
+      </Frame>
+    )
   return (
     <Frame
       title={t('ghPickTitle', { domain: place.domain })}
@@ -397,15 +361,27 @@ function Pick({
       close={close}
       back={close}
       more={
-        <Button variant="link" icon="plus" disabled={command.busy} onClick={add}>
-          {t('ghPickMissing')}
-        </Button>
+        <>
+          <Button
+            variant="link"
+            icon={refresh ? 'external' : 'plus'}
+            disabled={command.busy}
+            onClick={refresh ? load : add}
+          >
+            {t('ghPickMissing')}
+          </Button>
+          {refresh && (
+            <Button variant="link" icon="plus" disabled={command.busy} onClick={add}>
+              {t('gkAdd')}
+            </Button>
+          )}
+        </>
       }
       actions={
         <Button
           variant="primary"
           icon={command.busy ? 'loading' : 'check'}
-          disabled={command.busy || !changed}
+          disabled={command.busy || !changed || !groups.some(({ rows }) => rows.some(selected))}
           onClick={() =>
             chosen &&
             command.run(
@@ -418,9 +394,7 @@ function Pick({
         </Button>
       }
     >
-      {taken && (
-        <Notice icon="warning" tone="amber" title={t('ghTaken')} description={t('ghTakenHint')} />
-      )}
+      {occupied}
       {gone && (
         <Notice
           icon="warning"
@@ -442,34 +416,25 @@ function Pick({
         maxLength={140}
       />
       <div className="gk-list" role="group" aria-label={t('ghProject')}>
-        {groups.map(({ account, all, rows }) => (
+        {groups.map(({ account, rows }) => (
           <fieldset key={account.installationId} className="gk-group">
             <legend>{account.account}</legend>
-            {all ? (
-              <div className="gk-warn">
-                {t('ghPickAll')}
-                <Button variant="link" icon="external" disabled={command.busy} onClick={more}>
-                  {t('gkAtGithub')}
-                </Button>
-              </div>
-            ) : (
-              rows.map((project) => {
-                const other = owner(project)
-                return (
-                  <Radio
-                    key={project.repositoryId}
-                    name={list}
-                    label={project.repo}
-                    note={other && t('ghPickUsed', { domain: other.domain })}
-                    checked={project.repositoryId === chosen?.repositoryId}
-                    change={() => choose(project)}
-                  />
-                )
-              })
-            )}
+            {rows.map((project) => {
+              const other = owner(project)
+              return (
+                <Radio
+                  key={project.repositoryId}
+                  name={list}
+                  label={project.repo}
+                  note={other && t('ghPickUsed', { domain: other.domain })}
+                  checked={selected(project)}
+                  change={() => choose(project)}
+                />
+              )
+            })}
           </fieldset>
         ))}
-        {!groups.length && <p className="gk-none">{t('ghPickEmpty')}</p>}
+        {!groups.length && <p className="gk-none">{t(empty ? 'ghNoAccess' : 'ghPickEmpty')}</p>}
       </div>
       <fieldset className="gk-ways">
         <legend>{t('ghApproved')}</legend>

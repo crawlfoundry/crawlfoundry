@@ -9,7 +9,7 @@ import { sample as links } from '@crawlfoundry/contracts/agent/backlinks'
 import { sample as pool } from '@crawlfoundry/contracts/agent/competitors'
 import { sample as domains } from '@crawlfoundry/contracts/agent/domains'
 import { digest } from '@crawlfoundry/core'
-import { capabilities } from '@crawlfoundry/server/capabilities'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import {
   agentServer,
   everyRight,

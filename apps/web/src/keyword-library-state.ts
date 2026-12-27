@@ -144,6 +144,7 @@ export function readState(search: Search, text: string, fit: number): LibrarySta
     ...(priorities.length > 0 && { priorities }),
     ...(topics.length > 0 && { topics }),
     ...(search.kbData && { focus: 'missing' as const }),
+    ...(search.kbCurrency && { cpcCurrency: search.kbCurrency }),
     ...(search.kbSupplier && { supplier: search.kbSupplier }),
     ...(search.kbPosition === 'none' && { positionBand: 'unranked' as const }),
     ...readBounds(place === undefined ? { ...search, kbLocal: undefined } : search),
@@ -193,6 +194,7 @@ export const filterKeys = [
   'kbSupplier',
   'kbPosition',
   'kbCpc',
+  'kbCurrency',
   'kbPotential',
   'kbMomentum',
   'kbCompetition',
@@ -258,6 +260,7 @@ export function toView(state: LibraryState, text: string): SavedViewState {
     ...(f.focus && { focus: f.focus }),
     ...(f.supplier && { supplier: f.supplier }),
     ...(f.positionBand && { positionBand: f.positionBand }),
+    ...(f.cpcCurrency && { cpcCurrency: f.cpcCurrency }),
     ...boundsOf(f),
     ...(f.market && { market: f.market }),
     ...(f.language && { language: f.language }),
@@ -307,6 +310,7 @@ export function fromView(name: string, v: SavedViewState): Search {
     ...ranges,
     ...(v.positionBand === 'unranked' && { kbPosition: 'none' }),
     kbLocalState: v.localState,
+    kbCurrency: v.cpcCurrency,
     kbSupplier: v.supplier,
     kbMode: mode === 'table' ? undefined : mode,
     kbSize: v.size,
@@ -319,4 +323,34 @@ export function fromView(name: string, v: SavedViewState): Search {
     kbTopic: manyAddress(topics),
     kbData: v.focus === 'missing' ? 'missing' : undefined,
   }
+}
+
+export type Quadrant = 'quick' | 'big' | 'niche' | 'hold'
+export function inQuadrant(
+  filter: Filter,
+  quadrant: Quadrant,
+  median: { volume: number; difficulty: number },
+): Filter {
+  const high = quadrant === 'quick' || quadrant === 'big'
+  const easy = quadrant === 'quick' || quadrant === 'niche'
+  return {
+    ...filter,
+    volumeMin: Math.max(filter.volumeMin ?? 0, high ? median.volume : 0),
+    difficultyMin: Math.max(filter.difficultyMin ?? 0, easy ? 0 : median.difficulty),
+    ...(!high && { volumeMax: Math.min(filter.volumeMax ?? Infinity, median.volume - 1) }),
+    ...(easy && { difficultyMax: Math.min(filter.difficultyMax ?? 100, median.difficulty - 1) }),
+  }
+}
+
+export function inCell(raw: number, edges: number[], cell: number) {
+  // The logarithmic volume scale starts at one, difficulty at zero.
+  const value = Math.max(raw, edges[0]!)
+  return (
+    value >= edges[cell]! &&
+    (cell === edges.length - 2 ? value <= edges[cell + 1]! : value < edges[cell + 1]!)
+  )
+}
+
+export function lastPage(page: number, size: number, total: number | undefined) {
+  return total === undefined ? page : Math.min(page, Math.max(1, Math.ceil(total / size)))
 }

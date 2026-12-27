@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { Cents, OrganizationId, Revision } from './access.ts'
+import { reasonEnum } from './errors.ts'
+import { Setup, SetupStep } from './setup.ts'
 import { CheckoutId } from './checkout.ts'
 import { InvoiceBlock, SellerDetails, SellerSettings } from './customer-invoice.ts'
 
@@ -109,6 +111,85 @@ export type PaymentDocument = z.infer<typeof PaymentDocument>
 // ---------- Operator ----------
 export const PaymentTestOutcome = z.enum(['ok', 'auth', 'unavailable', 'invalid'])
 export type PaymentTestOutcome = z.infer<typeof PaymentTestOutcome>
+export const paymentFailureFamily = {
+  invalid_key: 'user',
+  test_key_in_live: 'user',
+  live_key_in_test: 'user',
+  missing_organizations_read: 'user',
+  missing_products_read: 'user',
+  missing_products_write: 'user',
+  missing_webhooks_read: 'user',
+  missing_webhooks_write: 'user',
+  missing_checkouts_read: 'user',
+  missing_orders_read: 'user',
+  missing_account_read: 'user',
+  missing_checkout_sessions_read: 'user',
+  missing_payment_intents_read: 'user',
+  missing_charges_read: 'user',
+  missing_balance_transactions_read: 'user',
+  missing_refunds_read: 'user',
+  missing_refunds_write: 'user',
+  missing_disputes_read: 'user',
+  wrong_organization: 'user',
+  charges_disabled: 'user',
+  // Only an order shows it: a right to write or the clearance at the provider is missing.
+  checkout_refused: 'user',
+  product_not_found: 'user',
+  product_archived: 'user',
+  product_subscription: 'user',
+  product_required: 'user',
+  no_products: 'user',
+  unavailable: 'transient',
+  invalid_response: 'internal',
+} as const
+export const PaymentFailure = reasonEnum(paymentFailureFamily)
+export type PaymentFailure = z.infer<typeof PaymentFailure>
+export const PaymentHookFailure = PaymentFailure.extract([
+  'missing_webhooks_read',
+  'missing_webhooks_write',
+])
+export const RefundFailure = PaymentFailure.extract([
+  'invalid_key',
+  'missing_refunds_read',
+  'missing_refunds_write',
+])
+export type RefundFailure = z.infer<typeof RefundFailure>
+export const PaymentCheck = z.strictObject({
+  reason: PaymentFailure.nullable(),
+  checkedAt: instant,
+  products: z.array(z.strictObject({ id: z.uuid(), name: z.string().min(1).max(500) })).max(50),
+})
+export type PaymentCheck = z.infer<typeof PaymentCheck>
+
+const StepId = z.enum(['seller', 'key', 'product', 'webhook', 'enable'])
+const Step = SetupStep.extend({
+  id: StepId,
+  reason: z
+    .union([
+      PaymentFailure,
+      z.enum([
+        'seller_missing',
+        'approval_missing',
+        'check_required',
+        'write_unproven',
+        'hook_secret_required',
+        'waiting_for_message',
+      ]),
+    ])
+    .nullable(),
+})
+export const PaymentSetup = Setup.extend({
+  provider: PaymentProviderKind,
+  mode: PaymentMode,
+  accountId: z.uuid().nullable(),
+  version: z.int().nonnegative(),
+  publicWebhook: z.boolean(),
+  steps: z.array(Step),
+  next: StepId.nullable(),
+})
+export type PaymentSetup = z.infer<typeof PaymentSetup>
+export const PaymentSetups = z.array(PaymentSetup)
+
 const Note = z.string().trim().min(1).max(500)
 // The person has opened the payment at the provider and found no refund there.
 const Checked = z.boolean().optional()
@@ -124,13 +205,19 @@ export const PaymentAccount = z.strictObject({
   hint: z.string().max(4).nullable(),
   hook: z.uuid(),
   hookSet: z.boolean(),
+  // A missing permission for messages does not invalidate the key for sales.
+  hookReason: PaymentHookFailure.nullable(),
   enabled: z.boolean(),
   approvedAt: instant.nullable(),
   approval: z.string().nullable(),
   retiredAt: instant.nullable(),
   version: z.int().positive(),
   testedAt: instant.nullable(),
+  // Account health and the detailed reason from the last check, including message setup.
   testOutcome: PaymentTestOutcome.nullable(),
+  testReason: PaymentFailure.nullable(),
+  writeProven: z.boolean(),
+  hookVerifiedAt: instant.nullable(),
   // False after restoring a copy, until the operator saves the account again.
   current: z.boolean(),
   openCount: z.int().nonnegative(),
@@ -158,6 +245,7 @@ export const PaymentBoard = z.strictObject({
       grossCents: Cents,
       // Approved before, but the provider did not take it.
       failed: z.boolean(),
+      reason: RefundFailure.nullable(),
       // waiting: an order has left and nobody knows its outcome, so nothing can be
       // decided. confirm: no refund was found, a person has to look as well.
       proof: z.enum(['none', 'waiting', 'confirm']),
@@ -201,7 +289,7 @@ const secret = z
 export const SavePaymentAccount = z.strictObject({
   provider: PaymentProviderKind,
   mode: PaymentMode,
-  // 0 for a new account, otherwise the version that was shown.
+  // A new draft uses 0. On resuming a merchant the board returns its original ID and new version.
   version: z.int().min(0),
   id: z.uuid(),
   // Omitted keeps the stored value. Neither secret is ever returned.
@@ -210,12 +298,18 @@ export const SavePaymentAccount = z.strictObject({
   product: z.uuid().optional(),
   // Dated note that the provider accepts this kind of sale.
   approval: Note.optional(),
-  enable: z.boolean(),
+  // Accepted from older clients, ignored. Only the enable command switches on.
+  enable: z.boolean().optional(),
 })
 export type SavePaymentAccount = z.infer<typeof SavePaymentAccount>
+export const CheckPaymentAccount = SavePaymentAccount.omit({
+  hookSecret: true,
+  approval: true,
+  enable: true,
+})
+export type CheckPaymentAccount = z.infer<typeof CheckPaymentAccount>
 export const PaymentAccountResult = z.strictObject({
-  // 'auth', 'unavailable' and 'invalid' report the check at the provider. The
-  // account is stored in these cases, but stays off.
+  check: PaymentCheck.optional(),
   result: z.enum([
     'ok',
     'conflict',
@@ -239,7 +333,12 @@ export const PaymentAccountResult = z.strictObject({
 export type PaymentAccountResult = z.infer<typeof PaymentAccountResult>
 export const PaymentCommand = z.discriminatedUnion('action', [
   z.strictObject({
-    action: z.enum(['disable', 'retire', 'forget']),
+    action: z.literal('provision'),
+    id: z.uuid(),
+    version: z.int().positive(),
+  }),
+  z.strictObject({
+    action: z.enum(['enable', 'disable', 'retire', 'forget']),
     id: z.uuid(),
     version: z.int().positive(),
   }),

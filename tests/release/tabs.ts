@@ -44,7 +44,9 @@ async function exercise() {
         await r.continue()
       })
     }
-    const first = await browser.newContext()
+    // Without a stored choice the browser decides which language a page opens in.
+    const locale = 'de-DE'
+    const first = await browser.newContext({ locale })
     await open(first, retain.promise)
     const left = await first.newPage()
     where = 'initial login'
@@ -59,7 +61,7 @@ async function exercise() {
     }
     await settings(left).waitFor()
     where = 'second context'
-    const second = await browser.newContext({ storageState: await first.storageState() })
+    const second = await browser.newContext({ locale, storageState: await first.storageState() })
     await open(second, retire.promise)
     const right = await second.newPage()
     await right.goto(origin, { waitUntil: 'domcontentloaded' })

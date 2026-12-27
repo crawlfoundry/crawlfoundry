@@ -40,12 +40,12 @@ const empty = { domain: null, part: null, detail: null, market: null, language: 
 
 function valueRow(
   kind: PurchasedRow['kind'],
-  { count, current, at, oldest, ...place }: agentContext.Held,
+  { count, current, at, oldest, measured, ...place }: agentContext.Held,
   lasts: number,
 ): PurchasedRow {
   return {
     ...{ ...empty, ...place, kind, count, current },
-    measuredAt: instant(at),
+    measuredAt: instant(measured ?? at),
     freshUntil: instant((oldest ?? at) + lasts),
     state: current === count ? 'current' : current ? 'partly' : 'outdated',
   }

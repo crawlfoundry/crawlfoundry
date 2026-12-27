@@ -5,7 +5,14 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { MailMessage, MailSettingsInput, RemoveMailSettings } from '@crawlfoundry/contracts/mail'
 import { connectionKey } from '@crawlfoundry/core'
-import { composeMail, MailError, mailKey, sendSmtp, type SmtpConfig } from '@crawlfoundry/core/mail'
+import {
+  checkSmtp,
+  composeMail,
+  MailError,
+  mailKey,
+  sendSmtp,
+  type SmtpConfig,
+} from '@crawlfoundry/core/mail'
 import { mountedMailKey } from '@crawlfoundry/worker/mail'
 import { derivedMailKey } from '../../deploy/mail.ts'
 import { fakeSmtp } from '../smtp.ts'
@@ -82,6 +89,46 @@ await test('a loopback relay receives the message with the stored credentials', 
   assert.equal(Buffer.from(login.commands[3] ?? '', 'base64').toString(), 'pa55:Secret')
 })
 
+await test('SMTP checks have a single deadline and disclose only the failed step', async () => {
+  await using relay = await fakeSmtp()
+  assert.equal(await checkSmtp(config(relay.port), local), null)
+  assert.equal(relay.messages.length, 0)
+  assert.equal(
+    relay.commands.some((line) => /^(RCPT|DATA)/.test(line)),
+    false,
+  )
+  assert.equal(
+    await checkSmtp(config(relay.port), {
+      resolve: () => Promise.reject(new Error('private detail')),
+    }),
+    'dns',
+  )
+  assert.equal(
+    await checkSmtp(config(relay.port), {
+      timeout: 20,
+      resolve: () => new Promise<string>(() => {}),
+    }),
+    'timeout',
+  )
+  await using stalled = await fakeSmtp({ reply: () => '250-wait' })
+  assert.equal(await checkSmtp(config(stalled.port), { ...local, timeout: 100 }), 'timeout')
+  assert.equal(await checkSmtp(config(relay.port), { ...local, plaintext: false }), 'tls')
+  for (const [command, code, reason] of [
+    ['EHLO', '421', 'connect'],
+    ['AUTH', '535', 'auth'],
+    ['MAIL', '550', 'sender'],
+    // A server that is busy says nothing about the password or the sender.
+    ['AUTH', '454', 'connect'],
+    ['MAIL', '451', 'connect'],
+  ] as const) {
+    await using broken = await fakeSmtp({
+      reply: (line) => (line.startsWith(command) ? code + ' private detail' : undefined),
+    })
+    assert.equal(await checkSmtp(config(broken.port), local), reason)
+    assert.equal(broken.messages.length, 0)
+  }
+})
+
 await test('the password never travels without TLS and private servers are refused', async () => {
   await using smtp = await fakeSmtp()
   // The relay does not offer STARTTLS. Delivery stops before any credential is sent.
@@ -108,7 +155,7 @@ await test('the password never travels without TLS and private servers are refus
   })
   await assert.rejects(
     sendSmtp(config(refusing.port), { id: 'm1', ...message }, local),
-    (e) => e instanceof MailError && e.failure === 'rejected',
+    (e) => e instanceof MailError && e.failure === 'rejected' && !e.uncertain,
   )
   await using denied = await fakeSmtp({
     reply: (line) => (line.startsWith('AUTH') ? '535 bad credentials' : undefined),
@@ -117,6 +164,17 @@ await test('the password never travels without TLS and private servers are refus
     sendSmtp(config(denied.port), { id: 'm1', ...message }, local),
     (e) => e instanceof MailError && e.failure === 'auth',
   )
+})
+
+await test('only an explicit refusal after DATA permits another submission', async () => {
+  for (const dataReply of ['451 try later', '550 refused', null]) {
+    await using smtp = await fakeSmtp({ dataReply })
+    await assert.rejects(
+      sendSmtp(config(smtp.port), { id: 'm1', ...message }, local),
+      (error) => error instanceof MailError && error.uncertain === (dataReply === null),
+    )
+    assert.equal(smtp.messages.length, 1)
+  }
 })
 
 await test('removal contracts require explicit confirmation and compose isolates the mail worker and derived key', async () => {

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { TextPreview } from '@crawlfoundry/contracts/connect-installation'
 import type { WriteCompanyBrief } from '@crawlfoundry/contracts/company'
 import { DocumentId, type Profile } from '@crawlfoundry/contracts/documents'
 import { read, RequestError } from './api.ts'
@@ -53,13 +54,17 @@ export type CompanyDecision =
   | { decision: 'reject'; proposalId: string; note: string | null }
 
 // The text of the setup. Null while the server cannot offer it.
-const Paid = z.object({ cents: z.int().nonnegative(), exact: z.boolean() }).nullable().optional()
+const Paid = z
+  .object({ cents: z.int().nonnegative(), exact: z.boolean(), open: z.boolean().optional() })
+  .nullable()
+  .optional()
 export type BriefPaid = z.infer<typeof Paid>
 const Brief = z.object({
   text: text(4000).nullable(),
   paid: Paid,
   offer: z
     .object({
+      connect: TextPreview.optional(),
       maximumCents: z.int().positive(),
       stored: z.boolean(),
       automatic: z.boolean(),
@@ -71,7 +76,7 @@ const Brief = z.object({
 export type BriefOffer = NonNullable<z.infer<typeof Brief>['offer']>
 const BriefText = z.union([
   z.object({ status: z.literal('ready'), text: text(4000), paid: Paid }),
-  z.object({ status: z.enum(['little', 'unreachable', 'failed']), paid: Paid }),
+  z.object({ status: z.enum(['open', 'little', 'unreachable', 'failed']), paid: Paid }),
 ])
 export type BriefText = z.infer<typeof BriefText>
 
@@ -104,13 +109,17 @@ export function useCompanyBrief(enabled: boolean, selection: WriteCompanyBrief['
   const send = useCompanyRoute()
   const language = locale === 'de' ? 'de' : 'en'
   const write = (
-    input: Pick<WriteCompanyBrief, 'automatic' | 'maximumCents' | 'request' | 'source'>,
+    input: Pick<WriteCompanyBrief, 'automatic' | 'maximumCents' | 'request' | 'source' | 'connect'>,
     signal?: AbortSignal,
   ) =>
     read(
       send('/brief/text', {
         method: 'POST',
-        body: { ...input, selection, language },
+        body: {
+          ...input,
+          selection: selection ?? (input.connect ? { policy: 'auto' } : null),
+          language,
+        },
         ...(signal && { signal }),
       }),
       BriefText,
@@ -123,6 +132,7 @@ export function useCompanyBrief(enabled: boolean, selection: WriteCompanyBrief['
       ),
     }),
     enabled,
+    ({ brief }) => brief?.paid?.open === true,
   )
   const offer = view.data?.brief?.offer ?? undefined
   const automatic = enabled && view.data?.brief?.text === null && offer?.automatic === true
@@ -143,6 +153,8 @@ export function useCompanyBrief(enabled: boolean, selection: WriteCompanyBrief['
   const written = reading.data?.status === 'ready' ? reading.data.text : undefined
   return {
     write,
+    refresh: view.refetch,
+    error: view.error,
     offer,
     text: view.data?.brief?.text ?? written,
     paid: (reading.dataUpdatedAt > view.dataUpdatedAt ? reading.data : view.data?.brief)?.paid,

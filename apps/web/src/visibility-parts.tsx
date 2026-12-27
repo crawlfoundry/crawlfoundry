@@ -10,6 +10,9 @@ import { assistantName } from './overview-ai-data.ts'
 import { Delta } from './overview-ai-parts.tsx'
 import { nameOf } from './visibility-run-lines.tsx'
 
+export const relatedQuestions = (provider: VisibilityProvider | null) =>
+  provider === 'google_ai_overview' || provider === 'google_ai_mode'
+
 export type Speaker = { provider: VisibilityProvider | null; model: string; origin: AnswerOrigin }
 // As the server names it (AssistantKey): the same name in two origins is two assistants, and only
 // where the provider says nothing about the assistant its model does.
@@ -29,6 +32,7 @@ export { nameOf }
 export const gaps: Record<VisibilityGap, Label> = {
   limit: 'vsGapLimit',
   provider_limit: 'vsGapProviderLimit',
+  price_changed: 'vsPriceChanged',
   balance: 'vsGapBalance',
   busy: 'vsGapBusy',
   access: 'vsGapAccess',

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   Button,
@@ -33,9 +33,7 @@ import { pagerText, sourceLabels } from './keyword-discovery-table.tsx'
 import { sourceIcon } from './keyword-discovery-view.ts'
 import { euro } from './order-money.tsx'
 import { useSource } from './overview-sources.ts'
-import { InstallScript } from './source-install.tsx'
-import { SourcePicker } from './source-picker.tsx'
-import type { SourceState } from '@crawlfoundry/contracts/sources'
+import { useConnect } from './connect-visit.ts'
 import { useBinned } from './trash-api.ts'
 
 // A workspace keeps the newest runs only (server rule). The next new run then
@@ -262,7 +260,7 @@ function FromSearchConsole({
   const refresh = useRefresh(discovery)
   const [wanted, setPage] = useState(1)
   const [chosen, setChosen] = useState<string[]>([])
-  const [connecting, connect] = useState<{ kind: 'choose' | 'install'; state: SourceState }>()
+  const connect = useConnect()
   // The seed limit cuts in this order.
   const rows = starts.data ? startQueries(starts.data) : []
   const page = Math.min(wanted, Math.max(1, Math.ceil(rows.length / perPage)))
@@ -277,10 +275,13 @@ function FromSearchConsole({
       on ? [...new Set([...chosen, ...phrases])] : chosen.filter((phrase) => !phrases.includes(phrase)),
     )
   const state = source.data
-  const close = () => {
-    connect(undefined)
-    refresh()
-  }
+  // The stored queries arrive with the connection.
+  const connected = state && (state.source?.id ?? null)
+  const known = useRef(connected)
+  useEffect(() => {
+    if (known.current === null && connected) refresh()
+    known.current = connected
+  }, [connected, refresh])
   const columns: Column<StartQuery>[] = [
     {
       id: 'select',
@@ -351,12 +352,11 @@ function FromSearchConsole({
           height={300}
           text={t('kdConsoleEmpty')}
           action={
-            // The connection is set up right here, in the dialog of the overview.
             state &&
             !state.source &&
             state.canManage && (
-              <Button icon="link" onClick={() => connect({ kind: 'choose', state })}>
-                {t('kdConsoleConnect')}
+              <Button icon="link" onClick={() => connect('google')}>
+                {t('gcConnect')}
               </Button>
             )
           }
@@ -420,17 +420,6 @@ function FromSearchConsole({
           moreLabel={t('kdMoreActions')}
         />
       )}
-      {connecting?.kind === 'choose' && (
-        <SourcePicker
-          state={connecting.state}
-          close={close}
-          complete={(next) => {
-            if (next.install) connect({ kind: 'install', state: next })
-            else close()
-          }}
-        />
-      )}
-      {connecting?.kind === 'install' && <InstallScript initial={connecting.state} close={close} />}
     </Panel>
   )
 }

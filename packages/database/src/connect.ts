@@ -180,11 +180,15 @@ export async function agentEnd(
   await tx.execute(sql`SELECT billing.connect_agent_end(${order.request.grant},${order.operation},
     ${round}::integer,${JSON.stringify(outcome)}::jsonb)`)
 }
+// Keep the seller's recorded rate out of the signed status reply.
+export async function agentTurnView(tx: Tx, order: AgentOrder, round: number | null, close = false) {
+  const result = await tx.execute(sql`SELECT v-'eurPerUsd' AS reply,v->>'eurPerUsd' AS rate
+      FROM billing.connect_agent_control(${pairing(order)},${order.operation},${round}::integer,${close}) AS v`)
+  const row = result.rows[0]
+  return { reply: row?.reply, eurPerUsd: z.string().nullable().parse(row?.rate) }
+}
 export async function agentControl(tx: Tx, order: AgentOrder, round: number | null, close = false) {
-  const result =
-    await tx.execute(sql`SELECT billing.connect_agent_control(${pairing(order)},${order.operation},
-    ${round}::integer,${close}) AS reply`)
-  return result.rows[0]?.reply
+  return (await agentTurnView(tx, order, round, close)).reply
 }
 
 export async function allowed(tx: Tx, sale: string, grant: string) {

@@ -17,6 +17,8 @@ Antworten über die Schnittstelle eines Anbieters können von denen in seiner Ap
 
 ## Die Ergebnisse lesen
 
+Im Verlauf siehst du, wann sich Fragen, Assistenten oder Modelle geändert haben. Verwandte Fragen bei Google stehen bei der Antwort. Sie zählen nicht als Suchen eines Assistenten.
+
 - **Übersicht**: In wie vielen Antworten du genannt und verlinkt wirst, dein bester Platz, der Verlauf gegenüber deinen Wettbewerbern, Gewinne und Verluste, Themen und Quellen. Die Auswahl oben oder ein Klick auf einen Assistenten zeigt alles nur für ihn.
 - **Fragen**: Jede Frage mit dem Ergebnis je Assistent. Ein Klick öffnet daneben die Antwort im Wortlaut mit hervorgehobenen Marken, Quellen, Suchen und Verlauf. Die Liste bleibt stehen, und nach dem Schließen hat sie wieder die ganze Breite.
 - **Themen** und **Quellen**: siehe unten.
@@ -36,6 +38,8 @@ Wo eine Antwort fehlt, steht der Grund. **Nachholen** fragt nur die fehlenden zu
 Der Prompt Explorer nutzt dieselben [Prüfungen](tools.md) wie die anderen Werkzeuge und braucht den Zugang zu SEO-Daten. Selbst verbundene Modelle, ein lokales Modell und Daten, die eine eigene Installation über Crawl Foundry kauft, fragt er nicht ab. Miss die Frage dafür in der **KI-Sichtbarkeit**. Fragen aus dem bisherigen Explorer bleiben unter dem Formular lesbar.
 
 ## Alle Fragen nach Zeitplan messen
+
+Wenn du die Uhrzeit änderst, bleiben alle gewählten Wochentage oder der gespeicherte Monatstag erhalten.
 
 Ein Zeitplan je Website umfasst alle beobachteten Fragen und alle gewählten Assistenten. Anlegen, ändern und pausieren kann ihn nur, wer die Website verwalten darf. Von Hand messen geht auch mit dem Recht zum Bearbeiten.
 
@@ -61,13 +65,17 @@ Du kannst auch die Apps von ChatGPT und Gemini fragen. Dann siehst du, was Mensc
 - Die Fragen werden gemeinsam bestellt, die Antworten kommen später, meist innerhalb einer Stunde. Von Hand gemessene und nachgeholte Antworten werden sofort bestellt und kosten deshalb doppelt so viel wie im Zeitplan.
 - **Bestellt** heißt in einer Messung, dass eine Frage unterwegs ist. **Wartet** heißt, dass sie noch nicht gesendet wurde und bisher nichts kostet. Nach sechs Stunden endet das Warten.
 - Nach zwölf Stunden gilt eine bestellte Frage als **Ungeklärt**. Sie wird nie doppelt bestellt. Der Höchstbetrag bleibt höchstens 24 Stunden nach dem Senden reserviert. Eine späte Antwort wird noch bis zu 30 Tage lang übernommen.
-- Eine bestellte Antwort wird auch berechnet, wenn die App keinen Text liefert. Die Messung sagt das dann, und das Nachholen wird erneut berechnet.
+- Eine gültige Antwort ohne Text zahlst du einmal. Bestätigst du dieselbe Bestellung erneut, kostet das nichts. Stellst du die Frage neu, kaufst du eine weitere Antwort. Eine unlesbare Antwort kostet kein Guthaben. Bei eigenem Zugang kann der Anbieter sie trotzdem berechnen.
 - Die Gemini-App ist für Deutsch noch nicht bestätigt und lässt sich nicht wählen, solange eine beobachtete Frage deutsch ist.
 - Würde ein anderes Konto die Antworten bestellen, pausieren sie, bis du den Zeitplan neu bestätigst. Die übrigen Anbieter laufen weiter.
 
 Die Apps gibt es nicht im Prompt Explorer und nicht für Daten, die eine eigene Installation über Crawl Foundry kauft.
 
 ## Seiten, die KI zitiert
+
+Wenn du einen Link von Hand einträgst, zählt `https://garten.example` genauso wie `https://garten.example/` als Startseite. Das gilt auch für ältere Einträge.
+
+Nennt Google nur die Website, zählt sie als Quelle mit „Seite unbekannt“. Ältere Messungen können deshalb weniger Quellen zeigen. Für betroffene Messungen über diesen Wechsel hinweg siehst du keinen Gewinn oder Verlust.
 
 **KI-Sichtbarkeit → Quellen** listet die Seiten und Websites, auf die die Antworten der letzten Messung verlinken. Du siehst, wie viele Antworten dich, deine Wettbewerber und andere verlinken, und wie sich das entwickelt.
 
@@ -103,7 +111,11 @@ Der Verlauf hat einen Punkt je Messung. Eine Messung ist ein Lauf des Zeitplans 
 
 ## Unterstützte Modelle
 
-Es antwortet das erste erlaubte Modell eines Anbieters. Claude und Perplexity antworten über OpenRouter, weil ihre eigenen Schnittstellen für Antworten mit Websuche keinen verlässlichen Höchstbetrag zulassen. Lässt sich für ein Modell kein Höchstbetrag berechnen, wird es nicht angeboten. Crawl Foundry wechselt nie von selbst zu einem anderen.
+Es antwortet das erste erlaubte Modell. Die Tabelle zeigt die mitgelieferte Auswahl. Die [wöchentliche Liste](providers.md#modelle-für-die-ki-sichtbarkeit) ergänzt Modelle mit verlässlichem Höchstpreis. Perplexity nutzt OpenRouter. Hast du beide Konten verbunden, läuft ein neu aufgenommenes direktes Claude-Modell über dein Anthropic-Konto.
+
+Der Höchstbetrag deckt die teuerste Preisstufe und die Suchgebühren ab. Auf dem Beleg siehst du den verwendeten Tarif. Der Zugang darf wechseln, wenn Modell und Datenspeicherung gleich bleiben. Bei gleichem oder niedrigerem Höchstpreis läuft dein Zeitplan weiter. Jeder Lauf reserviert nur den nötigen Betrag. Würde eine deiner Grenzen je Antwort, je Lauf, je Kalendermonat oder insgesamt überschritten, musst du erneut bestätigen. Steigt der Höchstbetrag je Antwort oder ändert sich das Modell oder die Datenspeicherung, pausiert der Zeitplan. Du siehst den neuen Höchstbetrag und kannst ihn bestätigen. Auch ältere Einzelpläne über OpenRouter laufen bei gleichem Konto und Modell innerhalb des bestätigten Preises weiter.
+
+Ist ein Preis älter als 14 Tage, prüft Crawl Foundry die öffentlichen Preise einmal je Anbieter für alle gleichzeitig fälligen Zeitpläne. Scheitert der Abruf, können Modelle mit einem festen Ersatzpreis innerhalb deiner Grenzen weiterlaufen. Ohne gültigen Preis stoppt der Lauf. Dir wird nichts berechnet. Beim nächsten Abruf versuchen wir es automatisch erneut.
 
 | Anbieter      | Modelle                                                                          | Websuche                            |
 | ------------- | -------------------------------------------------------------------------------- | ----------------------------------- |

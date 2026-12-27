@@ -57,6 +57,7 @@ export function metrics(
   )
   const row = {
     id: randomUUID(),
+    path: new URL(request.url).pathname.split('/').slice(1),
     cost: opts.cost ?? 0.02,
     status_code: 20000,
     result_count: 1,

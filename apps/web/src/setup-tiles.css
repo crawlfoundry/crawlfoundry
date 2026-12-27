@@ -1,0 +1,15 @@
+.setup-tiles h2 small {
+  display: block;
+  margin-top: 2px;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 400;
+}
+.setup-tiles .su-board {
+  padding: 18px 20px 20px;
+}
+@media (max-width: 690px) {
+  .setup-tiles .su-board {
+    padding: 14px;
+  }
+}

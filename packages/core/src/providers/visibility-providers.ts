@@ -10,11 +10,13 @@ import {
 import type { Scope, Tx, visibilityApp } from '@crawlfoundry/database'
 import type { Transport } from './provider-http.ts'
 import { ProviderResponse } from './provider-http.ts'
+import { digest } from '../access.ts'
 import { ProviderError } from '../fault.ts'
 import { accountScope, installationAccount } from './dataforseo-config.ts'
 import type { SupplierSource } from './market-supplier.ts'
 import { appOffer, type AppAccount } from './visibility-app.ts'
 import { usdCostCents } from '../pricing.ts'
+import { fitsAnswerPrice } from '../visibility-terms.ts'
 import type { PurchaseChannel } from '../wallet-purchase.ts'
 import { decimal, units } from '../amount.ts'
 import { AnthropicVisibilityConfig, askAnthropicVisibility } from './visibility-anthropic.ts'
@@ -32,6 +34,11 @@ import {
   buildProviderOffer,
   modelSettings,
   openAiMaximumUsd,
+  tariffAge,
+  currentTariff,
+  typicalPrice,
+  type WithTariffs,
+  type StoredTariff,
   openRouterMaximumUsd,
   openRouterTariff,
   routedModels,
@@ -117,13 +124,15 @@ const modelProviders = ['openai', 'gemini', 'perplexity', 'anthropic', 'openrout
 // sent and records the actual cost afterwards.
 export type VisibilityBinding = {
   grantId: string
+  tariffAt?: number
   version: number
   priceVersion: number
   validUntil: number | null
 }
 type OperatorKind = (typeof modelProviders)[number] | 'dataforseo'
 export type InstallationVisibility = {
-  [K in OperatorKind]?: NonNullable<VisibilityProviders[K]> & { binding?: VisibilityBinding }
+  [K in OperatorKind]?: NonNullable<VisibilityProviders[K]> &
+    WithTariffs & { binding?: VisibilityBinding }
 } & {
   connect?: LinkedAnswers
   // False when nobody would order answers from the apps with this account (installationVisibility).
@@ -138,6 +147,7 @@ export type LinkedAnswers = {
   secret: string
 }
 export type VisibilityMeter = {
+  priced?: (binding: VisibilityBinding) => Promise<boolean>
   reserve: (
     kind: string,
     ref: string,
@@ -250,17 +260,84 @@ export function createVisibilityRegistry(
 
   // One OpenRouter account also answers for makers without a usable direct maximum.
   function routed(provider: VisibilityProvider) {
+    if (provider === 'anthropic' && operator.anthropic?.tariffs?.[operator.anthropic.model ?? ''])
+      return undefined
     const model = routedModels[provider]
     return model && normalized.openrouter
       ? { ...normalized.openrouter, model, webSearch: true }
       : undefined
   }
 
+  function ceiling(
+    account: (typeof modelProviders)[number],
+    model: string,
+    outputTokens: number,
+    webSearch: boolean,
+    tariff?: StoredTariff,
+  ) {
+    if (account === 'openai') return openAiMaximumUsd(model, outputTokens, webSearch, tariff)
+    if (account === 'openrouter') return openRouterMaximumUsd(model, outputTokens, webSearch, tariff)
+    return visibilityMaximumUsd(
+      account,
+      model,
+      outputTokens,
+      webSearch,
+      {
+        maxSearchUses: normalized.anthropic?.maxSearchUses,
+        webSearchToolType: normalized.anthropic?.webSearchToolType,
+        preset: normalized.perplexity?.preset,
+      },
+      tariff,
+    )
+  }
+
+  function providerOptions(provider: VisibilityProvider, account: VisibilityProvider) {
+    return {
+      ...(provider === 'openai' && { forceSearch: normalized.openai?.forceSearch }),
+      ...(account === 'perplexity' && { preset: normalized.perplexity?.preset ?? null }),
+      ...(account === 'anthropic' && {
+        tool: normalized.anthropic?.webSearchToolType ?? 'web_search_20250305',
+        maxSearchUses: normalized.anthropic?.maxSearchUses ?? 3,
+      }),
+    }
+  }
+
+  // Manual purchases bind the exact quote. Schedules bind the account, the model and how it is
+  // asked. Saving the settings again keeps them. The database checks price, release and data policy.
+  const scheduled = new WeakMap<
+    VisibilityOffer,
+    {
+      profile: string
+      tariffAt: number | undefined
+      proof: StoredTariff | { model: string; maximumUsd: string; fixed: true } | undefined
+    }
+  >()
+  const scheduleProfile = (offer: VisibilityOffer) => scheduled.get(offer)?.profile ?? offer.profile
+
+  // What one answer can cost at most. Undefined without a price or above what a run may reserve.
+  function answerPrice(
+    account: (typeof modelProviders)[number],
+    config: NonNullable<VisibilityProviders[(typeof modelProviders)[number]]>,
+    now: number,
+    fixed: boolean,
+  ) {
+    const { spec, model, webSearch, outputTokens } = modelSettings(account, config)
+    const stored = operator[account]?.tariffs?.[model]
+    const tariff = fixed ? undefined : currentTariff(stored, now)
+    const simulated = Boolean(config.simulated ?? normalized.simulated)
+    const maximumUsd =
+      simulated && !stored ? spec.maximumUsd : ceiling(account, model, outputTokens, webSearch, tariff)
+    const eurPerUsd = config.eurPerUsd ?? normalized.eurPerUsd ?? DEFAULT_EUR_PER_USD
+    if (!maximumUsd || (tariff && !fitsAnswerPrice(maximumUsd, eurPerUsd, channel))) return undefined
+    return { model, webSearch, outputTokens, stored, tariff, simulated, maximumUsd, eurPerUsd }
+  }
+
   function modelOffer(
     provider: (typeof modelProviders)[number],
     priceVersion: number | null,
     now: number,
-  ) {
+    fixed = false,
+  ): VisibilityOffer | undefined {
     const route = routed(provider)
     const account = route ? 'openrouter' : provider
     const config = route ?? normalized[provider]
@@ -268,22 +345,20 @@ export function createVisibilityRegistry(
     const via = account === 'openrouter' && linked?.models ? 'connect' : route && 'openrouter'
     const binding = operator[account]?.binding
     if (binding?.validUntil != null && binding.validUntil <= now) return undefined
-    const { spec, model, webSearch, outputTokens } = modelSettings(account, config)
-    const simulated = Boolean(config.simulated ?? normalized.simulated)
-    let maximumUsd: string | null = spec.maximumUsd
-    if (!simulated) {
-      if (account === 'openai') maximumUsd = openAiMaximumUsd(model, outputTokens, webSearch)
-      else if (account === 'openrouter')
-        maximumUsd = openRouterMaximumUsd(model, outputTokens, webSearch)
-      else
-        maximumUsd = visibilityMaximumUsd(account, model, outputTokens, webSearch, {
-          maxSearchUses: normalized.anthropic?.maxSearchUses,
-          webSearchToolType: normalized.anthropic?.webSearchToolType,
-          preset: normalized.perplexity?.preset,
-        })
+    const price = answerPrice(account, config, now, fixed)
+    if (!price) return undefined
+    const { model, webSearch, outputTokens, stored, tariff, simulated, maximumUsd, eurPerUsd } = price
+    const identity = {
+      provider,
+      model,
+      binding: binding && { ...binding, tariffAt: undefined },
+      ...(via && { via }),
+      ...providerOptions(provider, account),
+      webSearch,
+      origin: config.origin ?? null,
+      simulated,
     }
-    if (!maximumUsd) return undefined
-    return buildProviderOffer({
+    const offer = buildProviderOffer({
       ...payer(account),
       channel,
       account,
@@ -292,27 +367,49 @@ export function createVisibilityRegistry(
       model,
       outputTokens,
       maximumUsd,
-      ...(account === 'openrouter' && { estimatedUsd: openRouterTariff(model)?.estimatedUsd ?? null }),
+      ...(account === 'openrouter' && {
+        estimatedUsd: openRouterTariff(model)?.estimatedUsd ?? null,
+      }),
+      ...(tariff && { estimatedUsd: typicalPrice(tariff), searchUsd: tariff.searchUsd }),
       webSearch,
-      eurPerUsd: config.eurPerUsd ?? normalized.eurPerUsd ?? DEFAULT_EUR_PER_USD,
-      validUntil: binding?.validUntil,
+      eurPerUsd,
+      validUntil: tariff
+        ? Math.min(binding?.validUntil ?? Infinity, tariff.fetchedAt + tariffAge)
+        : binding?.validUntil,
       priceVersion,
       profileInput: {
-        provider,
-        model,
-        binding,
-        ...(via && { via }),
-        ...(provider === 'openai' && { forceSearch: normalized.openai?.forceSearch }),
-        ...(account === 'perplexity' && { preset: normalized.perplexity?.preset ?? null }),
-        ...(account === 'anthropic' && {
-          tool: normalized.anthropic?.webSearchToolType ?? 'web_search_20250305',
-          maxSearchUses: normalized.anthropic?.maxSearchUses ?? 3,
-        }),
-        webSearch,
-        origin: config.origin ?? null,
-        simulated,
+        ...identity,
+        ...(tariff && { tariff: { ...tariff, fetchedAt: undefined } }),
       },
     })
+    scheduled.set(offer, {
+      profile: digest(JSON.stringify([{ ...identity, binding: binding?.grantId }, outputTokens])),
+      tariffAt: stored && binding?.tariffAt,
+      proof: stored && (tariff ?? { model, maximumUsd, fixed: true }),
+    })
+    return offer
+  }
+
+  // Before public prices, a single plan signed the exact fixed offer. Rebuild that
+  // signature with today's account and options, only for matching those plans.
+  function planOffers(offers: readonly VisibilityOffer[]) {
+    const accepted = [...offers]
+    for (const offer of offers) {
+      if (!offer.model.includes('/') || !operator.openrouter?.tariffs?.[offer.model]) continue
+      const provider = modelProviders.find((key) => key === offer.provider)
+      if (!provider || !openRouterTariff(offer.model)) continue
+      const prior = modelOffer(provider, offer.priceVersion, Date.now(), true)
+      if (
+        prior &&
+        prior.profile !== offer.profile &&
+        prior.model === offer.model &&
+        prior.maximumUsd &&
+        offer.maximumUsd &&
+        units(offer.maximumUsd) <= units(prior.maximumUsd)
+      )
+        accepted.push({ ...offer, profile: prior.profile, maximumCents: prior.maximumCents })
+    }
+    return accepted
   }
 
   function offersForScope(
@@ -458,8 +555,20 @@ export function createVisibilityRegistry(
     const matches = () => Date.now() < expiresAt && current()?.profile === offer.profile
     const active = async () => (await authorize()) && matches()
     const kind = offer.via ?? meterKind(provider)
-    if (kind === 'local' || offer.payer !== 'operator')
-      return dispatch(provider, prompt, requestId, active, scope)
+    const proof = scheduled.get(offer)?.proof
+    async function send(authorized: () => Promise<boolean>, through?: Transport) {
+      const result = await dispatch(provider, prompt, requestId, authorized, scope, through)
+      if (proof && result.receipt) result.receipt.tariff = proof
+      return result
+    }
+    if (kind === 'local' || offer.payer !== 'operator') {
+      const seller = kind === 'openrouter' ? operator.openrouter?.binding : undefined
+      const authorized = async () =>
+        (await active()) &&
+        (!seller || seller.tariffAt === undefined || (await meter?.priced?.(seller)) === true) &&
+        matches()
+      return send(authorized)
+    }
     const cap = offer.externalMaximumCents
     const account = meter
     const binding = bindingOf(kind)
@@ -490,7 +599,7 @@ export function createVisibilityRegistry(
       (!binding || (await account.current?.(kind, requestId, cap, binding)) === true) &&
       matches()
     const outcome: ProviderOutcome = matches()
-      ? await dispatch(provider, prompt, requestId, authorized, scope, line?.send)
+      ? await send(authorized, line?.send)
       : { kind: 'failed', issue: 'access', confirmedUnbilled: true }
     return settleOperator(
       account,
@@ -573,7 +682,12 @@ export function createVisibilityRegistry(
         outcome = { ...outcome, actualUsd: null }
       }
     }
-    const receipt = { ...proof, costCents, costBasis, ...(costBasis === 'maximum' && { costUsd: null }) }
+    const receipt = {
+      ...proof,
+      costCents,
+      costBasis,
+      ...(costBasis === 'maximum' && { costUsd: null }),
+    }
     if (costCents > cap) return pending('over_limit', receipt)
     // The installation meter is committed in the same SQL transaction as the
     // verified answer. A rejected or duplicate result must not settle a hold.
@@ -803,6 +917,9 @@ export function createVisibilityRegistry(
     setSupplier,
     configure,
     offersForScope,
+    planOffers,
+    scheduleProfile,
+    tariffAt: (offer: VisibilityOffer) => scheduled.get(offer)?.tariffAt,
     appOffers,
     googleAccount,
     available,

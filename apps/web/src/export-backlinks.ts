@@ -56,6 +56,7 @@ type Context = {
   // One folder or page of the domain, and how much of the saved list it holds.
   part?: { target: MarketTarget; loaded: string }
   // The list fetched for that part, when the rows come from it.
+  fromLinks?: boolean
   fetched?: BacklinkTable['fetched']
   // The own website's list also names the domains its other sources know.
   own?: OwnSources
@@ -66,12 +67,18 @@ export const checkedTable = (table: BacklinkTableName, target: MarketTarget | un
   target && (table === 'domains' || table === 'anchors') ? 'links' : table
 // The saved lists behind the rows, checked before a file or a copy leaves.
 export const fileCheck = (
-  { table, domain, date, fetched }: Pick<BacklinkTable, 'table' | 'domain' | 'date' | 'fetched'>,
+  {
+    table,
+    domain,
+    date,
+    fetched,
+    fromLinks,
+  }: Pick<BacklinkTable, 'table' | 'domain' | 'date' | 'fetched'> & { fromLinks?: boolean | undefined },
   target: MarketTarget | undefined,
 ): MarketExport[] =>
   fetched
     ? [{ kind: 'targetList', group: 'backlinks', documents: [fetched.id] }]
-    : [{ kind: 'backlinks', table: checkedTable(table, target), domain, date }]
+    : [{ kind: 'backlinks', table: fromLinks ? 'links' : checkedTable(table, target), domain, date }]
 // "7 of 100 loaded, 48,200 in total" for a list of one folder or page.
 export function loadedText(
   {
@@ -199,9 +206,9 @@ const bar = (key: string, label: string, width: number, unit?: string): PageColu
   kind: 'bar',
 })
 const listCheck =
-  (table: BacklinkTableName, { domain, date, part, fetched }: Context) =>
+  (table: BacklinkTableName, { domain, date, part, fetched, fromLinks }: Context) =>
   (): MarketExport[] =>
-    fileCheck({ table, domain, date, fetched }, part?.target)
+    fileCheck({ table, domain, date, fetched, fromLinks }, part?.target)
 
 // Referring domains: the saved list of a website, for the own one completed by the domains
 // that Search Console and visitors know.
@@ -444,7 +451,7 @@ function linksArea(context: Context): ExportArea<BacklinkLinkRow> {
   // A list fetched for a folder or page cannot name a lost link.
   const stated = !context.fetched
   const attribute = (row: BacklinkLinkRow) =>
-    row.attributes[0] ?? (row.follow === false ? 'nofollow' : row.follow ? 'follow' : null)
+    row.attributes.join(', ') || (row.follow === false ? 'nofollow' : row.follow ? 'follow' : null)
   const sources = market(t('exbLinkValues'))
   const goal = (row: BacklinkLinkRow) => (row.toCut ? t('rkUrlCut') : ownPage(row.to))
   const page = (row: BacklinkLinkRow): PageRow => ({

@@ -73,19 +73,25 @@ export const RepositoryView = RepositorySettings.extend({
   lost: z.literal(true).optional(),
 })
 export type RepositoryView = z.infer<typeof RepositoryView>
-export const GithubProject = binding.pick({
-  repositoryId: true,
-  owner: true,
-  repo: true,
-  baseBranch: true,
-})
+const projectDetails = {
+  homepageHost: z.string().max(253).nullish(),
+  updatedAt: id.nullish(),
+}
+export const GithubProject = binding
+  .pick({
+    repositoryId: true,
+    owner: true,
+    repo: true,
+    baseBranch: true,
+  })
+  .extend(projectDetails)
 export type GithubProject = z.infer<typeof GithubProject>
 // One GitHub account as GitHub describes it to the person who signed in there.
 export const GithubAccount = z.strictObject({
   installationId: id,
   account: binding.shape.owner,
   kind: z.enum(['person', 'organization']),
-  // The account shares all of its projects. GitHub must limit it to selected ones.
+  // The account shares all of its projects.
   all: z.boolean(),
   projects: z.array(GithubProject).max(5000),
 })
@@ -109,7 +115,7 @@ export const GithubAccounts = z.strictObject({
     z.strictObject({
       installationId: id,
       account: z.string().nullable(),
-      // all: shares every project and stays locked until GitHub limits it.
+      // all: shares every project.
       // ending: removed here, GitHub has not confirmed yet.
       // gone: ended on GitHub, the account came back as a new connection.
       // lost: the service has no access, for example after a restore. Never stored.
@@ -129,7 +135,13 @@ export const GithubAccounts = z.strictObject({
     }),
   ),
   projects: z.array(
-    z.strictObject({ installationId: id, repositoryId: id, owner: z.string(), repo: z.string() }),
+    z.strictObject({
+      installationId: id,
+      repositoryId: id,
+      owner: z.string(),
+      repo: z.string(),
+      ...projectDetails,
+    }),
   ),
   // Open links to customers, one per website at most.
   links: z.array(z.strictObject({ workspaceId: WorkspaceId, expiresAt: id })),
@@ -146,14 +158,21 @@ export const GithubRemoved = z.strictObject({ state: z.enum(['ended', 'ending'])
 export const GithubInvite = z.strictObject({ action: z.enum(['create', 'withdraw']) })
 // The secret follows the # and exists only in this answer.
 export const GithubInviteLink = z.strictObject({ url: z.url().nullable(), expiresAt: id.nullable() })
-export const GithubGuestTicket = z.strictObject({ secret: ticket.optional() })
+export const GithubGuestTicket = z.union([
+  z.strictObject({ secret: ticket.optional() }),
+  z.strictObject({ repositoryId: id }),
+])
 export const GithubGuest = z.strictObject({
   organization: z.string(),
   domain: z.string(),
-  // open: nothing shared yet. all: every project was shared. empty: none was.
+  // open: nothing shared yet. all: the customer chooses one project. empty: none was.
   // taken: the account already works with another organization. failed: nothing changed.
   state: z.enum(['open', 'shared', 'all', 'empty', 'taken', 'failed']),
   account: z.string().nullable(),
+  projects: z
+    .array(GithubProject.omit({ baseBranch: true }))
+    .max(5000)
+    .optional(),
 })
 export type GithubGuest = z.infer<typeof GithubGuest>
 export const RepositoryProbe = z.strictObject({

@@ -3,7 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Client } from 'pg'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import type { AnalysisRun, StatementKey } from '@crawlfoundry/contracts/website-knowledge'
+import {
+  StartAnalysis,
+  type AnalysisRun,
+  type StatementKey,
+} from '@crawlfoundry/contracts/website-knowledge'
 import { startAudit } from '@crawlfoundry/core'
 import {
   analysisService,
@@ -23,8 +27,18 @@ type Item = { page: number; area: string; text: string; quote: string }
 export const key = ({ id, version, field }: StatementKey) => ({ id, version, field })
 
 // A checked website whose pages the test writes itself, and a model that repeats their first line.
-export async function analysing({ app, worker, admin, owner, a }: System) {
-  const { options, play, sent, key: secret } = await briefSystem({ app, worker, admin, owner })
+export async function analysing(system: System) {
+  const { options, play, sent, key: secret } = await briefSystem(system)
+  const site = await analysisSite(system, options)
+  const answers = () => site.answer(sent.at(-1)!)
+  play.reply = answers
+  return { ...site, options, play, answers, sent, secret }
+}
+
+export async function analysisSite(
+  { app, worker, admin, owner, a }: System,
+  options: Parameters<typeof processKnowledge>[1],
+) {
   const { operationId } = await startAudit(app, owner, a, randomUUID(), standard)
   await processAudit(worker, sampleSource, operationId)
   await admin.query("UPDATE app.workspace SET origin='https://garten.auditfixture' WHERE id=$1", [a])
@@ -68,11 +82,21 @@ export async function analysing({ app, worker, admin, owner, a }: System) {
       }),
     content: undefined as string | undefined,
   }
-  play.reply = () => {
-    const content = model.content ?? JSON.stringify({ items: model.items(read(sent.at(-1)!)) })
+  const calls: string[] = []
+  const answer = (body: string) => {
+    calls.push(body)
+    if (options.connect) {
+      const { provider, max_tokens: limit } = JSON.parse(body) as {
+        provider: object
+        max_tokens: number
+      }
+      assert.partialDeepStrictEqual(provider, { zdr: true, data_collection: 'deny' })
+      assert.equal(limit, 3600)
+    }
+    const content = model.content ?? JSON.stringify({ items: model.items(read(body)) })
     return Promise.resolve(
       JSON.stringify({
-        id: 'gen-local',
+        id: options.connect ? 'gen-knowledge-' + calls.length : 'gen-local',
         choices: [{ message: { content } }],
         ...(model.cost !== null && {
           usage: { prompt_tokens: 32, completion_tokens: 10, cost: model.cost },
@@ -80,8 +104,7 @@ export async function analysing({ app, worker, admin, owner, a }: System) {
       }),
     )
   }
-  const answers = play.reply
-  const service = analysisService(app, options.hub)
+  const service = analysisService(app, options.hub, options.connect)
   const quote = async (person: Principal = owner) => {
     const { offer, status } = await service.preview(person, a, {})
     assert.equal(status, 'ready')
@@ -145,7 +168,158 @@ export async function analysing({ app, worker, admin, owner, a }: System) {
   const expire = () =>
     admin.query('UPDATE jobs.knowledge_analysis SET lease_until=1 WHERE lease_until>1')
   return {
-    ...{ options, play, answers, sent, secret, html, pages, read, model, service, quote, start },
+    ...{ calls, answer, html, pages, read, model, service, quote, start },
     ...{ status, stop, fetched, reads, pass, group, until, run, list, expire },
+  }
+}
+
+export async function checkKnowledgeGroups(
+  site: Awaited<ReturnType<typeof analysisSite>>,
+  { owner, a, admin }: System,
+  other: WorkspaceId,
+  drop: () => void,
+  cloud: Client,
+) {
+  async function parts(id: string) {
+    const { rows } = await cloud.query<{ n: number; delivered: boolean }>(
+      `SELECT p.n,p.state='answered' AND p.served_at IS NOT NULL AS delivered
+      FROM billing.connect_part p JOIN billing.connect_sale s ON s.id=p.sale_id
+      WHERE s.operation_id=$1 AND p.path='text/knowledge' ORDER BY p.n`,
+      [id],
+    )
+    assert.ok(rows.every((p) => p.delivered))
+    return rows.map((p) => p.n)
+  }
+  const { previewId, maximumCents, connectPayer, groups } = await site.quote()
+  assert.ok(connectPayer)
+  assert.equal(groups, 3)
+  const input = { previewId, maximumCents, confirmed: true as const }
+  await assert.rejects(site.service.start(owner, other, input))
+  assert.equal(StartAnalysis.safeParse({ ...input, confirmed: false }).success, false)
+  await assert.rejects(site.service.start(owner, a, { ...input, maximumCents: maximumCents - 1 }))
+  assert.equal(site.calls.length, 0)
+  await site.service.start(owner, a, input)
+  assert.equal((await site.service.start(owner, a, input)).run?.id, previewId)
+  drop()
+  await site.group()
+  assert.deepEqual([site.calls.length, (await site.status()).processed], [1, 0])
+  await site.expire()
+  await site.group()
+  assert.equal(site.calls.length, 1)
+  assert.equal((await site.list()).find((x) => x.page === '/')?.text, 'Satz von /.')
+  const before = (await site.status()).proposed
+  site.model.content = '{"items":[]}'
+  await site.group()
+  site.model.content = undefined
+  assert.partialDeepStrictEqual(await site.status(), { processed: 20, proposed: before })
+  await site.group()
+  assert.deepEqual(await parts(previewId), [1, 2, 3])
+  assert.partialDeepStrictEqual(await site.status(), { state: 'completed', chargedCents: 1 })
+  assert.partialDeepStrictEqual(await site.run(), { reused: 21, chargedCents: 0 })
+  assert.equal(site.calls.length, 3)
+  for (const path of site.html.keys())
+    site.html.set(path, '<p>Neue Angaben zu ' + path + '.</p><p>' + '花'.repeat(5400) + '</p>')
+  const { id } = await site.start()
+  await site.group()
+  await site.group()
+  await site.service.cancel(owner, a, { id })
+  await site.group()
+  assert.partialDeepStrictEqual(await site.status(), {
+    state: 'cancelled',
+    processed: 20,
+    chargedCents: 1,
+  })
+  assert.deepEqual(await parts(id), [1, 2])
+  const rest = await site.run()
+  assert.deepEqual(await parts(rest.id), [3])
+  assert.deepEqual([rest.reused, rest.chargedCents, site.calls.length], [20, 1, 6])
+  site.html.set('/', '<p>Wir verkaufen Gartenmöbel.</p>')
+  site.model.content = '{"items":[{"page":0,"area":"offer","text":"Erfunden","quote":"Nirgends"}]}'
+  const bad = await site.run()
+  assert.partialDeepStrictEqual(bad, { reason: 'invalid_response', chargedCents: 0 })
+
+  site.model.content = '{"items":[]}'
+  const denied = await site.start()
+  drop()
+  await site.group()
+  await admin.query("UPDATE jobs.knowledge_analysis SET stamp='obsolete' WHERE id=$1 AND sent", [
+    denied.id,
+  ])
+  await site.expire()
+  await site.group()
+  assert.partialDeepStrictEqual(await site.status(denied.id), {
+    state: 'failed',
+    reason: 'no_access',
+    chargedCents: 0,
+  })
+  const uncollected = await cloud.query(
+    `SELECT p.state,p.served_at,s.charged FROM billing.connect_part p
+     JOIN billing.connect_sale s ON s.id=p.sale_id WHERE s.operation_id=$1`,
+    [denied.id],
+  )
+  assert.deepEqual(uncollected.rows, [{ state: 'answered', served_at: null, charged: 0 }])
+  return bad.id
+}
+
+// Use the real unusable answer as the twentieth loss on an isolated UTC day.
+export async function checkKnowledgeLimit(admin: Client, id: string, link: string) {
+  const { rows } = await admin.query<{ id: string }>(
+    `SELECT other.id FROM billing.connect_grant g JOIN billing.connect_grant other
+       ON other.organization_id=g.organization_id AND other.id<>g.id WHERE g.id=$1`,
+    [link],
+  )
+  const other = rows[0]!.id
+  const allowed = async (at = 1) =>
+    (await admin.query<{ ok: boolean }>('SELECT billing.connect_losses_ok($1,$2) AS ok', [other, at]))
+      .rows[0]!.ok
+  await admin.query('BEGIN')
+  try {
+    const copies = await admin.query(
+      `INSERT INTO billing.connect_part(sale_id,n,request_hash,path,tags,maximum_usd,state,sent_at,closed_at,cost_usd)
+       SELECT p.sale_id,nr,p.request_hash,p.path,p.tags,p.maximum_usd,p.state,1,p.closed_at,p.cost_usd
+       FROM billing.connect_part p JOIN billing.connect_sale s ON s.id=p.sale_id
+       CROSS JOIN generate_series(2,20) nr WHERE s.operation_id=$1 AND s.grant_id=$2
+         AND p.path='text/knowledge' AND p.state='failed' AND p.cost_usd>0`,
+      [id, link],
+    )
+    assert.equal(copies.rowCount, 19)
+    assert.ok(await allowed())
+    await admin.query(
+      `UPDATE billing.connect_part p SET sent_at=1 FROM billing.connect_sale s
+       WHERE s.id=p.sale_id AND s.operation_id=$1 AND p.n=1`,
+      [id],
+    )
+    assert.equal(await allowed(), false)
+
+    const expiry = 604800002
+    await admin.query(
+      `UPDATE billing.connect_part p SET state='answered',sent_at=1,served_at=1
+       FROM billing.connect_sale s WHERE s.id=p.sale_id AND s.operation_id=$1`,
+      [id],
+    )
+    await admin.query(
+      'UPDATE billing.connect_sale SET touched_at=2,settled_at=3 WHERE operation_id=$1',
+      [id],
+    )
+    assert.ok(await allowed(3), 'collected answers never count')
+    await admin.query(
+      `UPDATE billing.connect_part p SET served_at=NULL FROM billing.connect_sale s
+       WHERE s.id=p.sale_id AND s.operation_id=$1`,
+      [id],
+    )
+    assert.equal(await allowed(3), false, 'closed without collection')
+    await admin.query(
+      `UPDATE billing.connect_sale SET state='sent',charged=NULL,receipt=NULL,settled_at=NULL
+       WHERE operation_id=$1`,
+      [id],
+    )
+    assert.ok(await allowed(3))
+    assert.ok(await allowed(expiry - 1))
+    assert.equal(await allowed(expiry), false, 'expired before settlement')
+    await admin.query("UPDATE billing.connect_sale SET product='agent' WHERE operation_id=$1", [id])
+    assert.equal(await allowed(expiry), false, 'agent rounds share the limit')
+    assert.ok(await allowed(expiry + 86400000))
+  } finally {
+    await admin.query('ROLLBACK')
   }
 }

@@ -162,7 +162,13 @@ export function useLossTask(detail: LossDetail | undefined) {
   const { send } = actionClient(data.identity.session, site, undefined, () => Promise.resolve())
   return {
     // Tasks belong to the action center. Without it nobody could open one.
-    offered: site.canStart && (site.modules?.includes('agents') ?? true),
+    offered:
+      !!detail?.diagnosis.detected &&
+      detail.diagnosis.lost > 0 &&
+      detail.row.measuredAt !== null &&
+      detail.row.baseline !== null &&
+      site.canStart &&
+      (site.modules?.includes('agents') ?? true),
     created: created && created.keyword === detail?.row.id ? created.task : undefined,
     create: async () => {
       if (!detail) throw new RequestError('not_found')

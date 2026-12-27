@@ -52,7 +52,7 @@ export function KeyFile({ ping: { key, host, reason } }: { ping: IndexPing }) {
   const { t, site } = usePage()
   return (
     <>
-      <p>{t('inAbout')}</p>
+      <p>{t('inAbout', { domain: site.domain })}</p>
       {key && (
         <div className="setting-item">
           <div>
@@ -69,7 +69,7 @@ export function KeyFile({ ping: { key, host, reason } }: { ping: IndexPing }) {
   )
 }
 
-function IndexNowDialog({ close }: { close: () => void }) {
+export function IndexNowDialog({ close }: { close: () => void }) {
   const { t, client } = usePage()
   const { data } = useSiteQuery(['index-now'], (signal) => client.indexNow(signal))
   const { run, pending, problem } = useCommand()

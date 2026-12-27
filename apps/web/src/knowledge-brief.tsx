@@ -33,6 +33,8 @@ import {
   marked,
   openRows,
   replaced,
+  confirmedCount,
+  expired,
   suggestions,
   type Mark,
   type Row,
@@ -109,12 +111,8 @@ function useEnded(run: AnalysisRun | null, say: Say) {
     watched.current = run
     if (was?.id !== run.id || !reading(was) || reading(run) || run.state === 'failed') return
     refresh().catch(() => undefined)
-    say({
-      text:
-        (run.state === 'completed' ? t('kxFinished', { count: run.proposed }) : t('kxCancelled') + '.') +
-        ' ' +
-        ending(run),
-    })
+    if (run.state === 'completed')
+      say({ text: t('kxFinished', { count: run.proposed }) + ' ' + ending(run) })
   }, [run])
 }
 
@@ -175,7 +173,8 @@ function Stop({ run, fail, say }: { run: AnalysisRun; fail: (error: unknown) => 
         cancel(run.id)
           .then(refresh)
           .catch((error: unknown) => {
-            if (error instanceof RequestError && error.code === 'not_found')
+            if (error instanceof RequestError && error.code === 'not_found') refresh().catch(fail)
+            else if (error instanceof RequestError && error.code === 'forbidden')
               say({ text: t('kxCancelRight'), bad: true })
             else fail(error)
           })
@@ -186,7 +185,7 @@ function Stop({ run, fail, say }: { run: AnalysisRun; fail: (error: unknown) => 
   )
 }
 
-function Empty({ canManage, canBuy, head, analyse, enter, analysis: { run }, say }: View) {
+function Empty({ canBuy, head, analyse, enter, analysis: { run }, say }: View) {
   const { site } = usePage()
   const { fail } = useDecisions(say)
   const lock = useLocked(!site.canStart)
@@ -194,9 +193,10 @@ function Empty({ canManage, canBuy, head, analyse, enter, analysis: { run }, say
   return (
     <div className="stack">
       {head({ empty: true, busy })}
+      {run?.state === 'cancelled' && <Strips run={run} stop={null} canBuy={canBuy} analyse={analyse} />}
       <EmptyBrief
         run={run}
-        cancel={busy && run && (canBuy || canManage) && <Stop run={run} fail={fail} say={say} />}
+        cancel={busy && run?.canCancel && <Stop run={run} fail={fail} say={say} />}
         canBuy={canBuy}
         analyse={analyse}
         enter={site.canStart ? enter : undefined}
@@ -228,13 +228,17 @@ function Strips({
         <Reading run={run} cancel={stop} />
       </Strip>
     )
-  if (run?.state !== 'failed' || seen.has(run.id)) return null
+  if (!run || seen.has(run.id)) return null
+  const cancelled = run.state === 'cancelled'
+  if (run.state !== 'failed' && !cancelled) return null
   return (
-    <Strip icon="warning" bad>
+    <Strip icon="warning" bad={!cancelled}>
       <span>
-        <strong>{t('kxFailed')}</strong> <span className="sub">{ending(run)}</span>
+        <strong>{t(cancelled ? 'kxCancelled' : 'kxFailed')}</strong>{' '}
+        {cancelled && t('kxStoppedResult', { pages: run.processed - run.skipped, count: run.proposed })}{' '}
+        <span className="sub">{ending(run)}</span>
       </span>
-      {canBuy && (
+      {!cancelled && canBuy && (
         <Button icon="refresh" onClick={analyse}>
           {t('retry')}
         </Button>
@@ -397,17 +401,17 @@ function useView(board: Board, marks: ReadonlyMap<string, Mark>, firm: Company |
   const queue = openRows(items)
   return {
     ...{ view, known, proposed, queue },
-    confirmed: countOf(counts, 'confirmed') - replaced(items).length,
+    confirmed: confirmedCount(counts) - replaced(items).filter((row) => !expired(row)).length,
     rejected: countOf(counts, 'rejected'),
     // A proposal of the agents is one decision, however many fields it has.
     openCount: countOf(counts, 'proposed') + (firm?.proposal ? 1 : 0),
-    changed: queue.filter((row) => row.previous).length,
+    changed: counts.reduce((sum, row) => sum + (row.changed ?? 0), 0),
   }
 }
 
 function Brief({ canManage, canBuy, head, analyse, board, analysis, firm, asked, say }: View) {
   const { t, site, go } = usePage()
-  const { add, refresh } = useKnowledgeRoute()
+  const { add, refresh, review } = useKnowledgeRoute()
   const { marks, act, fail, restore } = useDecisions(say)
   const { bulk, run: confirmAll, dismiss } = useBulk(canManage)
   // An address can ask for a proposal that is decided by now.
@@ -483,10 +487,20 @@ function Brief({ canManage, canBuy, head, analyse, board, analysis, firm, asked,
       act(row, { action: 'reopen' }, { state: 'proposed' })
       leave(row)
     },
-    write(row, text) {
-      if (row.state === 'proposed') confirm(row, text)
-      else act(row, { action: 'edit', text }, { state: row.state, text })
+    write(row, text, saved) {
+      const replace = row.previous && { replace: plainKey(row.previous) }
+      const action = row.state === 'proposed' ? 'confirm' : 'edit'
+      review([{ ...plainKey(row), action, text, ...replace }])
+        .then(refresh)
+        .then(() => {
+          saved()
+          if (action === 'confirm') leave(row)
+        })
+        .catch(fail)
+        .finally(() => setSaving(false))
+      setSaving(true)
     },
+    saving,
     move: (row, area) => act(row, { action: 'edit', area }, { state: row.state, area }),
     elsewhere(row) {
       if (row.field) open({ kind: 'profile' }, keyOf(row))
@@ -523,7 +537,7 @@ function Brief({ canManage, canBuy, head, analyse, board, analysis, firm, asked,
       >
         <Strips
           run={run}
-          stop={busy && run && (canBuy || canManage) && <Stop run={run} fail={fail} say={say} />}
+          stop={busy && run?.canCancel && <Stop run={run} fail={fail} say={say} />}
           canBuy={canBuy}
           analyse={analyse}
         />

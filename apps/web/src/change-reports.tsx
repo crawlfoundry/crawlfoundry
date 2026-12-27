@@ -12,7 +12,6 @@ import {
 } from '@crawlfoundry/ui'
 import type { PackageId } from '@crawlfoundry/contracts/access'
 import type { ChangeReport, ChangeReports as Reports } from '@crawlfoundry/contracts/change-reports'
-import type { SourceState } from '@crawlfoundry/contracts/sources'
 import type { AnyTask } from '@crawlfoundry/contracts/task-work'
 import { Kpi } from './action-impact.tsx'
 import { openAtGoogle, useGoogleCheck } from './change-report-check.ts'
@@ -22,7 +21,7 @@ import { displayDate, usePage } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { ToastLine, type Toast } from './keyword-discovery-buy.tsx'
 import { useSource } from './overview-sources.ts'
-import { SourcePicker } from './source-picker.tsx'
+import { useConnect } from './connect-visit.ts'
 import { taskTitle } from './task-card.tsx'
 
 const chips = ['report', 'google'] as const
@@ -148,10 +147,7 @@ function Effect({ impact: { state, change } }: { impact: ChangeReport['impact'] 
   )
 }
 
-type Shown =
-  | { kind: 'report'; ids: PackageId[] }
-  | { kind: 'change'; id: PackageId }
-  | { kind: 'connect'; state: SourceState }
+type Shown = { kind: 'report'; ids: PackageId[] } | { kind: 'change'; id: PackageId }
 function Changes({ data, title }: { data: Reports; title: (change: ChangeReport) => string }) {
   const { t, locale, search, site, openSite } = usePage()
   const [picked, pick] = useState<PackageId[]>([])
@@ -160,6 +156,7 @@ function Changes({ data, title }: { data: Reports; title: (change: ChangeReport)
   const say = (text: string) => setToast({ text })
   const google = useGoogleCheck(data.google, say)
   const console_ = useSource('googleSearch').data
+  const connect = useConnect()
   const { changes, mayReport } = data
   const connected = !!data.google
   const mayCheck = data.google?.mayCheck === true
@@ -284,8 +281,8 @@ function Changes({ data, title }: { data: Reports; title: (change: ChangeReport)
               !connected &&
               console_?.canManage &&
               console_.providers.length > 0 && (
-                <Button icon="link" onClick={() => show({ kind: 'connect', state: console_ })}>
-                  {t('cwConnect')}
+                <Button icon="link" onClick={() => connect('google')}>
+                  {t('gcConnect')}
                 </Button>
               )
             )}
@@ -387,13 +384,6 @@ function Changes({ data, title }: { data: Reports; title: (change: ChangeReport)
             clear()
           }}
           close={() => show(undefined)}
-        />
-      )}
-      {shown?.kind === 'connect' && (
-        <SourcePicker
-          state={shown.state}
-          close={() => show(undefined)}
-          complete={() => show(undefined)}
         />
       )}
       {toast && <ToastLine toast={toast} close={() => setToast(undefined)} />}

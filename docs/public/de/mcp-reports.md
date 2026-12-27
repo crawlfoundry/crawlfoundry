@@ -12,6 +12,8 @@ Erstellen, Teilen und Versenden kosten nichts. Ein Bericht kauft nie Daten.
 
 ## Werkzeuge
 
+Im Kapitel zu erledigten Arbeiten siehst du je Aufgabe die Google-Klicks in den 28 Tagen davor und danach. Ist einer der Zeiträume unvollständig, siehst du den Grund. Fertige Ergebnisse zählen zum Zeitraum, in dem sie vorlagen. Da mehrere Aufgaben dieselbe Seite betreffen können, gibt es keine Summe über alle Aufgaben.
+
 | Werkzeug        | Was es tut                                                                                                                                                                                                                                                                                                                                                                          | Recht   |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | `reports_get`   | Berichte (`list`), Vorlagen (`templates`) und Empfänger (`recipients`). Ein Bericht mit Texten und Zahlen (`content`), seine Links (`links`), sein Versand (`deliveries`) und Kundenzugang (`release`), eine Vorlage (`template`). Vor einem neuen zeigt `options`, welche Kapitel im Zeitraum Daten haben, `preview` alle Zahlen mit den üblichen Empfängern, `brand` das Branding | `read`  |
@@ -35,6 +37,10 @@ Hat die Installation keinen Druckdienst, wird ein PDF mit `not_configured` abgel
 
 Ohne Zeitraum gilt der letzte volle Monat. Dein Branding ist von selbst dabei. Das Standard-Branding aller Kunden ändern nur Menschen, ein Programm nur das seiner Website.
 
+Lange Kurven zeigen den Tagesdurchschnitt der gemessenen Tage. Fehlen einzelne Besuchszahlen, bleibt eine Lücke. Fehlen sie im ganzen Zeitraum, zeigt die Kurve stattdessen Seitenaufrufe. Unter gekürzten Tabellen steht, wie viele Zeilen du siehst. Eine Kopie behält Logo, Farben und Einstellungen.
+
+Regelmäßige Ausgaben behalten den gewählten Wettbewerber. Gibt es ihn nicht mehr, nennt der Bericht den Wechsel zum zuletzt bearbeiteten Wettbewerber.
+
 ## Versenden braucht zwei Schritte
 
 `reports_save` verwaltet Adressen mit `propose_recipients` und `remove_recipient`. Der erste Aufruf von `reports_send` mit `send` für freigegebene Adressen verschickt nichts. Er zeigt Empfänger, Betreff und Bericht und liefert in `confirm` einen Code. Das Programm zeigt dir das und wiederholt den Aufruf mit dem Code erst nach deinem Ja. Der Code endet, sobald sich Bericht, Empfänger oder Text ändern.
@@ -43,13 +49,25 @@ Nur bestätigte Adressen bekommen Post. Eine neue Adresse wartet, bis ein Mensch
 
 Nennst du niemanden, geht der Bericht an die Empfänger der letzten Mail. Vor der ersten Mail geht er an die bestätigten Adressen, wenn es höchstens fünf sind.
 
+Wenn du Berichte verwaltest, kannst du Links erstellen, einzelne E-Mails senden und die Empfänger regelmäßiger Berichte festlegen. Den Rhythmus kannst du schon mit Bearbeitungsrecht einstellen. Verlierst du dieses Recht, stoppt der Versand für deinen Zeitplan. Ohne gültigen Link geht keine E-Mail hinaus.
+
+Sind gekaufte Daten im Zeitraum gesperrt, darf der Überblick nur Zahlen aus sichtbaren Kapiteln wiederholen. Eigene Texte, Notizen und nächste Schritte im Überblick verhindern dann das Teilen. Den automatischen Überblick kannst du teilen, wenn sich Zahlen und Text aus sichtbaren Kapiteln ableiten lassen.
+
+Unter **Ausgaben** siehst du den Versandstand und den Grund für eine Ablehnung. Ohne eingerichteten E-Mail-Versand wartet eine Ausgabe bis zu einem Tag. Bei vollem Postausgang versucht Crawl Foundry den geplanten Versand automatisch erneut. Der Versandverlauf zeigt, welche Adressen noch warten oder keine E-Mail bekommen haben. Nach einem Verbindungsfehler kannst du den Versand im selben Fenster erneut versuchen. Dieselbe Bestätigung zeigt bei einer Ablehnung wieder den Grund und löst keine zweite E-Mail aus.
+
 ## Links
+
+Aktive Links stehen zuerst. Ältere Links zeigen weiter die ursprünglichen Tabellen ohne Gesamtzahl der Zeilen. Scheitert das Öffnen, versuche es direkt auf der Seite erneut. Nach zu vielen Passwortversuchen siehst du die Wartezeit.
 
 Ein öffentlicher Link endet nach 90 Tagen, wenn du nichts anderes wählst. Seine Adresse steht einmal in der Antwort, die ihn erstellt. Crawl Foundry speichert sie nicht und kann sie nicht noch einmal zeigen. Ist sie verloren, erstelle einen neuen Link. Den Kundenzugang zu einem Bericht öffnet nur ein Mensch.
 
 ## Gekaufte Daten
 
 Ein Bericht kann gekaufte Daten enthalten, zum Beispiel gemessene Rankings oder Backlinks. Ein Programm sieht sie nur, wenn deine Vereinbarung mit dem Datenlieferanten verbundene Programme einschließt. Sonst stehen diese Kapitel in `missing` mit dem Grund `not_shared`. Sie fehlen dann auch in neuen Berichten und Dateien, die ein Programm erstellt. Einen öffentlichen Link kann es für einen Bericht mit solchen Kapiteln nicht erstellen. Berichte aus der App bleiben vollständig.
+
+Mit einer gültigen Vereinbarung für Kundenberichte kannst du gekaufte Rankings mit dem Kunden dieser Website teilen. Neue Links gelten für diesen Kunden. Gib sie nur an ihn weiter. Jede E-Mail-Adresse muss freigegeben sein und zu einer Person mit Kundenzugriff auf diese Website gehören. Beim Öffnen prüfen wir den Zugriff erneut. Alte Links zu gekauften Daten ohne Kundenzuordnung bleiben gesperrt. Der Überblick darf nur Zahlen aus den enthaltenen Kapiteln zeigen.
+
+Eine geänderte Einleitung, geänderte Kapitel und Abschnitte mit **Eigener Text** können gekaufte Zahlen enthalten. Als eigener Text zählen auch geänderte Titel, E-Mail-Notizen und ältere Texte, deren Herkunft sich am gespeicherten Bericht nicht prüfen lässt. Konnte der Bericht gekaufte Daten dieser Website aus dem Berichtszeitraum verwenden, muss die Vereinbarung für den Kunden alle diese Daten abdecken. Anonyme Links und E-Mails an andere Empfänger sind dann gesperrt. Ohne solche Daten kannst du eigene Texte frei teilen. Abgelehnte Sendungen siehst du auch beim Sofortversand im Verlauf. Für angemeldete Kunden gelten die bisherigen Regeln.
 
 Gekaufte Backlinks kommen erst in einen Bericht, wenn der Betreiber der Installation sie für Berichte an Kunden freigegeben hat, auch in der App. Bis dahin lautet der Grund `not_shared`, und ein weiterer Kauf ändert daran nichts. Danach zeigt das Kapitel die verweisenden Domains am neuesten gespeicherten Tag des Zeitraums gegenüber dem Stand davor, den größten Verlust zuerst.
 

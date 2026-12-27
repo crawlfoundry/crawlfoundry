@@ -20,6 +20,9 @@ import {
   missingPart,
   partOn,
   reportParts,
+  reportText,
+  reportTitle,
+  periodLabel,
   reportSections,
   templateParts,
   type ReportLanguage,
@@ -225,10 +228,22 @@ export function composeEdition(edition: Edition, { site, readings }: ReportSnaps
     : figures()
   if (!body) return null
   const label = editionLabel(period, cadence, language)
-  const title = Array.from(edition.title)
+  const source = Report.shape.period.safeParse(template['period'])
+  const suffix = source.success ? ' · ' + periodLabel(source.data, language) : ''
+  const base =
+    suffix && edition.title.endsWith(suffix) ? edition.title.slice(0, -suffix.length) : edition.title
+  body.generatedText =
+    base === reportTitle(language, theme) &&
+    intro === reportText(language)('rpDefaultIntro', { domain: site.domain })
+  const title = Array.from(base)
     .slice(0, 197 - Array.from(label).length)
     .join('')
     .trim()
+  if (template['rival'] && readings.rival?.id && template['rival'] !== readings.rival.id) {
+    const section = body.sections.find((s) => s.chapter === 'rivals' || s.part === 'competition')
+    if (section)
+      section.text += '\n\n' + reportText(language)('rpRivalChanged', { domain: readings.rival.domain })
+  }
   return { title: DocumentTitle.parse(title + ' · ' + label), body }
 
   // Reports from before the chapters repeat their standard sections with key figures only.
@@ -245,10 +260,12 @@ export function composeEdition(edition: Edition, { site, readings }: ReportSnaps
     })
     return Report.parse({
       kind: 'report',
+      ...(readings.rival?.id && { rival: readings.rival.id }),
       language,
       ...(layout && { layout }),
       ...(theme && { theme }),
       ...(depth && { depth }),
+      compare,
       period,
       intro,
       sections: reportSections(sections, period, language),

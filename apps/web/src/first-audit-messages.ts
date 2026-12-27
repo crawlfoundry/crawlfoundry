@@ -395,8 +395,8 @@ export const firstAuditMessages = {
   crOwner: ['Inhaber bestätigt', 'Owner confirmed'],
   crOffline: ['Der Abrufdienst ist nicht erreichbar.', 'The fetch service is unavailable.'],
   crNoSite: [
-    'Diese Website ist nicht öffentlich über HTTPS erreichbar.',
-    'This website is not publicly reachable over HTTPS.',
+    'Diese Adresse ist nicht öffentlich. Für Beispieladressen und interne Websites kannst du einen Export hochladen.',
+    'This address is not public. For example domains and internal websites, you can upload an export.',
   ],
   crProgress: ['{checked} / {planned} Seiten', '{checked} / {planned} pages'],
   crRun: ['Lauf {number} · {date}', 'Run {number} · {date}'],

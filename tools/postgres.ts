@@ -1,3 +1,4 @@
+import { configureBackup } from '../deploy/backup-role.ts'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -55,8 +56,7 @@ function freshName() {
 }
 
 // This helper never accepts an external cluster or a connection string from the environment.
-export async function disposablePostgres() {
-  const staging = join(root, '.agent-work', 'staging', 'postgres')
+export async function disposablePostgres(staging = join(root, '.agent-work', 'staging', 'postgres')) {
   await mkdir(staging, { recursive: true })
   const parent = await realpath(staging)
   const base = await mkdtemp(join(parent, 'cluster-'))
@@ -135,6 +135,7 @@ export async function developerPostgres(home: string, mode: 'isolated' | 'app' |
       urls,
       epoch: state.epoch,
       signing: state.signing,
+      ...(mode === 'app' ? { prepareBackup: pg.prepareBackup } : {}),
       ...(mode === 'update' ? { checkpoint: pg.checkpoint } : {}),
       ...(mode === 'app' && !fresh ? { pruneCheckpoints: pg.pruneCheckpoints } : {}),
       close,
@@ -285,6 +286,20 @@ async function cluster(
       adminClosed = true
     }
     return connection(name)
+  }
+  async function prepareBackup(password?: string) {
+    if (!reconnect || adminClosed || !dbs.has('cf_development'))
+      throw new Error('Missing local installation')
+    const db = new Client({ connectionString: hostUrl.replace(/postgres$/, 'cf_development') })
+    try {
+      await db.connect()
+      if (password) await db.query(configureBackup(password, false))
+      else
+        await db.query(`DO $$ BEGIN IF to_regrole('cf_backup') IS NOT NULL THEN ALTER ROLE cf_backup NOLOGIN PASSWORD NULL; END IF; END $$;
+ UPDATE app.installation SET backup_state=NULL,backup_reason=NULL`)
+    } finally {
+      await db.end()
+    }
   }
   async function checkpoint(name: string) {
     if (
@@ -474,6 +489,7 @@ async function cluster(
       port,
       create,
       developer,
+      prepareBackup,
       checkpoint,
       pruneCheckpoints,
       release,

@@ -39,7 +39,6 @@ function Clicks({ score }: { score: PageScore }) {
   // The first week is usually cut, so it says less than it shows. The last one is still open.
   const weeks = (data?.weeks ?? []).filter(({ days }, i) => i > 0 || days === 7)
   const short = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' })
-  const total = weeks.reduce((sum, week) => sum + week.clicks, 0)
   function body() {
     if (query.isError) return <LoadProblem query={query} />
     if (!data || (reading && !weeks.length)) return <Loading label={t('coReadingClicks')} />
@@ -94,7 +93,11 @@ function Clicks({ score }: { score: PageScore }) {
       {weeks.length > 1 && data?.current && (
         <p className="cx-say">
           {t('coCourseSum', {
-            ...{ count: number(total), from: day(data.current.from), to: day(data.current.to) },
+            ...{
+              count: number(data.current.clicks),
+              from: day(data.current.from),
+              to: day(data.current.to),
+            },
           })}
           {data.issue && ' ' + t('coCourseOld')}
         </p>

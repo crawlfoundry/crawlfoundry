@@ -124,6 +124,10 @@ await test('Search Console files: German and English columns, site check and ref
   assert.equal(sites?.kind, 'sites')
   assert.equal(sites?.site, 'match')
   assert.equal(sites?.date, '2026-12-18')
+  const csv = 'Site,Linking pages,Target pages\nother.example,4,1\n'
+  assert.equal(readSearchFile('meinshop.de-Links.csv', csv, 'shop.de')?.site, 'mismatch')
+  assert.equal(readSearchFile('www.shop.de-Links.csv', csv, 'shop.de')?.site, 'match')
+  assert.equal(readSearchFile('shop.de-Links.csv', csv, 'www.shop.de')?.site, 'match')
   assert.equal(sites?.rows.length, 1)
   const links = readSearchFile(
     'fremd.example-Neueste-Links.csv',

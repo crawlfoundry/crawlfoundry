@@ -87,10 +87,9 @@ export function useHandoverStep(problems: Partial<Record<RequestError['code'], L
     warn(undefined)
     try {
       const { org, change } = await prepare()
-      const result = await orgApi(data.identity.session, org).handover(change)
-      done(result)
+      const step = async () => done(await orgApi(data.identity.session, org).handover(change))
       // Looking at a code changes nothing.
-      if (result.action !== 'inspect') feed.refresh()
+      await (change.action === 'inspect' ? step() : feed.own(step))
     } catch (error) {
       if (error instanceof RequestError && error.code === 'unauthorized') {
         feed.fail(error)

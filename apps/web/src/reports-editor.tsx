@@ -260,6 +260,7 @@ function WebsiteReport() {
       heading="rpCreate"
       language={language}
       period={reportWindow}
+      rival={sources.rival?.value}
       sections={reportSections(selected, reportWindow, language)}
       issue={issue}
       problems={sources.problems}
@@ -433,6 +434,7 @@ function Editor({
   sections,
   issue,
   previous,
+  rival,
   initial,
   problems,
   configure,
@@ -443,6 +445,7 @@ function Editor({
   heading: Label
   sections: Report['sections']
   issue: Label | undefined
+  rival?: Report['rival']
   previous?: DocumentInfo | undefined
   initial?: { title: string; body: Report }
   problems?: ReactNode
@@ -483,7 +486,16 @@ function Editor({
     translate('rpDefault') +
       (period && Window.safeParse(period).success ? ' · ' + periodLabel(period, language) : '')
   const intro = customIntro ?? translate('rpDefaultIntro', { domain: site.domain })
-  const report = Report.safeParse({ kind: 'report', language, layout, intro, period, sections })
+  const report = Report.safeParse({
+    ...initial?.body,
+    ...(rival && { rival }),
+    kind: 'report',
+    language,
+    layout,
+    intro,
+    period,
+    sections,
+  })
   const name = DocumentTitle.safeParse(title)
   const ready = !issue && name.success && report.success
   function store(draft: boolean) {

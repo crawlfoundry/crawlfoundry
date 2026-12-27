@@ -19,7 +19,31 @@ You can leave the page while the check is running. If it ends early, the parts t
 
 A result that is still current opens for free: links and live answers for 7 days, stored AI answers for 30 days. Lost links are a part of their own. Without it the result says that they were not checked.
 
+The AI checker charges once for a valid search even when it finds no answers. You can reopen that result for free for 30 days. If the results are unreadable or the provider reports matches but sends none, the reserved credit is released. Credit stays reserved while the outcome is pending.
+
+The brand check shows “No wallet charge” for a missing answer only after settlement from your wallet. If the provider bills you directly, check its invoice.
+
+You can read answers without sources in the AI checker. When reach is unknown, rank follows mention count, with equal counts sharing a rank. The brand check shows who mentioned your brand and whether the question already named it.
+
+You can open a matching check for free while it runs. If someone starts it after you get a price, confirming your offer opens it for free even if it has already finished. If the running check covers fewer parts or rows, wait for it to finish and then extend it. **Check again anyway** asks for a separate price and confirmation. A closed sale is explained in the offer.
+
+For a website prompt, the website sets the domain. Enter a different brand name if needed. To check a different domain, choose **Without a website**. After a partial delivery the prompt explorer selects only missing systems for a separate check. A new brand check asks all selected systems again. Web sentiment stays current for 30 days, but cannot extend the seven days for live answers.
+
+The AI checker lists Google and ChatGPT citations separately for answers with sources. A question appearing on both contributes its highest known search volume once. The result also reports answers without sources and skipped entries.
+
+## Read and extend a backlink check
+
+The date is that of the oldest part. For seven days you can reopen a check for free, even after adding it to a website or when a new month starts. During that time, **Load more** extends only lists you already selected and keeps the order of the first page. After seven days, choose **Check again** to see a new price.
+
+Links are ordered by strength and domains by link count. Paid lists remain available if the summary is missing. Strength counts only rated domains. A missing rank is unknown. A domain can pass link value even if some links do not. The share uses domains with known link attributes. The summary alone provides a lower bound. Export becomes available once all pages have loaded. Retry a failed load first.
+
+**Single links** switches from the domains to every loaded link. Select one to read its page title and the words around the link, and to see where it stands on the page and whether its target still answers. Older checks may lack some of it.
+
+Bulk checks match exact page addresses first. A shortened address is used only when it identifies a single target. Ambiguous values remain unknown.
+
 ## Evaluate your own AI answers for free
+
+The AI checker shows the number of answers without sources once beside the questions. If no answer cites a source, you can still expand the answers.
 
 Below the **Brand check** you find **From your AI answers**. Choose a website and a brand. You see how often each AI model mentions the brand in the saved answers and can open the evidence. This costs nothing and asks no new question. Below the **AI checker** the same answers show how often they link to the domain of the website or to another one. Both sections appear once you may see the AI visibility of a website.
 

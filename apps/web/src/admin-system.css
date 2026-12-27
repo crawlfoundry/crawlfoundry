@@ -1,0 +1,83 @@
+/* The state of the backups at a glance, its figures below. */
+.sy-state {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 84px;
+  padding: 14px var(--pad);
+}
+.sy-state > [role='status'] {
+  flex: 1;
+  min-width: 0;
+}
+.sy-state .ad-mark-tone svg {
+  width: 26px;
+  height: 26px;
+}
+.sy-state strong {
+  font-size: 1.08rem;
+}
+.sy-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 1px;
+  margin: 0;
+  border-block: 1px solid var(--line);
+  background: var(--line);
+}
+.sy-figures:last-child {
+  overflow: hidden;
+  border-bottom: 0;
+  border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
+}
+.sy-figures > div {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 14px var(--pad);
+  background: var(--surface);
+}
+.sy-figures dt {
+  font-size: 0.83rem;
+}
+.sy-figures dd {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sy-figures dd > * {
+  display: inline-block;
+}
+.sy-figures dd::first-letter,
+.sy-figures dd > *::first-letter {
+  text-transform: uppercase;
+}
+.sy-option {
+  white-space: nowrap;
+}
+.sy-command > .btn.link {
+  align-self: start;
+  justify-self: start;
+}
+.sy-rows .state-text {
+  white-space: nowrap;
+}
+@container (max-width: 40rem) {
+  .sy-state {
+    flex-wrap: wrap;
+  }
+  .sy-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sy-rows > li {
+    flex-wrap: wrap;
+  }
+  .sy-rows .cell-label {
+    flex-basis: 100%;
+  }
+  .sy-rows .ad-end {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

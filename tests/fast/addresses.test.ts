@@ -20,6 +20,7 @@ import {
   handoverMark,
 } from '../../apps/web/src/paths.ts'
 import { queryNames } from '../../apps/web/src/path-words.ts'
+import { setupPages } from '../../apps/web/src/setup-words.ts'
 
 const org = '11111111-1111-4111-8111-111111111111'
 const site = '22222222-2222-4222-8222-222222222222'
@@ -68,6 +69,11 @@ const samples: [Route, Search][] = [
   ['/dashboard', { ansicht: 'services' }],
   ['/organisation/neu', {}],
   ['/start', {}],
+  ['/einrichtung', {}],
+  ...setupPages.map((s): [Route, Search] => ['/einrichtung', { s }]),
+  ['/einrichtung', { s: 'providers', setup: 'google' }],
+  ['/einrichtung', { s: 'providers', setup: 'github', github: 'ready' }],
+  ['/einrichtung', { s: 'sources', setup: 'dataforseo', sheet: 2, from: 'finish' }],
   ['/einladung', {}],
   ['/passwort', {}],
   ['/adresse', {}],
@@ -85,6 +91,11 @@ const samples: [Route, Search][] = [
   ['/betreiber', { s: 'users', entry: work }],
   ['/betreiber', { s: 'organizations' }],
   ['/betreiber', { s: 'payments' }],
+  ['/betreiber', { s: 'payments', setup: 'polar-test' }],
+  ['/betreiber', { s: 'payments', setup: 'stripe-live', sheet: 2 }],
+  ['/betreiber', { s: 'providers', setup: 'openrouter' }],
+  ['/betreiber', { s: 'providers', setup: 'mail' }],
+  ['/betreiber', { s: 'providers', setup: 'google', sheet: 3 }],
   ['/betreiber', { s: 'registration' }],
   ['/tools', {}],
   ['/tools', { tool: 'keywords' }],
@@ -103,6 +114,7 @@ const samples: [Route, Search][] = [
   ['/org/papierkorb', { org, filter: 'reports', binWho: 'people' }],
   ['/org/einstellungen', { org }],
   ['/org/einstellungen', { org, s: 'connections' }],
+  ['/org/einstellungen', { org, s: 'connections', setup: 'umami', site }],
   ['/org/einstellungen', { org, s: 'connect' }],
   ['/org/einstellungen', { org, s: 'agents' }],
   ['/org/einstellungen', { org, s: 'agents', ansicht: 'schluessel' }],
@@ -259,6 +271,8 @@ const samples: [Route, Search][] = [
   ['/ki/tracking', { site }],
   ['/einstellungen', { site }],
   ['/einstellungen', { site, s: 'crawler' }],
+  ['/einstellungen', { site, s: 'connections', setup: 'visitors' }],
+  ['/einstellungen', { site, s: 'connections', setup: 'google' }],
 ]
 
 await test('every internal view has a registered readable path', () => {

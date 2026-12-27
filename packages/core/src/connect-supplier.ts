@@ -47,9 +47,15 @@ export async function reviewInvoice(
   rates: RateCard,
   pending: connect.Pending,
   authorized: () => Promise<boolean>,
+  signal: AbortSignal,
 ) {
   const read = account.review(async () => (await authorized()) && rates.validUntil > Date.now())
-  const receipts = await findReceipts(read, products.metrics.path, [pending.tag], pending.sentAt)
+  const receipts = await findReceipts(
+    (request) => read({ ...request, signal }),
+    products.metrics.path,
+    [pending.tag],
+    pending.sentAt,
+  )
   const proof = receipts?.[0]
   // For a legacy grant the current candidate rate is usable only if the
   // original dispatch digest confirms it together with the supplier metadata.
@@ -83,7 +89,7 @@ export async function connectInvoice(
 ) {
   const request = purchase(sale, call)
   // A stopping hub releases the order as long as only the free check is running.
-  const submit = await untilStop(account.prepare(maximumUsd, authorized), stop, 'busy' as const)
+  const submit = await untilStop(account.prepare(maximumUsd, authorized, stop), stop, 'busy' as const)
   if (typeof submit !== 'function' || stop.aborted) return { costUsd: '0', delivered: 0 }
   const sentAt = Date.now()
   const tag = request.tags[0]?.tag

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  deliveredWindow,
   change,
   comparison,
   days,
@@ -8,6 +9,15 @@ import {
   sortEntries,
 } from '../../apps/web/src/monitor-report-data.ts'
 import { googleFixture, trafficFixture } from '../analytics-fixture.ts'
+
+await test('Google labels both windows only up to the last delivered day', () => {
+  for (const series of [googleFixture.current, googleFixture.previous]) {
+    assert.ok(series)
+    const availableTo = series.period.from
+    assert.deepEqual(deliveredWindow({ ...series, availableTo }), { from: availableTo, to: availableTo })
+    assert.deepEqual(deliveredWindow(series), series.period)
+  }
+})
 
 await test('monitoring distinguishes unavailable, zero, percent, percentage points and places gained', () => {
   assert.equal(change('clicks', 2, null), null)

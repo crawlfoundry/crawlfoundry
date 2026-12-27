@@ -24,7 +24,7 @@ const Report = z.object({
   metadata: z
     .object({
       currencyCode: z.string().optional(),
-      subjectToThresholding: z.boolean().optional(),
+      subjectToThresholding: z.boolean().nullish().catch(null),
       dataLossFromOtherRow: z.boolean().optional(),
     })
     .optional(),
@@ -103,6 +103,46 @@ export function isoWeek(day: string) {
   return String(year) + String(1 + Math.floor(days / 7)).padStart(2, '0')
 }
 
+const read = (report: Report | undefined) =>
+  (report?.rows ?? []).map(({ dimensionValues, metricValues }) => ({
+    by: (at: number) => dimensionValues?.[at]?.value ?? '',
+    metric: (at: number) => metricValues[at]?.value,
+  }))
+// Every event of both periods, with the goals nobody reached yet.
+function eventsOf(
+  report: Report | undefined,
+  eventLimit: number,
+  marked: Map<string, { once: boolean }> | null,
+  choice: GoalChoice,
+  nameOf: (raw: string) => string | null,
+) {
+  const missingBefore = report?.rows?.length === eventLimit ? null : 0
+  const events = new Map<string, { count: number; before: number | null; marked: boolean }>()
+  for (const { by, metric } of read(report)) {
+    const name = nameOf(by(0))
+    if (!name) continue
+    const known = events.get(name) ?? { count: 0, before: missingBefore, marked: !!marked?.has(name) }
+    if (by(1) === 'previous') known.before = (known.before ?? 0) + whole(metric(0))
+    else known.count += whole(metric(0))
+    if (!marked && Number(metric(1)) > 0) known.marked = true
+    events.set(name, known)
+  }
+  // A goal nobody reached yet. A shop without a sale shows none, most websites sell nothing.
+  const wanted = Object.keys(choice.counts).filter((name) => choice.counts[name])
+  for (const name of [...(marked?.keys() ?? []), ...wanted])
+    if (nameOf(name) === name && !events.has(name) && (name !== purchaseEvent || wanted.includes(name)))
+      events.set(name, { count: 0, before: missingBefore, marked: !!marked?.has(name) })
+  return [...events]
+    .map(([name, event]) => ({ name, ...event, once: !!marked?.get(name)?.once }))
+    .filter(
+      (event) =>
+        event.marked || Object.hasOwn(choice.counts, event.name) || !plainEvents.has(event.name),
+    )
+    .sort(
+      (a, b) => b.count - a.count || (b.before ?? -1) - (a.before ?? -1) || a.name.localeCompare(b.name),
+    )
+}
+
 export async function readCourse(
   source: {
     send: Transport
@@ -168,13 +208,8 @@ export async function readCourse(
     })
     return answers
   }
-  const read = (report: Report | undefined) =>
-    (report?.rows ?? []).map(({ dimensionValues, metricValues }) => ({
-      by: (at: number) => dimensionValues?.[at]?.value ?? '',
-      metric: (at: number) => metricValues[at]?.value,
-    }))
-
   // First what there is: channels by day, events, first pages and searches.
+  const eventLimit = 600
   const byDay = { dimensions: ['date', channelField], metrics: visitMetrics, rows: size * 20 }
   const [marked, [nowByDay, beforeByDay, eventRows, pageRows, termRows]] = await Promise.all([
     source.marked(),
@@ -182,7 +217,13 @@ export async function readCourse(
       { ...byDay, window: current },
       { ...byDay, window: previous },
       {
-        ...{ window: current, before: previous, dimensions: ['eventName'], rows: 600, largest: true },
+        ...{
+          window: current,
+          before: previous,
+          dimensions: ['eventName'],
+          rows: eventLimit,
+          largest: true,
+        },
         metrics: ['eventCount', 'keyEvents'],
       },
       ...(['landingPage', 'searchTerm'] as const).map((name) => ({
@@ -192,31 +233,7 @@ export async function readCourse(
     ]),
   ])
 
-  const events = new Map<string, { count: number; before: number; marked: boolean }>()
-  for (const { by, metric } of read(eventRows)) {
-    const name = label.name(by(0))
-    if (!name) continue
-    const known = events.get(name) ?? { count: 0, before: 0, marked: !!marked?.has(name) }
-    known[by(1) === 'previous' ? 'before' : 'count'] += whole(metric(0))
-    if (!marked && Number(metric(1)) > 0) known.marked = true
-    events.set(name, known)
-  }
-  // A goal nobody reached yet. A shop without a sale shows none, most websites sell nothing.
-  const wanted = Object.keys(choice.counts).filter((name) => choice.counts[name])
-  for (const name of [...(marked?.keys() ?? []), ...wanted])
-    if (
-      label.name(name) === name &&
-      !events.has(name) &&
-      (name !== purchaseEvent || wanted.includes(name))
-    )
-      events.set(name, { count: 0, before: 0, marked: !!marked?.has(name) })
-  const offered = [...events]
-    .map(([name, event]) => ({ name, ...event, once: !!marked?.get(name)?.once }))
-    .filter(
-      (event) =>
-        event.marked || Object.hasOwn(choice.counts, event.name) || !plainEvents.has(event.name),
-    )
-    .sort((a, b) => b.count - a.count || b.before - a.before || a.name.localeCompare(b.name))
+  const offered = eventsOf(eventRows, eventLimit, marked, choice, label.name)
   const goals = offered.filter((event) => countsAsGoal(event, choice.counts)).slice(0, 120)
   const goalNames = goals.map((event) => event.name)
   const reached = goals.length ? [inList('eventName', goalNames)] : null

@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { paymentService, polarSimulator, runPayments } from '@crawlfoundry/core/payments'
+import {
+  paymentProviders,
+  paymentService,
+  polarSimulator,
+  runPayments,
+} from '@crawlfoundry/core/payments'
+import { ProviderResponse } from '@crawlfoundry/core/providers'
 import { payments } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
 import { preparePayments } from './payment-setup.ts'
@@ -536,9 +542,17 @@ await test('a refund survives a provider that refuses and a bank that sends it b
   await using t = await setup({}, { own: true })
   await using x = await preparePayments(t)
   const sim = polarSimulator()
-  const { polar } = sim.providers()
+  let denied = 0
+  let lost = false
+  const providers = paymentProviders(async (request) => {
+    const ordering = request.body && request.url.endsWith('/v1/refunds/')
+    if (denied && ordering) throw new ProviderResponse(denied, 'private reply')
+    const reply = await sim.send(request)
+    if (lost && ordering) throw new ProviderResponse(503)
+    return reply
+  })
   const key = randomBytes(32)
-  const service = paymentService(t.app, { origin: 'https://app.example', key, providers: { polar } })
+  const service = paymentService(t.app, { origin: 'https://app.example', key, providers })
   const accountId = randomUUID()
   const saved = await service.save(x.other, {
     id: accountId,
@@ -550,6 +564,14 @@ await test('a refund survives a provider that refuses and a bank that sends it b
     product: sim.product,
   })
   assert.equal(saved.result, 'ok')
+  assert.equal(saved.board.accounts[0]?.enabled, false)
+  const enabled = await service.command(x.other, {
+    action: 'enable',
+    id: accountId,
+    version: saved.board.accounts[0].version,
+  })
+  assert.equal(enabled.result, 'ok')
+  assert.equal(enabled.board.accounts[0]?.enabled, true)
   const buyer = await x.signed(x.owner)
   const before = Number((await x.state()).availableCents)
   const made = await service.start(buyer, x.org, {
@@ -565,7 +587,7 @@ await test('a refund survives a provider that refuses and a bank that sends it b
   const order = sim.pay(session)
   const pass = async () => {
     await t.admin.query('UPDATE billing.payment_delivery SET due_at=1 WHERE done_at IS NULL')
-    await runPayments(x.worker, key, { polar })
+    await runPayments(x.worker, key, providers)
   }
   const check = async () => {
     await t.admin.query("DELETE FROM billing.payment_delivery WHERE kind='check'")
@@ -578,13 +600,13 @@ await test('a refund survives a provider that refuses and a bank that sends it b
     const { version } = await item()
     assert.equal((await service.refund(buyer, x.org, made.id, { version, netCents })).result, 'ok')
   }
-  const approve = async () => {
+  const approve = async (yes = true) => {
     const { refunds } = await service.board(x.other)
     const { result } = await service.command(x.other, {
       action: 'decideRefund',
       id: made.id,
       version: refunds[0]!.version,
-      approve: true,
+      approve: yes,
       note: 'geprüft',
     })
     assert.equal(result, 'ok')
@@ -598,7 +620,7 @@ await test('a refund survives a provider that refuses and a bank that sends it b
   await ask(500)
   await approve()
   for (let i = 0; i < 8; i++) {
-    sim.faults.push(403)
+    sim.faults.push(503)
     await pass()
   }
   sim.faults.length = 0
@@ -627,4 +649,88 @@ await test('a refund survives a provider that refuses and a bank that sends it b
     [500, 0, 1500],
   )
   assert.equal((await service.board(x.other)).reviews.length, 0)
+
+  const keyStep = async () =>
+    (await service.setup(x.other)).find((s) => s.accountId === accountId)!.steps[0]
+  for (const [status, reason] of [
+    [403, 'missing_refunds_read'],
+    [401, 'invalid_key'],
+    [403, 'missing_refunds_write'],
+  ] as const) {
+    const count = sim.refunds.size
+    await ask(200)
+    await approve()
+    if (reason === 'missing_refunds_read') sim.faults.push(status)
+    else denied = status
+    await pass()
+    const board = await service.board(x.other)
+    assert.partialDeepStrictEqual(board.refunds[0], { reason, failed: true, proof: 'none' })
+    assert.partialDeepStrictEqual(board.accounts[0], { testReason: reason, enabled: true })
+    assert.partialDeepStrictEqual(await keyStep(), { state: 'failed', reason })
+    assert.ok(!JSON.stringify(board).includes('private reply'))
+    assert.equal(sim.refunds.size, count)
+    assert.equal((await item()).pendingCents, 200)
+    denied = 0
+    const { version } = board.accounts[0]!
+    const own = { id: accountId, provider: 'polar', mode: 'test', version } as const
+    // A refused write takes the proof back, and the free check cannot bring it.
+    await service.check(x.other, own)
+    assert.partialDeepStrictEqual(await keyStep(), {
+      state: 'done',
+      reason: reason === 'missing_refunds_read' ? null : 'write_unproven',
+    })
+    const fixed = await service.save(x.other, { ...own, key: sim.key })
+    assert.equal(fixed.result, 'ok')
+    assert.partialDeepStrictEqual(await keyStep(), { state: 'done', reason: 'write_unproven' })
+    await approve()
+    await runPayments(x.worker, key, providers)
+    assert.equal(sim.refunds.size, count + 1)
+    await pass()
+    assert.equal(sim.refunds.size, count + 1)
+    assert.equal((await item()).pendingCents, 0)
+    assert.partialDeepStrictEqual(await keyStep(), { state: 'done', reason: null })
+  }
+  assert.equal((await item()).refundedNetCents, 1100)
+
+  // Polar paid, but the answer was lost and the key ended before anyone could look. The
+  // operator declines and the customer asks once more. The money still leaves only once.
+  await ask(100)
+  await approve()
+  lost = true
+  await pass()
+  lost = false
+  sim.faults.push(401)
+  await pass()
+  assert.equal((await service.board(x.other)).refunds[0]?.reason, 'invalid_key')
+  await approve(false)
+  await ask(100)
+  await approve()
+  await pass()
+  await pass()
+  assert.equal([...sim.refunds.values()].filter((r) => r.amount === 100).length, 1)
+  assert.deepEqual(
+    [(await item()).refundedNetCents, (await item()).pendingCents, await free()],
+    [1200, 0, 800],
+  )
+  const { version } = (await service.board(x.other)).accounts[0]!
+  await service.check(x.other, { id: accountId, provider: 'polar', mode: 'test', version })
+
+  // Polar answers 403 as well once nothing is left. That is no missing right, and the
+  // refund made by hand is booked at once.
+  await ask(200)
+  sim.refund(order, 800)
+  await approve()
+  const count = sim.refunds.size
+  await runPayments(x.worker, key, providers)
+  assert.equal(sim.refunds.size, count)
+  assert.deepEqual(
+    [(await item()).refundedNetCents, (await item()).pendingCents, await free()],
+    [2000, 0, 0],
+  )
+  const last = await service.board(x.other)
+  assert.deepEqual([last.refunds, last.accounts[0]?.testReason], [[], null])
+  const { rows: open } = await t.admin.query(
+    "SELECT FROM billing.payment_delivery WHERE kind='refund' AND done_at IS NULL",
+  )
+  assert.equal(open.length, 0)
 })

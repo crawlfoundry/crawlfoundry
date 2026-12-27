@@ -78,7 +78,18 @@ export const areaViewMessages = {
     '{count, plural, one {# Messung} other {# Messungen}}, zusammen höchstens {price}.',
     '{count, plural, one {# check} other {# checks}}, at most {price} in total.',
   ],
-  lrChargedOnly: ['Punkte ohne Ergebnis kosten nichts.', 'Points without a result cost nothing.'],
+  lrOwnCharge: [
+    'Dein Anbieter berechnet auch angenommene Abfragen ohne Ergebnis.',
+    'Your provider also charges for accepted requests that return no result.',
+  ],
+  lrConnectCharge: [
+    'Connect berechnet jede Abfrage, die der Datenanbieter beantwortet hat, auch wenn die Antwort kein lesbares Ergebnis enthält.',
+    'Connect charges for every request the data supplier answered, even if the answer holds no readable result.',
+  ],
+  lrChargedOnly: [
+    'Fehlende oder unlesbare Antworten sind kostenlos. Fehlt deine Website in der Trefferliste, zählt der Punkt.',
+    'Missing or unreadable replies are free. A results list without your website still counts.',
+  ],
   lrStoredOnly: [
     'Speichern kostet nichts. Du startest jede Messung selbst.',
     'Saving is free. You start every check yourself.',
@@ -199,6 +210,7 @@ export const areaViewMessages = {
     'Google counts clicks from web search for the whole website, not for one place.',
   ],
   lrClicksLoading: ['Klicks werden geladen', 'Loading clicks'],
+  lrClicksStale: ['Laden fehlgeschlagen · Stand {date}', 'Clicks could not be updated · as of {date}'],
   lrClicksFailed: ['Klicks ließen sich nicht laden', 'Clicks could not be loaded'],
   lrClicksNone: ['Google Maps liefert keine Klicks', 'Google Maps reports no clicks'],
   lrClicksConnect: ['Klicks kommen aus der Search Console', 'Clicks come from Search Console'],
@@ -210,7 +222,6 @@ export const areaViewMessages = {
     'Zu diesen Suchbegriffen liegen noch keine Klicks vor',
     'There are no clicks for these keywords yet',
   ],
-  lrConnect: ['Verbinden', 'Connect'],
 
   // One keyword on the map
   lrMap: ['Karte mit Messpunkten', 'Map with grid points'],

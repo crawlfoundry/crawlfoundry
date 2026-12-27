@@ -50,7 +50,7 @@ export type Review = {
   answer: string | null
   answeredAt: number | null
 }
-export type Reviews = Rated & { kind: 'reviews'; rows: Review[] }
+export type Reviews = Rated & { kind: 'reviews'; received: number; rows: Review[] }
 
 const count = z.int().nonnegative()
 const line = (most: number) =>
@@ -263,7 +263,7 @@ export function businessCall(request: BusinessRequest): Call {
     paths: ['v3/' + path],
     later: true,
     read(result, where) {
-      if (result === null) return { kind: 'reviews', rows: [], rating: null, votes: null }
+      if (result === null) return { kind: 'reviews', received: 0, rows: [], rating: null, votes: null }
       const found = reviews.safeParse(result).data
       if (!found || other(found, where) || !same(place, found)) return
       const rows = new Map<string, Review>()
@@ -276,6 +276,7 @@ export function businessCall(request: BusinessRequest): Call {
       const { rating, votes } = rated(found.rating)
       return {
         kind: 'reviews',
+        received: Math.min(depth, found.items?.length ?? 0),
         rows: [...rows.values()].slice(0, depth),
         rating,
         votes: votes ?? found.reviews_count ?? null,

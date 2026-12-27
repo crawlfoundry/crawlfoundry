@@ -217,7 +217,7 @@ export function competitorAnalysisService(
           compared: data.compared,
           hosts,
           topics: data.topics.map(standingOf),
-          lists: analysis.listGroups(data.words).map(standingOf),
+          lists: data.lists.map(standingOf),
           terms: analysis.termGroups(data.words).map(standingOf),
           answers: {
             total: models.reduce((sum, m) => sum + m.answers, 0),
@@ -251,6 +251,9 @@ export function competitorAnalysisService(
           b: data.b,
           day: data.day === null ? null : rankings.isoDay(data.day),
           total: data.total,
+          winsA: data.winsA,
+          winsB: data.winsB,
+          shared: data.shared,
           points: data.points.map(({ id, ...point }) => ({
             ...point,
             ...from({ id, volume: point.volume }),
@@ -293,15 +296,21 @@ export function competitorAnalysisService(
                 ),
               )
         const preview = (domain: string, report: MarketReport) => {
+          const refresh =
+            q.refresh?.some(
+              (line) =>
+                line.domain === domain && line.module === report.type && line.rival === report.rival,
+            ) ?? false
           const price = previewMarket(
             s,
-            { selection: selectionOf(domain, report), refresh: false, report },
+            { selection: selectionOf(domain, report), refresh, report },
             supplier,
             months.get(report.type + ' ' + domain),
           )
           return (
             price && {
               maximumCents: price.maximumCents,
+              ...(refresh && { refresh: true as const }),
               ...(includePreview && { previewId: price.previewId }),
             }
           )

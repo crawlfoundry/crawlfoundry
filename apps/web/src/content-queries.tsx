@@ -6,6 +6,7 @@ import { Phrase } from '@crawlfoundry/contracts/keywords'
 import { Button, DataTable, Icon, Loading, Panel, urlPath } from '@crawlfoundry/ui'
 import { searchMetrics, searchSummary } from './analytics-data.ts'
 import { metrics, range } from './analytics-labels.ts'
+import { errorLabel } from './api.ts'
 import { useOpportunities } from './content-api.ts'
 import { inText } from './content-evidence.tsx'
 import {
@@ -61,7 +62,7 @@ export function Measurements({
 // Another page of the website found for the same query, with the way to its own view.
 function OtherPage({ path }: { path: string }) {
   const { t, site, openSite } = usePage()
-  const query = useOpportunities({ scope: 'all', search: path.slice(0, 200), limit: 20 })
+  const query = useOpportunities({ scope: 'all', path, limit: 1 })
   const row = query.data?.items.find(({ url }) => url && urlPath(url) === path)
   const pageId = row?.pageId
   return (
@@ -79,7 +80,11 @@ function OtherPage({ path }: { path: string }) {
         </b>
       )}
       <small>
-        {pageId ? (row.title ?? '') : query.isSuccess ? t('coOutsideAudit') : ''}
+        {query.isError
+          ? t(errorLabel(query.error))
+          : pageId
+            ? (row.title ?? '')
+            : t(query.isSuccess ? 'coOutsideAudit' : 'loading')}
         {row?.score != null && (
           <>
             {' '}
@@ -260,7 +265,7 @@ export function PageQueries({
   const { matches } = reading
   const { report, compare } = data
   const topics = score.parts.find(({ part }) => part === 'topics')
-  const written = matches.map(({ query }) => ({ query, found: inText(query.name, topics) }))
+  const written = matches.map(({ query }) => ({ query, found: inText(query.name, score) }))
   const known = written.filter(({ found }) => found !== null)
   const open = known.filter(({ found }) => !found?.there)
   const selected = matches.find(({ query }) => query.name === active)
@@ -386,9 +391,9 @@ export function PageQueries({
                     id: 'there',
                     title: t('coInText'),
                     mobile: true,
-                    sort: ({ query }) => Number(inText(query.name, topics)?.there ?? -1),
+                    sort: ({ query }) => Number(inText(query.name, score)?.there ?? -1),
                     display: ({ query }) => {
-                      const found = inText(query.name, topics)
+                      const found = inText(query.name, score)
                       if (!found) return <Missing why={topics?.evidence ? t('coCutList') : why} />
                       const text = found.there
                         ? t('coThere')
@@ -460,7 +465,7 @@ export function PageQueries({
         )}
       </Panel>
       {site.latest && site.latest.source !== 'sample' && site.modules?.includes('keywords') && (
-        <PageRankings auditId={site.latest.auditId} pageId={score.pageId} url={score.url} />
+        <PageRankings auditId={score.auditId} pageId={score.pageId} url={score.url} />
       )}
     </>
   )

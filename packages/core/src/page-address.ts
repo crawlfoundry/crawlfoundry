@@ -21,7 +21,7 @@ const pageWait = 45_000
 // What an address lacks that cannot be read.
 export const publicAddress = 'needs_public_https_address_without_query'
 // Its host is the reason: local, internal or reserved for examples and tests.
-const reservedHost = 'host_is_not_a_public_domain'
+export const reservedHost = 'host_is_not_a_public_domain'
 export function addressIssue(raw: string) {
   const host = URL.parse(
     /^[a-z][a-z0-9+.-]*:/i.test(raw.trim()) ? raw.trim() : 'https://' + raw.trim(),

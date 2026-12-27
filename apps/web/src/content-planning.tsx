@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type {
   BriefRequest,
+  ContentBrief,
   ContentBriefs,
   Opportunities,
   Opportunity,
 } from '@crawlfoundry/contracts/agent/content'
 import type { WritingPlan } from '@crawlfoundry/contracts/agent/content-api'
-import { normalize, Phrase } from '@crawlfoundry/contracts/keywords'
+import { normalize, Phrase, type KeywordId } from '@crawlfoundry/contracts/keywords'
 import {
   Button,
   Dialog,
@@ -23,7 +24,7 @@ import {
 import type { z } from 'zod'
 import { announce } from './closure-api.ts'
 import { copyTask, useContentRights } from './content-actions.ts'
-import { contentKey, useContentApi, useContentChanged, useOpportunities } from './content-api.ts'
+import { contentKey, useContentApi, useContentChanged, useMissingTopics } from './content-api.ts'
 import { CompareAction, CompareTerms, useComparison } from './content-compare.tsx'
 import {
   BackToList,
@@ -49,7 +50,7 @@ type Saved = ContentBriefs['items'][number]
 type Topic = { phrase: string; row?: Opportunity | undefined; brief?: Saved | undefined }
 type Order = 'volume' | 'easy'
 
-function topicsOf({ items }: Opportunities, briefs: Saved[], order: Order): Topic[] {
+function topicsOf(items: Opportunity[], briefs: Saved[]): Topic[] {
   const topics = new Map<string, Topic>()
   for (const row of items)
     if (row.keyword) topics.set(normalize(row.keyword), { phrase: row.keyword, row })
@@ -59,11 +60,17 @@ function topicsOf({ items }: Opportunities, briefs: Saved[], order: Order): Topi
     const known = topics.get(key)
     if (!known?.brief) topics.set(key, { phrase: brief.keyword, ...known, brief })
   }
-  const value = ({ row }: Topic) =>
-    order === 'easy' ? -(row?.difficulty ?? Infinity) : (row?.volume ?? -1)
-  return [...topics.values()].sort((a, b) => value(b) - value(a) || (a.phrase < b.phrase ? -1 : 1))
+  return [...topics.values()]
 }
 const ease = (difficulty: number) => (difficulty < 30 ? 'good' : difficulty < 60 ? 'warn' : 'bad')
+
+function emptyHint({ countReasons, auditAt }: Opportunities) {
+  const why = countReasons.missing
+  if (why === 'no_right') return 'coAskKeywords'
+  if (why === 'expired') return 'coAuditExpired'
+  if (why === null) return 'coNothingMissing'
+  return auditAt ? 'coNeedKeywords' : 'coNeedAudit'
+}
 
 // Keywords nobody finds a page for on the left, the finished brief of one on the right.
 export function Planning() {
@@ -72,20 +79,26 @@ export function Planning() {
   const { writes } = useContentRights()
   const [order, setOrder] = useState<Order>('volume')
   const [adding, add] = useState(false)
-  const missing = useOpportunities({ reason: 'missing', limit: 500 })
+  const missing = useMissingTopics(order === 'easy' ? 'difficulty' : 'volume')
+  // A failed page shows its reason in place of the button.
+  const more = () => {
+    missing.fetchNextPage().catch(() => undefined)
+  }
   const briefs = useSiteQuery([contentKey, 'briefs'], (signal) => api.briefs(signal))
   const { ask } = useLocked(!writes)
   const frame = useReveal<HTMLDivElement>(search.term)
   const open = (phrase: string | undefined) =>
     go(path, { site: site.workspaceId, coView: 'planning', term: phrase })
-  const failed = missing.isError ? missing : briefs.isError ? briefs : undefined
-  if (failed) return <LoadProblem query={failed} />
-  if (!missing.data || !briefs.data) return <Loading label={t('loading')} />
-  const topics = topicsOf(missing.data, briefs.data.items, order)
+  if (missing.isError && !missing.isFetchNextPageError) return <LoadProblem query={missing} />
+  if (briefs.isError) return <LoadProblem query={briefs} />
+  const first = missing.data?.pages[0]
+  if (!missing.data || !first || !briefs.data) return <Loading label={t('loading')} />
+  const rows = missing.data.pages.flatMap(({ items }) => items)
+  const topics = topicsOf(rows, briefs.data)
   const named = search.term
   const known = named && topics.find(({ phrase }) => normalize(phrase) === normalize(named))
   const shown: Topic | undefined = known || (named ? { phrase: named } : topics[0])
-  const why = missing.data.countReasons.missing
+  const why = first.countReasons.missing
   return (
     <>
       {!topics.length && !named ? (
@@ -93,9 +106,7 @@ export function Planning() {
           state={writes ? 'start' : 'locked'}
           backdrop={<GhostPages />}
           title={t('coWhichMissing')}
-          note={t(
-            why === null ? 'coNothingMissing' : missing.data.auditAt ? 'coNeedKeywords' : 'coNeedAudit',
-          )}
+          note={t(emptyHint(first))}
           action={
             writes && (
               <Button variant="primary" icon="plus" onClick={() => add(true)}>
@@ -104,6 +115,8 @@ export function Planning() {
             )
           }
           fine={
+            why !== 'no_right' &&
+            why !== 'expired' &&
             site.modules?.includes('keywords') && (
               <Button variant="link" onClick={() => openSite(site, '/keywords')}>
                 {t('coFindKeywords')}
@@ -146,6 +159,18 @@ export function Planning() {
                   <TopicRow topic={topic} chosen={topic === shown} open={() => open(topic.phrase)} />
                 </li>
               ))}
+              {first.total > 500 && (
+                <li className="actions">
+                  {t('coOfTotal', { value: rows.length, total: first.total })}
+                  {missing.isFetchNextPageError ? (
+                    <LoadProblem error={missing.error} retry={more} />
+                  ) : missing.hasNextPage ? (
+                    <Button disabled={missing.isFetching} onClick={more}>
+                      {t(missing.isFetchingNextPage ? 'loading' : 'coMore')}
+                    </Button>
+                  ) : null}
+                </li>
+              )}
             </ul>
           </Panel>
           {shown && (
@@ -240,10 +265,11 @@ function AddTopic({ close, done }: { close: () => void; done: (phrase: string) =
 }
 
 type Tab = 'goal' | 'outline' | 'facts' | 'links'
-const requestOf = ({ phrase, brief }: Topic): BriefRequest => ({
-  keyword: phrase,
-  ...(brief?.url && { url: brief.url }),
-})
+function requestOf({ phrase, row }: Topic, saved?: ContentBrief): BriefRequest {
+  if (!saved) return { keyword: phrase, ...(row?.market && { market: row.market }) }
+  const { keyword, market, notes, outline, url } = saved.body
+  return { keyword, market, outline, ...(url && { url }), ...(notes && { notes }) }
+}
 
 function Briefing({ topic, back }: { topic: Topic; back: () => void }) {
   const { t, site } = usePage()
@@ -256,20 +282,29 @@ function Briefing({ topic, back }: { topic: Topic; back: () => void }) {
   const { writes, tasks } = useContentRights()
   const [tab, setTab] = useState<Tab>('goal')
   const { phrase, brief } = topic
-  const results = useComparison(phrase, null)
+  const stored = useSiteQuery(
+    [contentKey, 'brief', brief?.briefId],
+    (signal) => api.brief(brief!.briefId, signal),
+    !!brief,
+  )
+  const input = requestOf(topic, stored.data)
+  const results = useComparison(brief && !stored.data ? undefined : phrase, null, input.market)
   // Questions and headings come from the stored result page, so a new one reads the plan again.
   const query = useSiteQuery(
-    [contentKey, 'plan', { part: phrase, results: results.measuredAt }],
-    (signal) => api.plan(requestOf(topic), signal),
+    [
+      contentKey,
+      'plan',
+      { part: phrase, id: brief?.briefId, market: input.market, at: results.measuredAt },
+    ],
+    (signal) => api.plan(input, signal, brief?.briefId),
+    !brief || !!stored.data,
   )
-  const plan = query.data
-  const request = (): BriefRequest => ({
-    ...requestOf(topic),
-    ...(plan?.outline.length && {
-      outline: plan.outline.map(({ heading, level, note }) => ({ heading, level, note })),
-    }),
-  })
-  const start = () => agent.brief(request(), t('coQuoted', { phrase }))
+  const plan = stored.isError || query.isError || query.isPlaceholderData ? undefined : query.data
+  const start = () => {
+    if (!plan) return
+    // Purchased questions keep their sharing rules. Only a writer supplies an outline.
+    agent.brief(input, t('coQuoted', { phrase }), plan.sameBrief, JSON.stringify(plan))
+  }
   const remove = () => {
     if (!brief) return
     command.run(
@@ -318,19 +353,23 @@ function Briefing({ topic, back }: { topic: Topic; back: () => void }) {
         />
       }
     >
-      <ResultPanel query={query}>
-        {(data) => (
-          <>
-            <div className="body">
-              {tab === 'goal' && <Goal topic={topic} plan={data} />}
-              {tab === 'outline' && <Outline plan={data} results={results} />}
-              {tab === 'facts' && <Known phrase={phrase} plan={data} />}
-              {tab === 'links' && <Targets plan={data} />}
-            </div>
-            <Question key={(data.missingFacts ?? []).join('|')} phrase={phrase} plan={data} />
-          </>
-        )}
-      </ResultPanel>
+      {stored.isError ? (
+        <LoadProblem query={stored} />
+      ) : (
+        <ResultPanel query={query}>
+          {(data) => (
+            <>
+              <div className="body">
+                {tab === 'goal' && <Goal topic={topic} plan={data} input={input} />}
+                {tab === 'outline' && <Outline plan={data} results={results} />}
+                {tab === 'facts' && <Known phrase={phrase} plan={data} />}
+                {tab === 'links' && <Targets plan={data} />}
+              </div>
+              <Question key={(data.missingFacts ?? []).join('|')} phrase={phrase} plan={data} />
+            </>
+          )}
+        </ResultPanel>
+      )}
       {agent.problem}
       {command.problem}
       <div className="cx-foot">
@@ -348,7 +387,11 @@ function Briefing({ topic, back }: { topic: Topic; back: () => void }) {
           {tasks ? t('coAgentPrice') : brief && t('coSavedOn', { date: day(brief.createdAt) })}
         </span>
         <span className="cx-ico">
-          {icon('copy', t('coOrderCopy'), () => plan && copyTask(t, planText(t, phrase, plan)))}
+          {icon(
+            'copy',
+            t('coOrderCopy'),
+            () => plan && copyTask(t, planText(t, phrase, plan, input.notes)),
+          )}
           {brief && writes && icon('trash', t('coRemoveBrief'), remove)}
         </span>
       </div>
@@ -357,14 +400,18 @@ function Briefing({ topic, back }: { topic: Topic; back: () => void }) {
   )
 }
 
-function planText(t: Translate, phrase: string, plan: Plan) {
+function planText(t: Translate, phrase: string, plan: Plan, notes?: string) {
   const list = (title: string, lines: string[]) => (lines.length ? ['', title, ...lines] : [])
   return [
     t('coCopyBrief', { phrase }),
     plan.goal,
+    ...list(t('coNotes'), notes ? [notes] : []),
     ...list(
       t('coOutline'),
-      plan.outline.map(({ heading, level }) => (level === 3 ? '  - ' : '- ') + heading),
+      plan.outline.map(
+        ({ heading, level, note }) =>
+          (level === 3 ? '  - ' : '- ') + heading + (note ? ' – ' + note : ''),
+      ),
     ),
     ...list(
       t('coFacts'),
@@ -384,14 +431,14 @@ function planText(t: Translate, phrase: string, plan: Plan) {
 }
 
 // How often people search for it in each month of the last year.
-function useDemand(phrase: string) {
+function useDemand(id: KeywordId | undefined) {
   const { client, site, locale } = usePage()
   const query = useSiteQuery(
-    ['content-demand', phrase],
-    (signal) => client.library({ page: 1, order: 'volume', desc: true, text: phrase }, signal),
-    !!site.modules?.includes('keywords'),
+    ['content-demand', id],
+    (signal) => client.keyword(id!, signal),
+    !!id && !!site.modules?.includes('keywords'),
   )
-  const row = query.data?.items.find((item) => normalize(item.phrase) === normalize(phrase))
+  const row = query.isError ? undefined : query.data?.entry
   const months = (row?.metrics?.value.trend ?? []).slice(-12)
   const most = Math.max(1, ...months.map(({ volume }) => volume))
   const name = (month: string, style: 'long' | 'narrow', back = 0) => {
@@ -405,13 +452,19 @@ function useDemand(phrase: string) {
     months.length === 12 && most >= 1.3 * average
       ? months.find(({ volume }) => volume === most)
       : undefined
-  return { months, most, name, peak, waiting: query.isPending && query.isFetching }
+  return { months, most, name, peak, query, waiting: query.isPending && query.isFetching }
 }
 
 function Demand({ demand }: { demand: ReturnType<typeof useDemand> }) {
   const { t } = usePage()
   const { number } = useFigures()
   const { months, most, name } = demand
+  if (demand.query.isError)
+    return (
+      <div className="cx-demand">
+        <LoadProblem query={demand.query} />
+      </div>
+    )
   if (!months.length)
     return (
       <div className="cx-demand">
@@ -443,10 +496,33 @@ function Demand({ demand }: { demand: ReturnType<typeof useDemand> }) {
   )
 }
 
-function Goal({ topic: { phrase, row, brief }, plan }: { topic: Topic; plan: Plan }) {
+function Goal({ topic, plan, input }: { topic: Topic; plan: Plan; input: BriefRequest }) {
+  const { brief } = topic
+  const market = topic.row?.market
+  const row =
+    market &&
+    input.market &&
+    market.market === input.market.market &&
+    market.language === input.market.language &&
+    market.location === input.market.location &&
+    market.device === input.market.device
+      ? topic.row
+      : undefined
   const { t } = usePage()
   const { number, day } = useFigures()
-  const demand = useDemand(phrase)
+  const demand = useDemand(row?.keywordId)
+  const volume = row?.volume ?? plan.volume?.value
+  const intent = row?.intent ?? plan.intent?.value
+  const origin = (figure: Plan['volume'] | Plan['intent']) => {
+    if (!figure) return undefined
+    const source =
+      figure.source === 'domain_list'
+        ? t('klOriginDomains')
+        : figure.source === 'research'
+          ? t('coFromResearch')
+          : t('coFromKeyword')
+    return source + ' · ' + day(figure.at)
+  }
   const { peak, name } = demand
   const { pageOne } = plan
   const lengths = pageOne?.words
@@ -463,6 +539,17 @@ function Goal({ topic: { phrase, row, brief }, plan }: { topic: Topic; plan: Pla
       title: brief?.url ? <bdi>{urlPath(brief.url)}</bdi> : t('coNewPage'),
       note: plan.goal,
     },
+    ...(input.notes
+      ? [
+          {
+            id: 'notes',
+            icon: 'list' as const,
+            tone: 'none' as const,
+            title: t('coNotes'),
+            note: input.notes,
+          },
+        ]
+      : []),
     pageOne
       ? {
           ...{ id: 'first', icon: 'search', tone: 'good' },
@@ -500,7 +587,7 @@ function Goal({ topic: { phrase, row, brief }, plan }: { topic: Topic; plan: Pla
   return (
     <>
       <div className="cx-goal">
-        {cell(t('coVolume'), row?.volume == null ? none : number(row.volume))}
+        {cell(t('coVolume'), volume == null ? none : number(volume), origin(plan.volume))}
         {cell(
           t('coDifficulty'),
           row?.difficulty == null ? (
@@ -510,7 +597,7 @@ function Goal({ topic: { phrase, row, brief }, plan }: { topic: Topic; plan: Pla
           ),
           t('coDifficultyText'),
         )}
-        {cell(t('coIntent'), row?.intent ? t(`coIntent_${row.intent}`) : none)}
+        {cell(t('coIntent'), intent ? t(`coIntent_${intent}`) : none, origin(plan.intent))}
         {cell(
           t('coUsualLength'),
           lengths ? (
@@ -531,9 +618,20 @@ function Goal({ topic: { phrase, row, brief }, plan }: { topic: Topic; plan: Pla
 
 function Outline({ plan, results }: { plan: Plan; results: ReturnType<typeof useComparison> }) {
   const { t } = usePage()
-  const { number } = useFigures()
+  const { number, day } = useFigures()
   const { outline, pageOne } = plan
   const locked = useLocked(results.state === 'locked')
+  if (!outline.length && results.failed) return <LoadProblem query={results.failed} />
+  if (!outline.length && results.state === 'loading') return <Loading label={t('loading')} />
+  if (!outline.length && results.empty && results.measuredAt)
+    return (
+      <EmptyState
+        state="empty"
+        backdrop={<GhostFacts />}
+        title={t('coWhatBelongs')}
+        note={t('coEmptyResults', { date: day(results.measuredAt) })}
+      />
+    )
   if (!outline.length)
     return (
       <EmptyState
@@ -563,9 +661,12 @@ function Outline({ plan, results }: { plan: Plan; results: ReturnType<typeof use
   return (
     <>
       <ol className="cx-out">
-        {outline.map(({ heading, level, covered }, i) => (
+        {outline.map(({ heading, level, note, covered }, i) => (
           <li key={i} className={level === 3 ? 'sub-level' : undefined}>
-            <span>{heading}</span>
+            <span>
+              {heading}
+              {note && <small className="sub"> – {note}</small>}
+            </span>
             {/* Only what the stored comparison really counted. */}
             {covered !== null && pageOne && (
               <span

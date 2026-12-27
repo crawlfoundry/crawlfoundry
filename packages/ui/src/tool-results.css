@@ -681,6 +681,64 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Single links: the list fills the card from edge to edge, the opened link stands beside it. */
+.tk-links {
+  padding-inline: 0;
+  padding-block-end: 0;
+}
+.tk-links > :is(header, p) {
+  padding-inline: var(--pad);
+}
+.tk-links > header {
+  margin-block-end: 14px;
+}
+.tk-links > p {
+  margin: 0 0 var(--pad);
+}
+.tk-links > .ln-duo {
+  border-block-start: 1px solid var(--line);
+}
+.tk-links .ln-table :is(.col-kind, .col-place) {
+  width: 118px;
+}
+.tk-links .ln-table :is(.col-authority, .col-since) {
+  width: 108px;
+}
+.tk-links .ln-table .col-anchor {
+  width: 17%;
+}
+.tk-links .ln-table .col-to {
+  width: 19%;
+}
+.tk-links .ln-duo.open .ln-table .col-to {
+  width: 34%;
+}
+.tk-links .col-to > .ln-two {
+  justify-items: start;
+}
+/* On a phone the opened link takes the place of the list and its head. */
+@container links (max-width: 49.3rem) {
+  .tk-links:has(.ln-duo.open) > header {
+    display: none;
+  }
+  .tk-links > .ln-duo.open {
+    margin-block-start: -14px;
+    border: 0;
+  }
+  .tk-links .tl-tools {
+    flex-wrap: nowrap;
+  }
+  .tk-links .tl-tools .segment .btn {
+    padding-inline: 7px;
+  }
+}
+.tk-goal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+}
 .tk-open {
   display: flex;
   flex-wrap: wrap;

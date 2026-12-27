@@ -13,6 +13,7 @@ import {
   SignupDecision,
   SignupInput,
   SignupRequests,
+  SignupRenew,
   SignupResult,
   SignupStarted,
   SignupState,
@@ -20,6 +21,7 @@ import {
 } from '@crawlfoundry/contracts/signup'
 import { RegistrationLinks } from '@crawlfoundry/contracts/session'
 import { Fault, type signupService } from '@crawlfoundry/core'
+import { requestLanguage } from '../language.ts'
 import { hashPassword, type Sessions } from '../auth.ts'
 import type { Services } from '../services.ts'
 import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
@@ -54,7 +56,12 @@ export function signupRoutes(
         const from = guest(c)
         const body = c.req.valid('json')
         await human(body.proof)
-        return respond(c, SignupStarted, await signup.start(body, from, hashPassword), 202)
+        return respond(
+          c,
+          SignupStarted,
+          await signup.start(body, from, hashPassword, requestLanguage(c.req.raw)),
+          202,
+        )
       },
     )
     .post(
@@ -64,7 +71,7 @@ export function signupRoutes(
         respond(
           c,
           SignupStarted,
-          await signup.invited(c.req.valid('json'), guest(c), hashPassword),
+          await signup.invited(c.req.valid('json'), guest(c), hashPassword, requestLanguage(c.req.raw)),
           202,
         ),
     )
@@ -78,9 +85,18 @@ export function signupRoutes(
     )
     .post(
       '/signup/renew',
-      validator('json', (raw) => input(SignupTicketInput, raw)),
+      validator('json', (raw) => input(SignupRenew, raw)),
       async (c) =>
-        respond(c, SignupState, await signup.renew(c.req.valid('json').ticket, guest(c)), 202),
+        respond(
+          c,
+          SignupState,
+          await signup.renew(
+            c.req.valid('json').ticket,
+            guest(c),
+            c.req.valid('json').language ?? requestLanguage(c.req.raw),
+          ),
+          202,
+        ),
     )
     .post(
       '/signup/confirm',
@@ -106,7 +122,7 @@ export function signupRoutes(
         const from = guest(c)
         const { email, proof } = c.req.valid('json')
         await human(proof)
-        return respond(c, Accepted, await signup.forgot(email, from), 202)
+        return respond(c, Accepted, await signup.forgot(email, from, requestLanguage(c.req.raw)), 202)
       },
     )
   const manage = new Hono()
@@ -121,7 +137,7 @@ export function signupRoutes(
         respond(
           c,
           SignupRequests,
-          await signup.setRegistration(await operator(c.req.raw), c.req.valid('json').allowed),
+          await signup.setRegistration(await operator(c.req.raw), c.req.valid('json')),
           200,
         ),
     )

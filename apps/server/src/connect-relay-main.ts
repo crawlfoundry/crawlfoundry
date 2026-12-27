@@ -1,7 +1,8 @@
 import { serve } from '@hono/node-server'
 import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
 import { policy } from '@crawlfoundry/core/policy'
-import { finishPurchases } from '@crawlfoundry/core/purchase-stop'
+import { finishPurchases, untilStop, waitForCleanup } from '@crawlfoundry/core/purchase-stop'
 import { connectLinks, openDatabase, setDatabaseLog, type Database } from '@crawlfoundry/database'
 import { configuration } from '@crawlfoundry/database/runtime'
 import { logError, logEvent } from '@crawlfoundry/core/log'
@@ -14,31 +15,35 @@ import {
 } from '@crawlfoundry/core/connect-relay'
 import { createRelay } from './connect-relay.ts'
 
-const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
-
 async function start() {
   setDatabaseLog((event, error) => logError(event, error))
   const config = await mountedConfig()
   const credentials = await configuration('app')
   // The relay spends the balance of the Cloud. It has no place anywhere else.
   if (credentials.serviceMode !== 'cloud') throw new Error('The relay belongs to a Cloud installation')
-  let stopping = false
-  let stop = () => {
-    stopping = true
-  }
-  process.once('SIGINT', () => stop())
-  process.once('SIGTERM', () => stop())
+  const shutdown = new AbortController()
+  const { signal } = shutdown
+  const ended = once(signal, 'abort')
+  process.once('SIGINT', () => shutdown.abort())
+  process.once('SIGTERM', () => shutdown.abort())
+  const pause = (ms: number) => delay(ms, undefined, { signal }).catch(() => undefined)
 
   // After a restart of the server the database may need longer than we do.
   let db: Database | undefined
-  for (let wait = 1000; !db; wait = Math.min(wait * 2, 30_000))
+  for (let wait = 1000; !db; wait = Math.min(wait * 2, 30_000)) {
+    if (signal.aborted) return
     try {
-      db = await openDatabase({ ...credentials, role: 'app', policy, size: 12 })
+      const opening = openDatabase({ ...credentials, role: 'app', policy, size: 12 })
+      db = await untilStop(opening, signal, undefined)
     } catch (error) {
       logError('connect.database_waiting', error)
-      if (stopping) return
       await pause(wait)
     }
+  }
+  if (signal.aborted) {
+    await waitForCleanup(db.close())
+    return
+  }
   const relay = createRelay({
     config,
     db,
@@ -49,29 +54,21 @@ async function start() {
   await once(server, 'listening')
   logEvent('info', 'connect.relay_ready')
 
-  const ended = new Promise<void>((done) => {
-    stop = () => {
-      stopping = true
-      done()
-    }
-  })
   // The first round picks up what the last process left behind.
   const rounds = (async () => {
-    while (!stopping) {
+    while (!signal.aborted) {
       await relay.sweep().catch((error: unknown) => logError('connect.sweep_failed', error))
-      await Promise.race([pause(60_000), ended])
+      await pause(60_000)
     }
   })()
   await ended
   const closed = once(server, 'close')
   server.close()
   if ('closeIdleConnections' in server) server.closeIdleConnections()
-  // Paid requests get their answer stored. The container grants 150 seconds.
-  await Promise.race([Promise.all([finishPurchases(db), rounds]), pause(130_000)])
+  // Only dispatched requests and settlements need the full time to finish.
+  await finishPurchases(db)
   if ('closeAllConnections' in server) server.closeAllConnections()
-  await closed
-  await db.close()
-  process.exit(0)
+  await waitForCleanup(Promise.all([closed, rounds, db.close()]))
 }
 
 // `keys` prints a new pair for the settings file and the product.
@@ -96,7 +93,10 @@ if (process.argv[2] === 'keys') {
     },
   )
 } else
-  start().catch((error: unknown) => {
-    logError('connect.start_failed', error)
-    process.exit(1)
-  })
+  start().then(
+    () => process.exit(0),
+    (error: unknown) => {
+      logError('connect.start_failed', error)
+      process.exit(1)
+    },
+  )

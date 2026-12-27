@@ -221,13 +221,15 @@ export function batch(plan: OrderPlan, rows: Keyword[]) {
 // check before sending the frozen number. Only paid lookups count.
 export type Safeguard = { protect: boolean; rechecks: number | ReadonlySet<KeywordId> }
 
+type MeasurementTime = { at: number; fetchedAt?: number | null | undefined }
+
 export function preparePlan(
   scope: Pick<Scope, 'site' | 'org'>,
   id: OrderId,
   card: RateCard,
   request: QuoteRequest,
   rows: Keyword[],
-  measured: Map<KeywordId, number>,
+  measured: ReadonlyMap<KeywordId, MeasurementTime>,
   now: number,
   pending?: ReadonlySet<string>,
   safeguard: Safeguard = { protect: false, rechecks: 0 },
@@ -251,14 +253,19 @@ export function preparePlan(
       (kind === 'metrics' && (term.market !== first.market || term.language !== first.language))
     )
       throw new Fault('invalid_request')
-    const measuredAt = measured.get(term.id) ?? null
-    if (!fresh && measuredAt !== null && currentReading(kind, measuredAt, now))
-      return { ...target, measuredAt, unit: null }
+    const known = measured.get(term.id)
+    const item = {
+      ...target,
+      measuredAt: known?.at ?? null,
+      ...(known?.fetchedAt && { fetchedAt: known.fetchedAt }),
+    }
+    if (!fresh && currentReading(kind, known?.fetchedAt ?? known?.at, now))
+      return { ...item, unit: null }
     const key = purchaseKey(scope.site, kind, term)
-    if (pending?.has(key)) return { ...target, measuredAt, unit: null, pending: true }
+    if (pending?.has(key)) return { ...item, unit: null, pending: true }
     const unit = unique.get(key) ?? term.id
     unique.set(key, unit)
-    return { ...target, measuredAt, unit }
+    return { ...item, unit }
   })
   const protect = safeguard.protect && kind !== 'metrics'
   const { rechecks } = safeguard
@@ -328,7 +335,7 @@ export function validatePlan(
   plan: OrderPlan,
   card: RateCard,
   rows: Keyword[],
-  measured: Map<KeywordId, number>,
+  measured: ReadonlyMap<KeywordId, MeasurementTime>,
   now: number,
 ) {
   const q = plan.quote

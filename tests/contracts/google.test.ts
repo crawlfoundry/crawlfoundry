@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { randomUUID, createHash } from 'node:crypto'
 import { Client } from 'pg'
 import {
+  GoogleChoices,
   AccountList,
   OAuthStart,
   InspectionResult,
@@ -23,6 +24,96 @@ import { Connections } from '@crawlfoundry/contracts/connections'
 import { googleFixture } from '../google.ts'
 import { featureClient, ok } from '../features.ts'
 import { expectProblem } from '../client.ts'
+
+await test('one Google prompt grants only selected sources and returns both property lists', async () => {
+  const { providers, scope, state, property } = googleFixture()
+  await using t = await local({ providers, worker: false })
+  const owner = await featureClient(t, 'owner')
+  const other = await featureClient(t, 'other')
+  const reader = await featureClient(t, 'reader')
+  const second = await featureClient(t, 'owner')
+  const draft = { providers: ['gsc', 'ga4'], label: 'Studio', shared: false }
+  const start = async (code = 'fixture-both') => {
+    const reply = OAuthStart.parse(await ok(await owner.call('google/begin', draft)))
+    assert.deepEqual(reply.providers, draft.providers)
+    const params = new URL(reply.url).searchParams
+    assert.equal(params.get('scope'), scope.gsc + ' ' + scope.ga4)
+    assert.equal(params.get('include_granted_scopes'), 'false')
+    return new URLSearchParams({ state: params.get('state') ?? '', code })
+  }
+  const choices = async () =>
+    GoogleChoices.parse(await ok(await owner.call('google/choices', { fresh: true })))
+  for (const providers of [[], ['gsc', 'gsc'], ['gsc', 'drive']])
+    await expectProblem(await owner.call('google/begin', { ...draft, providers }), 400)
+  await expectProblem(await owner.call('google/begin', { ...draft, provider: 'gsc' }), 400)
+  await expectProblem(await other.call('google/begin', draft, t.fixture.a), 404)
+  await expectProblem(await other.call('google/choices', { fresh: true }, t.fixture.a), 404)
+  await expectProblem(await reader.call('google/choices', { fresh: true }), 403)
+  const superseded = await start()
+  await ok(await owner.call('google/begin', { provider: 'ga4', label: 'Studio', shared: false }))
+  await expectProblem(await owner.callback(superseded), 403)
+  for (const grant of ['', scope.gsc + ' https://www.googleapis.com/auth/drive']) {
+    state.jointScope = grant
+    const response = await owner.callback(await start())
+    assert.match(response.headers.get('location') ?? '', /google=failed&reason=missing_scope$/)
+  }
+  delete state.jointScope
+  for (const provider of ['gsc', 'ga4'] as const) {
+    const list = AccountList.parse(await ok(await owner.call('google/' + provider)))
+    assert.deepEqual(list.accounts, [])
+  }
+  const partial = await start('fixture-ga4')
+  await expectProblem(await second.callback(partial), 403)
+  const response = await owner.callback(partial)
+  assert.equal(response.status, 303)
+  assert.equal(
+    response.headers.get('location'),
+    '/o/studio-nord/w/garten-example/overview/visitors?google=partial&missing=gsc',
+  )
+  await expectProblem(await owner.callback(partial), 403)
+  const one = await choices()
+  assert.ok('found' in one.gsc && 'found' in one.ga4)
+  assert.deepEqual(one.gsc.found.accounts, [])
+  assert.equal(one.ga4.suggestion?.target, '42')
+  // A directory alone and several Analytics properties stay a choice of the person. A change of the
+  // website while Google answers is no reason to refuse the lists.
+  state.accounts = { teil: { sites: ['https://garten.example/shop/'] } }
+  const single = { provider: 'gsc', label: 'Teil', shared: false }
+  const { url } = OAuthStart.parse(await ok(await owner.call('google/begin', single)))
+  const answer = { state: new URL(url).searchParams.get('state') ?? '', code: 'fixture-gsc-teil' }
+  assert.equal((await owner.callback(new URLSearchParams(answer))).status, 303)
+  const account = one.ga4.found.accounts[0]?.id
+  const renamed = { provider: 'ga4', account, label: 'Umbenannt', shared: false }
+  state.analytics = ['42', '43']
+  state.hold = async () => {
+    delete state.hold
+    await ok(await owner.call('google/change', renamed))
+  }
+  const open = await choices()
+  assert.ok('found' in open.gsc && 'found' in open.ga4)
+  assert.deepEqual(
+    open.gsc.found.matches.map((match) => match.reach),
+    ['part'],
+  )
+  assert.equal(open.ga4.found.matches.length, 2)
+  assert.deepEqual([open.gsc.suggestion, open.ga4.suggestion], [null, null])
+  assert.equal(open.ga4.found.accounts[0]?.label, 'Umbenannt')
+  delete state.analytics
+  const query = await start()
+  const both = await owner.callback(query)
+  assert.match(both.headers.get('location') ?? '', /overview\/search\?google=[a-f0-9-]{36}$/)
+  await expectProblem(await owner.callback(query), 403)
+  const results = await choices()
+  assert.ok('found' in results.gsc && 'found' in results.ga4)
+  assert.equal(results.gsc.suggestion?.target, property)
+  assert.equal(results.ga4.suggestion?.target, '42')
+  assert.doesNotMatch(JSON.stringify(results), /private-|fixture-|sealed|grantHash|pairId/)
+  state.analyticsDown = true
+  const failure = await choices()
+  assert.ok('found' in failure.gsc)
+  assert.equal(failure.gsc.suggestion?.target, property)
+  assert.deepEqual(failure.ga4, { ok: false, issue: 'unavailable' })
+})
 
 await test('Google authorization is single-use, scoped and separate from the website property', async (suite) => {
   const { providers, calls, property, scope, state, url, map, filters } = googleFixture()
@@ -119,6 +210,24 @@ await test('Google authorization is single-use, scoped and separate from the web
       assert.equal(
         response.headers.get('location'),
         '/o/studio-nord/w/garten-example/overview/' + view + '?google=cancelled',
+      )
+    }
+  })
+  await suite.test('only known failure reasons return in the workspace address', async () => {
+    for (const [error, reason] of [
+      ['invalid_client', 'invalid_client'],
+      ['redirect_uri_mismatch', 'redirect_mismatch'],
+      ['private-answer', 'unavailable'],
+    ] as const) {
+      const { query } = await start()
+      query.delete('code')
+      query.set('error', error)
+      query.set('error_description', 'private-answer')
+      const response = await owner.callback(query)
+      assert.equal(response.status, 303)
+      assert.equal(
+        response.headers.get('location'),
+        '/o/studio-nord/w/garten-example/overview/search?google=failed&reason=' + reason,
       )
     }
   })

@@ -15,34 +15,54 @@ export function candidateInput(row: Merged, language: store.RunRow['language']):
   }
 }
 
+export type DiscoveryRow = {
+  phrase: string
+  stats: unknown
+  measuredAt?: number
+  rank?: number | null
+  page?: string
+}
+
 // Reused and purchased results share filtering, provenance and metrics.
 // Reuse reports all merged candidates. A worker only credits new insertions.
 export async function storeDiscoveryRows(
   tx: Tx,
   site: string,
   run: store.RunRow,
-  rows: { phrase: string; stats: unknown }[],
+  rows: DiscoveryRow[],
   provenance: Record<string, unknown> & { source: string },
   at: number,
+  fetchedAt = at,
+  measuredAt = fetchedAt,
 ) {
   const { rows: merged } = merge(
     [],
-    strongestFirst(rows).map((r) => ({ phrase: r.phrase, provenance })),
+    strongestFirst(rows).map(({ phrase, rank, page }) => ({
+      phrase,
+      provenance:
+        provenance.source === 'competitor'
+          ? { ...provenance, ...(rank && { position: rank }), ...(page && { page }) }
+          : provenance,
+    })),
   )
   const keep = new Set(merged.map((r) => r.key))
+  const candidates = merged.map((row) => candidateInput(row, run.language))
   const { inserted, changed } = await store.upsertCandidates(
     tx,
     site,
     run.id,
-    merged.map((row) => candidateInput(row, run.language)),
+    candidates,
     at,
     runLimits.candidates,
   )
   const metrics = rows.flatMap((r) => {
     const key = fold(r.phrase)
-    return keep.has(key) ? (metricInput(key, r.phrase, r.stats, at) ?? []) : []
+    if (!keep.has(key)) return []
+    return metricInput(key, r.phrase, r.stats, r.measuredAt ?? measuredAt, fetchedAt) ?? []
   })
   const measured = await store.upsertMetrics(tx, site, run.market, run.language, metrics)
+  if (measured && inserted < candidates.length && typeof provenance.order === 'string')
+    await store.alignSpellings(tx, site, run, candidates, provenance.order, measuredAt)
   if (changed || measured) await store.updateRun(tx, site, run.id, { resultsChanged: true }, at)
   return { merged: merged.length, inserted }
 }

@@ -34,6 +34,7 @@ await test('a person picks the pages, sees one maximum price and buys with one c
   await dialog.getByText('Guthaben von Studio Nord', { exact: true }).waitFor()
   await dialog.getByText(/^Unveränderte Seiten kosten nichts\. Wie viele es sind/).waitFor()
   assert.deepEqual(played.asked.at(-1), { language: 'de', groups: ['company', 'offer'] })
+  await dialog.getByText(/ersten 5.500 Zeichen/).waitFor()
   await screens('analysis-price')
   // Going back keeps the choice, and without a group there is nothing to buy.
   await accept('Zurück')
@@ -69,12 +70,18 @@ await test('a person picks the pages, sees one maximum price and buys with one c
   await says('5 Aussagen offen')
   await says('3 Aussagen gefunden')
   assert.ok(await main.getByRole('button', { name: 'Website auswerten' }).isDisabled())
+  assert.equal(await main.locator('.kx-strip').getByRole('button', { name: 'Abbrechen' }).count(), 0)
+  played.status = { ...played.status, run: { ...run, processed: 43, proposed: 3, canCancel: true } }
   await screens('analysis-strip')
   await main.locator('.kx-strip').getByRole('button', { name: 'Abbrechen' }).click()
   await says('Die Auswertung wird beendet')
   const done = analysisRun({ ...run, state: 'cancelled', processed: 50, proposed: 3, chargedCents: 2 })
   played.status = { run: done, completed: null }
-  await says(/^Du hast die Auswertung beendet\. Kosten: 0,02\s€\.$/)
+  const stopped = main.locator('.kx-strip')
+  await stopped.getByText('Du hast die Auswertung beendet').waitFor()
+  await page.reload()
+  await stopped.getByText(/50 Seiten gelesen · 3 neue Aussagen/).waitFor()
+  await stopped.getByText(/^Kosten: 0,02\s€\.$/).waitFor()
   assert.ok(await main.getByRole('button', { name: 'Website auswerten' }).isEnabled())
 
   // The next one runs through. What it read, skipped and cost stands at the end of the page.

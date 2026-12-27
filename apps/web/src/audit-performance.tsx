@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { useQueries } from '@tanstack/react-query'
 import type { SourceState } from '@crawlfoundry/contracts/sources'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
 import {
+  blockingFiles,
   labPages,
+  labWorking,
   performancePageSize,
   type LabMeasurement,
   type PerformanceRow,
@@ -131,7 +132,7 @@ export function AuditPerformance({
   const data = summary.data?.summary
   return (
     <div className="stack as-root pf-root">
-      {missing || (data && !data.recorded && !data.lab.measured) ? (
+      {missing || (data && !data.recorded && !data.lab.measured && data.lab.state === 'disabled') ? (
         <Quiet text={t('pfNoData')} />
       ) : !data ? (
         <QueryState query={summary} />
@@ -206,36 +207,55 @@ function Lab({
   summary: PerformanceSummary
   show: (table: Table) => void
 }) {
-  const { t, locale } = usePage()
+  const { t, locale, search, site, openSite } = usePage()
+  const desktop = search.device === 'desktop'
   const lab = summary.lab
   // Sample and profile belong to the score card, the browser only to its hover text.
   // Until the first page is measured the lab cards keep their place and show the progress.
-  const working = lab.state === 'pending' || lab.state === 'queued' || lab.state === 'running'
+  const working = labWorking(lab.state)
+  const state = desktop && !working && lab.state !== 'disabled' ? (lab.desktop ?? 'none') : undefined
+  const hint = state && state !== 'measured' && (
+    <Notice
+      icon="audit"
+      tone="blue"
+      title={t(`dvLabDesktop_${state}`)}
+      action={
+        <Button onClick={() => openSite(site, '/audit', { ...search, device: undefined })}>
+          {t('dvShowMobile')}
+        </Button>
+      }
+    />
+  )
   if (!lab.measured)
     return (
-      <div className="ax-figures ax-page-figures pf-kpis pf-waiting">
-        <div
-          className={'ax-figure ' + (working ? 'blue' : lab.state === 'disabled' ? 'neutral' : 'amber')}
-        >
-          <strong>
-            {working
-              ? (lab.measured + lab.failed).toLocaleString(locale) +
-                ' / ' +
-                lab.pages.toLocaleString(locale)
-              : '–'}
-          </strong>
-          <span>{t(working ? 'pfLabProgress' : `pfState_${lab.state}`)}</span>
-          {working && <Meter value={lab.measured + lab.failed} total={lab.pages} tone="blue" />}
-        </div>
-        {labMetrics.map(([key, label]) => (
-          <div key={key} className="ax-figure neutral">
-            <strong>–</strong>
-            <span>
-              {label} · {t('pfMedian')}
-            </span>
+      <>
+        {hint}
+        <div className="ax-figures ax-page-figures pf-kpis pf-waiting">
+          <div
+            className={
+              'ax-figure ' + (working ? 'blue' : lab.state === 'disabled' ? 'neutral' : 'amber')
+            }
+          >
+            <strong>
+              {working
+                ? (lab.measured + lab.failed).toLocaleString(locale) +
+                  ' / ' +
+                  lab.pages.toLocaleString(locale)
+                : '–'}
+            </strong>
+            <span>{t(working ? 'pfLabProgress' : `pfState_${lab.state}`)}</span>
+            {working && <Meter value={lab.measured + lab.failed} total={lab.pages} tone="blue" />}
           </div>
-        ))}
-      </div>
+          {labMetrics.map(([key, label]) => (
+            <div key={key} className="ax-figure neutral">
+              <strong>–</strong>
+              <span>
+                {label} · {t('pfMedian')}
+              </span>
+            </div>
+          ))}
+        </div>
+      </>
     )
   const format = (key: (typeof labMetrics)[number][0], value: number | null) =>
     key === 'cls' ? cls(value, locale) : duration(value, locale)
@@ -247,7 +267,7 @@ function Lab({
           className={'ax-figure ' + scoreTone(lab.score)}
           title={[
             t('pfMeasured', { measured: lab.measured, total: lab.pages, failed: lab.failed }),
-            t('pfProfile'),
+            t(desktop ? 'pfDesktopProfile' : 'pfProfile'),
             lab.browser,
           ]
             .filter(Boolean)
@@ -255,10 +275,13 @@ function Lab({
           onClick={() => show({ lab: true, sort: 'score', page: 1 })}
         >
           <strong>{lab.score ?? '–'}</strong>
-          <span>{t('pfScore')}</span>
+          <span>{t(desktop ? 'pfDesktopScore' : 'pfScore')}</span>
           {lab.status && <small className="pf-rating">{t(`pfRating_${lab.status}`)}</small>}
           <small className="sub">
-            {t('pfSampleShort', { measured: lab.measured, total: lab.pages })}
+            {t(desktop ? 'pfDesktopSample' : 'pfSampleShort', {
+              measured: lab.measured,
+              total: lab.pages,
+            })}
           </small>
         </Button>
         {labMetrics.map(([key, label]) => {
@@ -292,6 +315,7 @@ function Lab({
           )
         })}
       </div>
+      {hint}
       <LabCharts auditId={auditId} />
     </>
   )
@@ -304,48 +328,22 @@ const scoreBuckets = [
   { key: 'good', label: '90–100', min: 90, max: 100, tone: 'teal' },
 ] as const
 
-function useLabDetails(auditId: AuditId, rows: PerformanceRow[]) {
-  const { client, site, generation, search } = usePage()
-  const device = search.device === 'desktop' ? { device: 'desktop' as const } : {}
-  return useQueries({
-    queries: rows.map((row) => ({
-      queryKey: [
-        'feature',
-        generation,
-        site.workspaceId,
-        site.accessRevision,
-        site.revision,
-        'audit-performance',
-        auditId,
-        { part: 'page', urlId: row.urlId, ...device },
-      ],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        client.performance(auditId, { part: 'page', urlId: row.urlId, ...device }, signal),
-      gcTime: 0,
-      retry: false,
-    })),
-  })
-}
-
 function LabCharts({ auditId }: { auditId: AuditId }) {
   const { t, locale, site, openSite, search } = usePage()
   const pages = usePerformance(auditId, { part: 'pages', lab: '1', sort: 'score' })
   const summary = usePerformance(auditId, { part: 'summary' })
   const rows = (pages.data?.rows ?? []).filter((row) => row.lab?.state === 'measured')
-  const details = useLabDetails(auditId, rows)
-  if (!pages.data) return <QueryState query={pages} />
-  const measured = details.flatMap((query) =>
-    query.data?.part === 'page' && query.data.detail?.state === 'measured'
-      ? [{ row: query.data.row, detail: query.data.detail }]
-      : [],
-  )
-  const loading = details.some((query) => query.isPending)
+  const details = usePerformance(auditId, { part: 'sample' })
+  if (!pages.data || pages.isError) return <QueryState query={pages} />
+  const measured = details.data?.measured ?? []
+  const loading = details.isPending
   const open = (urlId: UrlId) => () =>
     openSite(site, '/audit', {
       ansicht: 'urls',
       report: auditId,
       url: urlId,
-      auditDetail: 'performance',
+      auditDetail: 'content',
+      device: search.device,
     })
   const scores: Slice[] = scoreBuckets.map((bucket) => ({
     key: bucket.key,
@@ -363,7 +361,7 @@ function LabCharts({ auditId }: { auditId: AuditId }) {
       ? [
           {
             key: row.urlId,
-            x: row.lab.weight / 1024,
+            x: row.lab.weight / 1000,
             y: row.lab.lcp / 1000,
             tone: scoreTone(row.lab.score),
             tip: {
@@ -371,7 +369,10 @@ function LabCharts({ auditId }: { auditId: AuditId }) {
               rows: [
                 { label: 'LCP', value: duration(row.lab.lcp, locale), tone: scoreTone(row.lab.score) },
                 { label: t('pfTransfer'), value: size(row.lab.weight, locale) },
-                { label: t('pfScore'), value: String(row.lab.score ?? '–') },
+                {
+                  label: t(search.device === 'desktop' ? 'pfDesktopScore' : 'pfScore'),
+                  value: String(row.lab.score ?? '–'),
+                },
               ],
             },
             open: open(row.urlId),
@@ -407,13 +408,8 @@ function LabCharts({ auditId }: { auditId: AuditId }) {
         }))
         .sort((a, b) => b.value - a.value)
     : []
-  // Rule set 13. A desktop view without a full desktop pass says so once.
-  const desktopState = search.device === 'desktop' ? summary.data?.summary.lab.desktop : undefined
   return (
     <>
-      {desktopState && desktopState !== 'measured' && (
-        <Notice icon="audit" tone="blue" title={t(`dvLabDesktop_${desktopState}`)} />
-      )}
       <div className="as-grid three">
         <Panel className="as-distribution" title={t('pfScoreSpread')}>
           <Columns rows={scores} total={rows.length} label={t('pfScoreSpread')} />
@@ -443,7 +439,11 @@ function LabCharts({ auditId }: { auditId: AuditId }) {
         </Panel>
       </div>
       <div className="as-grid wide">
-        <Blocking measured={measured} open={open} />
+        {details.isError || loading ? (
+          <QueryState query={details} />
+        ) : (
+          <Blocking measured={measured} open={open} />
+        )}
         <Panel
           className="as-distribution"
           title={t('pfPhases')}
@@ -452,7 +452,9 @@ function LabCharts({ auditId }: { auditId: AuditId }) {
           {phased.length ? (
             <Timeline phases={phases} label={t('pfPhases')} />
           ) : (
-            <p className="as-empty sub">{t(loading ? 'loading' : 'pfNoPhases')}</p>
+            <p className="as-empty sub">
+              {details.isError ? '–' : t(loading ? 'loading' : 'pfNoPhases')}
+            </p>
           )}
           <h3 className="as-label-head">{t('pfMainMean')}</h3>
           <div className="ax-figures pf-figures pf-mini">
@@ -506,36 +508,11 @@ function Blocking({
   measured,
   open,
 }: {
-  measured: { row: PerformanceRow; detail: LabMeasurement }[]
+  measured: Perf<'sample'>['measured']
   open: (urlId: UrlId) => () => void
 }) {
   const { t, locale } = usePage()
-  const byPath = new Map<
-    string,
-    { path: string; type: string; pages: number; ms: number[]; bytes: number; first: UrlId }
-  >()
-  for (const { row, detail } of measured)
-    for (const item of detail.diagnostics.renderBlocking) {
-      if (!item.path) continue
-      const entry = byPath.get(item.path) ?? {
-        path: item.path,
-        type: item.type,
-        pages: 0,
-        ms: [],
-        bytes: item.bytes,
-        first: row.urlId,
-      }
-      entry.pages++
-      entry.ms.push(item.ms)
-      byPath.set(item.path, entry)
-    }
-  const rows = [...byPath.values()]
-    .map((entry) => ({
-      ...entry,
-      median: entry.ms.toSorted((a, b) => a - b)[Math.floor((entry.ms.length - 1) / 2)] ?? 0,
-    }))
-    .sort((a, b) => b.pages - a.pages || b.median - a.median)
-    .slice(0, 6)
+  const rows = blockingFiles(measured)
   return (
     <Panel
       className="as-distribution audit-table pf-blocking"
@@ -556,10 +533,10 @@ function Blocking({
               <Button
                 variant="link"
                 className="audit-url"
-                title={row.path + ' · ' + t(`pfKind_${row.type as 'script'}`)}
+                title={(row.path || t('pfPrivatePath')) + ' · ' + t(`pfKind_${row.type as 'script'}`)}
                 onClick={open(row.first)}
               >
-                <bdi>{row.path}</bdi>
+                <bdi>{row.path || t('pfPrivatePath')}</bdi>
               </Button>
             ),
           },
@@ -724,7 +701,7 @@ function PageTable({
   table: Table
   change: (table: Table) => void
 }) {
-  const { t, locale, site, openSite } = usePage()
+  const { t, locale, site, openSite, search } = usePage()
   const query = usePerformance(auditId, {
     part: 'pages',
     sort: table.sort,
@@ -804,7 +781,8 @@ function PageTable({
                       ansicht: 'urls',
                       report: auditId,
                       url: row.urlId,
-                      auditDetail: 'performance',
+                      auditDetail: 'content',
+                      device: search.device,
                     })
                   }
                 >

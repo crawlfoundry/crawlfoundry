@@ -21,7 +21,13 @@ export function targetCard(m: TargetStatus): CardStatus {
   const base = { date: m.day ?? undefined, due: [] }
   if (m.state === 'running') return { ...base, state: 'running', since: m.since ?? undefined }
   if (m.state === 'failed')
-    return { ...base, state: 'failed', since: m.since ?? undefined, reason: m.reason ?? 'unknown' }
+    return {
+      ...base,
+      state: 'failed',
+      since: m.since ?? undefined,
+      reason: m.reason ?? 'unknown',
+      ...(m.supplier && { supplier: m.supplier }),
+    }
   return { ...base, state: !m.day ? 'missing' : m.fresh ? 'ready' : 'stale' }
 }
 const lineOf = (m: TargetStatus, target: MarketTarget): TargetLine | undefined =>

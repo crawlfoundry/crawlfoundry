@@ -1,8 +1,8 @@
 import type { Database } from '@crawlfoundry/database'
+import { logEvent } from './log.ts'
 
-// A purchase that left is paid for, and its answer cannot be fetched again. A stopping
-// service therefore stores the answers of those purchases and nothing else: nothing new
-// leaves, and an order that is still being checked is free again at once.
+// A stopping service finishes dispatched purchases and their accounting.
+// An order that is still being checked must not leave.
 type Service = { stop: AbortController; left: Set<Promise<void>> }
 const services = new WeakMap<Database, Service>()
 function serviceOf(db: Database) {
@@ -15,6 +15,24 @@ export type Purchase = {
   stop: AbortSignal
   // Call right before the purchase is recorded as sent. False means it must not leave.
   leave: () => boolean
+}
+
+export function serviceStop(db: Database): AbortSignal {
+  return serviceOf(db).stop.signal
+}
+
+// Only for disposable work. A lost connection can leave shutdown waiting on a pool.
+export async function waitForCleanup(work: Promise<unknown>, ms = 5000) {
+  const end = Promise.withResolvers<void>()
+  const timer = setTimeout(() => {
+    logEvent('warn', 'service.cleanup_timeout')
+    end.resolve()
+  }, ms)
+  try {
+    await Promise.race([work, end.promise])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 // Ends the wait for free work, such as the account check, when the service stops.

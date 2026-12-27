@@ -140,6 +140,8 @@ export const connectMessages = {
   cnProduct_marketLinks: ['Backlinks', 'Backlinks'],
   cnProduct_businessProfiles: ['Unternehmensprofile und Rezensionen', 'Business profiles and reviews'],
   cnProduct_visibility: ['KI-Sichtbarkeit', 'AI visibility'],
+  cnProduct_agent: ['Agenten', 'Agents'],
+  cnProduct_text: ['Firmentexte und Bewertungsantworten', 'Company descriptions and review replies'],
   cnProduct_other: ['Weitere Daten', 'Other data'],
   cnBuys: ['Letzte Käufe', 'Recent purchases'],
   cnNoBuys: ['Noch keine Käufe', 'No purchases yet'],

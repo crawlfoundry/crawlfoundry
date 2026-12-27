@@ -27,7 +27,13 @@ import { store } from './documents.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 export { analysisService, analysisStatus } from './knowledge-analysis.ts'
 export { readKnowledgePages, processKnowledge, knowledgeRequest } from './knowledge-groups.ts'
-export { changedQuotes, safeText, verifiedStatements, visibleText } from './knowledge-text.ts'
+export {
+  changedQuotes,
+  safeText,
+  verifiedStatements,
+  visibleText,
+  websiteLanguage,
+} from './knowledge-text.ts'
 
 export function listStatements(
   db: Database,
@@ -186,7 +192,7 @@ export function reviewStatements(
         await saveStatement(tx, s, entry, target, text, state === 'confirmed', moved)
         if (target.field) versions.set(target.id, (versions.get(target.id) ?? 0) + 1)
       }
-      if (!(await records.review(tx, s, entry, target, state, text))) throw new Fault('conflict')
+      if (!(await records.review(tx, s, entry, target, state, text, moved))) throw new Fault('conflict')
     }
     return ReviewedStatements.parse({ changed: items.length })
   })

@@ -126,7 +126,7 @@ export function lookupKeywords(db: Database, actor: Principal, id: WorkspaceId, 
     }
   })
 }
-export async function contentRankings(db: Database, actor: Principal, input: UrlInput) {
+export async function contentRankings(db: Database, actor: Principal, input: UrlInput, since?: number) {
   const target = UrlInput.parse(input)
   const { workspaceId, auditId, urlId } = target
   let expiresAt = 0
@@ -146,7 +146,7 @@ export async function contentRankings(db: Database, actor: Principal, input: Url
       const { origin } = await evidence.origin(tx, s)
       const url = new URL(page.path, origin ?? 'https://' + s.domain)
       if (url.hostname !== s.domain) throw new Fault('conflict')
-      return { ...target, ...(await keywords.rankingsForPage(tx, s, url.href)) }
+      return { ...target, ...(await keywords.rankingsForPage(tx, s, url.href, since)) }
     },
   )
   if (expiresAt <= Date.now()) throw new Fault('detail_expired')
@@ -325,65 +325,91 @@ export function addKeywords(
       if (ensured === 'smart_conflict') throw new Fault('conflict')
       if (ensured === 'limit_reached') throw new Fault('limit_reached')
     }
-    const phrases = request.entries.map((e) => e.phrase)
-    const recalled = await keywords.recall(tx, s, request, phrases)
-    const current = await keywords.existing(tx, s, request, phrases)
-    const lookup = new Map(current.map((k) => [normalize(k.phrase), k]))
-    const refused: RefusedEntry[] = []
-    // An entry is decided before anything of it is written, so it can be left
-    // out alone. Its phrase occurs only once in the request.
-    const accepted = request.entries.flatMap((entry, index) => {
-      const term = lookup.get(normalize(entry.phrase))
-      try {
-        if (entry.metrics) dated(entry.metrics, now)
-        const dirty = !term || merge(term, request, entry.topic) || recalled.has(term.id)
-        return [{ index, entry, term, dirty }]
-      } catch (error) {
-        refused.push({ index, reason: refusal(error) })
-        return []
-      }
-    })
-    const fresh = accepted.filter((e) => !e.term)
-    const added = await keywords.add(
-      tx,
-      s,
-      request,
-      fresh.map((e) => e.entry),
-      now,
-    )
-    const created = new Map(fresh.map((e, i) => [e.index, added[i]]))
-    const known = accepted.map((e) => ({
-      ...e,
-      id: KeywordId.parse(e.term?.id ?? created.get(e.index)),
-    }))
-    const measured = known.flatMap(({ index, id, entry: { phrase, metrics } }) =>
-      metrics ? [{ index, id, phrase, reading: metrics }] : [],
-    )
-    const recorded = await keywords.record(tx, s, measured)
-    const readings = new Map(measured.map((e, i) => [e.index, recorded[i]]))
-    const changes = known.flatMap(({ index, term, dirty }) => {
-      const reading = readings.get(index)
-      return term && reading !== 'conflict' && (dirty || reading === 'stored') ? [term] : []
-    })
-    const saved = await keywords.replaceBatch(tx, s, changes, now)
-    const lost = new Set(changes.flatMap((term) => (saved.has(term.id) ? [] : [term.id])))
-    const ids: KeywordId[] = []
-    for (const { index, id } of known)
-      if (readings.get(index) === 'conflict' || lost.has(id)) refused.push({ index, reason: 'conflict' })
-      else ids.push(id)
-    refused.sort((a, b) => a.index - b.index)
-    if (refused[0] && !request.skipRefused) throw new Fault(refused[0].reason)
-    const count = fresh.length + saved.size
-    const back = changes.flatMap(({ id, version }) =>
-      recalled.has(id) && saved.has(id) ? [{ id, version: version + 1 }] : [],
-    )
-    const result = {
-      ...(await complete(tx, s, ids, count)),
-      ...(request.skipRefused && { refused }),
-      ...(back.length > 0 && { recalled: back }),
+    if (!request.skipRefused) return storeEntries(tx, s, request, now)
+    // A recall also changes the original trash entry. Roll back the batch if a recalled row failed.
+    const retry = new Fault('conflict')
+    const skipped = new Map<number, RefusedEntry>()
+    try {
+      return await tx.transaction((nested) => storeEntries(nested, s, request, now, skipped, retry))
+    } catch (error) {
+      if (error !== retry) throw error
+      return storeEntries(tx, s, request, now, skipped)
     }
-    return { result, added: fresh.length }
   })
+}
+
+async function storeEntries(
+  tx: Tx,
+  s: Scope,
+  request: ImportKeywords,
+  now: number,
+  skipped = new Map<number, RefusedEntry>(),
+  retry?: Fault,
+) {
+  const phrases = request.entries.flatMap((e, i) => (skipped.has(i) ? [] : [e.phrase]))
+  const recalled = await keywords.recall(tx, s, request, phrases)
+  const current = await keywords.existing(tx, s, request, phrases)
+  const lookup = new Map(current.map((k) => [normalize(k.phrase), k]))
+  const refused = [...skipped.values()]
+  // An entry is decided before anything of it is written, so it can be left
+  // out alone. Its phrase occurs only once in the request.
+  const accepted = request.entries.flatMap((entry, index) => {
+    if (skipped.has(index)) return []
+    const term = lookup.get(normalize(entry.phrase))
+    try {
+      if (entry.metrics) dated(entry.metrics, now)
+      const dirty = !term || merge(term, request, entry.topic) || recalled.has(term.id)
+      return [{ index, entry, term, dirty }]
+    } catch (error) {
+      refused.push({ index, reason: refusal(error) })
+      return []
+    }
+  })
+  const fresh = accepted.filter((e) => !e.term)
+  const added = await keywords.add(
+    tx,
+    s,
+    request,
+    fresh.map((e) => e.entry),
+    now,
+  )
+  const created = new Map(fresh.map((e, i) => [e.index, added[i]]))
+  const known = accepted.map((e) => ({
+    ...e,
+    id: KeywordId.parse(e.term?.id ?? created.get(e.index)),
+  }))
+  const measured = known.flatMap(({ index, id, entry: { phrase, metrics } }) =>
+    metrics ? [{ index, id, phrase, reading: metrics }] : [],
+  )
+  const recorded = await keywords.record(tx, s, measured)
+  const readings = new Map(measured.map((e, i) => [e.index, recorded[i]]))
+  const changes = known.flatMap(({ index, term, dirty }) => {
+    const reading = readings.get(index)
+    return term && reading !== 'conflict' && (dirty || reading === 'stored') ? [term] : []
+  })
+  const saved = await keywords.replaceBatch(tx, s, changes, now)
+  const lost = new Set(changes.flatMap((term) => (saved.has(term.id) ? [] : [term.id])))
+  const ids: KeywordId[] = []
+  for (const { index, id } of known)
+    if (readings.get(index) === 'conflict' || lost.has(id)) refused.push({ index, reason: 'conflict' })
+    else ids.push(id)
+  refused.sort((a, b) => a.index - b.index)
+  if (refused[0] && !request.skipRefused) throw new Fault(refused[0].reason)
+  const count = fresh.length + saved.size
+  const back = changes.flatMap(({ id, version }) =>
+    recalled.has(id) && saved.has(id) ? [{ id, version: version + 1 }] : [],
+  )
+  if (back.length !== recalled.size) {
+    if (!retry) throw new Fault('conflict')
+    for (const row of refused) skipped.set(row.index, row)
+    throw retry
+  }
+  const result = {
+    ...(await complete(tx, s, ids, count)),
+    ...(request.skipRefused && { refused }),
+    ...(back.length > 0 && { recalled: back }),
+  }
+  return { result, added: fresh.length }
 }
 export type KeywordAction =
   | ModifyKeywords
@@ -471,6 +497,12 @@ export function modifyKeywords(
             throw new Fault('forbidden')
           await ensureManualForChange(tx, s, req.change, now)
           const selected = await keywords.bulkSelect(tx, s, req.selection)
+          const expected = req.selection.kind === 'filter' ? req.selection.expectedCount : undefined
+          if (
+            expected !== undefined &&
+            (selected.status === 'limit_reached' || selected.rows.length !== expected)
+          )
+            throw new Fault('conflict')
           if (selected.status === 'limit_reached') throw new Fault('limit_reached')
           if (req.selection.kind === 'ids' && selected.rows.length !== req.selection.ids.length)
             throw new Fault('not_found')

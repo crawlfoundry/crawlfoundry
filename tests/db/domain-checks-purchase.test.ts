@@ -301,7 +301,7 @@ await test('checks and websites share one limit of the own supplier account', as
   // Without a limit a real purchase of an own account is no offer at all.
   await assert.rejects(quote(undefined, real, own({ dailyCents: null })))
   const one = await quote(undefined, real, own())
-  const two = await quote(undefined, real, own())
+  const two = await quote(undefined, input({ simulated: false, fresh: true }), own())
   assert.deepEqual([one.availableCents, one.affordable, two.affordable], [20, true, true])
   assert.equal(await spent(), 0)
   assert.equal((await accept(one.id, undefined, 0)).state, 'ok')
@@ -424,7 +424,11 @@ await test('two clicks and two people at once never buy more than once or beyond
   // 5 USD × 0.92 × 1.5: 690 of the 975 cents that are left, so only one of them fits.
   const dear = offer({ externalUsd: '5', maximumCents: 690 })
   const race = async (price: ReturnType<typeof offer>, cents: number, ask = input()) => {
-    const offers = [await quote(owner, ask, price), await quote(reader, ask, price)] as const
+    const independent = { ...ask, fresh: true }
+    const offers = [
+      await quote(owner, independent, price),
+      await quote(reader, independent, price),
+    ] as const
     // Alone each of them could be bought.
     assert.deepEqual([offers[0].affordable, offers[1].affordable], [true, true])
     const answers = await Promise.all([
@@ -442,4 +446,55 @@ await test('two clicks and two people at once never buy more than once or beyond
   // What was refused left neither a check nor a hold.
   assert.equal(await count('SELECT count(*)::int AS n FROM data.domain_check'), 3)
   assert.equal(await count('SELECT count(DISTINCT order_id)::int AS n FROM billing.check_hold'), 3)
+})
+
+async function twoBuyers(resources: AsyncDisposableStack) {
+  const store = await shop(resources)
+  const { t, admin } = store
+  const { org, reader } = t.fixture
+  await admin(
+    "UPDATE app.membership SET role='admin',scope='all',level='manage' WHERE organization_id=$1 AND user_id=$2",
+    [org, reader.subject],
+  )
+  await admin("UPDATE billing.budget SET maximum=2147483647 WHERE kind IN ('member','person')")
+  return store
+}
+
+await test('two people confirming equivalent offers reserve once even with no customer', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { t, quote, accept, wallet, settle } = await twoBuyers(resources)
+  const { owner, reader } = t.fixture
+  const one = await quote(owner)
+  const two = await quote(reader)
+  const results = await Promise.all([accept(one.id, owner), accept(two.id, reader)])
+  assert.deepEqual(results, [
+    { state: 'ok', number: 1 },
+    { state: 'ok', number: 1 },
+  ])
+  assert.deepEqual(await wallet(), { balance: 1000, reserved: 25 })
+  const orders = await t.admin.query<{ id: string }>(
+    "SELECT id FROM jobs.check_order WHERE state='accepted'",
+  )
+  assert.equal(orders.rows.length, 1)
+  await settle(orders.rows[0]!.id, 'failed', 'late')
+  assert.deepEqual(await accept(one.id, owner), results[0])
+  assert.deepEqual(await accept(two.id, reader), results[1])
+  assert.deepEqual(await wallet(), { balance: 1000, reserved: 0 })
+})
+
+await test('a check completed since the second offer opens without another reservation', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { t, quote, accept, send, receive, settle, wallet, input } = await twoBuyers(resources)
+  const { reader } = t.fixture
+  const first = await quote()
+  const second = await quote(reader)
+  const fresh = await quote(undefined, input({ fresh: true }))
+  assert.deepEqual(await accept(first.id), { state: 'ok', number: 1 })
+  for (const step of [1, 2, 3]) assert.equal(await receive((await send(first.id, step)).id), true)
+  assert.equal(await settle(first.id), 25)
+  assert.deepEqual(await accept(second.id, reader), { state: 'ok', number: 1 })
+  assert.deepEqual(await wallet(), { balance: 975, reserved: 0 })
+  assert.deepEqual(await accept(fresh.id), { state: 'ok', number: 2 })
+  assert.deepEqual(await accept(second.id, reader), { state: 'ok', number: 1 })
+  assert.deepEqual(await wallet(), { balance: 975, reserved: 25 })
 })

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { ProviderResponse } from '@crawlfoundry/core/providers'
 import { bingService, Fault, googleAccounts } from '@crawlfoundry/core'
 import { providerHub, providerSettingsService } from '@crawlfoundry/core/provider-settings'
 import { StorageError, type Principal } from '@crawlfoundry/database'
@@ -214,7 +215,7 @@ await test('the own website at Bing', async (suite) => {
   await suite.test('programs read, fetch and disconnect with their own rights', async () => {
     await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
     const { clientId, clientSecret: secret } = bingApp
-    const settings = providerSettingsService(t.app, key, providerHub(t.app, key))
+    const settings = providerSettingsService(t.app, key, providerHub(t.app, key), undefined, world.send)
     const saved = await settings.save(owner, {
       ...{ kind: 'bing', version: 0, settings: { clientId }, secret },
     })
@@ -311,4 +312,94 @@ await test('the own website at Bing', async (suite) => {
     assert.equal(await accounts(), 0)
     assert.equal((await service.read(owner, a)).connection, null)
   })
+})
+
+await test('Bing proves the saved revision only after the exchange', async () => {
+  await using t = await setup()
+  const { owner, other, a } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  const key = randomBytes(32)
+  const origin = 'https://app.example'
+  const hub = providerHub(t.app, key, { origin })
+  const probe = bingWorld()
+  const service = providerSettingsService(t.app, key, hub, undefined, probe.send)
+  const world = bingWorld()
+  let missing = false
+  const bing = bingService(t.app, origin, key, {
+    app: () => hub.profile().bing,
+    send: async (request) => (missing ? '{"access_token":"echo-this"}' : world.send(request)),
+  })
+  const save = async (version: number, secret: string) =>
+    service.save(owner, { kind: 'bing', version, settings: { clientId: bingApp.clientId }, secret })
+  const login = async () => {
+    const setup = await service.setup(owner, 'bing')
+    assert.doesNotMatch(JSON.stringify(setup), /echo-this|refresh-one|fixture-client-secret|access-one/)
+    return setup.steps.find((s) => s.id === 'login')
+  }
+  const begin = async () => {
+    const params = new URL((await bing.begin(owner, a, { shared: false })).url).searchParams
+    assert.equal(params.get('redirect_uri'), origin + '/api/v1/bing/callback')
+    return params.get('state') ?? ''
+  }
+  assert.deepEqual(await save(0, 'wrong-secret'), { ok: false, issue: 'invalid_client' })
+  assert.equal(hub.profile().bing, undefined)
+  assert.ok((await save(0, bingApp.clientSecret)).ok)
+  assert.deepEqual(await save(1, 'wrong-secret'), { ok: false, issue: 'invalid_client' })
+  const client = (await service.setup(owner, 'bing')).steps.find((s) => s.id === 'client')
+  assert.equal(client?.reason, 'invalid_client')
+  assert.ok(hub.profile().bing?.clientSecret === bingApp.clientSecret)
+  const unclear = providerSettingsService(t.app, key, hub, undefined, () =>
+    Promise.resolve('{"error":"unknown"}'),
+  )
+  assert.deepEqual(
+    await unclear.save(owner, {
+      kind: 'bing',
+      version: 1,
+      settings: { clientId: bingApp.clientId },
+      secret: 'ambiguous-answer',
+    }),
+    { ok: false, issue: 'check_inconclusive' },
+  )
+  probe.state.during = () => Promise.reject(new ProviderResponse(503))
+  assert.deepEqual(await save(1, 'offline-secret'), { ok: false, issue: 'check_unavailable' })
+  delete probe.state.during
+  assert.ok(hub.profile().bing?.clientSecret === bingApp.clientSecret)
+  // The provider may revoke a working pair after the free check.
+  world.state.during = () => Promise.reject(new ProviderResponse(401, '{"error":"invalid_client"}'))
+  assert.equal((await login())?.state, 'open')
+  assert.equal(world.calls.length, 0)
+  const state = await begin()
+  await assert.rejects(bing.finish(other, state, 'one'), code('forbidden'))
+  await bing.finish(owner, state, 'one')
+  delete world.state.during
+  assert.equal((await login())?.reason, 'invalid_client')
+  const pending = await begin()
+  assert.ok((await save(1, bingApp.clientSecret)).ok)
+  await assert.rejects(bing.finish(owner, pending, 'one'), code('forbidden'))
+  await bing.finish(owner, await begin(), null, 'redirect_uri_mismatch')
+  assert.equal((await login())?.reason, 'redirect_mismatch')
+  await bing.finish(owner, await begin(), null, 'access_denied')
+  assert.equal((await login())?.reason, 'cancelled')
+  // The browser of another manager cannot report a failure to the operator.
+  const appoint = 'UPDATE app.installation SET operator_id=$1'
+  await t.admin.query(appoint, [other.subject])
+  await bing.finish(owner, await begin(), null, 'redirect_uri_mismatch')
+  await t.admin.query(appoint, [owner.subject])
+  assert.equal((await login())?.reason, 'cancelled')
+  missing = true
+  await bing.finish(owner, await begin(), 'one')
+  assert.equal((await login())?.reason, 'missing_refresh')
+  missing = false
+  assert.equal((await bing.finish(owner, await begin(), 'empty')).outcome, 'missing')
+  const proof = await login()
+  assert.equal(proof?.state, 'done')
+  assert.ok(proof?.checkedAt)
+  assert.equal((await bing.finish(owner, await begin(), 'one')).outcome, 'connected')
+  assert.deepEqual(await login(), proof)
+  assert.deepEqual((await service.preview(owner, { kind: 'bing', clientId: null })).impact, {
+    accounts: 1,
+    connections: 1,
+  })
+  assert.ok((await save(2, bingApp.clientSecret)).ok)
+  assert.equal((await login())?.state, 'open')
 })

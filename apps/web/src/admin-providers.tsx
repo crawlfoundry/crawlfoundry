@@ -1,20 +1,22 @@
 import { useState } from 'react'
-import { Button, DataTable, Panel, State } from '@crawlfoundry/ui'
+import { Button, DataTable, Panel, State, type SymbolName } from '@crawlfoundry/ui'
 import type { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import type { ProviderKind, ProviderSetting } from '@crawlfoundry/contracts/provider-settings'
-import { mailState, marketDown, providerState } from './admin-checks.ts'
+import { githubState, mailState, marketDown, providerState, type Check } from './admin-checks.ts'
 import { ConnectEntry, LinkState, SourceDialog, liveLink } from './admin-connect.tsx'
 import { AgentModelsPanel } from './admin-agent-models.tsx'
-import { MailDialog } from './admin-mail.tsx'
 import { MarketNotice } from './admin-market.tsx'
 import { Refresh, Row, StateText, Two } from './admin-parts.tsx'
 import type { Admin } from './admin-state.ts'
 import type { Connect } from './connect-api.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import { SourceTable, useDataSources } from './data-sources.tsx'
-import { ProviderSetUp, providerKinds, providerNames } from './instance-providers.tsx'
+import { AccessSetUp } from './instance-providers.tsx'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
+import { providerKinds, providerNames } from './provider-store.ts'
+import { useGithubSetup } from './repository-api.ts'
+import { setupWords, type ProviderSetupWord } from './setup-words.ts'
 
 const uses: Record<ProviderKind, Label> = {
   dataforseo: 'adUseMarket',
@@ -27,8 +29,9 @@ const uses: Record<ProviderKind, Label> = {
   openrouter: 'adUseMany',
   crux: 'adUseSpeed',
   bing: 'adUseBing',
+  google: 'adUseGoogle',
 }
-const unpriced = new Set<string>(['autocomplete', 'crux', 'bing'] satisfies ProviderKind[])
+const unpriced = new Set<string>(['autocomplete', 'crux', 'bing', 'google'] satisfies ProviderKind[])
 // `answers`: replies of AI models bought from the balance or with the own keys below.
 type Line = { kind: ProviderKind | 'answers'; item: ProviderSetting | undefined }
 const limitOf = ({ item }: Line, key: string) => {
@@ -36,15 +39,46 @@ const limitOf = ({ item }: Line, key: string) => {
   return typeof value === 'number' ? value : 0
 }
 
-// The word leaves on a small screen, the name stays for assistive technology.
-function Edit({ stored, name, open }: { stored: boolean; name: string; open: () => void }) {
-  const { t } = useSessionPage()
-  const label = t(stored ? 'prvEdit' : 'prvSetUp')
+const acts = {
+  new: ['prvSetUp', 'plus'],
+  edit: ['prvEdit', 'settings'],
+  view: ['gdView', 'eye'],
+  next: ['next', 'next'],
+} as const satisfies Record<string, readonly [Label, SymbolName]>
+// An access that every website of the installation uses.
+function Access({
+  name,
+  use,
+  state,
+  known,
+  open,
+}: {
+  name: string
+  use: string
+  state: Check
+  known: boolean
+  open: () => void
+}) {
   return (
-    <Button icon={stored ? 'settings' : 'plus'} aria-label={label + ': ' + name} onClick={open}>
-      <span className="desktop">{label}</span>
+    <Row top={name} sub={use}>
+      <StateText check={state} />
+      <Edit act={known ? 'view' : 'new'} name={name} open={open} />
+    </Row>
+  )
+}
+// The word leaves on a small screen, the name stays for assistive technology.
+function Edit({ act, name, open }: { act: keyof typeof acts; name: string; open: () => void }) {
+  const { t } = useSessionPage()
+  const [word, icon] = acts[act]
+  return (
+    <Button icon={icon} aria-label={t(word) + ': ' + name} onClick={open}>
+      <span>{t(word)}</span>
     </Button>
   )
+}
+const actOf = ({ item }: Line) => {
+  // Stored without a limit: the way goes on where it stopped.
+  return item?.settings.monthlyLimitCents === 0 ? 'next' : item ? 'view' : 'new'
 }
 
 function BalanceState({ connect }: { connect: Connect }) {
@@ -56,9 +90,15 @@ function BalanceState({ connect }: { connect: Connect }) {
 
 // Every access of the installation in one place. What is set up comes first.
 export function AdminProviders({ admin }: { admin: Admin }) {
-  const { t, locale } = useSessionPage()
-  const [open, setOpen] = useState<ProviderKind | 'mail' | 'data' | 'answers'>()
+  const { t, locale, search, go } = useSessionPage()
+  const [open, setOpen] = useState<'data' | 'answers'>()
+  // The address names the open setup, so a reload and the way back from the provider end here again.
+  const word = setupWords.providers.find((item) => item === search.setup)
+  const show = (setup?: ProviderSetupWord, sheet?: number, replace = true) =>
+    go('/betreiber', { s: 'providers', ...(setup && { setup }), ...(sheet && { sheet }) }, replace)
+  const edit = (kind: ProviderSetupWord) => show(kind, undefined, false)
   const { providers, mail, connect } = admin
+  const { data: github } = useGithubSetup()
   const { view } = connect
   // SEO data comes from the balance. The own account rests meanwhile.
   const bought = view?.sources.data.source === 'connect'
@@ -109,8 +149,8 @@ export function AdminProviders({ admin }: { admin: Admin }) {
         <Button
           variant="ghost"
           icon="settings"
-          aria-label={t('prvEdit') + ': ' + t(providerNames[kind])}
-          onClick={() => setOpen(kind)}
+          aria-label={t('gdView') + ': ' + t(providerNames[kind])}
+          onClick={() => edit(kind)}
         />
       ),
       state: (
@@ -132,7 +172,13 @@ export function AdminProviders({ admin }: { admin: Admin }) {
     <ul className="ad-rows">
       {others.map(({ kind }) => (
         <Row key={kind} top={nameOf(kind)} sub={useOf(kind)}>
-          <Button icon="plus" onClick={() => setOpen(kind)}>
+          <Button
+            icon="plus"
+            aria-label={t('prvSetUp') + ': ' + nameOf(kind)}
+            onClick={() => {
+              if (kind !== 'answers') edit(kind)
+            }}
+          >
             {t('prvSetUp')}
           </Button>
         </Row>
@@ -220,7 +266,11 @@ export function AdminProviders({ admin }: { admin: Admin }) {
                   </Button>
                 )}
                 {!balance(kind) && kind !== 'answers' && (
-                  <Edit stored={!!item} name={t(providerNames[kind])} open={() => setOpen(kind)} />
+                  <Edit
+                    act={actOf({ kind, item })}
+                    name={t(providerNames[kind])}
+                    open={() => edit(kind)}
+                  />
                 )}
               </span>
             ),
@@ -268,27 +318,53 @@ export function AdminProviders({ admin }: { admin: Admin }) {
       {providers && (
         <AgentModelsPanel
           account={providers.items.find((item) => item.kind === 'openrouter')}
-          setUp={() => setOpen('openrouter')}
+          setUp={() => edit('openrouter')}
         />
       )}
       <Panel title={t('adConnections')}>
-        {mail ? (
-          <ul className="ad-rows">
-            <Row top={t('mailTitle')} sub={mail.host ?? t('mailOff')}>
-              <StateText check={mailState(mail)} />
-              <Edit stored={mail.configured} name={t('mailTitle')} open={() => setOpen('mail')} />
-            </Row>
-          </ul>
-        ) : (
-          unread
-        )}
+        <ul className="ad-rows">
+          {mail && (
+            <Access
+              name={t('mailTitle')}
+              use={mail.host ?? t(mail.connect ? 'mailViaConnect' : 'mailOff')}
+              state={mailState(mail)}
+              known={mail.configured}
+              open={() => edit('mail')}
+            />
+          )}
+          {providers &&
+            (['google', 'bing'] as const).map((kind) => (
+              <Access
+                key={kind}
+                name={t(kind === 'google' ? 'gxGoogle' : 'gxBing')}
+                use={t(uses[kind])}
+                state={providerState(itemOf(kind), file(kind))}
+                known={!!itemOf(kind) || file(kind)}
+                open={() => edit(kind)}
+              />
+            ))}
+          {github && (
+            <Access
+              name="GitHub"
+              use={t('adUseGithub')}
+              state={githubState(github)}
+              known={github.steps[0]?.state === 'done'}
+              open={() => edit('github')}
+            />
+          )}
+        </ul>
+        {(!mail || !providers) && unread}
       </Panel>
-      {open === 'mail' ? (
-        <MailDialog close={() => setOpen(undefined)} />
-      ) : open === 'data' || open === 'answers' ? (
-        <SourceDialog connect={connect} area={open} close={() => setOpen(undefined)} />
-      ) : (
-        open && <ProviderSetUp key={open} kind={open} close={() => setOpen(undefined)} />
+      {open && <SourceDialog connect={connect} area={open} close={() => setOpen(undefined)} />}
+      {word && providers && (
+        <AccessSetUp
+          key={word}
+          word={word}
+          returned={search.github}
+          sheet={Number(search.sheet) || undefined}
+          turn={(sheet) => show(word, sheet)}
+          close={() => show()}
+        />
       )}
     </>
   )

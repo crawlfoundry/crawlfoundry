@@ -1,11 +1,16 @@
-import type { CheckModule, CheckScope } from '@crawlfoundry/contracts/domain-checks'
+import {
+  checkRows,
+  checkPageSize,
+  type CheckModule,
+  type CheckScope,
+} from '@crawlfoundry/contracts/domain-checks'
 import { decimal, units } from './amount.ts'
 import { linkOffsetReach } from './providers/dataforseo-market.ts'
 import { products } from './providers/dataforseo-products.ts'
 
 // A check buys lists page by page under one agreed ceiling. This file only decides
 // what to ask for next. Sending, storing and settling belong to the purchase.
-export const pageSize = 1000
+export const pageSize = checkPageSize
 
 // What one module already holds. total stays null until the supplier named it.
 export type Held = {
@@ -40,9 +45,7 @@ const costOf = (module: CheckModule, rows: number) =>
 function open({ module, rows }: CheckScope['modules'][number], held: Held | undefined, size: number) {
   if (held?.ended) return 0
   const rest = Math.max(0, Math.min(rows, held?.total ?? rows) - (held?.received ?? 0))
-  // A token only continues the same query, so every further page of links asks for a
-  // full page. The supplier still charges only the rows it delivers.
-  return linkList(module) && (held?.token || rest > size) ? Math.ceil(rest / size) * size : rest
+  return checkRows(module, rest, size, !!held?.token)
 }
 // Past this point only a token of the supplier continues a list of links.
 const unreachable = (module: CheckModule, held?: Held) =>

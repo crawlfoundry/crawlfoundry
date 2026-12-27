@@ -141,8 +141,8 @@
   gap: 10px;
   min-width: 0;
 }
-.ac-agent[data-paused] {
-  opacity: 0.6;
+.ac-agent[data-paused] .cell-label {
+  color: var(--sub);
 }
 .ac-agent .ac-mark {
   width: 28px;
@@ -154,12 +154,6 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   max-width: 34ch;
-}
-.ac-model {
-  max-width: 190px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .ac-agents .btn.ac-budget-button {
   display: block;
@@ -241,6 +235,13 @@
 }
 .ac-logo.google {
   background: #4285f4;
+}
+.ac-runs-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
 }
 .ac-optional {
   margin: 6px 0 0;
@@ -352,19 +353,52 @@
 }
 @container action (width < 800px) {
   .ac-plan > .segment {
-    display: flex;
+    align-self: stretch;
   }
-  .ac-plan .segment .btn.ghost {
+  .ac-plan > .segment .btn.ghost {
     flex: 1 0 auto;
   }
-  .ac-board {
+  .ac-card.task-card {
+    grid-template-columns: minmax(0, 1fr) auto 30px;
+  }
+  .ac-card > .ac-by {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .ac-card > .ac-state {
+    grid-row: 3;
+    grid-column: 1;
+  }
+  .ac-card .btn.ac-next {
+    grid-row: 2 / span 2;
+    grid-column: 2 / -1;
+  }
+  .ac-card > .ac-more {
+    grid-column: 3;
+  }
+  /* The opened task takes the place of the list. */
+  .ac-plan .ln-duo.open {
     grid-template-columns: minmax(0, 1fr);
   }
-  .ac-board section[data-active='false'] {
+  .ac-plan .ln-duo.open > .ln-duo-list,
+  .ac-plan .ln-side .ln-shut {
     display: none;
   }
-  .ac-board ul {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  .ac-plan .ln-duo > .ln-side {
+    position: static;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+    border-left: 0;
+  }
+  .ac-plan .ln-side-head {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+  .ac-plan .ln-back {
+    display: inline-flex;
+    flex: 1 1 100%;
+    margin-left: -8px;
   }
   .ac-kpis,
   .ac-rights {
@@ -411,7 +445,7 @@
   }
 }
 @container action (width < 540px) {
-  .ac-plan .segment .btn.ghost {
+  .ac-plan > .segment .btn.ghost {
     flex: 1 1 42%;
     padding-inline: 4px;
   }
@@ -435,5 +469,41 @@
   }
   .ac-runs :is(th, td):first-child {
     width: 50%;
+  }
+  /* A run reads as a row of its own: who and when, then what came of it. */
+  .ac-agent-runs :is(table, tbody) {
+    display: block;
+  }
+  .ac-agent-runs thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .ac-agent-runs tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    padding: 12px var(--pad);
+  }
+  .ac-agent-runs tbody tr + tr {
+    border-top: 1px solid var(--line);
+  }
+  .ac-agent-runs tbody tr td {
+    width: auto;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .ac-agent-runs td.col-agent {
+    grid-area: 1 / 1;
+  }
+  .ac-agent-runs td.col-when {
+    grid-area: 1 / 2;
+  }
+  .ac-agent-runs td.col-result {
+    grid-area: 2 / 1 / auto / -1;
   }
 }

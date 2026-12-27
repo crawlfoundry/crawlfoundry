@@ -175,10 +175,10 @@ await test('dashboard and connections refresh selected sources only, preserve pa
       first.workspaceId,
   )
   const table = page.locator('.site-services')
-  // What failed is named at its service and leads to the affected website.
-  await page.locator('.services').getByRole('button', { name: '1 mit Problem' }).click()
-  await table.getByRole('button', { name: 'Mit Problem 1', pressed: true }).waitFor()
-  assert.equal(await table.getByRole('combobox', { name: 'Dienst' }).inputValue(), 'analytics')
+  // What failed is named at its service, and the list shows the affected website.
+  await page.locator('.services').getByText('1 mit Problem').waitFor()
+  await table.getByRole('button', { name: 'Mit Problem 1', exact: true }).click()
+  await table.getByRole('combobox', { name: 'Dienst' }).selectOption('analytics')
   await table.getByText('Antwortet nicht').waitFor()
   await screens('organization-connections-trouble')
   await table.getByRole('combobox', { name: 'Dienst' }).selectOption('')

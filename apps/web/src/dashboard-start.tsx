@@ -8,6 +8,7 @@ import { NewOrganizationDialog } from './new-organization.tsx'
 import { administered } from './new-site.tsx'
 import { FirstSiteDialog } from './onboarding.tsx'
 import { customerLabels } from './customers-data.ts'
+import { SetupResume, useOpenSetup } from './setup-resume.tsx'
 import { useOrganizationViews } from './organization-views.ts'
 
 // The dashboard before the first website: one question, and clients that were
@@ -18,6 +19,7 @@ export function DashboardStart() {
   const managed = administered(page)
   const { views } = useOrganizationViews()
   const away = useAway()
+  const setup = useOpenSetup()
   const [open, show] = useState(false)
   const canCreate = !!data.directory?.canCreate
   const start = managed.length > 0 || canCreate
@@ -29,6 +31,7 @@ export function DashboardStart() {
   return (
     <div className="stack">
       <PageHeader title={t('dashboard')} />
+      <SetupResume open={setup} />
       <EmptyState
         state={start ? 'start' : 'locked'}
         backdrop={
@@ -39,13 +42,21 @@ export function DashboardStart() {
           />
         }
         title={t(away.length ? 'arcNoActive' : managed.length ? 'dbStart' : 'noSites')}
-        note={away.length ? undefined : t(managed.length ? 'dbStartNote' : 'noAccess')}
+        note={
+          away.length
+            ? undefined
+            : t(setup.progress ? 'fsResumeSite' : managed.length ? 'dbStartNote' : 'noAccess')
+        }
         fine={away.length > 0 ? <ArchiveLink items={away} /> : undefined}
         action={
           start || tools ? (
             <>
               {start && (
-                <Button variant="primary" icon="plus" onClick={() => show(true)}>
+                <Button
+                  variant={setup.progress || setup.expected ? 'plain' : 'primary'}
+                  icon="plus"
+                  onClick={() => show(true)}
+                >
                   {t(managed.length ? 'addSite' : 'orgNewOwn')}
                 </Button>
               )}

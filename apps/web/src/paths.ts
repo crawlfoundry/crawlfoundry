@@ -2,7 +2,9 @@
 // state (route plus search) into readable paths and back. Addresses only select:
 // every identifier resolved here is authorized again by the server.
 import { searchSchema, type Route, type Search } from './context.ts'
-import { settingsIn, settingsParts } from './path-settings.ts'
+import { adminIn, adminParts, setupParts } from './path-admin.ts'
+import { settingsIn, settingsParts, siteSettingsIn, siteSettingsParts } from './path-settings.ts'
+import { isSetupPage } from './setup-words.ts'
 import {
   actionViews,
   auditViews,
@@ -16,7 +18,6 @@ import {
   orgAreas,
   overviewTabs,
   queryNames,
-  websiteSection,
   word,
   workspaceAreas,
   type Bag,
@@ -59,12 +60,19 @@ export const pathTable = [
   '/admin',
   '/admin/$section',
   '/admin/users/$user',
+  '/admin/payments/$setup',
+  '/admin/providers/$setup',
   // Former addresses of the operator's pages. They still open and are rewritten to /admin.
   '/operator',
   '/operator/$section',
   '/betreiber',
   '/betreiber/$section',
   '/start',
+  // The first setup of an installation. A visitor creates the account of the operator on /setup
+  // and /setup/account, the code from the terminal never stands in an address.
+  '/setup',
+  '/setup/$page',
+  '/setup/$page/$setup',
   '/invite',
   '/reset',
   '/email',
@@ -81,6 +89,7 @@ export const pathTable = [
   '/o/$org/reports',
   '/o/$org/settings',
   '/o/$org/settings/$section',
+  '/o/$org/settings/connections/$service',
   '/o/$org/settings/agents/$n',
   '/o/$org/settings/agents/keys',
   '/o/$org/trash',
@@ -152,6 +161,7 @@ export const pathTable = [
   '/o/$org/w/$ws/trash',
   '/o/$org/w/$ws/settings',
   '/o/$org/w/$ws/settings/$section',
+  '/o/$org/w/$ws/settings/connections/$service',
 ] as const
 
 // Secrets stand only behind the # and never reach a server log: /invite#<token>,
@@ -164,8 +174,6 @@ const resultViews: ReadonlySet<string> = new Set(searchSchema.shape.rsView.unwra
 // /o/<organization>/checks/17
 const isCheck = (parts: readonly string[]) =>
   parts.length === 4 && parts[2] === 'checks' && digits.test(parts[3] ?? '')
-// The opaque id of an account, as the sign-in creates it.
-const person = /^[A-Za-z0-9_-]{1,64}$/
 // A host of the competitor pool in a duel address.
 const host =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
@@ -277,6 +285,8 @@ function personalParts(
       return ['new']
     case '/start':
       return ['start']
+    case '/einrichtung':
+      return setupParts(rest, take)
     case '/einladung':
       return ['invite']
     case '/passwort':
@@ -289,24 +299,8 @@ function personalParts(
       const request = take('entry')
       return request && uuid.test(request) ? ['connect', request] : []
     }
-    case '/betreiber': {
-      // Any other section belonged to the former settings and opens the overview.
-      const section = take('s')
-      if (section === 'users') {
-        const user = text(rest.entry)
-        if (!user || !person.test(user)) return ['admin', 'users']
-        delete rest.entry
-        return ['admin', 'users', '~' + user]
-      }
-      return section === 'providers' ||
-        section === 'connect' ||
-        section === 'payments' ||
-        section === 'system' ||
-        section === 'organizations' ||
-        section === 'registration'
-        ? ['admin', section]
-        : ['admin']
-    }
+    case '/betreiber':
+      return adminParts(rest, take)
     case '/konto': {
       const section = take('s')
       if (section && word.test(section)) return ['account', section]
@@ -498,12 +492,8 @@ function workspaceParts(
       return competitorParts()
     case '/ki/prompts':
       return object('entry', 'document', ['ai', 'prompts'])
-    case '/einstellungen': {
-      const section = take('s')
-      if (section && word.test(section)) return ['settings', websiteSection(section)]
-      if (section) rest.s = section
-      return ['settings']
-    }
+    case '/einstellungen':
+      return siteSettingsParts(rest, take)
     case '/keywords':
       return researchParts()
     case '/domain': {
@@ -665,7 +655,7 @@ export function fromPath(pathname: string, params: URLSearchParams, book: Addres
       }
     }
   } else {
-    const [first, second, ...more] = personIn(parts, search)
+    const [first, second, ...more] = adminIn(parts, search)
     if (more.length) return { missing }
     const personal = personalRoute(first, second, search)
     if (!personal) return { missing }
@@ -676,13 +666,6 @@ export function fromPath(pathname: string, params: URLSearchParams, book: Addres
   return { state: { route, search: searchSchema.parse(search) }, missing }
 }
 
-// /admin/users/~<id> is the list of users with one person opened.
-function personIn(parts: string[], search: Bag) {
-  const [area, section, id = '', ...more] = parts
-  if (area !== 'admin' || section !== 'users' || id[0] !== '~' || !person.test(id.slice(1))) return parts
-  search.entry = id.slice(1)
-  return [area, section, ...more]
-}
 function personalRoute(
   first: string | undefined,
   second: string | undefined,
@@ -706,6 +689,11 @@ function personalRoute(
   }
   if (first === 'new' && !second) return '/organisation/neu'
   if (first === 'start' && !second) return '/start'
+  if (first === 'setup') {
+    // Any other page opens the setup where it goes on.
+    if (isSetupPage(second)) search.s = second
+    return '/einrichtung'
+  }
   if (first === 'invite' && !second) return '/einladung'
   if (first === 'reset' && !second) return '/passwort'
   if (first === 'email' && !second) return '/adresse'
@@ -948,9 +936,7 @@ function workspaceRoute(
     case 'trash':
       return a === undefined ? '/papierkorb' : undefined
     case 'settings':
-      if (b) return undefined
-      if (a) search.s = websiteSection(a)
-      return '/einstellungen'
+      return !c && siteSettingsIn(a, b, search) ? '/einstellungen' : undefined
     default:
       return undefined
   }

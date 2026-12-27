@@ -170,17 +170,23 @@ export function update(db: Database, actor: Principal, id: WorkspaceId, raw: Upd
     const { body, title, version } = await stored(tx, s, input.id)
     if (version !== input.version || !body.draft) throw new Fault('conflict')
     const sections = input.sections?.map((edit) => {
-      if (!('from' in edit))
+      if (!('from' in edit)) {
+        body.generatedText = false
         return {
           ...edit,
           source: reportText(body.language ?? 'de')('rpOwnText'),
           date: body.period.to,
         }
+      }
       const section = body.sections[edit.from]
       if (!section) throw new Fault('invalid_request')
       const { heading = section.heading, text = section.text, next = section.next } = edit
+      if (heading !== section.heading || text !== section.text || next !== section.next)
+        body.generatedText = false
       return { ...section, heading, text, ...(next !== undefined && { next }) }
     })
+    if ((input.intro ?? body.intro) !== body.intro || (input.title ?? title) !== title)
+      body.generatedText = false
     return store(tx, s, {
       id: input.id,
       version,
@@ -202,6 +208,7 @@ export function copy(db: Database, actor: Principal, id: WorkspaceId, raw: CopyR
   const input = CopyReport.parse(raw)
   return moduleCommand('reports', db, actor, WorkspaceId.parse(id), async (tx, s) => {
     const { body, title } = await stored(tx, s, input.from)
+    if ((input.title ?? title) !== title) body.generatedText = false
     return store(tx, s, {
       id: input.id,
       version: null,

@@ -5,6 +5,7 @@ import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { Operation } from '@crawlfoundry/contracts/audit'
 import { ActionPackage, SearchWorkPackage } from '@crawlfoundry/contracts/evidence'
 import { nextStep } from '../../apps/web/src/agent-plans.ts'
+import { pauseEnd } from '../../apps/web/src/agents-labels.ts'
 
 const workspaceId = WorkspaceId.parse(randomUUID())
 const now = Date.parse('2026-03-19T13:40:00Z')
@@ -134,4 +135,12 @@ await test('a search measurement has no technical verdict', () => {
     nextStep(SearchWorkPackage.parse({ ...search, after, state: 'improved' })),
     'apSearchResult',
   )
+})
+
+await test('a budget pause names the day it ends in the language of the page, unless that has passed', () => {
+  const until = Date.UTC(2027, 0, 1, 12)
+  assert.equal(pauseEnd('de', until, until - 1), '1.\u00a0Januar')
+  assert.equal(pauseEnd('en', until, until - 1), 'January\u00a01')
+  assert.equal(pauseEnd('de', until, until), undefined)
+  assert.equal(pauseEnd('de', null), undefined)
 })

@@ -1,3 +1,4 @@
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { KeywordDelivery } from '@crawlfoundry/contracts/keyword-orders'
@@ -132,7 +133,8 @@ export const statedReply = JSON.stringify({
 type System = Awaited<ReturnType<typeof setup>>
 type Hooks = {
   domainRows?: number | null
-  accountCheck?: () => Promise<void>
+  // Runs before the free account check is answered. A text replaces the answer.
+  accountCheck?: () => Promise<string | void> | string
   // Called for each paid POST before the reply. Returns the reply or throws.
   dataforseo?: (request: ProviderRequest, reply: () => string) => Promise<string>
   ai?: (request: ProviderRequest, reply: () => string) => Promise<string>
@@ -171,7 +173,7 @@ export async function world(t: System, hooks: Hooks = {}): Promise<World> {
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   const key = randomBytes(32)
   const hub = providerHub(t.app, key)
-  const providers = providerSettingsService(t.app, key, hub)
+  const providers = providerSettingsService(t.app, key, hub, modelProbe)
   const saves = [
     {
       kind: 'dataforseo' as const,
@@ -221,7 +223,7 @@ export async function world(t: System, hooks: Hooks = {}): Promise<World> {
     dataforseo: (request: ProviderRequest) => {
       supplier.push(request)
       if (request.url.endsWith('/appendix/user_data'))
-        return Promise.resolve(hooks.accountCheck?.()).then(() => priceReply())
+        return Promise.resolve(hooks.accountCheck?.()).then((reply) => reply ?? priceReply())
       const reply = () => overview(request)
       return hooks.dataforseo ? hooks.dataforseo(request, reply) : Promise.resolve(reply())
     },

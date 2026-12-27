@@ -1,0 +1,442 @@
+/* Own pictures of the guided setups and what their fields add to the window. */
+/* The stored value stands in the empty field. */
+.guide .guide-field:is(.ok, .bad) input::placeholder {
+  color: var(--fg);
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-weight: 500;
+}
+
+.guide-sheet > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 16px;
+}
+.guide-sheet > header > span {
+  color: var(--teal);
+  font-size: 13px;
+  font-weight: 560;
+}
+.guide-sheet.note p {
+  font-size: 16px;
+  font-weight: 520;
+}
+/* An email of this installation, as whoever gets it sees it. */
+.guide-letter {
+  border-color: var(--line);
+}
+.guide-letter.ok {
+  border-color: var(--teal);
+}
+.guide-letter > header {
+  justify-content: flex-start;
+}
+.guide-letter > header > span {
+  display: grid;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 11px;
+  background: var(--soft);
+}
+.guide-letter > header > div {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.guide-letter > header > div > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guide-letter > header > div > span,
+.guide-letter time {
+  color: var(--muted);
+  font-size: 13px;
+}
+.guide-letter time {
+  align-self: flex-start;
+}
+.guide-letter > strong {
+  font-size: 17px;
+}
+.guide-letter u {
+  width: 92%;
+  height: 9px;
+  border-radius: 5px;
+  background: var(--soft);
+}
+.guide-letter u:nth-of-type(2) {
+  width: 78%;
+}
+.guide-letter u:nth-of-type(3) {
+  width: 40%;
+}
+.guide-sums {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.guide-sums span {
+  padding: 11px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 560;
+  text-align: center;
+}
+.guide-sums .on {
+  border-color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--fg);
+}
+.guide-pay {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.guide .guide-pay b {
+  flex: none;
+  padding: 9px 16px;
+  border-radius: 9px;
+  background: var(--fg);
+  color: var(--surface);
+  font-weight: 600;
+}
+
+/* An invoice that fills up while its seller is entered. */
+.guide-address {
+  display: grid;
+  gap: 2px;
+  min-height: 92px;
+  align-content: start;
+}
+.guide-address > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guide-gap {
+  display: inline-block;
+  width: 160px;
+  height: 9px;
+  border-radius: 5px;
+  background: var(--fg);
+  opacity: 0.1;
+}
+.guide-gap.short {
+  width: 100px;
+}
+.guide .guide-bill {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.guide-bill > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.guide-bill dt {
+  color: var(--sub);
+}
+.guide-bill dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.guide-bill > :last-child {
+  font-weight: 600;
+}
+.guide-switches {
+  display: grid;
+  gap: 12px;
+}
+/* One sign-in for the whole organization. */
+.guide-share {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.guide-share > label {
+  display: grid;
+  gap: 2px;
+  cursor: pointer;
+}
+.guide-share span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* The first numbers of a service, right after it was connected. */
+.guide-figures {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+}
+.guide-figures > div {
+  --ink: var(--viz-source-visitors);
+
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-height: 0;
+  padding: 22px 32px 0;
+  overflow: hidden;
+}
+.guide-figures > div[data-kind='search'] {
+  --ink: var(--viz-source-search-clicks);
+}
+.guide-figures > div + div {
+  border-top: 1px solid var(--edge);
+}
+.guide-figures span {
+  font-size: 14px;
+  font-weight: 600;
+}
+.guide-figures strong {
+  font-size: 32px;
+  font-weight: 650;
+  line-height: 1.15;
+}
+.guide-figures small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.guide-figures svg {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: min(118px, 46%);
+}
+.guide-figures polygon {
+  fill: color-mix(in srgb, var(--ink) 24%, transparent);
+}
+.guide-figures polyline {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2px;
+}
+
+/* The card for a test purchase looks the same in every color scheme. */
+.guide-card {
+  place-self: center;
+  display: grid;
+  align-content: space-between;
+  gap: 14px;
+  width: min(372px, calc(100% - 48px));
+  max-height: calc(100% - 28px);
+  aspect-ratio: 1.66;
+  padding: 24px 26px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, #2b4c9a, #16264d 75%);
+  box-shadow: 0 16px 40px #0005;
+  color: #fff;
+}
+.guide-chip {
+  width: 42px;
+  height: 30px;
+  border-radius: 7px;
+  background: linear-gradient(120deg, #f2d798, #c49a4e);
+}
+.guide .guide-card > .guide-copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font:
+    500 20px 'IBM Plex Mono',
+    ui-monospace,
+    monospace;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+}
+.guide .guide-card > .guide-copy svg {
+  width: 18px;
+  height: 18px;
+  color: inherit;
+}
+.guide-card dl {
+  display: flex;
+  gap: 24px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.guide-card dt {
+  color: #b9c8ee;
+}
+.guide-card dd {
+  margin: 0;
+  font-weight: 560;
+}
+
+@media (max-width: 690px) {
+  /* A few rows need no frame around empty space. */
+  .guide-stage:has(.choice-rows) {
+    align-self: start;
+  }
+  .guide-figures {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    grid-auto-rows: auto;
+  }
+  .guide-figures > div {
+    padding: 14px var(--x) 0;
+  }
+  .guide-figures > div + div {
+    border-top: 0;
+    border-left: 1px solid var(--edge);
+  }
+  .guide-figures strong {
+    font-size: 26px;
+  }
+  .guide-figures svg {
+    height: 52px;
+  }
+  .guide-mask {
+    left: 14px;
+    max-width: calc(100% - 160px);
+  }
+  .guide-card {
+    width: min(320px, calc(100% - 48px));
+    padding: 18px 20px;
+  }
+  .guide .guide-card > .guide-copy {
+    font-size: 17px;
+  }
+}
+
+/* What the accounts of the installation deliver. */
+.guide .guide-shows,
+.guide .guide-ideas {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guide-shows li {
+  display: grid;
+  gap: 1px;
+}
+.guide-shows strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.guide-shows span {
+  color: var(--sub);
+  font-size: 13px;
+}
+.guide-shows [data-off] strong {
+  color: var(--sub);
+  font-weight: 400;
+}
+.guide .guide-ideas {
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+.guide-ideas li {
+  padding: 9px 0;
+  font-size: 14px;
+}
+.guide-ideas li + li {
+  border-top: 1px solid var(--line);
+}
+.guide-usage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  font-size: 14px;
+}
+.guide-usage > :nth-child(2) {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.guide-usage progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--strong) 45%, transparent);
+}
+.guide-usage progress::-webkit-progress-bar {
+  background: transparent;
+}
+.guide-usage progress::-webkit-progress-value {
+  border-radius: 3px;
+  background: var(--primary);
+}
+.guide-usage progress::-moz-progress-bar {
+  background: var(--primary);
+}
+.guide .btn.guide-more {
+  justify-self: start;
+  margin-left: -9px;
+  color: var(--sub);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.guide-mail {
+  color: var(--sub);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* The agreement stands out as one thing to decide. */
+.guide-consent {
+  padding: 16px 18px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+}
+.guide-consent .check-control {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 6px 12px;
+  font-size: 15px;
+  font-weight: 560;
+  line-height: 1.45;
+}
+.guide-consent .check-control > .sub {
+  grid-column: 2;
+  font-weight: 400;
+}
+/* In place of the picture the rows reach from edge to edge like any other list there. */
+.guide-list .choice-rows {
+  align-content: start;
+  gap: 0;
+}
+.guide-list .choice-rows > div {
+  border-width: 0 0 1px;
+  border-radius: 0;
+}
+.guide-list .choice-rows label {
+  gap: 2px 14px;
+  min-height: 58px;
+  padding-inline: 20px;
+}
+/* The heading already asks the question. */
+:is(.guide-do, .guide-list) .choice-rows > legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

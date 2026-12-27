@@ -43,7 +43,7 @@ export const agentLimits = {
 // The four base roles of the earlier product. Specialists filter a base role.
 export const AgentRole = z.enum(['strategist', 'watcher', 'maker', 'reviewer'])
 export type AgentRole = z.infer<typeof AgentRole>
-// The most one scheduled run may cost.
+// Shared ceiling for scheduled and manual starts.
 export const runMaximumCents = {
   strategist: 500,
   watcher: 300,
@@ -231,6 +231,19 @@ export const ModelName = z
   .min(1)
   .max(100)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/)
+export const AgentRates = z.strictObject({
+  eurPerUsd: z.string(),
+  inputUsdPer1M: z.string(),
+  outputUsdPer1M: z.string(),
+})
+export const AgentConnectQuote = z.strictObject({
+  model: ModelName,
+  markupPercent: z.int().nonnegative(),
+  rates: AgentRates.extend({
+    tariff: z.string().regex(/^[0-9a-f]{64}$/),
+    fetchedAt: at,
+  }).optional(),
+})
 export const FixedModel = z.strictObject({
   provider: ModelProvider,
   model: ModelName,
@@ -276,6 +289,7 @@ export const Agent = z.strictObject({
   pace: Pace,
   state: AgentState,
   pausedBy: PausedBy.nullable(),
+  budgetPauseUntil: at.nullable().optional(),
   budgetCents: cents,
   model: ModelPolicy,
   revision: z.int().positive(),

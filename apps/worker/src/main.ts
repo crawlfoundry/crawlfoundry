@@ -4,7 +4,7 @@ import { AutocompleteConfig } from '@crawlfoundry/core/providers'
 import { cloudMarketAccount } from '@crawlfoundry/core/cloud-metrics'
 import { cloudKeywordSource } from '@crawlfoundry/core/dataforseo'
 import { mountedSupplier, readSupplierSecret } from '@crawlfoundry/core/market-supplier-secret'
-import { linkUpkeep } from '@crawlfoundry/core/connect-installation'
+import { connectMailDispatch, linkUpkeep } from '@crawlfoundry/core/connect-installation'
 import { agentKeyMode, providerHub } from '@crawlfoundry/core/provider-settings'
 import { redeliverFromHub, selectedOrder } from './redeliver.ts'
 import { repositorySource } from '@crawlfoundry/core/repository-read'
@@ -87,7 +87,13 @@ async function startMarket(db: WorkerDatabase) {
     const providerKey = await mountedMailKey('/run/secrets/providers-key')
     const hub = providerHub(db, { providerKey })
     await hub.refresh()
-    return runInstallationSupplier(db, hub, research, linkUpkeep(db, providerKey))
+    return runInstallationSupplier(
+      db,
+      hub,
+      research,
+      linkUpkeep(db, providerKey),
+      connectMailDispatch(db, providerKey),
+    )
   }
   const config = await mountedSupplier(
     process.env,
@@ -134,7 +140,12 @@ async function main() {
   const role = task === 'agent' && agentKeyMode() === 'isolated' ? 'agent' : 'worker'
   const credentials = await configuration(role)
   assertMarketMode(credentials.serviceMode, process.env, task)
-  const db = await openDatabase({ ...credentials, role, policy, ...(task === 'market' && { task }) })
+  const db = await openDatabase({
+    ...credentials,
+    role,
+    policy,
+    ...((task === 'market' || task === 'suggestions') && { task }),
+  })
   if (task === 'redeliver') {
     try {
       if (process.env.CF_MARKET_MODE !== 'installation') throw new Error('Missing installation profile')

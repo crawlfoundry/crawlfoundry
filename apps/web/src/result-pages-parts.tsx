@@ -17,9 +17,14 @@ export function Refused({ query }: { query: { error: unknown; refetch: () => Pro
 }
 
 // The own place, its colour is the rating. Not found is a finding too, not a gap.
-export function OwnPosition({ position, depth }: Pick<ResultRow, 'position' | 'depth'>) {
+export function OwnPosition({
+  position,
+  depth,
+  unknown,
+}: Pick<ResultRow, 'position' | 'depth' | 'unknown'>) {
   const { t } = usePage()
   if (position !== null) return <Num text={String(position)} tone={positionTone(position)} />
+  if (unknown?.length) return <Num text="–" title={t('srpUnreadable', { n: unknown[0]! })} />
   return depth > 0 ? (
     <Num text={t('srpOver', { depth })} tone="bad" title={t('srpNotFound', { depth })} />
   ) : (

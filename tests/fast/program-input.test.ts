@@ -5,15 +5,15 @@ import { AgentArea, AgentRight, describedBy } from '@crawlfoundry/contracts/agen
 import { KeywordFilter } from '@crawlfoundry/contracts/agent/keywords'
 import { Problem } from '@crawlfoundry/contracts/errors'
 import { Fault } from '@crawlfoundry/core'
-import { capabilities } from '@crawlfoundry/server/capabilities'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import {
   once,
   pointed,
   terse,
   toolSchema,
   type JsonSchema,
-} from '../../apps/server/src/capabilities/schemas.ts'
-import { agentTools } from '../../apps/server/src/capabilities/tools.ts'
+} from '@crawlfoundry/core/capabilities/schemas'
+import { agentTools } from '@crawlfoundry/core/capabilities/tools'
 import { toolFailure } from '../../apps/server/src/mcp-errors.ts'
 import { input, programInput } from '../../apps/server/src/transport.ts'
 

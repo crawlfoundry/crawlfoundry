@@ -5,6 +5,7 @@ import {
   PaymentAccountResult,
   PaymentBoard,
   PaymentDocument,
+  PaymentSetups,
   PaymentStatus,
   PaymentView,
   RefundAnswer,
@@ -12,6 +13,7 @@ import {
   TransferPrice,
   TransferResult,
   type BankTransfer,
+  type CheckPaymentAccount,
   type PaymentCommand,
   type RefundRequest,
   type SavePaymentAccount,
@@ -54,6 +56,11 @@ export function operatorPayments(session: string) {
   const payments = api.operator.payments
   return {
     board: (signal: AbortSignal) => read(payments.$get({}, { headers, init: { signal } }), PaymentBoard),
+    // The steps of every access, as far as the server has confirmed them.
+    setups: () => read(payments.setup.$get({}, { headers }), PaymentSetups),
+    // Free. Without a key it looks at the stored access again.
+    check: (json: CheckPaymentAccount) =>
+      read(payments.check.$post({ json }, { headers }), PaymentAccountResult),
     save: (json: SavePaymentAccount) =>
       read(payments.account.$post({ json }, { headers }), PaymentAccountResult),
     command: (json: PaymentCommand) =>

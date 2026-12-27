@@ -30,6 +30,8 @@ import {
   lineKey,
   moduleCard,
   presentParts,
+  pageHost,
+  pageRows,
   rankedRows,
   readDocs,
   showOverview,
@@ -66,7 +68,13 @@ function progress(modules: Answer[], statuses: Answer[], aimed: TargetLists) {
   }
 }
 
-export function useShared(domain: string, market: Market, span: number, target?: MarketTarget) {
+export function useShared(
+  domain: string,
+  market: Market,
+  span: number,
+  choose: () => void,
+  target?: MarketTarget,
+) {
   const { site, locale, generation } = usePage()
   const api = useProfileApi()
   const pool = usePoolApi()
@@ -237,6 +245,7 @@ export function useShared(domain: string, market: Market, span: number, target?:
   const gapStatus = (rival: string): CardStatus =>
     moduleCard(moduleList.filter((m) => m.module === 'gap' && m.rival === rival))
   const state = progress(modules, statuses, aimed)
+  const mixed = useMemo(() => multipleHosts(docs, ranked), [docs, ranked])
   return {
     domain,
     // One folder or page of the domain. Cards of the whole domain say so in their title.
@@ -249,6 +258,7 @@ export function useShared(domain: string, market: Market, span: number, target?:
     today,
     docs,
     ranked,
+    multipleHosts: mixed,
     rivals,
     compared,
     states,
@@ -272,6 +282,8 @@ export function useShared(domain: string, market: Market, span: number, target?:
     trends,
     ...{ failed: state.failed, loading: state.loading || !!extra?.loading },
     groups,
+    choose,
+    statusList,
     canBuy: statusList.some((s) => s.canBuy),
     // Why the person cannot fetch: no data provider or no right to buy.
     blocked: statusList.find((s) => s.blocked)?.blocked ?? null,
@@ -330,17 +342,28 @@ export function useShared(domain: string, market: Market, span: number, target?:
     },
   }
 }
+function multipleHosts(docs: Docs, rows: ReturnType<typeof rankedRows>) {
+  const hosts = new Set(rows.map((row) => row.host.replace(/^www\./, '')))
+  for (const page of pageRows(docs)) hosts.add(pageHost(page.url))
+  return hosts.size > 1
+}
 export type Shared = ReturnType<typeof useShared>
 
 // The same page with the lists of the chosen supplier. Everything it does not deliver stays.
 export function shownOf(shared: Shared, overview: boolean): Shared {
   const { supplied, domain } = shared
-  if (supplied?.main !== 'seranking' || (supplied.held && !overview)) return shared
+  if (!supplied) return shared
+  if (supplied.main !== 'seranking' || (supplied.held && !overview)) {
+    const history = supplied.main === 'seranking' ? supplied.docs.history : supplied.beside.history
+    return !shared.docs.history && history ? { ...shared, docs: { ...shared.docs, history } } : shared
+  }
   const { docs, data } = supplied
+  const ranked = rankedRows(docs.ranked)
   return {
     ...shared,
     ...{ docs, foreign: !!data?.keywords },
-    ranked: rankedRows(docs.ranked),
+    ranked,
+    multipleHosts: multipleHosts(docs, ranked),
     rivals: rivalCandidates(docs, domain),
   }
 }

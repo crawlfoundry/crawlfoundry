@@ -1,3 +1,4 @@
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -50,7 +51,7 @@ await test('starting without the removed account closes only expired orders, eve
   await db.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   const key = randomBytes(32)
   const hub = providerHub(t.app, key)
-  const service = providerSettingsService(t.app, key, hub)
+  const service = providerSettingsService(t.app, key, hub, modelProbe)
   const saved = await service.save(owner, {
     kind: 'dataforseo',
     version: 0,

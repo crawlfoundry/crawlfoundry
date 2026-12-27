@@ -1,9 +1,12 @@
 // The side of the installation. Pairing, signed calls and a Transport that the
 // existing supplier adapters use unchanged.
+import type { TextRequest } from './texts.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   CloseReply,
+  ConnectMailReply,
+  type ConnectMail,
   LinkStatus,
   LinkUses,
   OpenReply,
@@ -15,6 +18,7 @@ import {
   type LinkCall,
   type RefusalReason,
 } from '@crawlfoundry/contracts/connect-link'
+import { PlatformCatalog } from '@crawlfoundry/contracts/agent-model-catalog'
 import { CreditTariff } from '@crawlfoundry/contracts/supplier-contract'
 import { digest } from '../digest.ts'
 import { ProviderError, Unsettled, type PartReason } from '../fault.ts'
@@ -26,9 +30,11 @@ export const chatUrl = 'https://openrouter.ai/api/v1/chat/completions'
 export type Post = (
   path: '/v1/pair' | '/v1/link',
   body: unknown,
+  signal?: AbortSignal,
 ) => Promise<{ status: number; body: unknown }>
 type Pinned = { publicKey: string }[]
 export class RelayUnavailable extends Error {}
+class UnsupportedCall extends RelayUnavailable {}
 export class RelayRefused extends ProviderError {
   readonly reason: RefusalReason
   constructor(reason: RefusalReason) {
@@ -44,6 +50,7 @@ export const partReason = (reply: Exclude<PartReply, { state: 'answered' }>): Pa
 
 function opened(pinned: Pinned, nonce: string, { status, body }: { status: number; body: unknown }) {
   // Without a valid signature nothing in a reply counts, not even a refusal.
+  if (status === 400) throw new UnsupportedCall('400')
   if (status !== 200) throw new RelayUnavailable(String(status))
   const { reply, key, signature } = SignedReply.parse(body)
   const pin = pinned.find((p) => keyHash(p.publicKey) === key)
@@ -113,8 +120,9 @@ export function linkClient(
   { clock = Date.now, wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms)) } = {},
 ) {
   let skew = 0
-  async function call<T>(schema: z.ZodType<T>, action: LinkCall): Promise<T> {
+  async function call<T>(schema: z.ZodType<T>, action: LinkCall, signal?: AbortSignal): Promise<T> {
     for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) throw new RelayUnavailable('timeout')
       const envelope = {
         link: link.link,
         installation: link.installation,
@@ -127,7 +135,11 @@ export function linkClient(
       const reply = opened(
         pinned,
         envelope.nonce,
-        await post('/v1/link', { envelope, signature: signed(link.key, contexts.call, envelope) }),
+        await post(
+          '/v1/link',
+          { envelope, signature: signed(link.key, contexts.call, envelope) },
+          signal,
+        ),
       )
       if (attempt === 0 && z.object({ state: z.literal('clock') }).safeParse(reply.body).success) {
         skew = reply.at - clock()
@@ -154,17 +166,28 @@ export function linkClient(
   }
   const state = z.object({ state: z.string() })
   return {
-    status: (confirmedEpoch = false) =>
-      call(LinkStatus, { action: 'status', ...(confirmedEpoch && { confirmedEpoch }) }),
+    status: (confirmedEpoch = false, signal?: AbortSignal) =>
+      call(LinkStatus, { action: 'status', ...(confirmedEpoch && { confirmedEpoch }) }, signal),
+    mailReady: () => call(z.boolean(), { action: 'mail-ready' }),
+    mail: (notice: ConnectMail) => call(ConnectMailReply, notice),
+    agentModels: (signal?: AbortSignal) =>
+      call(PlatformCatalog.nullable(), { action: 'agent-models' }, signal).catch((error: unknown) => {
+        if (error instanceof UnsupportedCall) return null
+        throw error
+      }),
     ranking: () => call(CreditTariff.nullable(), { action: 'ranking' }),
     uses: () => call(LinkUses, { action: 'uses' }),
     rotate: async (next: Identity) =>
       (await call(state, { action: 'rotate', publicKey: next.publicKey })).state,
     leave: async () => (await call(state, { action: 'leave' })).state,
-    price: (usd: string[]) => call(z.union([PriceReply, OpenReply]), { action: 'price', usd }),
+    price: (usd: string[], signal?: AbortSignal) =>
+      call(z.union([PriceReply, OpenReply]), { action: 'price', usd }, signal),
     open: (order: Omit<Extract<LinkCall, { action: 'open' }>, 'action'>) =>
       patient(OpenReply, { action: 'open', ...order }),
     close: (operation: string) => patient(CloseReply, { action: 'close', operation }),
+    agentTurn: (turn: Extract<LinkCall, { action: 'agent-turn' }>) => call(PartReply, turn),
+    sendText: (operation: string, path: TextRequest['path'], body: unknown, part = 1) =>
+      call(PartReply, { action: 'send', operation, part, path, body }),
     part: (
       action: Extract<LinkCall, { action: 'send' | 'fetch' | 'read' }>,
       again?: () => Promise<boolean>,

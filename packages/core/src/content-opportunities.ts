@@ -31,7 +31,14 @@ import {
 } from '@crawlfoundry/database'
 import { decided, inventory, isLeft, optional, pagePath, type Inventory, type Page } from './content.ts'
 import { filler, stem } from './content-facts.ts'
-import { days, scoreChange, scoreContent, scoreVersion, unscored } from './content-score.ts'
+import {
+  days,
+  queryCoverage,
+  scoreChange,
+  scoreContent,
+  scoreVersion,
+  unscored,
+} from './content-score.ts'
 import { readingMetrics } from './keyword-discovery-sources.ts'
 import { moduleQuery } from './modules.ts'
 
@@ -42,6 +49,7 @@ const partValues = (parts: ReturnType<typeof scoreContent>['parts']) =>
 const queriesOf = (search: PageSearch) =>
   search.matches
     .filter((m) => m.query.impressions)
+    .sort((a, b) => b.query.clicks - a.query.clicks || b.query.impressions - a.query.impressions)
     .slice(0, 5)
     .map(({ query }) => ({ name: query.name, impressions: query.impressions }))
 
@@ -105,13 +113,20 @@ export async function pageScore(tx: Tx, s: Scope, site: Inventory, pageId: UrlId
   const page = site.pages.find((p) => p.urlId === pageId)
   if (!page || !site.basis.audit) return undefined
   const read = await readings(tx, s, site, pageId)
-  const { current, now, history, trend } = read(page, site.search.values(page.path))
+  const search = site.search.values(page.path)
+  const { current, now, history, trend } = read(page, search)
   const seen = (at: number | null | undefined) => (at == null ? null : instant(at))
   const { version, score, measured, provisional, unscored, reason, parts, steps } = current
   return {
     ...{ version, score, measured, provisional, unscored, reason, parts, steps },
     ...trend,
     pageId,
+    auditId: site.basis.audit.auditId,
+    coverage: queryCoverage(
+      now?.title ?? page.facts?.title ?? null,
+      now?.text ?? null,
+      search.matches.map(({ query }) => query),
+    ),
     url: page.url,
     at: instant(site.basis.audit.checkedAt),
     changedAt: seen(now?.changedAt),
@@ -216,7 +231,7 @@ export function uncovered(site: Inventory, keywords: readonly content.Target[]) 
       .sort((a, b) => a.size - b.size)
     const [first] = groups
     if (!first || [...first].some((path) => groups.every((group) => group.has(path)))) continue
-    missing.set(key, keyword)
+    if (!missing.has(key)) missing.set(key, keyword)
   }
   return [...missing].flatMap(([key, keyword]) => (matched.has(key) ? [] : [keyword]))
 }
@@ -289,13 +304,18 @@ function pageRow(seen: Seen, site: Inventory, noSearch: MissingReason): Opportun
     potentialReason: potential === null ? (searchReason ?? 'no_comparison') : null,
   }
 }
-function missingRow({ phrase, figures }: content.Target, noVolume: MissingReason): Opportunity {
+function missingRow(
+  { phrase, figures, keywordId, market }: content.Target,
+  noVolume: MissingReason,
+): Opportunity {
   const metrics = readingMetrics(figures)
   return {
     ...{
       primary: 'missing',
       left: false,
       keyword: phrase,
+      keywordId,
+      market,
       title: null,
       url: null,
       pageId: null,
@@ -329,7 +349,7 @@ function unseenRow(
     ...{ score: null, version: scoreVersion, provisional: true, measured: 0, unscored: null },
     ...{ reason: 'not_measured', change: null, comparisonReason: 'no_comparison' },
     values: partValues([]),
-    keyword: data.matches[0]?.query.name ?? null,
+    keyword: queriesOf(data)[0]?.name ?? null,
     clicks: row?.clicks ?? null,
     clickHistory:
       row && previous && report?.previous
@@ -426,7 +446,7 @@ function groups({ pages, basis }: Inventory, saved: readonly unknown[] | undefin
 }
 
 function sorted(rows: Opportunity[], { sort: key = 'potential', direction }: OpportunityFilter) {
-  const down = direction ? direction === 'desc' : key === 'potential' || key === 'clicks'
+  const down = direction ? direction === 'desc' : ['potential', 'clicks', 'volume'].includes(key)
   const by = (row: Opportunity) => (key === 'title' ? (row.title ?? row.keyword) : row[key])
   const name = (row: Opportunity) => row.url ?? row.keyword ?? ''
   // Small websites have few estimates. Pages with a reason and many searches still come first.
@@ -471,6 +491,7 @@ export function contentOpportunities(
     const total = summing(site)
     const rows: Opportunity[] = []
     const add = (row: Opportunity) => {
+      if (filter.path && (!row.url || pagePath(site, row.url) !== filter.path)) return
       if (term && ![row.title, row.url, row.keyword].some((v) => v?.toLowerCase().includes(term))) return
       if (filter.maxScore !== undefined && (row.score === null || row.score > filter.maxScore)) return
       found.count(row)

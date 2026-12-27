@@ -25,12 +25,11 @@ import { shownMeasures } from './goals-data.ts'
 import { GoalFlow } from './goals-flow.tsx'
 import { GoalLists } from './goals-lists.tsx'
 import { GoalTiles } from './goals-tiles.tsx'
-import { GooglePicker } from './google-picker.tsx'
+import { useConnect, windowOf } from './connect-visit.ts'
 import { useSource } from './overview-sources.ts'
 import { defaultStep, periodStep } from './period.ts'
 import { sourceName } from './source-info.tsx'
 import { SourceStatus } from './source-install.tsx'
-import { SourcePicker } from './source-picker.tsx'
 import { sourcePeriods, useStoredPeriod } from './window-report.tsx'
 
 type Head = (period: boolean) => ReactNode
@@ -89,10 +88,9 @@ function Shape() {
 // No source, or one that knows no goals. It is connected right here.
 function Unconnected({ state }: { state: SourceState }) {
   const { t } = usePage()
-  const [open, setOpen] = useState(false)
+  const connect = useConnect()
   const { source, canManage } = state
   const lock = useLocked(!canManage, 'settings')
-  const close = () => setOpen(false)
   return (
     <>
       <EmptyState
@@ -103,19 +101,13 @@ function Unconnected({ state }: { state: SourceState }) {
         ask={lock.ask}
         action={
           canManage ? (
-            <Button variant="primary" icon="link" onClick={() => setOpen(true)}>
-              {t(source ? 'glSwitch' : 'glConnect')}
+            <Button variant="primary" icon="link" onClick={() => connect('google', { provider: 'ga4' })}>
+              {t(source ? 'glSwitch' : 'gcConnect')}
             </Button>
           ) : undefined
         }
         fine={canManage ? t('esFree') : undefined}
       />
-      {open &&
-        (source ? (
-          <SourcePicker state={state} close={close} complete={close} />
-        ) : (
-          <GooglePicker provider="ga4" state={state} close={close} complete={close} />
-        ))}
     </>
   )
 }
@@ -140,6 +132,9 @@ function Stand({ report, readAt }: { report: GoalReport; readAt: number | null }
 
 function View({ state, head }: { state: SourceState; head: Head }) {
   const { t, search, path, go } = usePage()
+  const connect = useConnect()
+  const { source, canManage } = state
+  const fix = source && canManage ? () => connect(...windowOf(source.provider)) : undefined
   const { goals, stored, span, reads } = useGoals(state)
   const [choosing, choose] = useState(false)
   const show = (next: Partial<Search>) => go(path, { ...search, ...next }, true)
@@ -205,7 +200,7 @@ function View({ state, head }: { state: SourceState; head: Head }) {
     return (
       <>
         {head(true)}
-        {state.source && <SourceStatus state={state} source={state.source} />}
+        {state.source && <SourceStatus state={state} source={state.source} fix={fix} />}
         {stored.controls}
         {!answer || stored.loading || state.source?.loading ? (
           <Loading label={t(state.source?.loading ? 'scFirst' : 'loading')} />
@@ -226,7 +221,7 @@ function View({ state, head }: { state: SourceState; head: Head }) {
   return (
     <>
       {head(true)}
-      {state.source && <SourceStatus state={state} source={state.source} />}
+      {state.source && <SourceStatus state={state} source={state.source} fix={fix} />}
       {stored.controls}
       <div className="stack gl-page" aria-busy={goals.isPlaceholderData}>
         <GoalTiles

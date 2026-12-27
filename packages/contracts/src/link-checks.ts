@@ -4,6 +4,7 @@ import { Day } from './analytics.ts'
 import { reasonEnum } from './errors.ts'
 import { fetchFailureFamily } from './fetch.ts'
 import { count, pageOf, Paging } from './market-insights.ts'
+import { MarketTarget } from './market-target.ts'
 import { MarketDomain } from './market-domain.ts'
 import { WebsiteDomain } from './settings.ts'
 
@@ -29,6 +30,7 @@ const url = z.string().min(1).max(2100)
 export const LinkCheckStart = z.strictObject({
   // The website itself when left out.
   domain: MarketDomain.optional(),
+  target: MarketTarget.optional(),
   selection: z
     .discriminatedUnion('kind', [
       // Links of the newest saved list, named by both addresses.

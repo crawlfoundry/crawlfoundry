@@ -1,5 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { researchDevice } from '@crawlfoundry/contracts/keyword-discovery'
+import { rankingSeries } from './keyword-library.ts'
 import { sqlState, type Tx } from './connection.ts'
 
 // Saved keywords of the market with their latest metrics reading, if any.
@@ -8,10 +10,11 @@ const Saved = z.object({
   phrase: z.string(),
   metrics: z.unknown().nullable(),
   observed_at: z.coerce.number().nullable(),
+  fetched_at: z.coerce.number().nullable(),
 })
 export async function savedKeywords(tx: Tx, site: string, market: string, language: string) {
-  const result = await tx.execute(sql`SELECT k.id,k.phrase,r.value AS metrics,r.observed_at
-    FROM data.keyword k LEFT JOIN LATERAL (SELECT value,observed_at FROM data.keyword_reading x
+  const result = await tx.execute(sql`SELECT k.id,k.phrase,r.value AS metrics,r.observed_at,r.fetched_at
+    FROM data.keyword k LEFT JOIN LATERAL (SELECT value,observed_at,fetched_at FROM data.keyword_reading x
       WHERE x.workspace_id=k.workspace_id AND x.keyword_id=k.id AND x.kind='metrics'
       ORDER BY x.observed_at DESC LIMIT 1) r ON true
     WHERE k.workspace_id=${site} AND k.market=${market} AND k.language=${language} AND k.location=''
@@ -39,12 +42,19 @@ export async function serpPhrases(tx: Tx, site: string, ids: readonly string[]) 
 }
 export async function savedPositions(tx: Tx, site: string, ids: readonly string[]) {
   if (!ids.length) return []
-  const result = await tx.execute(sql`SELECT DISTINCT ON (keyword_id) keyword_id,position,landing
-    FROM data.keyword_positions(${site},${sql.param([...ids])}::uuid[],NULL,NULL,NULL)
-    WHERE position IS NOT NULL ORDER BY keyword_id,observed_at DESC`)
+  const selected = sql`SELECT id FROM data.keyword WHERE workspace_id=${site}
+    AND engine='google' AND device=${researchDevice} AND location=''
+    AND id=ANY(${sql.param([...ids])}::uuid[])`
+  const result = await tx.execute(sql`SELECT DISTINCT ON (p.keyword_id) p.keyword_id,p.position,p.landing
+    FROM (${rankingSeries(site, undefined, undefined, selected)}) p
+    ORDER BY p.keyword_id,p.observed_at DESC,(p.source='provider') DESC`)
   return z
     .array(
-      z.object({ keyword_id: z.uuid(), position: z.coerce.number(), landing: z.string().nullable() }),
+      z.object({
+        keyword_id: z.uuid(),
+        position: z.coerce.number().nullable(),
+        landing: z.string().nullable(),
+      }),
     )
     .parse(result.rows)
 }
@@ -200,13 +210,20 @@ export async function storedSnapshot(
 ) {
   try {
     return await tx.transaction(async (sp) => {
-      const result = await sp.execute(sql`SELECT body->'rows' AS rows FROM data.document
+      const result = await sp.execute(sql`SELECT body->'rows' AS rows,
+          body->'partial' AS partial,body->>'date' AS day FROM data.document
         WHERE workspace_id=${site} AND kind='domainSnapshot' AND body->>'domain'=${domain}
           AND body#>>'{market,market}'=${market} AND body#>>'{market,language}'=${language}
+          AND body->>'source' IS DISTINCT FROM 'Paid keywords'
           AND body->>'date'>=${sinceDay}
-        ORDER BY body->>'date' DESC LIMIT 1`)
-      const rows = result.rows[0]?.rows
-      return rows === undefined ? null : z.array(z.record(z.string(), z.unknown())).parse(rows)
+        ORDER BY body->>'date' DESC,created_at DESC,id LIMIT 1`)
+      const snapshot = result.rows[0]
+      if (!snapshot) return null
+      return {
+        rows: z.array(z.record(z.string(), z.unknown())).parse(snapshot.rows),
+        partial: snapshot.partial !== false,
+        measuredAt: Date.parse(z.iso.date().parse(snapshot.day)),
+      }
     })
   } catch (error) {
     if (sqlState(error) === '42501') return null

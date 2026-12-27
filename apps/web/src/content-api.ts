@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
 import type { Site, UrlId } from '@crawlfoundry/contracts/access'
 import {
@@ -57,17 +57,26 @@ export function contentApi(session: string, { workspaceId, accessRevision }: Sit
       ),
     decide: (json: ContentDecision) => read(route.decisions.$post({ param, json }), ContentDecided),
     stepTask: (json: StepTask) => read(route['step-tasks'].$post({ param, json }), TaskCreated),
-    plan: (json: BriefRequest, signal: AbortSignal) =>
-      read(route.plan.$post({ param, json }, { init: { signal } }), WritingPlan),
-    briefs: (signal: AbortSignal) =>
-      read(
-        route.briefs.list.$post({ param, json: { limit: 100, offset: 0 } }, { init: { signal } }),
-        ContentBriefs,
-      ),
+    plan: (json: BriefRequest, signal: AbortSignal, briefId?: BriefId) =>
+      read(route.plan.$post({ param, json: { ...json, briefId } }, { init: { signal } }), WritingPlan),
+    briefs: async (signal: AbortSignal) => {
+      const items: ContentBriefs['items'] = []
+      for (;;) {
+        const json = { latest: true, limit: 500, offset: items.length }
+        const page = await read(
+          route.briefs.list.$post({ param, json }, { init: { signal } }),
+          ContentBriefs,
+        )
+        items.push(...page.items)
+        if (!page.items.length || items.length >= page.total) return items
+      }
+    },
     brief: (briefId: BriefId, signal: AbortSignal) =>
       read(route.briefs[':briefId'].$get(own(briefId), { init: { signal } }), ContentBrief),
-    saveBrief: (json: BriefRequest) => read(route.briefs.$post({ param, json }), ContentBrief),
-    removeBrief: (briefId: BriefId) => read(route.briefs[':briefId'].$delete(own(briefId)), Deleted),
+    saveBrief: (json: BriefRequest, briefId?: BriefId) =>
+      read(route.briefs.$post({ param, json: { ...json, briefId } }), ContentBrief),
+    removeBrief: (briefId: BriefId) =>
+      read(route.briefs[':briefId'].$delete({ ...own(briefId), query: { topic: 'all' } }), Deleted),
     fact: (json: BriefFact) => read(route.facts.$post({ param, json }), BriefFactSaved),
     briefTask: (briefId: BriefId) => read(route.tasks.$post({ param, json: { briefId } }), TaskCreated),
   }
@@ -94,6 +103,26 @@ export function useOpportunities(input: OpportunityInput, enabled = true) {
   const key = { part: input.pageId ?? 'list', ...input }
   return useSiteQuery([contentKey, 'list', key], (signal) => api.opportunities(input, signal), enabled)
 }
+export function useMissingTopics(sort: 'volume' | 'difficulty') {
+  const { site, generation } = usePage()
+  const api = useContentApi()
+  const scope = ['feature', generation, site.workspaceId, site.accessRevision, site.revision, contentKey]
+  return useInfiniteQuery({
+    queryKey: [...scope, 'missing', sort],
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) =>
+      api.opportunities({ reason: 'missing', sort, limit: 500, offset: pageParam }, signal),
+    getNextPageParam: (last, _, offset) => {
+      const next = offset + last.items.length
+      return last.items.length && next < last.total ? next : undefined
+    },
+    placeholderData: (previous, before) =>
+      scope.every((value, i) => i === 4 || before?.queryKey[i] === value) ? previous : undefined,
+    retry: false,
+    gcTime: 0,
+  })
+}
+
 export function usePageScore(pageId: UrlId) {
   const api = useContentApi()
   return useSiteQuery([contentKey, 'score', pageId], (signal) => api.score(pageId, signal))

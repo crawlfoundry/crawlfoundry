@@ -98,14 +98,14 @@ export function SubHead({
     </section>
   )
 }
-export function Refresh({ admin }: { admin: Admin }) {
+export function Refresh({ admin, also }: { admin: Admin; also?: () => Promise<unknown> }) {
   const { t } = useSessionPage()
   return (
     <Button
       icon="refresh"
       disabled={admin.busy}
       onClick={() => {
-        admin.refresh().catch(() => undefined)
+        Promise.all([admin.refresh(), also?.()]).catch(() => undefined)
       }}
     >
       {t('adRefresh')}

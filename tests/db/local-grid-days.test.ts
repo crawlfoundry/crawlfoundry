@@ -125,9 +125,11 @@ await test('a measured day shows the newest reading of every keyword, place and 
     ['02', 1, 2, 1, '20', 'false', 'false'],
     ['09', 2, 3, 1, '30', 'true', 'false'],
     ['16', 2, 3, 1, '30', 'false', 'true'],
-    ['31', 2, 3, 1, '30', 'false', 'false'],
+    ['27', 2, 2, 0, '20', 'true', 'false'],
+    ['31', 2, 3, 1, '30', 'true', 'false'],
   ])
   assert.deepEqual(mark(await read({ location: 'West' })), [['31', 1, 1, 1, '10', 'false', 'false']])
+  assert.equal((await read({})).find((item) => item.day === '2026-03-27')?.validThrough, '2026-04-05')
   const [day] = await read({ location: 'Mitte' })
   assert.deepEqual(day?.figures, {
     planned: 10,

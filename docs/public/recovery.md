@@ -2,6 +2,14 @@
 
 Use this page after a lost server, before a move or to undo a failed update. [Create and check backups](installation.md#back-up-and-update) first. To return to a point between two backups, see [Recover to a named database point](wal.md).
 
+Backups help with mistakes, damaged data and failed updates. Losing the computer also loses its local backups. Use a second location on another device or copy archives there. Keep the recovery key separate.
+
+Use `backup-export --directory DIR` before stopping the source or select a verified `.cfb` from the second location. [Export examples](installation.md#back-up-and-update) cover both installers. Use the original recovery key for `verify-backup` and `restore`. The recovered installation starts its own schedule after approval and has a new recovery key. Store it separately too.
+
+## Return to the previous version
+
+Stop the updated installation with its matching package. Keep its directory and volumes for reconciliation. Switch to the **old package** for the three commands below. Set `ARCHIVE` to the verified `.cfb` created by `update --archive` before migration and use its original recovery key. Restore into a **new directory**. Never start the old app against the upgraded database. Changes made after the archive are absent from the restored copy. Review them before retiring the source with `resume --from`. Version 0.0.2 enables crawls with `crawler --contact crawler@your-domain.example` instead of `--enable`.
+
 ## Restore into a new directory
 
 Open orders, wallet reservations and paid agent runs can block a restore. Run `check-recovery` on the active source and reconcile what it names, for example with the [supplier receipts](invoice-check.md). Then take a new snapshot.
@@ -17,6 +25,18 @@ node dist/cf.mjs resume --home "$HOME/crawl/recovered" --from "$HOME/crawl/insta
 ```
 
 A new epoch and a new password protect the recovered instance. Restore does not count as a fresh backup. Create and verify a new snapshot immediately. Reauthorize only the people and clients that still require access.
+
+After `resume`, public crawls, search suggestions and market data are off. For a standard self-hosted installation, run only the commands for the features you want, in this order.
+
+```sh
+dir="$HOME/crawl/recovered"
+node dist/cf.mjs crawler --home "$dir" --enable
+printf '{"external":true}' | node dist/cf.mjs providers --home "$dir"
+node dist/cf.mjs autocomplete --home "$dir" --direct google-web
+node dist/cf.mjs status --home "$dir"
+```
+
+`providers` replaces all optional sources. Include any others you need and reconnect your market account in the app. For Cloud or Connect use the [matching profile](providers.md). Direct suggestions send terms, country and language to Google as you type. Check the switch under **Settings → Operator → System**.
 
 After `resume`, configure mail again and select recipients for scheduled reports, even for passwordless SMTP. Recovery removes the old connection and scheduled recipient lists and marks pending messages as failed. Check the original delivery records before resending anything. Some messages may already have reached recipients after the snapshot.
 

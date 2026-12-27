@@ -4,6 +4,7 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { ExportFormat } from '@crawlfoundry/contracts/exports'
 import {
   ReportDirectoryQuery,
+  reportText,
   type ReportEntry,
   type ReportPreview,
 } from '@crawlfoundry/contracts/shared-reports'
@@ -64,7 +65,10 @@ type Row = {
   previous: string | null
   change: string | null
 }
-export function reportRows({ sections }: Pick<ReportPreview, 'sections'>): Row[] {
+export function reportRows({
+  sections,
+  language = 'de',
+}: Pick<ReportPreview, 'sections'> & Partial<Pick<ReportPreview, 'language'>>): Row[] {
   return sections.flatMap((section, at) => {
     const base = {
       section: at + 1,
@@ -95,6 +99,19 @@ export function reportRows({ sections }: Pick<ReportPreview, 'sections'>): Row[]
           value,
         })),
       ),
+      ...(section.table?.total && section.table.total > section.table.rows.length
+        ? [
+            {
+              ...base,
+              ...none,
+              part: 'table' as const,
+              value: reportText(language)('rsTableCount', {
+                shown: section.table.rows.length,
+                total: section.table.total,
+              }),
+            },
+          ]
+        : []),
       ...(section.chart?.series ?? []).flatMap((series) =>
         series.values.map((value, i) => ({
           ...base,

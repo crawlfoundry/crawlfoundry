@@ -1,4 +1,5 @@
 // The paid analysis of a website from end to end, with a played model. Nothing leaves the computer.
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -6,6 +7,7 @@ import { ProviderResponse } from '@crawlfoundry/core/providers'
 import { deleteDocument, runService, storeDocument } from '@crawlfoundry/core'
 import { providerSettingsService } from '@crawlfoundry/core/provider-settings'
 import {
+  analysisStatus,
   listStatements,
   proposeStatements,
   readKnowledgePages,
@@ -106,7 +108,11 @@ await test('a person chooses which pages are read, and each group has its price'
   const { run } = await t.service.start(owner, a, { previewId, maximumCents, confirmed: true })
   assert.equal((await t.service.preview(owner, a, {})).choices.length, 0)
   await t.group()
-  assert.partialDeepStrictEqual(await t.status(run!.id), { state: 'completed', pages: 5, processed: 5 })
+  assert.partialDeepStrictEqual(await t.status(run!.id), {
+    state: 'completed',
+    pages: 5,
+    processed: 5,
+  })
   assert.deepEqual(t.fetched.toSorted(), [...company, ...guide].toSorted())
   // The choice of everything is the same as none, and a group without pages has no price.
   await t.pages(guide)
@@ -138,6 +144,8 @@ await test('two previews at once start one analysis, and a higher price needs a 
   // Whoever works on the website stops only an own one.
   const editor = t.fixture.reader
   await t.admin.query("UPDATE app.membership SET level='edit' WHERE user_id=$1", [editor.subject])
+  assert.equal((await analysisStatus(t.app, editor, a, { id })).run?.canCancel, false)
+  assert.equal((await analysisStatus(t.app, owner, a, { id })).run?.canCancel, true)
   await assert.rejects(t.service.cancel(editor, a, { id }), { code: 'forbidden' })
   await runs.cancel(owner, a, id)
   assert.equal((await t.status()).state, 'cancelling')
@@ -149,11 +157,11 @@ await test('two previews at once start one analysis, and a higher price needs a 
 
   await t.pages(numbered(12))
   const cheap = await t.quote()
-  const settings = providerSettingsService(t.app, t.secret, t.options.hub, () => Promise.resolve('{}'))
+  const settings = providerSettingsService(t.app, t.secret, t.options.hub, modelProbe)
   const saved = await settings.save(owner, {
     kind: 'openrouter',
     version: 1,
-    settings: { models: ['older/model'], eurPerUsd: '9', monthlyLimitCents: 10_000 },
+    settings: { models: ['openai/gpt-5.2'], eurPerUsd: '9', monthlyLimitCents: 10_000 },
   })
   assert.ok(saved.ok)
   assert.equal((await settings.test(owner, { kind: 'openrouter', version: 2 })).outcome, 'ok')
@@ -169,7 +177,13 @@ await test('every group is paid once, and the rest of the maximum comes back', a
   await t.pages(numbered(25))
   t.model.cost = 0.004
   const run = await t.run()
-  assert.partialDeepStrictEqual(run, { state: 'completed', processed: 25, skipped: 0, proposed: 25 })
+  assert.partialDeepStrictEqual(run, {
+    state: 'completed',
+    processed: 25,
+    skipped: 0,
+    proposed: 25,
+  })
+  assert.equal(run.unreadable, undefined)
   assert.equal(t.sent.length, 3)
   // Three calls at 0.4 cents are rounded once.
   assert.equal(run.chargedCents, 2)
@@ -178,7 +192,11 @@ await test('every group is paid once, and the rest of the maximum comes back', a
   assert.equal(new Set(t.fetched).size, 25)
   assert.equal(t.fetched.length, 25)
   const [one] = await t.list()
-  assert.partialDeepStrictEqual(one, { origin: 'analysis', state: 'proposed', evidenceMissing: null })
+  assert.partialDeepStrictEqual(one, {
+    origin: 'analysis',
+    state: 'proposed',
+    evidenceMissing: null,
+  })
   assert.ok(one?.readAt)
 
   // Unreachable pages are named, and without a single one nothing was paid.
@@ -188,6 +206,7 @@ await test('every group is paid once, and the rest of the maximum comes back', a
   t.html.delete('/seite-3')
   const second = await t.run()
   assert.partialDeepStrictEqual(second, { state: 'completed', reused: 6, skipped: 1, proposed: 1 })
+  assert.deepEqual(second.unreadable, [{ path: '/seite-3', reason: 'unreachable' }])
   t.html.clear()
   await t.pages(['/neu'])
   t.html.clear()
@@ -197,6 +216,29 @@ await test('every group is paid once, and the rest of the maximum comes back', a
     chargedCents: 0,
   })
   assert.equal(t.sent.length, 4)
+  t.html.set('/neu', '<body><main>Hi</main><script>load()</script></body>')
+  assert.partialDeepStrictEqual(await t.run(), {
+    state: 'failed',
+    reason: 'no_text',
+    skipped: 1,
+    unreadable: [{ path: '/neu', reason: 'no_text' }],
+    proposed: 0,
+    chargedCents: 0,
+  })
+  assert.equal(t.sent.length, 4)
+})
+
+await test('only the first twenty unreadable pages of all groups are kept', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = await own(stack)
+  await t.pages(numbered(25))
+  t.html.clear()
+  const run = await t.run()
+  assert.equal(run.skipped, 25)
+  assert.equal(run.unreadable?.length, 20)
+  assert.equal(new Set(run.unreadable?.map(({ path }) => path)).size, 20)
+  assert.ok(run.unreadable?.every(({ reason }) => reason === 'unreachable'))
+  assert.equal(t.sent.length, 0)
 })
 
 await test('a lost receipt is never asked for again, a lost server is', async () => {
@@ -216,7 +258,11 @@ await test('a lost receipt is never asked for again, a lost server is', async ()
   t.play.reply = () => Promise.reject(new Error('Connection lost'))
   await t.group()
   const lost = await t.status()
-  assert.partialDeepStrictEqual(lost, { state: 'failed', reason: 'unknown_receipt', chargedCents: null })
+  assert.partialDeepStrictEqual(lost, {
+    state: 'failed',
+    reason: 'unknown_receipt',
+    chargedCents: null,
+  })
   assert.equal(t.sent.length, 2)
   await t.pass()
   assert.equal(t.sent.length, 2)
@@ -304,7 +350,7 @@ await test('a withdrawn right, module or account ends it before the next call', 
     await t.pages(numbered(12))
     await t.start()
     await t.group()
-    const settings = providerSettingsService(t.app, t.secret, t.options.hub, () => Promise.resolve('{}'))
+    const settings = providerSettingsService(t.app, t.secret, t.options.hub, modelProbe)
     assert.ok((await settings.remove(t.owner, { kind: 'openrouter', version: 1, confirmed: true })).ok)
     await t.group()
     assert.partialDeepStrictEqual(await t.status(), {
@@ -413,6 +459,7 @@ await test('a later analysis changes nothing a person decided', async () => {
   ])
   // Edited after confirming it, on the old page and here.
   const saved = await at(hours)
+  assert.equal(saved.edit, null)
   await decide([{ ...key(saved), action: 'edit', text: 'Werktags von 9 bis 18 Uhr geöffnet' }])
 
   // A new sentence brings only itself.
@@ -427,9 +474,12 @@ await test('a later analysis changes nothing a person decided', async () => {
   assert.equal((await t.run()).proposed, 1)
   const moved = await at('Gartenweg 5, 50667 Köln')
   assert.equal(moved.previous?.text, 'Laden im Gartenweg 3 in Köln')
+  const totals = await listStatements(app, owner, a, { state: 'confirmed', limit: 1 })
+  assert.equal(totals.counts.find((r) => r.state === 'proposed' && r.area === 'locations')?.changed, 1)
   const old = await at(street)
   assert.deepEqual([old.state, old.evidenceMissing], ['confirmed', 'outdated'])
   assert.equal((await at(hours)).evidenceMissing, null)
+  assert.equal((await at(hours)).edit, 'mine')
   await decide([{ ...key(moved), action: 'confirm', replace: key(moved.previous) }])
   const now = await t.list({ state: 'confirmed' })
   assert.deepEqual(now.map(({ quote }) => quote).sort(), ['Gartenweg 5, 50667 Köln', hours].sort())
@@ -444,6 +494,10 @@ await test('a later analysis changes nothing a person decided', async () => {
   await page('Noch ein Satz', hours)
   assert.equal((await t.run()).proposed, 1)
   assert.equal((await t.list()).filter(({ quote }) => quote === hours).length, 0)
+  assert.equal(
+    (await t.list()).some((r) => r.quote === 'Neu: Wir haben jetzt Parkplätze'),
+    false,
+  )
 })
 
 await test('hours without a server end in the worker with the known amount', async () => {
@@ -544,7 +598,9 @@ await test('thousands of statements, long notes and foreign scripts stay quick a
   )
   // Confirming a shortened entry again keeps every word of it.
   const first = page.items.find(({ id }) => id === ids[0])!
-  await reviewStatements(app, owner, a, { items: [{ ...key(first), action: 'edit', area: 'taboos' }] })
+  await reviewStatements(app, owner, a, {
+    items: [{ ...key(first), action: 'edit', area: 'taboos' }],
+  })
   const note = await admin.query<object>(
     "SELECT length(body->>'content') AS length,body->'category' AS category FROM data.document WHERE id=$1",
     [ids[0]],
@@ -601,4 +657,48 @@ await test('in the Cloud the balance pays for what was usable, under one name ev
   await t.pages(['/'])
   assert.partialDeepStrictEqual(await t.run(), { reason: 'unknown_receipt', chargedCents: 0 })
   assert.deepEqual(await wallet(), { balance: before!.balance - 2, reserved: 0 })
+})
+
+await test('the selected pages set the language and edited proposals survive missing evidence', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = await own(stack)
+  const pages = ['/', '/shop']
+  const english = { '/': { facts: { technical: { lang: 'en-US' } } } }
+  await t.pages(pages, english)
+  await t.run()
+  assert.match(t.sent.at(-1)!, /complete sentence in English/)
+  const items = (await t.list()).map((row) => ({
+    ...key(row),
+    action: 'edit' as const,
+    text: 'Geändert ' + row.page,
+  }))
+  assert.equal(items.length, 2)
+  await reviewStatements(t.app, t.owner, t.a, { items })
+  t.html.set('/', '<p>Another statement entirely.</p>')
+  await t.pages(pages, { ...english, '/shop': { status: 404 } })
+  await t.run()
+  const kept = (await t.list()).filter((row) => row.edit === 'mine')
+  assert.deepEqual(kept.map((row) => row.text).sort(), ['Geändert /', 'Geändert /shop'])
+  assert.ok(kept.every((row) => row.state === 'proposed' && row.evidenceMissing === 'outdated'))
+})
+
+await test('the latest audit invalidates deleted and redirected sources even on a reused run', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = await own(stack)
+  const paths = ['/', '/gone', '/moved', '/deleted']
+  await t.pages(paths)
+  await t.run()
+  const rows = await t.list()
+  assert.equal(rows.length, 4)
+  await reviewStatements(t.app, t.owner, t.a, {
+    items: rows.map(({ id, version, field }) => ({ id, version, field, action: 'confirm' as const })),
+  })
+  await t.pages(['/', '/gone', '/deleted'], {
+    '/': { facts: { relations: { redirects: [{ path: '/moved', hops: 1 }] } } },
+    '/gone': { status: 410 },
+    '/deleted': { status: 404 },
+  })
+  assert.equal((await t.run()).reused, 1)
+  const missing = (await t.list()).filter((row) => row.evidenceMissing === 'outdated')
+  assert.deepEqual(missing.map((row) => row.page).sort(), paths.slice(1).sort())
 })

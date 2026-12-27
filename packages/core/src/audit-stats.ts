@@ -1,5 +1,11 @@
 import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
-import { AuditStats, AuditStatsQuery, OrganizationAudits } from '@crawlfoundry/contracts/audit-stats'
+import { Rule } from '@crawlfoundry/contracts/evidence'
+import {
+  comparison,
+  AuditStats,
+  AuditStatsQuery,
+  OrganizationAudits,
+} from '@crawlfoundry/contracts/audit-stats'
 import { auditStats, bind, listScopes, type Database, type Principal } from '@crawlfoundry/database'
 import { workspaceQuery, Fault } from './access.ts'
 
@@ -35,6 +41,7 @@ export async function getAuditStats(
     if (!before || !after) return undefined
     if (before.checkedAt >= after.checkedAt) throw new Fault('invalid_request')
     const detailed = before.details && after.details
+    const { keep } = comparison([before, after], after)
     if (query.part === 'compare')
       return {
         part: query.part,
@@ -42,8 +49,10 @@ export async function getAuditStats(
         before,
         after,
         pages: detailed ? await auditStats.ruleChanges(tx, s, query.before, query.after) : null,
-        common: detailed ? await auditStats.commonPages(tx, s, query.before, query.after) : null,
+        common: detailed ? await auditStats.commonPages(tx, s, query.before, query.after, keep) : null,
       }
+    const rule = Rule.safeParse(query.rule)
+    if (rule.success && !keep(rule.data)) throw new Fault('invalid_request')
     if (!detailed) throw new Fault('detail_expired')
     const page = Number(query.page ?? 1)
     const listed = await auditStats.rulePages(tx, s, {

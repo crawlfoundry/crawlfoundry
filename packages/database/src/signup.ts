@@ -2,6 +2,7 @@ import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   Registration,
+  type RegistrationSetting,
   SignupRequests,
   SignupResult,
   SignupState,
@@ -16,7 +17,15 @@ async function read<S extends z.ZodType>(tx: Tx, schema: S, query: SQL): Promise
 const Failure = z.strictObject({ error: z.enum(['not_found', 'limit_reached', 'conflict']) })
 
 export type AttemptArea =
-  'signup_ip' | 'mail_ip' | 'mail_minute' | 'mail_day' | 'code_ip' | 'proof' | 'login' | 'login_ip'
+  | 'setup_ip'
+  | 'signup_ip'
+  | 'mail_ip'
+  | 'mail_minute'
+  | 'mail_day'
+  | 'code_ip'
+  | 'proof'
+  | 'login'
+  | 'login_ip'
 // Each count commits by itself, so a refused request still counts.
 export const count = (db: Database, area: AttemptArea, key: string) =>
   db.entry((tx) =>
@@ -65,12 +74,19 @@ export const confirm = (tx: Tx, ticket: string, code: string) =>
 export const requestReset = (tx: Tx, email: string, ticket: string) =>
   read(tx, z.string().nullable(), sql`SELECT app.request_reset(${email},${ticket}) AS value`)
 
-export const setRegistration = (tx: Tx, allowed: boolean) =>
-  read(tx, Registration, sql`SELECT app.set_registration(${allowed}) AS value`)
+export async function setRegistration(tx: Tx, setting: RegistrationSetting) {
+  if ('chosen' in setting) await tx.execute(sql`SELECT app.choose_registration(${setting.chosen})`)
+  else await read(tx, Registration, sql`SELECT app.set_registration(${setting.allowed}) AS value`)
+}
 export const links = (tx: Tx) =>
   read(tx, RegistrationLinks, sql`SELECT app.registration_links() AS value`)
-export const setLinks = async (tx: Tx, { terms, privacy }: RegistrationLinks) =>
-  void (await tx.execute(sql`SELECT app.set_registration_links(${terms},${privacy})`))
+export async function setLinks(tx: Tx, { terms, privacy, imprint }: RegistrationLinks) {
+  await tx.execute(
+    imprint === undefined
+      ? sql`SELECT app.set_registration_links(${terms},${privacy})`
+      : sql`SELECT app.set_registration_links(${terms},${privacy},${imprint})`,
+  )
+}
 export const requests = (tx: Tx) =>
   read(tx, SignupRequests.nullable(), sql`SELECT app.signup_requests() AS value`)
 export const decide = (tx: Tx, id: string, approve: boolean) =>

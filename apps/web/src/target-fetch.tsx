@@ -1,5 +1,6 @@
 import { Button, Icon } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import { useFailureLabel } from './failure-reasons.ts'
 import type { TargetLine } from './domain-view-model.ts'
 import type { TargetAim, TargetLists } from './target-lists.ts'
@@ -37,19 +38,22 @@ export function AimState({ aim, buy }: { aim: TargetAim; buy: (lines: TargetLine
     return failed || withheld ? (
       <span className={'dv-state-text dv-renew' + (failed ? ' bad' : '')} title={title}>
         <Icon name={failed ? 'warning' : 'info'} />
-        {t(failed ? 'dvFailed' : 'tgClosed')}
+        {t(failed ? 'dvFailed' : 'tgClosed')} <MarketLink issue={status} />
       </span>
     ) : null
   return (
-    <Button
-      variant="ghost"
-      className={'dv-renew' + (failed ? ' bad' : '')}
-      icon={failed ? 'warning' : status.state === 'stale' ? 'refresh' : 'download'}
-      title={title}
-      onClick={() => buy([line])}
-    >
-      {t(failed ? 'dvRetry' : 'dvFetch')}
-    </Button>
+    <>
+      <Button
+        variant="ghost"
+        className={'dv-renew' + (failed ? ' bad' : '')}
+        icon={failed ? 'warning' : status.state === 'stale' ? 'refresh' : 'download'}
+        title={title}
+        onClick={() => buy([line])}
+      >
+        {t(failed ? 'dvRetry' : 'dvFetch')}
+      </Button>
+      <MarketLink issue={status} />
+    </>
   )
 }
 

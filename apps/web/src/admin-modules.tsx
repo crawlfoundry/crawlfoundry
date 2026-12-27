@@ -8,12 +8,16 @@ import { useCommand, useSiteQuery } from './feature-state.tsx'
 // The modules of the installation are read through the open website.
 export function AdminModules() {
   const { client } = usePage()
-  const { data } = useSiteQuery(['modules'], client.modules)
-  return data?.operator ? <Selection data={data} /> : null
+  const { data: loaded } = useSiteQuery(['modules'], client.modules)
+  // The answer of a change stands in until the list has loaded again.
+  const [answer, keep] = useState<Modules>()
+  const newer = answer && loaded && answer.installationVersion > loaded.installationVersion
+  const data = newer ? answer : loaded
+  return data?.operator ? <Selection data={data} keep={keep} /> : null
 }
 
-function Selection({ data }: { data: Modules }) {
-  const { t, client } = usePage()
+function Selection({ data, keep }: { data: Modules; keep: (answer: Modules) => void }) {
+  const { t, client, feed } = usePage()
   const { run, pending, problem } = useCommand()
   const [request, select] = useState<Toggle | null>(null)
   const active = (feature: Feature) => data.installation.includes(feature)
@@ -29,7 +33,6 @@ function Selection({ data }: { data: Modules }) {
           {all.map((feature) => (
             <Row key={feature} top={t(feature)}>
               <Button
-                disabled={pending}
                 aria-label={t(active(feature) ? 'disableModule' : 'enableModule') + ': ' + t(feature)}
                 onClick={() =>
                   select({
@@ -57,11 +60,15 @@ function Selection({ data }: { data: Modules }) {
               </Button>
               <Button
                 variant="primary"
+                icon={pending ? 'loading' : undefined}
                 disabled={pending}
                 onClick={() =>
                   run(
-                    () => client.toggleModule(request),
-                    () => select(null),
+                    () => feed.own(() => client.toggleModule(request)),
+                    (saved) => {
+                      keep(saved)
+                      select(null)
+                    },
                   )
                 }
               >

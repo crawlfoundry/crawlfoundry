@@ -1,15 +1,64 @@
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
-import { importKeywords, keywordOrderService, policy, quoteMarket } from '@crawlfoundry/core'
+import { connectService } from '@crawlfoundry/core/connect-installation'
+import {
+  guidedSetup,
+  importKeywords,
+  keywordOrderService,
+  policy,
+  quoteMarket,
+} from '@crawlfoundry/core'
 import { providerHub, providerKey, providerSettingsService } from '@crawlfoundry/core/provider-settings'
 import { openDatabase } from '@crawlfoundry/database'
 import { marketAccount } from '@crawlfoundry/database/market-wait'
 import { setup } from '../setup.ts'
 import { market } from './market-channel-fixture.ts'
 import { keywords } from './rankings-fixture.ts'
+
+await test('the suggestions service must be polling its own queue', async () => {
+  await using t = await setup()
+  const { owner } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  const app = await openDatabase({
+    url: t.urls.app,
+    role: 'app',
+    epoch: t.epoch,
+    policy,
+    marketService: 'configured',
+  })
+  try {
+    const key = randomBytes(32)
+    const hub = providerHub(app, key, { autocomplete: true })
+    const service = providerSettingsService(app, key, hub)
+    const guide = guidedSetup(app, hub, connectService(app, key, 'https://studio.example', hub.refresh))
+    const health = async () => (await guide.services(owner)).suggestions
+    const down = { ready: false, reason: 'unavailable' }
+    assert.deepEqual(await health(), down)
+    const stopped = { enabled: true, configured: true, stopped: true }
+    assert.deepEqual(await service.suggestions(owner), stopped)
+    const worker = await openDatabase({
+      url: t.urls.worker,
+      role: 'worker',
+      task: 'suggestions',
+      epoch: t.epoch,
+      policy,
+    })
+    try {
+      assert.deepEqual(await service.suggestions(owner), { enabled: true, configured: true })
+      assert.deepEqual(await health(), { ready: true, reason: null })
+    } finally {
+      await worker.close()
+    }
+    assert.deepEqual(await service.suggestions(owner), stopped)
+    assert.deepEqual(await health(), down)
+  } finally {
+    await app.close()
+  }
+})
 
 await test('no price is shown while the market service is down, and it waits for the account without queues', async () => {
   await using t = await setup()
@@ -21,7 +70,7 @@ await test('no price is shown while the market service is down, and it waits for
   const older = await open('missing')
   const key = randomBytes(32)
   const hub = providerHub(app, key)
-  const service = providerSettingsService(app, key, hub)
+  const service = providerSettingsService(app, key, hub, modelProbe)
   const state = async (db = app) => {
     const { market } = await providerSettingsService(db, key, hub).view(owner)
     return market

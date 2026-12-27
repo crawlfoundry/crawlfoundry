@@ -1,3 +1,4 @@
+import { AgentStartReason } from './agent-start-reasons.ts'
 import { z } from 'zod'
 import { OrganizationId, PackageId, Revision, Site, WorkspaceId } from './access.ts'
 import { ClientName, ReaderKey } from './settings.ts'
@@ -6,6 +7,8 @@ import { Day, SearchRowFailure } from './analytics.ts'
 import { reasonEnum, type FailureFamily } from './errors.ts'
 import {
   AgentId,
+  AgentRates,
+  AgentConnectQuote,
   AgentRunId,
   WakeId,
   ProposalId,
@@ -17,6 +20,7 @@ import {
   Environment,
   AgentEnvironment,
   AgentName,
+  SiteCap,
   Agent,
 } from './agent-configuration.ts'
 export { RepositoryCheck } from './repository-selection.ts'
@@ -269,7 +273,6 @@ export const AgentRunState = z.enum([
   'expired',
 ])
 export type AgentRunState = z.infer<typeof AgentRunState>
-// Plain-language history of a task. Append only.
 export const TaskStep = z.strictObject({
   seq: z.int().positive(),
   at,
@@ -322,7 +325,6 @@ export const AgentRunMessage = z.strictObject({ v: z.literal(1), runId: AgentRun
 export type AgentRunMessage = z.infer<typeof AgentRunMessage>
 export const AgentRun = z.strictObject({
   runId: AgentRunId,
-  // Null for a run of a connection.
   agentId: AgentId.nullable(),
   packageId: PackageId.nullable(),
   state: AgentRunState,
@@ -336,10 +338,10 @@ export const AgentRun = z.strictObject({
   tokensIn: z.int().nonnegative().nullable(),
   tokensOut: z.int().nonnegative().nullable(),
   failure: z.string().max(80).nullable(),
+  reason: AgentStartReason.optional(),
   createdAt: at,
   startedAt: at.nullable(),
   finishedAt: at.nullable(),
-  // Name of the connection that works.
   client: z.string().max(80).optional(),
 })
 export type AgentRun = z.infer<typeof AgentRun>
@@ -530,16 +532,14 @@ export type Lane = z.infer<typeof Lane>
 export const TaskPriority = z.enum(['high', 'normal', 'low'])
 export type TaskPriority = z.infer<typeof TaskPriority>
 // Board card extension of an action package. The card names the requester.
-// The working agent appears only in the detail.
 export const AgentWork = z.strictObject({
+  startReason: AgentStartReason.optional(),
   requester: Requester,
   assignment: Assignment.pick({ agent: true, provider: true, model: true, chosenBy: true }).optional(),
   briefVersion: z.int().nonnegative(),
   steps: z.strictObject({ count: z.int().nonnegative(), handedBack: z.int().nonnegative() }),
   lane: Lane,
-  // A finished proposal waits for its approval. Otherwise the start is missing.
   proposed: z.literal(true).optional(),
-  // Somebody working on it waits for an answer.
   asks: z.literal(true).optional(),
   plannedAt: at.optional(),
   deferredUntil: at.optional(),
@@ -559,7 +559,6 @@ export const TaskWorker = z.strictObject({
   chosenBy: ChosenBy,
 })
 export type TaskWorker = z.infer<typeof TaskWorker>
-// What belongs to a task. number addresses reports and documents in the app.
 export const TaskLinkKind = z.enum(['list', 'report', 'document', 'order'])
 export type TaskLinkKind = z.infer<typeof TaskLinkKind>
 export const TaskLink = z.strictObject({
@@ -601,6 +600,7 @@ export const StatedEvidence = z.strictObject({
 })
 export type StatedEvidence = z.infer<typeof StatedEvidence>
 export const TaskDetail = z.strictObject({
+  startReason: AgentStartReason.optional(),
   workspaceId: WorkspaceId,
   packageId: PackageId,
   revision: Revision,
@@ -644,17 +644,10 @@ export const StartTask = z.union([
 ])
 export type StartTask = z.infer<typeof StartTask>
 export const StartQuote = z.strictObject({
+  reason: AgentStartReason.optional(),
   repositoryCheck: RepositoryCheck.optional(),
-  direct: directApproval
-    .extend({
-      model: ModelName,
-      eurPerUsd: z.string(),
-      inputUsdPer1M: z.string(),
-      outputUsdPer1M: z.string(),
-    })
-    .optional(),
-  // Crawl Foundry Connect sells the inference. Its relay names the exact cost.
-  connect: directApproval.extend({ model: ModelName, markupPercent: z.int().nonnegative() }).optional(),
+  direct: directApproval.extend({ model: ModelName, ...AgentRates.shape }).optional(),
+  connect: directApproval.extend(AgentConnectQuote.shape).optional(),
   agentId: AgentId,
   plannedAt: at.nullable(),
   maximumCents: cents,
@@ -795,22 +788,19 @@ export const AgentRow = Agent.extend({
   nextStartAt: at.nullable(),
 })
 export type AgentRow = z.infer<typeof AgentRow>
-// How this installation runs: our cloud, a self-hosted one connected to it, or
-// self-hosted alone. Own AI plans of the vendors connect only when self-hosted.
 export const InstallationChannel = z.enum(['cloud', 'connect', 'selfhost'])
 export type InstallationChannel = z.infer<typeof InstallationChannel>
 export const AgentsView = z.strictObject({
   organizationId: OrganizationId,
+  siteCaps: z.array(SiteCap).optional(),
   channel: InstallationChannel,
   canManage: z.boolean(),
   environment: AgentEnvironment,
   agents: z.array(AgentRow).max(200),
-  models: z.array(AvailableModel).max(50),
+  models: z.array(AvailableModel.extend({ available: z.boolean().nullable() })).max(100),
 })
 export type AgentsView = z.infer<typeof AgentsView>
 
-// Two separate questions. source: who sells the inference. place: where the
-// agent works. A computer or server of the customer brings its own model.
 export const AgentSource = z.enum(['cloud', 'connect', 'own_key'])
 export type AgentSource = z.infer<typeof AgentSource>
 export const SourceBlock = z.enum([
@@ -822,6 +812,19 @@ export const SourceBlock = z.enum([
   'key_untested',
   'key_limit',
   'operator_only',
+  'payer',
+  'spending',
+  'provider_access',
+  'provider_balance',
+  'provider_limit',
+  'operator_not_owner',
+  'wallet_in_use',
+  'rate_missing',
+  'limit_missing',
+  'settings_invalid',
+  'installation_paused',
+  'catalog_missing',
+  'start_forbidden',
 ])
 export const PlaceBlock = z.enum([
   'service_never',
@@ -829,7 +832,6 @@ export const PlaceBlock = z.enum([
   'service_key',
   'device_never',
   'device_silent',
-  // The connected computer names its own problem (ComputerFailure).
   'device_signed_out',
   'device_limit',
   'device_outdated',
@@ -841,11 +843,12 @@ export const PlaceBlock = z.enum([
 export const AgentReadiness = z.strictObject({
   organizationId: OrganizationId,
   checkedAt: at,
+  reason: AgentStartReason.nullable().optional(),
+  checks: z.array(z.strictObject({ agentId: AgentId, reason: AgentStartReason.nullable() })).optional(),
   ready: z.boolean(),
   source: z.strictObject({
     kind: AgentSource,
     recommended: AgentSource,
-    // Zero until an operator chose explicitly.
     revision: Revision,
     canChange: z.boolean(),
     options: z
@@ -853,7 +856,7 @@ export const AgentReadiness = z.strictObject({
         z.strictObject({
           kind: AgentSource,
           ready: z.boolean(),
-          blockedBy: z.array(SourceBlock).max(8),
+          blockedBy: z.array(SourceBlock).max(16),
         }),
       )
       .min(1)
@@ -864,6 +867,8 @@ export const AgentReadiness = z.strictObject({
     revision: Revision,
     state: z.enum(['running', 'silent', 'never']),
     lastSeenAt: at.nullable(),
+    slots: z.int().nonnegative().optional(),
+    busy: z.int().nonnegative().optional(),
     ready: z.boolean(),
     blockedBy: z.array(PlaceBlock).max(2),
   }),
@@ -876,15 +881,17 @@ export const SetAgentSource = z.strictObject({
 export type SetAgentSource = z.infer<typeof SetAgentSource>
 
 export const RunTotal = z.strictObject({
+  chargedCents: z.int().nonnegative().optional(),
+  reservedCents: z.int().nonnegative().optional(),
   agentId: AgentId,
   cents: z.int().nonnegative(),
   runs: z.int().nonnegative(),
 })
 export const RunsView = z.strictObject({
+  nextCursor: z.string().nullable().optional(),
   workspaceId: WorkspaceId,
   costs: z.boolean(),
   runs: z.array(AgentRun).max(200),
-  // Costs of the current UTC week per agent. Empty without cost access.
   week: z.array(RunTotal).max(200),
 })
 export type RunsView = z.infer<typeof RunsView>
@@ -951,18 +958,13 @@ export type EvidenceKind = z.infer<typeof EvidenceKind>
 // latest planned time. Limits are checked again before each start.
 export const StartBlock = z.enum([
   'off',
-  // Faster pace, higher limit or another payer than confirmed.
   'changed',
-  // The person who confirmed may no longer do so.
   'approver',
-  // No usable pairing, key or Cloud approval.
   'payer',
   'spending',
   'agent_budget',
   'site_cap',
-  // Limit of the own key or of the organization.
   'limit',
-  // Connect or Cloud balance, or the daily limit of the pairing.
   'balance',
   'no_model',
   'busy',
@@ -971,7 +973,6 @@ export const StartBlock = z.enum([
 export type StartBlock = z.infer<typeof StartBlock>
 export const StartOutcome = z.enum([
   'started',
-  // Due, waits for the customer's computer.
   'waiting',
   'nothing_to_do',
   'stopped',
@@ -979,16 +980,17 @@ export const StartOutcome = z.enum([
 ])
 export type StartOutcome = z.infer<typeof StartOutcome>
 export const AgentStart = z.strictObject({
+  reason: AgentStartReason.nullable().optional(),
   agentId: AgentId,
   workspaceId: WorkspaceId,
   blockedBy: StartBlock.nullable(),
   nextStartAt: z.int().positive().nullable(),
-  // The latest planned time. Null before the first one.
   last: z
     .strictObject({
       plannedAt: z.int().positive(),
       checkedAt: z.int().positive(),
       outcome: StartOutcome,
+      reason: AgentStartReason.nullable().optional(),
       packageId: PackageId.nullable(),
       runId: AgentRunId.nullable(),
     })
@@ -996,6 +998,7 @@ export const AgentStart = z.strictObject({
 })
 export type AgentStart = z.infer<typeof AgentStart>
 export const AgentSchedule = z.strictObject({
+  reason: AgentStartReason.nullable().optional(),
   organizationId: OrganizationId,
   revision: z.int().nonnegative(),
   active: z.boolean(),
@@ -1004,11 +1007,8 @@ export const AgentSchedule = z.strictObject({
   canConfirm: z.boolean(),
   place: Environment,
   source: AgentSource.nullable(),
-  // What is missing before this person can confirm.
   blockedBy: z.enum(['no_agent', 'payer', 'spending']).nullable(),
-  // Sum of the monthly limits of all active agents. Null without cost access.
   monthCents: z.int().nonnegative().nullable(),
-  // Identifies exactly what the person sees. Confirming needs it unchanged.
   stamp: z.string().regex(/^[0-9a-f]{64}$/),
   starts: z.array(AgentStart),
 })

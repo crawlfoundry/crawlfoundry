@@ -18,6 +18,7 @@ import {
   Trend,
 } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
+import { useConnect } from './connect-visit.ts'
 import { useReadFailure } from './action-failure.tsx'
 import { monthlyWork, workMilestones } from './action-data.ts'
 import { formatDay } from './analytics-labels.ts'
@@ -193,6 +194,25 @@ function searchGap(t: Translate, view: ImpactView | null) {
   }
 }
 
+// Whoever may connect does it right here. Everyone else reads whom to ask.
+function ConnectSearch({ view, primary = false }: { view: ImpactView | null; primary?: boolean }) {
+  const { t, site, openSite } = usePage()
+  const connect = useConnect()
+  return (
+    <Button
+      variant={primary ? 'primary' : 'plain'}
+      icon="link"
+      onClick={() =>
+        site.canManage
+          ? connect('google', { change: view?.connection === 'failed' })
+          : openSite(site, '/uebersicht', { tab: 'google' })
+      }
+    >
+      {t('gcConnect')}
+    </Button>
+  )
+}
+
 export function Kpi({
   label,
   value,
@@ -359,7 +379,7 @@ function Compare({
 }
 
 function Brought({ query, tasks }: { query: ReturnType<typeof useImpact>; tasks: ActionPackage[] }) {
-  const { t, locale, site, openSite } = usePage()
+  const { t, locale, site } = usePage()
   const view = query.data?.view ?? null
   const state = query.status
   const failure = useReadFailure(query.error, () => query.refetch().catch(() => undefined))
@@ -377,13 +397,7 @@ function Brought({ query, tasks }: { query: ReturnType<typeof useImpact>; tasks:
           ? { action: failure.action, fine: failure.fine, reference: failure.reference }
           : {
               action: state === 'success' && gap.connect && site.canStart && (
-                <Button
-                  variant="primary"
-                  icon="link"
-                  onClick={() => openSite(site, '/uebersicht', { tab: 'google' })}
-                >
-                  {t('msSearchSetup')}
-                </Button>
+                <ConnectSearch view={view} primary />
               ),
             })}
         backdrop={
@@ -564,16 +578,7 @@ function Work({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
                   tone="amber"
                   title={t(view.connection === 'missing' ? 'acImpactConnect' : 'acImpactReconnect')}
                   description={t('acImpactConnectHint')}
-                  action={
-                    site.canStart && (
-                      <Button
-                        icon="link"
-                        onClick={() => openSite(site, '/uebersicht', { tab: 'google' })}
-                      >
-                        {t('msSearchSetup')}
-                      </Button>
-                    )
-                  }
+                  action={site.canStart && <ConnectSearch view={view} />}
                 />
               )}
             <p className="sub">
@@ -789,7 +794,7 @@ function Work({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
 }
 
 export function Impact({ tasks }: { tasks: ActionPackage[] }) {
-  const { t, site, openSite, locale } = usePage()
+  const { t, site, locale } = usePage()
   const [now] = useState(Date.now)
   const query = useImpact()
   const view = query.data?.view ?? null
@@ -813,13 +818,7 @@ export function Impact({ tasks }: { tasks: ActionPackage[] }) {
           ? { action: failure.action, fine: failure.fine, reference: failure.reference }
           : {
               action: query.isSuccess && gap.connect && site.canStart && (
-                <Button
-                  variant="primary"
-                  icon="link"
-                  onClick={() => openSite(site, '/uebersicht', { tab: 'google' })}
-                >
-                  {t('msSearchSetup')}
-                </Button>
+                <ConnectSearch view={view} primary />
               ),
             })}
         backdrop={

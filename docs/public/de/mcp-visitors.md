@@ -2,6 +2,8 @@
 
 Ein [verbundenes Programm](mcp.md) liest deine Besucherzahlen, Besuche aus KI-Diensten, Abschlüsse, Web Vitals und das Verhalten auf einzelnen Seiten.
 
+Bei Google Analytics kann dir `visitors` in `summary` für einen genau passenden gespeicherten Zeitraum sowie in `breakdown` und `events` den Hinweis `subjectToThresholding` liefern. Bei `true` galt für mindestens einen Teil des Berichts eine Datenschutzschwelle. Einzelne Zahlen können fehlen. Ohne Angabe ist das unbekannt.
+
 Alles hier kostet nichts. Es gibt nur Summen, nie einzelne Besuche oder Personen.
 
 ## So fragst du
@@ -24,6 +26,8 @@ Alles hier kostet nichts. Es gibt nur Summen, nie einzelne Besuche oder Personen
 Nicht jede Quelle misst alles. Abschlüsse, Umsatz und die Suche auf der Website kennt nur Google Analytics, das Verhalten nur der eigene Zähler. Was fehlt, steht unter `missing` mit dem Grund `not_delivered`. `next` sagt dort, was die Quelle stattdessen kennt. Die Ansicht `ai` listet bis zu 50 Seiten, `withoutPage` zählt die übrigen Besuche. Besucher mehrerer Tage lassen sich nicht zusammenzählen. Deshalb gibt es sie nur für Zeiträume, die `visitors_sync` am Stück geholt hat. Mit `interval` sagt eine Woche oder ein Monat mit fehlenden Tagen in `known`, wie viele Tage zählen. Die kleinere Summe ist dann kein Einbruch.
 
 ## Ziele
+
+Fehlt ein Ereignis in einer vollen Liste des Vergleichszeitraums, bleibt der frühere Wert unbekannt. In der Besucheransicht siehst du dafür einen Strich. Gespeicherte Besucherzahlen zeigen den Stand beim Abruf. Bei Ländern und Geräten erscheint ein unbekannter Anteil ab einem Prozent.
 
 Ein Ziel ist ein Ereignis, das dir wichtig ist. Von selbst zählen Käufe und die Ereignisse, die du in Google Analytics als Schlüsselereignis markiert hast. Mit `visitor_source_save` und der Aktion `goals` zählst du weitere Ereignisse mit, nimmst eines heraus oder gibst ihm einen verständlichen Namen. In Google Analytics ändert sich dadurch nichts, und Google muss dafür kein weiteres Recht geben.
 

@@ -7,6 +7,7 @@ import { bingApp, bingWorld } from '../bing.ts'
 import { chromeKey, chromeReport } from '../chrome-ux.ts'
 import { indexNowWorld } from '../index-now.ts'
 import { analyticsFixture } from '../tracking.ts'
+import { guided } from './guide.ts'
 import { product } from './product.ts'
 
 await test('a person connects Bing and IndexNow in place and sees the loading times of Chrome users', async () => {
@@ -84,17 +85,48 @@ await test('a person connects Bing and IndexNow in place and sees the loading ti
   await page.keyboard.press('Escape')
 
   // The sign-in at Bing never leaves the test. Only the local callback receives the code.
+  let answer = 'cancelled'
   await context.route('https://www.bing.com/webmasters/OAuth/authorize?**', async (route) => {
     const args = new URL(route.request().url()).searchParams
     assert.equal(args.get('redirect_uri'), site.origin + '/api/v1/bing/callback')
-    const back = new URLSearchParams({ state: args.get('state') ?? '', code: 'own' })
+    const back = new URLSearchParams({ state: args.get('state') ?? '' })
+    if (answer === 'cancelled') back.set('error', 'access_denied')
+    else if (answer === 'refused') back.set('error', 'invalid_client')
+    else back.set('code', answer)
     const location = site.origin + '/api/v1/bing/callback?' + back.toString()
     await route.fulfill({ status: 303, headers: { location } })
   })
-  await click('Bing verbinden')
-  await screens('bing-connect')
-  await accept('Bei Bing anmelden')
-  await page.waitForURL(/\/settings\/connections/)
+  const guide = guided(page, 'bing')
+  const sign = async (as: string) => {
+    answer = as
+    await guide.press('Bei Bing anmelden')
+  }
+  await click('Bing Webmaster Tools verbinden')
+  await guide.title('Bei Bing anmelden')
+  const look = guide.window.getByRole('link', { name: 'Bing Webmaster' })
+  assert.equal(await look.getAttribute('href'), 'https://www.bing.com/webmasters')
+  await guide.looks('login')
+  await sign('cancelled')
+  await guide.says('Du hast die Anmeldung abgebrochen.')
+  await guide.looks('abgebrochen')
+  // Going on later opens the window at the same place.
+  await guide.press('Später weiter')
+  await guide.window.waitFor({ state: 'hidden' })
+  await click('Bing Webmaster Tools verbinden')
+  await sign('refused')
+  await guide.says('Die Anmeldung hat nicht geklappt.')
+  // An account without this website.
+  bing.accounts.set('empty', [{ Url: 'https://fremd.example/', IsVerified: true }])
+  await sign('empty')
+  await guide.says(`${domain} fehlt im Konto.`)
+  await guide.looks('fehlt')
+  await sign('own')
+  await guide.says(`${domain} ist gefunden`)
+  await guide.next()
+  await guide.title('Bing ist verbunden')
+  await guide.looks('fertig')
+  await guide.press('Fertig')
+  await guide.window.waitFor({ state: 'hidden' })
   assert.equal(new URL(page.url()).pathname, '/o/studio-nord/w/garten-example/settings/connections')
   await visible(origin + '/')
   await page
@@ -102,28 +134,35 @@ await test('a person connects Bing and IndexNow in place and sees the loading ti
     .first()
     .waitFor()
   await screens('webmaster-connections')
+  await click('Verwalten · Bing Webmaster Tools')
+  await guide.title('Bing ist verbunden')
+  await guide.looks('laeuft')
 
-  // The sign-in ends. The row says so and offers the next step, after which values arrive again.
+  // The sign-in ends. The window says so and signs in again, the numbers so far stay.
   bing.revoked.add('own')
   await admin.query('UPDATE data.bing_site SET attempted_at=NULL')
-  await click('Werte abrufen')
-  const ended =
-    'Die Anmeldung bei Bing gilt nicht mehr. Melde dich neu an, dann kommen wieder täglich neue Werte.'
-  await visible(ended)
+  await guide.press('Jetzt prüfen')
+  await guide.title('Bing liefert keine Zahlen')
+  await guide.says('Bing lehnt den Zugang ab.')
+  await guide.window.getByText('Deine bisherigen Zahlen bleiben, auch mit neuem Zugang.').waitFor()
+  await guide.looks('problem')
+  await guide.press('Schließen')
+  await visible('Bing lehnt den Zugang ab.')
   await screens('bing-expired')
   // The same without a failed fetch, when whoever signed in left.
   await admin.query('UPDATE data.bing_site SET account=NULL,failure=NULL')
   await page.reload()
-  await visible(ended)
+  await visible('Bing lehnt den Zugang ab.')
   bing.revoked.clear()
-  await click('Neu anmelden')
-  await accept('Bei Bing anmelden')
-  await page
-    .getByText(/^Stand /)
-    .first()
-    .waitFor()
-  await click('Verbindung trennen')
-  await screens('bing-disconnect')
-  await accept('Verbindung trennen')
-  await page.getByRole('button', { name: 'Bing verbinden', exact: true }).waitFor()
+  await click('Beheben · Bing Webmaster Tools')
+  await guide.title('Bing liefert keine Zahlen')
+  answer = 'own'
+  await guide.press('Neu anmelden')
+  await guide.says(`${domain} ist gefunden`)
+  await guide.next()
+  await guide.press('Fertig')
+  await click('Verwalten · Bing Webmaster Tools')
+  await guide.press('Trennen')
+  await dialog.last().getByRole('button', { name: 'Verbindung trennen', exact: true }).click()
+  await page.getByRole('button', { name: 'Bing Webmaster Tools verbinden', exact: true }).waitFor()
 })

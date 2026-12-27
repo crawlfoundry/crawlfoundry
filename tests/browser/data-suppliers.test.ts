@@ -19,6 +19,7 @@ import { metrics, posted } from '../keyword-supplier.ts'
 import { seRankingKey } from '../seranking.ts'
 import { folder } from './agents.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { supplied } from './guide.ts'
 import { product } from './product.ts'
 
 const day = 86400000
@@ -69,6 +70,12 @@ function answer(request: ProviderRequest) {
 // looked up and no connection opens here, the free price question gets its answer locally
 // and an order stays without one.
 const prices = 'GET api.dataforseo.com/v3/appendix/user_data'
+// Saving a key asks its supplier for the balance, which costs nothing.
+const balance = 'GET api.seranking.com/v1/account/subscription'
+const free = new Map([
+  [prices, priceReply],
+  [balance, () => '{"subscription_info":{"status":"active","units_limit":250000,"units_left":250000}}'],
+])
 const order = 'POST api.dataforseo.com/v3/dataforseo_labs/google/keyword_overview/live'
 const asked: string[] = []
 dns.lookup = (() => Promise.resolve([{ address: '9.9.9.9', family: 4 }])) as never
@@ -77,8 +84,9 @@ https.request = ((options: RequestOptions, done: (response: Readable) => void) =
   asked.push(target)
   const request = new EventEmitter()
   const end = () => {
-    if (target === prices)
-      done(Object.assign(Readable.from([Buffer.from(priceReply())]), { statusCode: 200, headers: {} }))
+    const reply = free.get(target)
+    if (reply)
+      done(Object.assign(Readable.from([Buffer.from(reply())]), { statusCode: 200, headers: {} }))
     else request.emit('error', new Error('no network in this test'))
   }
   return Object.assign(request, { end: () => setImmediate(end) })
@@ -148,33 +156,10 @@ async function world(resources: AsyncDisposableStack) {
       () => undefined,
     )
   })
-  // The free check would leave the machine, so the test answers it.
-  await page.route('**/api/v1/operator/providers/test', async (route) => {
-    const { 'x-crawl-session': session = '' } = route.request().headers()
-    const reply = await page.request.get(site.origin + '/api/v1/operator/providers', {
-      headers: { 'X-Crawl-Session': session },
-    })
-    const view = (await reply.json()) as {
-      items: { kind: string }[]
-    }
-    await route.fulfill({
-      response: reply,
-      json: {
-        outcome: 'ok',
-        settings: {
-          ...view,
-          items: view.items.map((item) =>
-            item.kind === 'seranking' ? { ...item, testOutcome: 'ok', testedAt: Date.now() } : item,
-          ),
-        },
-      },
-    })
-  })
   return { ...p, ...t, page, site, measure, second, figures }
 }
 
 const leaked: string[] = []
-const field = (page: Page, name: string) => page.getByRole('dialog').getByLabel(name)
 
 await test('one supplier: only the tip of a value names it, with its day', async () => {
   await using resources = new AsyncDisposableStack()
@@ -227,26 +212,11 @@ await test('both suppliers from the setup to the comparison', async (suite) => {
   const dialog = page.getByRole('dialog')
 
   await suite.test('the administrator connects them', async () => {
-    await page.goto(site.origin + '/admin/providers')
-    await main.getByRole('row').filter({ hasText: 'DataForSEO' }).getByRole('button').first().click()
-    await field(page, 'API-Login').fill('betrieb@garten.example')
-    await field(page, 'API-Passwort').fill('nur-fuer-den-test')
-    await dialog.getByRole('button', { name: 'Speichern' }).click()
-    await dialog.getByText('Gespeichert. Die Änderung gilt sofort.').waitFor()
-    await page.keyboard.press('Escape')
+    await supplied(page, site.origin, { login: 'betrieb@garten.example', key: 'nur-fuer-den-test' })
     // Until the second one is connected there is no table of who delivers first.
     assert.equal(await main.getByText('Zuerst').count(), 0)
     await shots(page, 'admin-einer')
-    await main.locator('details.ad-more > summary').click()
-    await main.getByRole('listitem').filter({ hasText: 'SE Ranking' }).getByRole('button').click()
-    await dialog.locator('summary').click()
-    assert.equal(await field(page, 'Preis je 1.000 Punkte').inputValue(), '0,18')
-    await shots(page, 'admin-formular', 'dialog[open]')
-    await field(page, 'API-Schlüssel').fill(seRankingKey)
-    await dialog.getByRole('button', { name: /Speichern|Verbinden/ }).click()
-    await dialog.getByText('Verbindung funktioniert').waitFor()
-    await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'hidden' })
+    await supplied(page, site.origin, { key: seRankingKey })
     await main.getByText('Keyword-Kennzahlen').first().waitFor()
     assert.deepEqual(leaked, [])
     await shots(page, 'admin-tabelle')
@@ -315,6 +285,14 @@ await test('both suppliers from the setup to the comparison', async (suite) => {
       await dialog.getByRole('tab', { name: /^Anbieter/ }).click()
       await dialog.getByRole('radio', { name: new RegExp('^' + name) }).check()
     }
+    // The price of the filtered keywords is asked and answers only after the filter is gone.
+    const quotes = '**/keywords/quotes/data'
+    const late = Promise.withResolvers<void>()
+    await page.route(quotes, async (route) => {
+      await late.promise
+      await route.continue()
+    })
+    const asked = page.waitForRequest(quotes)
     await pane('Nur SE Ranking')
     await dialog.getByText('3 Keywords mit Werten').first().waitFor()
     await shots(page, 'filter', 'dialog[open]')
@@ -327,10 +305,18 @@ await test('both suppliers from the setup to the comparison', async (suite) => {
     await main.getByRole('button', { name: 'Exportieren' }).click()
     await dialog.waitFor()
     await page.keyboard.press('Escape')
+    const request = await asked
     await pane('Automatisch')
     await dialog.getByRole('button', { name: /Keywords? anzeigen|Treffer/ }).click()
     await main.getByText('27.100 bis 33.100').waitFor()
     assert.doesNotMatch(page.url(), /supplier=/)
+    const price = page.locator('.kl-price:not(.pending)').filter({ visible: true }).first()
+    await price.waitFor()
+    late.resolve()
+    await (await request.response())?.finished()
+    await page.unroute(quotes)
+    await page.waitForTimeout(300)
+    assert.ok(await price.isVisible())
   })
 
   await suite.test('one price for both, bought once', async () => {
@@ -466,8 +452,8 @@ await test('both suppliers from the setup to the comparison', async (suite) => {
   w.clean()
 })
 
-await test('outside only the free price question and the one confirmed order were asked', () => {
-  const orders = asked.filter((target) => target !== prices)
+await test('outside only free questions and the one confirmed order were asked', () => {
+  const orders = asked.filter((target) => !free.has(target))
   assert.ok(orders.length <= 1, orders.join())
   for (const target of orders) assert.equal(target, order)
 })

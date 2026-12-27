@@ -94,7 +94,7 @@ export function MarketMirror({
         </span>
       }
     >
-      <MirrorBands A={A} B={B} a={a ?? [0, 0, 0, 0, 0]} b={b ?? [0, 0, 0, 0, 0]} fmt={fmt} />
+      <MirrorBands A={A} B={B} a={a ?? []} b={b ?? []} fmt={fmt} />
     </Card>
   )
 }
@@ -125,6 +125,7 @@ export function PairRow({
     if (a === b) return t('caEven')
     const [good, bad] = better === 'a' ? [a, b] : [b, a]
     const name = better === 'a' ? nameA : nameB
+    if (row.low && good === 0) return undefined
     const ratio = row.low ? bad / good : good / bad
     if (!Number.isFinite(ratio) || bad === 0 || good === 0) return t('caOnly', { name })
     return '×' + ratio.toLocaleString(locale, { maximumFractionDigits: 1 }) + ' ' + name
@@ -276,7 +277,7 @@ export function MirrorBands({
         <tbody>
           {bandNames.map((name, i) => (
             <tr key={name}>
-              <td className="number ca-num">{fmt.int(share(a[i] ?? 0, ta))} %</td>
+              <td className="number ca-num">{ta ? fmt.int(share(a[i] ?? 0, ta)) + ' %' : '–'}</td>
               <td className="ca-bar-cell">
                 <Meter flip parts={[{ share: share(a[i] ?? 0, ta) / max, color: A.color }]} />
               </td>
@@ -286,7 +287,7 @@ export function MirrorBands({
               <td className="ca-bar-cell">
                 <Meter parts={[{ share: share(b[i] ?? 0, tb) / max, color: B.color }]} />
               </td>
-              <td className="ca-num">{fmt.int(share(b[i] ?? 0, tb))} %</td>
+              <td className="ca-num">{tb ? fmt.int(share(b[i] ?? 0, tb)) + ' %' : '–'}</td>
             </tr>
           ))}
         </tbody>

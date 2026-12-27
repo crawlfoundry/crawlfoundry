@@ -124,12 +124,13 @@
     color: var(--viz-bad-text);
   }
 }
-/* Both cards of this row keep one height, whatever a business needs. Fewer lines share it. */
+/* Both cards of this row keep one height with room for all seven steps, whatever a business
+   needs. Fewer lines share it. */
 .lp-steps ol,
 .lp-topics .word-bars,
 .lp-steps .lp-none,
 .lp-topics .lp-none {
-  height: 344px;
+  height: 484px;
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -419,6 +420,16 @@ dialog:has(.lp-answer) {
     flex: none;
   }
 }
+/* Below each other every step shows its button in a line of its own. */
+@media (max-width: 760px) {
+  .lp-steps ol {
+    height: auto;
+  }
+  .lp-steps .lp-none,
+  .lp-topics :is(.word-bars, .lp-none) {
+    height: 344px;
+  }
+}
 @media (max-width: 760px) {
   .lp-compare table {
     width: max-content;
@@ -484,5 +495,32 @@ dialog:has(.lp-answer) {
   }
   .lp-answer-end {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* The figures behind a next step. */
+.lp-window {
+  display: grid;
+  gap: 14px;
+  width: min(580px, 100%);
+  & table {
+    width: 100%;
+    table-layout: auto;
+  }
+  & th {
+    border-top: 0;
+  }
+  & .col-name {
+    width: 100%;
+  }
+  & td {
+    height: 42px;
+  }
+  & :is(th, td):not(.col-name) {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 560px) {
+  .lp-window :is(th, td) {
+    padding: 4px 6px;
   }
 }

@@ -7,6 +7,7 @@ import {
   type RunStats,
   type TrendStats,
 } from '@crawlfoundry/contracts/audit-stats'
+import { healthBreak, type RunPoint } from '@crawlfoundry/contracts/audit-stats'
 import { usePage } from './context.ts'
 import { RequestError } from './api.ts'
 import { useSiteQuery } from './feature-state.tsx'
@@ -26,7 +27,7 @@ export type Stat<K extends AuditStats['part']> = Extract<AuditStats, { part: K }
 export function useAuditStats<Q extends AuditStatsQuery>(query: Q, enabled = true) {
   const { client, site, t } = usePage()
   const result = useSiteQuery(
-    ['audit-stats', query],
+    ['audit-stats', query.part === 'run' ? query.auditId : undefined, query],
     async (signal) => {
       const value = await client.auditStats(query, signal)
       if (value.workspaceId !== site.workspaceId || value.part !== query.part)
@@ -71,3 +72,12 @@ export function categories(rows: IssueRow[]) {
 }
 
 export const gradeTone = { good: 'teal', fair: 'amber', weak: 'red' } as const
+
+export function healthNote(
+  t: ReturnType<typeof usePage>['t'],
+  previous: RunPoint | undefined,
+  run: RunPoint,
+) {
+  const count = healthBreak(previous, run)
+  return count === undefined ? undefined : count ? t('asFreshRules', { count }) : t('asFresh')
+}

@@ -1,3 +1,4 @@
+import type { Language } from '@crawlfoundry/contracts/session'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { z } from 'zod'
 import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
@@ -55,7 +56,7 @@ import {
 import { digest, Fault } from './access.ts'
 import { enqueueMail } from './mail.ts'
 import { addressKey, visitorKey } from './signup.ts'
-import { inviteText, link } from './person-mail.ts'
+import { personMail, link } from './person-mail.ts'
 import { seal, openSealed, sourceContext } from './sources.ts'
 
 export async function organizationAccess(tx: Tx, actor: Principal, id: OrganizationId) {
@@ -67,6 +68,7 @@ export async function organizationAccess(tx: Tx, actor: Principal, id: Organizat
 }
 // The same for a call that may also come from a connection. SQL knows its organization.
 export async function organizationReach(tx: Tx, actor: Principal, id: OrganizationId) {
+  if (actor.kind === 'own_agent') throw new Fault('forbidden')
   if (actor.kind === 'session') await organizationAccess(tx, actor, id)
   else if (!(await agentConnections.reachesTeam(tx, id))) throw new Fault('not_found')
 }
@@ -299,6 +301,7 @@ export function organizationService(
     raw: HandoverCommand,
     // The plain address of the visitor. The database only ever sees its hash.
     visitor: string,
+    language: Language = 'en',
   ) {
     if (actor.kind !== 'session') throw new Fault('forbidden')
     const input = HandoverCommand.parse(raw)
@@ -330,7 +333,7 @@ export function organizationService(
       }
     }
     return db.write(actor, async (tx, queue) =>
-      handoverSite(tx, queue, await organizationAccess(tx, actor, id), input, key, origin),
+      handoverSite(tx, queue, await organizationAccess(tx, actor, id), input, key, origin, language),
     )
   }
   function team(actor: Principal, id: OrganizationId) {
@@ -347,6 +350,7 @@ export function organizationService(
     queue: Database['queue'],
     id: OrganizationId,
     ticket: string,
+    language: Language,
     find: (invitation: TeamView['invitations'][number]) => boolean,
   ) {
     const { invitations, organization } = await records.members(tx, id)
@@ -357,13 +361,24 @@ export function organizationService(
     const queued = await enqueueMail(tx, queue, {
       key: 'invitation:' + digest([id, invitation.email, minute].join(':')),
       to: invitation.email,
-      subject: 'Crawl Foundry: Einladung / invitation',
-      text: inviteText(organization.name, link(origin, '/invite', ticket)),
+      ...(await personMail(
+        tx,
+        invitation.email,
+        'invite',
+        link(origin, '/invite', ticket),
+        language,
+        organization.name,
+      )),
     })
     if (!queued) throw new Fault('mail_unavailable')
     if ('created' in queued && !queued.created) throw new Fault('rate_limited', { retryAfter: 60 })
   }
-  function change(actor: Principal, id: OrganizationId, command: z.infer<typeof OrganizationCommand>) {
+  function change(
+    actor: Principal,
+    id: OrganizationId,
+    command: z.infer<typeof OrganizationCommand>,
+    language: Language = 'en',
+  ) {
     if (actor.kind !== 'session') throw new Fault('forbidden')
     const { revision, change: cmd } = OrganizationCommand.parse(command)
     const ticket =
@@ -400,7 +415,7 @@ export function organizationService(
       if (result.organizationId !== id || Boolean(expiresAt) !== Boolean(ticket))
         throw new Fault('internal_error')
       if (ticket && (cmd.action === 'invite' || cmd.action === 'renew') && cmd.mail) {
-        await mailInvitation(tx, queue, id, ticket, (invitation) =>
+        await mailInvitation(tx, queue, id, ticket, language, (invitation) =>
           cmd.action === 'invite' ? invitation.email === cmd.email : invitation.id === cmd.invitationId,
         )
         return OrganizationResult.parse({ ...data, mailed: { expiresAt } })

@@ -14,6 +14,7 @@ import {
 import { Delta, Mark, Meter } from './competitors-chart.tsx'
 import {
   type Shared,
+  useGapSummary,
   Authority,
   authoritySteps,
   DomainName,
@@ -347,12 +348,13 @@ export function PaidCard({ shared, span }: { shared: Shared; span: string }) {
   const value = (s: Side) => {
     const row = shared.markets.get(s.host)
     return {
-      organic: (row?.organic?.trafficValueUsd ?? 0) * shared.months,
-      paid: (row?.paid?.trafficValueUsd ?? 0) * shared.months,
+      organic:
+        row?.organic?.trafficValueUsd == null ? null : row.organic.trafficValueUsd * shared.months,
+      paid: row?.paid?.trafficValueUsd == null ? null : row.paid.trafficValueUsd * shared.months,
       has: !!row,
     }
   }
-  const max = Math.max(1, ...shared.sides.map((s) => value(s).organic + value(s).paid))
+  const max = Math.max(1, ...shared.sides.map((s) => (value(s).organic ?? 0) + (value(s).paid ?? 0)))
   const date = newest(shared, 'totals')
   return (
     <Card
@@ -395,14 +397,16 @@ export function PaidCard({ shared, span }: { shared: Shared; span: string }) {
                 >
                   <Meter
                     parts={[
-                      { share: v.organic / max, color: side.color },
-                      { share: v.paid / max, className: 'paid' },
+                      { share: (v.organic ?? 0) / max, color: side.color },
+                      { share: (v.paid ?? 0) / max, className: 'paid' },
                     ]}
                   />
                 </span>
               </td>
               <td className="number">
-                <b className="ca-num">{fmt.money(v.organic + v.paid)}</b>
+                <b className="ca-num">
+                  {fmt.money(v.organic === null || v.paid === null ? null : v.organic + v.paid)}
+                </b>
               </td>
             </>
           ) : (
@@ -473,23 +477,25 @@ export function LinkCard({ shared }: { shared: Shared }) {
                 <RowFetch shared={shared} side={side} module="linkTotals" />
               </td>
             )
-          const domains = row.domains ?? 0
-          const nofollow = row.nofollowDomains ?? 0
-          const follow = domains ? (domains - nofollow) / domains : 0
+          const follow = row.links && row.nofollow != null ? 1 - row.nofollow / row.links : null
           return (
             <>
               <td className="ca-bar-cell">
-                <span
-                  className="ca-stack"
-                  title={`Follow ${fmt.pct(follow * 100)} · ${t('caSpam')} ${fmt.int(row.spam)}`}
-                >
-                  <Meter
-                    parts={[
-                      { share: follow, className: 'follow' },
-                      { share: domains ? nofollow / domains : 0, className: 'nofollow' },
-                    ]}
-                  />
-                </span>
+                {follow === null ? (
+                  '–'
+                ) : (
+                  <span
+                    className="ca-stack"
+                    title={`Follow ${fmt.pct(follow * 100)} · ${t('caSpam')} ${fmt.int(row.spam)}`}
+                  >
+                    <Meter
+                      parts={[
+                        { share: follow, className: 'follow' },
+                        { share: 1 - follow, className: 'nofollow' },
+                      ]}
+                    />
+                  </span>
+                )}
               </td>
               <td className="number">
                 <b className="ca-num">{fmt.big(row.domains)}</b>
@@ -556,11 +562,12 @@ export function LinkGapCard({ shared }: { shared: Shared }) {
   const rivals = shared.sides.slice(1)
   const own = shared.gapDomain
   const sideOf = new Map(rivals.map((side) => [side.host, side]))
+  const summary = useGapSummary(shared)
   const rows = linkGapRows(shared.gaps, [...sideOf.keys()])
   const list = rows.slice(0, 10)
   const lines: Line[] = own
     ? rivals
-        .filter((s) => !shared.gaps.has(s.host))
+        .filter((s) => shared.due({ domain: own, module: 'linkGap', rival: s.host }))
         .map((s) => ({ domain: own, module: 'linkGap', rival: s.host }))
     : []
   const dates = [...shared.gaps.values()].map((g) => g.date).sort()
@@ -572,7 +579,10 @@ export function LinkGapCard({ shared }: { shared: Shared }) {
         dates.length
           ? t('caLinkGapNote', {
               count: fmt.int(rows.length),
-              date: t('caAsOf', { date: formatDay(dates.at(-1)!, locale, false) }),
+              date: [
+                t('caAsOf', { date: formatDay(dates.at(-1)!, locale, false) }),
+                ...[...shared.gaps].flatMap(([host, g]) => (g.partial ? [host + ' ' + summary(g)] : [])),
+              ].join(' · '),
             })
           : t('caLinkGapIntro')
       }

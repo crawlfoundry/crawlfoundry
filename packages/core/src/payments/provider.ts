@@ -1,9 +1,41 @@
 import type {
+  PaymentCheck,
+  PaymentFailure,
   PaymentMode,
   PaymentProviderKind,
   PaymentTestOutcome,
+  RefundFailure,
   Seller,
 } from '@crawlfoundry/contracts/payments'
+
+import { ProviderError } from '../fault.ts'
+import { ProviderResponse } from '../providers/provider-http.ts'
+
+export type Inspection = {
+  reference: string | null
+  defaultCurrency?: string | undefined
+  reason: PaymentFailure | null
+  products: PaymentCheck['products']
+}
+export function outcome(reason: PaymentFailure | null): PaymentTestOutcome {
+  if (!reason) return 'ok'
+  if (reason === 'unavailable') return 'unavailable'
+  return reason === 'invalid_key' || reason.startsWith('missing_') ? 'auth' : 'invalid'
+}
+
+export type ReadRight = Extract<PaymentFailure, `missing_${string}_read`>
+type AccessRight = Extract<PaymentFailure, `missing_${string}`>
+export function failure(error: unknown, right: AccessRight): PaymentFailure {
+  if (error instanceof ProviderResponse) {
+    if (error.status === 403) return right
+    if (error.status === 401) return 'invalid_key'
+  }
+  if (error instanceof ProviderError) {
+    if (error.issue === 'access') return 'invalid_key'
+    if (error.issue === 'invalid') return 'invalid_response'
+  }
+  return 'unavailable'
+}
 
 // One contract for every payment provider. A provider only reports its current
 // state. Posting always goes through the same derivation (events) and the same
@@ -18,6 +50,7 @@ export type Account = {
   product: string | null
   seller: Seller
   secret: string
+  signal?: AbortSignal
 }
 // Fixed at the order. If we sell, tax and total are known already.
 export type Order = {
@@ -70,14 +103,29 @@ export type Snapshot = {
 // What stays of a verified webhook. The raw message is never stored.
 export type Delivery = { key: string; kind: string; object: string; digest: string }
 export type Headers = { get: (name: string) => string | null | undefined }
-// found: the refund exists. skipped: the provider did not run this order. refused: it
+// created: this write succeeded. found: a prior refund exists.
+// skipped: the provider did not run this order. refused: it
 // surely did not refund. absent: nothing was ordered, and no refund was found.
-export type RefundAnswer = 'found' | 'skipped' | 'refused' | 'absent'
+type WriteFailure = Exclude<RefundFailure, 'missing_refunds_read'>
+export type RefundAnswer = 'created' | 'found' | 'skipped' | 'refused' | 'absent' | WriteFailure
+// Only the write itself can prove that the key lacks this right.
+export function refundFailure(error: unknown): WriteFailure {
+  if (error instanceof ProviderResponse) {
+    if (error.status === 401) return 'invalid_key'
+    if (error.status === 403) return 'missing_refunds_write'
+  }
+  throw error
+}
 export type Document = { state: 'ready'; url: string } | { state: 'pending' | 'none' }
+
+type Provisioned = { value: string; reason: null } | { value: null; reason: PaymentFailure }
 
 export interface PaymentProvider {
   // The account behind a key, so nobody has to look it up. Checks nothing else.
   identify: (account: Omit<Account, 'reference'>) => Promise<string>
+  inspect: (account: Omit<Account, 'reference'> & { reference?: string }) => Promise<Inspection>
+  ensureProduct?: (account: Account, name: string, currency?: string) => Promise<Provisioned>
+  ensureHook: (account: Account, url: string, events: string[]) => Promise<Provisioned>
   // Checks key, account and every right the later steps read with. Creates nothing.
   probe: (account: Account) => Promise<PaymentTestOutcome>
   open: (account: Account, order: Order) => Promise<Session>

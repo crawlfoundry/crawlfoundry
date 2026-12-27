@@ -8,7 +8,13 @@ import {
   PageProfile,
 } from './agent/serp-benchmarks.ts'
 import { ResultHistoryOrder, ResultPagesOrder } from './agent/serp-lookups.ts'
-import { ConfirmDiscovery, DiscoveryIssue, DiscoveryOrderState } from './keyword-discovery.ts'
+import {
+  ConfirmDiscovery,
+  DiscoveryIssue,
+  DiscoveryOrder,
+  DiscoveryOrderState,
+} from './keyword-discovery.ts'
+import { Searched } from './keywords.ts'
 import { Market, NewPhrase } from './keyword-filters.ts'
 import { DecimalAmount } from './order-money.ts'
 import { SerpType } from './rank-features-schema.ts'
@@ -42,7 +48,8 @@ const row = z.strictObject({
   phrase: text,
   town,
   measuredAt: instant,
-  // Own organic place. Null: not among the first depth results.
+  // An unreadable place may still belong to the website.
+  unknown: z.array(z.int().min(1).max(100)).optional(),
   position: place,
   depth: z.int().min(0),
 })
@@ -76,6 +83,8 @@ export const ResultPage = z.strictObject({
   lookupId: z.uuid().nullable(),
   // Null: nothing is stored yet.
   measuredAt: instant.nullable(),
+  unknown: row.shape.unknown,
+  searched: Searched.optional(),
   position: place,
   depth: z.int().min(0),
   // True: only the place is still stored, the results behind it are deleted.
@@ -125,7 +134,14 @@ export const ResultComparison = z.strictObject({
   subject: ResultSubject,
   town,
   // The newest stored result page. Null: there is nothing to compare with yet.
-  source: z.strictObject({ measuredAt: instant, url: text.nullable(), position: place }).nullable(),
+  source: z
+    .strictObject({
+      measuredAt: instant,
+      url: text.nullable(),
+      position: place,
+      empty: z.literal(true).optional(),
+    })
+    .nullable(),
   // The newest comparison of this phrase and place.
   comparison: z
     .strictObject({
@@ -219,6 +235,8 @@ export const ResultOrder = z.strictObject({
   // Null while it runs, and for a purchase on the own account.
   chargedCents: cents.nullable(),
   issue: DiscoveryIssue.nullable(),
+  supplier: DiscoveryOrder.shape.supplier,
+  reason: DiscoveryOrder.shape.reason,
 })
 export type ResultOrder = z.infer<typeof ResultOrder>
 

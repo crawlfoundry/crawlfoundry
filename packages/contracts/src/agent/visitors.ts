@@ -25,7 +25,10 @@ const Change = z.strictObject({
   bounce: z.number().nullable(),
   duration: z.number().nullable(),
 })
-export const VisitorPerformance = z.union([performanceOf(AnalyticsValues, Change), Unmeasured])
+export const VisitorPerformance = z.union([
+  performanceOf(AnalyticsValues, Change).extend({ subjectToThresholding: z.boolean().optional() }),
+  Unmeasured,
+])
 export type VisitorPerformance = z.infer<typeof VisitorPerformance>
 
 const last = { last: MeasuredSpan.optional() }
@@ -52,7 +55,11 @@ export const VisitorBreakdownQuery = z.strictObject({
 })
 export type VisitorBreakdownQuery = z.infer<typeof VisitorBreakdownQuery>
 export const VisitorBreakdown = z.union([
-  listOf(Part).extend({ ...about, unit: Unit.or(z.literal('events')) }),
+  listOf(Part).extend({
+    ...about,
+    subjectToThresholding: z.boolean().optional(),
+    unit: Unit.or(z.literal('events')),
+  }),
   // What the source splits by instead.
   Unmeasured.extend({ delivered: z.array(z.string()).optional() }),
 ])

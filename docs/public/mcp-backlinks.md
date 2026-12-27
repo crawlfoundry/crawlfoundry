@@ -1,6 +1,14 @@
 # Backlinks through MCP and API
 
+When you turn a page in the app, the current backlinks stay visible until the next page arrives.
+
 A [connected program](mcp.md) reads who links to a domain, what came and went, and checks for free whether saved links still exist. It also reads link reports of the Search Console and takes over checks of other domains.
+
+When you import Search Console files for the same date again, only the file types you send are replaced. A file that lists only your own domain leaves that date open for further imports. Restore a deleted import before adding files for that date.
+
+In the app, Backlinks compares up to 5,000 pages from the saved search report for the selected period with known link targets. Only pages with clicks count. Where the list is incomplete, a page without a known backlink may still have links.
+
+Starting a check from a domain row uses up to 100 links from that domain. You can create tasks for up to 20 lost domains at once. The remaining domains stay selected.
 
 ## Ask like this
 
@@ -9,6 +17,8 @@ A [connected program](mcp.md) reads who links to a domain, what came and went, a
 - "Take the check of example.com over into this website."
 
 ## Tools
+
+In the domain and page lists, `broken` counts broken links. The overview and the filter both include pages with reported broken links even when the status is unknown. Unknown counts are `null`. For a missing page on your site, `redirectTo` suggests a reachable page with a closely matching path from the latest audit. The host, including any subdomain, short folders and language tags such as `de-AT` must match. Ties give no suggestion. Without audit access, `missing` lists `items.redirectTo` with reason `no_right`. You can use the existing redirect task.
 
 | Tool                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                        | Right   |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |

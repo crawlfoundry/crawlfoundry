@@ -78,6 +78,16 @@ export const reportsMessages = {
     'Ich habe den Bericht geprüft. Er enthält keine vertraulichen Angaben, Kosten oder Rohdaten.',
     'I reviewed this report. It contains no confidential details, costs or raw data.',
   ],
+  rpReportPrivate: [
+    'Gekaufte Zahlen darfst du nur mit dem Kunden dieser Website teilen. Auch eigene Texte können solche Zahlen enthalten. Prüfe die Vereinbarung und die Empfänger.',
+    'Purchased figures can only be shared with this website’s client. Custom text may contain them too. Check the client agreement and recipients.',
+  ],
+  rpMailSetup: [
+    'Der E-Mail-Versand ist nicht eingerichtet. Die Ausgabe wartet einen Tag auf den Versand.',
+    'Email is not set up. Each edition waits one day for delivery.',
+  ],
+  plTooMany: ['Zu viele Passwortversuche.', 'Too many password attempts.'],
+  rpMailPlanned: ['Versand geplant', 'Delivery scheduled'],
   rpReleaseBlocked: [
     'Berichte mit Währungsangaben bleiben intern.',
     'Reports that mention currencies stay private.',

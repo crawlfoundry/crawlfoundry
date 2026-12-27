@@ -2,16 +2,25 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { analyticsServices } from '../analytics-services.ts'
 import { verifyLayout } from './checks.ts'
+import { guided } from './guide.ts'
 import { product } from './product.ts'
 
 const names = { matomo: 'Matomo', plausible: 'Plausible', cloudflare: 'Cloudflare Web Analytics' }
+const short = { matomo: 'Matomo', plausible: 'Plausible', cloudflare: 'Cloudflare' }
+// What the window says about an access that a service refuses.
+const fixes = {
+  matomo: 'Der Nutzer braucht Leserecht für garten.example.',
+  plausible: 'Der Schlüssel muss die Art Stats API haben.',
+  cloudflare: 'Der Token braucht das Recht Account Analytics, Read.',
+}
 const labels = { views: 'Seitenaufrufe', visits: 'Besuche', visitors: 'Besucher' }
 
 await test('visitors connect Matomo, Plausible and Cloudflare and distinguish missing metrics from zero', async () => {
-  const { providers, configurations, sensitive } = analyticsServices()
+  const { providers, configurations, sensitive, state } = analyticsServices()
   await using p = await product(providers)
   const { page, site, visible, click, accept, dialog } = p
   const consoleErrors: string[] = []
+  await page.clock.setFixedTime(providers.now())
   await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (event) => {
       console.error('Content policy violation', event.effectiveDirective, event.blockedURI)
@@ -34,20 +43,45 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
     const cloud = login.provider === 'cloudflare'
     const plausible = login.provider === 'plausible'
     await click('Monitoring einrichten')
-    await dialog.getByRole('button', { name }).click()
-    await accept('Weiter')
-    const key = dialog.getByLabel(plausible ? 'API-Schlüssel' : 'API-Token')
-    await key.waitFor()
+    const guide = guided(page, login.provider)
+    const own = short[login.provider]
+    await guide.title('Wer zählt deine Besucher?')
+    await guide.window.getByRole('radio', { name }).check({ force: true })
+    await guide.next()
+    if (!cloud) {
+      await guide.title(`Wo läuft ${own}?`)
+      await guide.looks('wo')
+      if (login.provider === 'matomo') await guide.field('address').fill(login.address)
+      await guide.next()
+    }
+    await guide.title(plausible ? 'Schlüssel von Plausible einfügen' : `Token von ${own} einfügen`)
+    const key = guide.field('key')
     assert.equal(await key.getAttribute('type'), 'password')
-    if (login.provider === 'matomo') await dialog.getByLabel('Adresse der Instanz').fill(login.address)
-    if (cloud) await dialog.getByLabel('Konto-ID').fill(target.split('|')[0] ?? '')
+    await guide.looks('zugang')
+    // What the service refuses is never taken over.
+    state.fault = 'access'
+    await key.fill('refused-token')
+    await guide.says(`${own} lehnt den Zugang ab.`)
+    await guide.says(fixes[login.provider])
+    await guide.looks('abgelehnt')
+    // Neither is an access that does not know this website.
+    state.fault = cloud ? undefined : 'mismatch'
+    if (cloud) await guide.press('Konto-ID angeben')
     await key.fill(login.token)
-    await accept('Websites abrufen')
-    const website = dialog.getByRole('combobox')
-    await website.waitFor()
-    assert.equal(await website.inputValue(), target)
-    assert.match(await dialog.locator('option:checked').innerText(), /garten\.example/)
-    await accept('Verbinden und abrufen')
+    if (cloud) await guide.field('account').fill(target.split('|')[0] ?? '')
+    if (!cloud) {
+      await guide.says('garten.example gibt es dort nicht.')
+      state.fault = undefined
+      await guide.press('Nochmal prüfen')
+    }
+    await guide.says('Die Zahlen kommen an.')
+    await guide.looks('zugang-gut')
+    await guide.next()
+    await guide.title(`${own} ist verbunden`)
+    await guide.window.getByText('Neue Zahlen kommen jeden Tag von allein.').waitFor()
+    assert.doesNotMatch(await guide.window.innerHTML(), sensitive)
+    await guide.looks('fertig')
+    await guide.press('Zahlen ansehen')
     await dialog.waitFor({ state: 'hidden' })
     await connection(name).waitFor()
     await visible('/rosen')
@@ -97,10 +131,20 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
     }
     // Daily values are the chart on the page, nothing folds open.
     assert.equal(await page.getByRole('main').locator('details').count(), 0)
+    if (cloud) await page.clock.setFixedTime(providers.now() + 3_600_001)
     await page.reload()
     await connection(name).waitFor()
     await visible('/rosen')
     assert.deepEqual(await metrics.locator('.figure').allInnerTexts(), figures)
+    if (cloud) {
+      // Once the snapshot expires, only the 30-minute count disappears.
+      assert.deepEqual(await page.locator('.mv-live .feature-values strong').allInnerTexts(), [
+        '–',
+        '–',
+        '3',
+        '8',
+      ])
+    }
     await page.setViewportSize({ width: 375, height: 900 })
     // Let the chart's ResizeObserver apply the new viewport before measuring.
     await page.waitForFunction(() => {
@@ -110,9 +154,11 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
     await verifyLayout(page, name + ' mobile')
     await page.setViewportSize({ width: 1440, height: 940 })
     await connection(name).click()
-    await accept('Verbindung trennen')
-    await dialog.getByRole('heading', { name: 'Verbindung trennen', exact: true }).waitFor()
-    await accept('Verbindung trennen')
+    await accept('Verwalten')
+    await guide.title(`${own} ist verbunden`)
+    await guide.looks('laeuft')
+    await guide.press('Trennen')
+    await dialog.last().getByRole('button', { name: 'Verbindung trennen', exact: true }).click()
     await visible(unconnected)
   }
   assert.deepEqual(consoleErrors, [])

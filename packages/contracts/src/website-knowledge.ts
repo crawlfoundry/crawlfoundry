@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { Cents, Revision, WorkspaceId } from './access.ts'
 import { DocumentId, plainText } from './documents.ts'
-import { PagePath } from './fetch.ts'
+import { FetchFailure, PagePath } from './fetch.ts'
 import { reasonEnum } from './errors.ts'
 
 export const StatementArea = z.enum([
@@ -50,6 +50,7 @@ export const Statement = StatementKey.extend({
   // A list holds the beginning of a long note, shortened says so. The note itself has the rest.
   text: plainText(150000),
   shortened: z.boolean(),
+  validUntil: z.iso.date().nullable().optional(),
   page: z.string().nullable(),
   quote: z.string().nullable(),
   // When an analysis read the page.
@@ -58,6 +59,7 @@ export const Statement = StatementKey.extend({
   evidenceMissing: z.enum(['no_source', 'no_quote', 'outdated']).nullable(),
   state: z.enum(['proposed', 'confirmed', 'rejected']),
   origin: z.enum(['person', 'analysis']),
+  edit: z.enum(['mine', 'other']).nullable().optional(),
   updatedAt: z.int().positive(),
   // The confirmed statement this one can replace, because its quote gave way to this one.
   previous: StatementKey.extend({ text: z.string() }).nullable(),
@@ -74,7 +76,13 @@ export const Statements = z.strictObject({
   total: z.int().nonnegative(),
   // Of the whole website, whatever the filter. An area without statements is missing.
   counts: z.array(
-    z.strictObject({ area: StatementArea, state: Statement.shape.state, count: z.int().positive() }),
+    z.strictObject({
+      area: StatementArea,
+      state: Statement.shape.state,
+      count: z.int().positive(),
+      changed: z.int().nonnegative().optional(),
+      expired: z.int().nonnegative().optional(),
+    }),
   ),
   items: z.array(Statement),
 })
@@ -103,19 +111,29 @@ export const ReviewedStatements = z.strictObject({ changed: z.int().positive() }
 export const knowledgeFailureFamily = {
   no_access: 'user',
   unreachable: 'site',
+  no_text: 'site',
   invalid_response: 'site',
   unknown_receipt: 'internal',
   interrupted: 'transient',
 } as const
 export const AnalysisReason = reasonEnum(knowledgeFailureFamily)
+export const UnreadablePage = z.strictObject({
+  path: PagePath,
+  reason: z
+    .union([FetchFailure, z.literal('throttled'), z.literal('no_text')])
+    .nullable()
+    .catch(null),
+})
 export const AnalysisRun = z.strictObject({
   id: z.uuid(),
   state: z.enum(['queued', 'running', 'cancelling', 'cancelled', 'completed', 'failed']),
   reason: AnalysisReason.nullable(),
+  canCancel: z.boolean().optional(),
   pages: z.int().positive(),
   processed: z.int().nonnegative(),
   reused: z.int().nonnegative(),
   skipped: z.int().nonnegative(),
+  unreadable: z.array(UnreadablePage).max(20).optional(),
   proposed: z.int().nonnegative(),
   maximumCents: Cents,
   chargedCents: Cents.nullable(),
@@ -173,6 +191,7 @@ export const AnalysisPreview = z.strictObject({
       previewId: z.uuid(),
       expiresAt: z.int().positive(),
       payer: z.enum(['supplier', 'wallet']),
+      connectPayer: z.string().optional(),
       currency: z.literal('EUR'),
       pages: z.int().positive(),
       groups: z.int().positive(),

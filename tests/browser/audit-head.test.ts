@@ -9,6 +9,7 @@ import { policy, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
 import { googleFixture } from '../google.ts'
+import { googled } from './guide.ts'
 import { product } from './product.ts'
 
 const tabs = [
@@ -47,13 +48,11 @@ const geometry = (page: Page) =>
 await test('the Site Audit head stands still on every tab and every tab opens', async () => {
   const { providers } = googleFixture()
   await using p = await product(providers, () => 'fixture-gsc')
-  const { page, site, click, accept, visible } = p
+  const { page, site, visible } = p
   const { a, owner } = site.fixture
   // Search Console adds the tenth tab, the Google index.
   await page.goto(site.origin + '/#/uebersicht?tab=google&site=' + a)
-  await click('Search Console verbinden')
-  await accept('Mit Google anmelden')
-  await accept('Verbinden')
+  await googled(page)
   await visible('rosen pflegen')
   // Two finished runs, so the trend cards have a line to cut.
   const admin = new Client({ connectionString: site.urls.migrate })

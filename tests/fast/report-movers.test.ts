@@ -9,7 +9,7 @@ import {
   reportMessages,
 } from '@crawlfoundry/contracts/shared-reports'
 import { rankingDepth } from '@crawlfoundry/database'
-import { emptyChapters, sectionsOf } from '../../apps/server/src/capabilities/report-shapes.ts'
+import { emptyChapters, sectionsOf } from '@crawlfoundry/core/capabilities/report-shapes'
 import { rankReadings } from '../../packages/core/src/report-readings.ts'
 
 const workspaceId = WorkspaceId.parse(randomUUID())

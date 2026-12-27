@@ -15,7 +15,7 @@ const phrases: [string, number][] = [
 
 await test('the overview grows from the first step to a board of cards and names what is missing once', async () => {
   const { providers, property } = googleFixture()
-  await using p = await product(providers, undefined, undefined, { open: false })
+  await using p = await product(providers, () => 'fixture-gsc', undefined, { open: false })
   const { site, page, dialog, accept, screens } = p
   const { a, org, owner: person } = site.fixture
   const owner = await featureClient(site, 'owner')
@@ -67,8 +67,8 @@ await test('the overview grows from the first step to a board of cards and names
   // Hiding everything at once is only offered next to areas in use.
   assert.equal(await setup.getByRole('button', { name: 'Alle ausblenden', exact: true }).count(), 0)
   await screens('overview-new')
-  await setup.getByRole('button', { name: 'Search Console verbinden' }).click()
-  await dialog.waitFor()
+  await setup.getByRole('button', { name: 'Mit Google verbinden' }).click()
+  await dialog.getByRole('heading', { name: 'Bei Google anmelden' }).waitFor()
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
   await setup.getByRole('button', { name: 'Wettbewerber eintragen' }).click()

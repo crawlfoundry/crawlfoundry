@@ -2,6 +2,8 @@
 
 Ein [verbundenes Programm](mcp.md) startet eine [Keyword-Recherche](keyword-discovery.md), liest die Funde und übernimmt gute Keywords in die Keyword-Tabelle. Es liest auch die gespeicherten Suchergebnisse. Lesen und Starten kosten nichts. Weitere Daten zu kaufen braucht ein eigenes Recht. Ergebnisseiten beliebiger Begriffe, ihr Verlauf und der Vergleich mit den ersten zehn Treffern stehen unter [Ergebnisseiten](mcp-serps.md).
 
+Wähle bei `research_get` die Ansicht `keyword`. Unter `origins` findest du beim Wettbewerber seinen Platz (`position`) und seine öffentliche Seite (`page`). Der Platz am Keyword selbst gehört weiterhin deiner Website. In `keyword`, `keywords` und `research_metrics` kannst du auch `serpLinks` und `additionalIntents` sehen. Dafür gelten dieselben Freigaben wie für die übrigen [Keyword-Zahlen](mcp-keywords.md).
+
 ## So fragst du
 
 - „Finde Themen rund um _Gartenhaus_ und schlag für jedes eine Seite vor.“
@@ -25,6 +27,8 @@ Ein [verbundenes Programm](mcp.md) startet eine [Keyword-Recherche](keyword-disc
 Startet ein Programm innerhalb von zehn Minuten zweimal mit denselben Begriffen, ist es dieselbe Recherche. Eine Recherche mit eigenen Suchanfragen braucht auch das Leserecht für die Search Console.
 
 ## Eine Recherche ordnen
+
+Bei Keywords ist `change` die Änderung in Prozent zum gleichen Monat des Vorjahres. Reicht die Reihe nur zwölf Monate zurück, zählt der Monat danach. Fehlen beide oder ist der Ausgangswert null, ist der Wert `null`. Sortiere mit `trend` oder `-trend` und filtere mit `trendMin` und `trendMax`. Wenn du einen Ort auswählst, gelten dessen Werte.
 
 - **Ausblenden:** `research_save` mit `action: mark` und `hidden: true` nimmt Unpassendes aus Listen, Zahlen, Dateien und Käufen dieser Recherche. Der Filter `hidden` zeigt es wieder, und `hidden: false` holt es zurück.
 - **Eigene Themen:** Neben den berechneten Themen kann eine Recherche bis zu 200 eigene haben. Sie bleiben, wenn die Recherche wächst. Ein gelöschtes Thema liegt 30 Tage im Papierkorb. Bis es zurückkommt, haben seine Keywords wieder ihr berechnetes Thema.

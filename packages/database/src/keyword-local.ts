@@ -73,16 +73,29 @@ export const localRow = ({ place }: Town, shown = state) =>
         AND o.place=lv.place AND o.series_key=lv.series_key AND o.key<>lv.key
         AND ${group(sql`o`)}=${group(sql`lv`)})) AS local`
 
+// Allow a one-month reporting lag. Compare the same set throughout, even for shared local values.
+export const monthlyDemand = (series: SQL) => sql`(WITH series AS (${series}),
+  recent AS (SELECT trend,keywords,trend -> -1 ->> 'month' AS latest,trend -> -2 ->> 'month' AS prior
+    FROM series WHERE trend -> -1 IS NOT NULL),
+  anchor AS (SELECT m.month FROM recent
+    CROSS JOIN LATERAL (VALUES (latest),(prior)) m(month)
+    WHERE m.month >= (SELECT to_char(max(latest)::date-interval '1 month','YYYY-MM-DD') FROM recent)
+    GROUP BY m.month ORDER BY sum(keywords) DESC,m.month DESC LIMIT 1),
+  compared AS (SELECT trend,keywords FROM recent,anchor WHERE anchor.month IN (latest,prior))
+  SELECT coalesce(jsonb_agg(d ORDER BY d.month),'[]') FROM (
+    SELECT t.month,sum(t.volume)::bigint AS volume,sum(keywords)::int AS counted
+    FROM compared CROSS JOIN LATERAL jsonb_to_recordset(trend) AS t(month text,volume bigint)
+    GROUP BY 1 HAVING count(*)=(SELECT count(*) FROM compared)
+    ORDER BY 1 DESC LIMIT 12) d)`
+
 export const localSummary = ({ place }: Town) =>
   place === undefined
     ? sql`NULL::jsonb`
-    : sql`(WITH once AS (SELECT DISTINCT ON (lv_unit) lv_volume AS volume,lv_trend AS trend FROM sel
+    : sql`(WITH once AS (SELECT DISTINCT ON (lv_unit) lv_volume AS volume,lv_trend AS trend,
+        count(*) OVER (PARTITION BY lv_unit) AS keywords FROM sel
         WHERE lv_unit IS NOT NULL ORDER BY lv_unit,lv_at DESC,lv_volume DESC)
       SELECT jsonb_build_object('volume',(SELECT sum(volume) FROM once),
-      'demand',(SELECT coalesce(jsonb_agg(d ORDER BY d.month),'[]') FROM (
-        SELECT t.month,sum(t.volume)::bigint AS volume FROM once
-        CROSS JOIN LATERAL jsonb_to_recordset(coalesce(once.trend,'[]'::jsonb)) AS t(month text,volume bigint)
-        GROUP BY 1 ORDER BY 1 DESC LIMIT 12) d),
+      'demand',${monthlyDemand(sql`SELECT trend,keywords FROM once`)},
       'states',jsonb_build_object(${sql.join(
         LocalVolumeState.options.map((v) => sql`${v}::text,count(*) FILTER(WHERE lv_state=${v})`),
         sql`,`,

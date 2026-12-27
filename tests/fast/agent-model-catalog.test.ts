@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
@@ -6,13 +7,31 @@ import {
   platformModels,
   platformPrice,
 } from '../../packages/core/src/providers/agent-models.ts'
-import { AgentId } from '@crawlfoundry/contracts/agents'
-import type {
-  AgentModelCatalog,
-  AgentModelPrice,
-  ModelProbe,
-  ModelRules,
+import { Fault } from '@crawlfoundry/core'
+import {
+  connectAgents,
+  playbookVersion,
+  runAgent,
+  type ConnectAgents,
+} from '@crawlfoundry/core/agent-loop'
+import { startPass, type StartStore } from '@crawlfoundry/core/agent-starts'
+import { agentLine, profileHash } from '../../packages/core/src/connect-relay/agents.ts'
+import { agentRelay } from '@crawlfoundry/core/connect-agent'
+import {
+  modelTariff,
+  platformOrder,
+  publishCatalog,
+  readOffer,
+  strategistModel,
+} from '@crawlfoundry/core/platform-catalog'
+import { PackageId } from '@crawlfoundry/contracts/access'
+import { AgentId, type WorkBrief } from '@crawlfoundry/contracts/agents'
+import {
   ModelSelection,
+  type AgentModelCatalog,
+  type AgentModelPrice,
+  type ModelRules,
+  type ReadPlatformCatalog,
 } from '@crawlfoundry/contracts/agent-model-catalog'
 import {
   maximumRequestUsd,
@@ -39,6 +58,7 @@ import {
   type CatalogData,
   type CatalogStore,
 } from '@crawlfoundry/core/agent-model-catalog-source'
+import { agentCard, call, fakeModels, fakeStore, id, reply, site, task } from './agent-loop-fixture.ts'
 
 // A reduced copy of the public answer of 23 December 2026.
 type Row = {
@@ -55,15 +75,8 @@ type Sample = Record<keyof CatalogData, { data: Row[] }>
 const file = new URL('./agent-model-catalog-fixture.json', import.meta.url)
 const sample = (): Sample => JSON.parse(readFileSync(file, 'utf8')) as Sample
 const now = Date.UTC(2026, 11, 23)
-const pass = (release: string): ModelProbe => ({
-  release,
-  passed: true,
-  costUsd: '0.001',
-  testedAt: now,
-})
-const allPassed = sample().models.data.map((m) => pass(m.canonical_slug))
 const build = (data: CatalogData = sample(), previous: AgentModelCatalog | null = null, at = now) =>
-  buildCatalog(data, allPassed, previous, at, ['anthropic/claude-opus-5.5'])!
+  buildCatalog(data, [], previous, at, ['anthropic/claude-opus-5.5'])!
 const rules: ModelRules = { revision: 0, blocked: [], maximumRunCents: null, allowStorage: true }
 const sale = { rules, eurPerUsd: '0.9', channel: 'cloud' as const }
 const ids = (catalog: AgentModelCatalog) => catalog.models.map((m) => m.model).sort()
@@ -109,33 +122,43 @@ await test('special, free and expiring models stay out', () => {
   const data = sample()
   data.models.data.find((m) => m.id === 'openai/gpt-6.3-astra')!.expiration_date = '2027-01-31'
   assert.ok(!ids(build(data).catalog).includes('openai/gpt-6.3-astra'))
+  // The short name of a preview may hide what it is.
+  for (const hint of [
+    { canonical_slug: 'openai/gpt-6.3-astra-preview-20261211' },
+    { name: 'OpenAI: GPT-6.3 Astra (Beta)' },
+  ]) {
+    const early = sample()
+    const astra = early.models.data.find((m) => m.id === 'openai/gpt-6.3-astra')!
+    Object.assign(astra, hint)
+    assert.ok(!usableModels(early).some((m) => m.model === 'openai/gpt-6.3-astra'))
+  }
   const open = sample()
   open.endpoints.data = open.endpoints.data.filter((e) => e.model_id !== 'minimax/minimax-m4')
   assert.ok(!ids(build(open).catalog).includes('minimax/minimax-m4'))
 })
 
-await test('an untested model is invisible and keeps its predecessor on offer', () => {
-  const release = sample().models.data.find(
-    (m) => m.id === 'anthropic/claude-sonnet-5.6',
-  )!.canonical_slug
-  const probes = allPassed.filter((p) => p.release !== release)
-  const { catalog, untested } = buildCatalog(sample(), probes, null, now)!
-  assert.ok(!ids(catalog).includes('anthropic/claude-sonnet-5.6'))
+await test('a previously failed release stays out of offers and orders', () => {
+  const model = 'anthropic/claude-sonnet-5.6'
+  const first = build().catalog
+  const { release, price } = first.models.find((m) => m.model === model)!
+  const { catalog } = buildCatalog(sample(), [release], first, now + catalogEvery, [model])!
+  assert.ok(!ids(catalog).includes(model))
   assert.ok(ids(catalog).includes('anthropic/claude-sonnet-5.5'))
-  assert.deepEqual(
-    untested.map((m) => m.model),
-    ['anthropic/claude-sonnet-5.6'],
-  )
-  const failed: ModelProbe = {
-    release,
-    passed: false,
-    failure: 'no_tool_call',
-    costUsd: '0',
-    testedAt: now,
-  }
-  const second = buildCatalog(sample(), [...probes, failed], null, now)!
-  assert.equal(second.untested.length, 0, 'a failed model is not tested every day')
-  assert.ok(!ids(second.catalog).includes('anthropic/claude-sonnet-5.6'))
+  assert.equal(modelState(catalog, model, sale), 'withdrawn')
+  assert.equal(orderedPrice(catalog, { model, hash: priceProof(price).hash }, now + catalogEvery), null)
+})
+
+await test('unfamiliar makers require a deliberate choice, even inside a selection', () => {
+  const { catalog } = build()
+  const model = 'minimax/minimax-m4'
+  const selection = { policy: 'chosen' as const, models: [model] }
+  const base = { catalog, sale, selection, role: 'watcher' as const }
+  assert.ok(modelOptions(catalog, sale).some((o) => o.model === model))
+  assert.equal(pickModel(base), 'model_missing')
+  assert.equal(pickModel({ ...base, assigned: model }), 'model_missing')
+  assert.deepEqual(deskModels({ catalog, rules, selection }, sale), [])
+  const fixed = pickModel({ ...base, fixed: model })
+  assert.ok(typeof fixed !== 'string' && fixed.entry.model === model)
 })
 
 await test('a superseded model proposes its successor and never switches by itself', () => {
@@ -143,7 +166,7 @@ await test('a superseded model proposes its successor and never switches by itse
   const model = 'anthropic/claude-opus-5.5'
   assert.equal(modelState(catalog, model, sale), 'superseded')
   const option = modelOptions(catalog, sale, [model]).find((o) => o.model === model)
-  assert.equal(option?.successor, 'anthropic/claude-sonnet-5.6')
+  assert.equal(option?.successor, 'anthropic/claude-opus-5.6')
   const fixed = pickModel({ catalog, sale, selection: { policy: 'auto' }, role: 'maker', fixed: model })
   assert.ok(typeof fixed === 'object')
   assert.equal(fixed.entry.model, model)
@@ -198,18 +221,107 @@ await test('a model takes the most private operators it has', () => {
   assert.deepEqual(next.models.find((m) => m.maker === 'MiniMax')?.storage, { kind: 'abuse' })
 })
 
-await test('a model with storage never replaces one without', () => {
+await test('Opus and Sonnet 5.6 supersede 5.5 even when only the new Opus stores input', () => {
+  const data = sample()
+  const older = ['anthropic/claude-opus-5.5', 'anthropic/claude-sonnet-5.5']
+  const newer = older.map((id) => id.replace('5.5', '5.6'))
+  data.models.data = data.models.data.filter((m) => [...older, ...newer].includes(m.id))
+  const previous = build(without(without(data, newer[0]!), newer[1]!)).catalog
+  for (const before of [null, previous]) {
+    const { catalog } = buildCatalog(data, [], before, now + catalogEvery, older)!
+    assert.deepEqual(ids(catalog), newer)
+    const choices = modelOptions(catalog, sale, older)
+    for (const [i, id] of older.entries()) {
+      const old = choices.find((o) => o.model === id)
+      assert.equal(old?.state, 'superseded')
+      assert.equal(old?.successor, newer[i])
+      assert.equal(choices.find((o) => o.model === newer[i])?.state, 'offered')
+    }
+    const opus = choices.find((o) => o.model === newer[0])!
+    assert.deepEqual(opus.storage, { kind: 'kept', days: 30 })
+    assert.deepEqual(
+      opus.operators,
+      catalog.models.find((m) => m.model === opus.model)!.hosts.map((h) => h.name),
+    )
+  }
+})
+
+await test('Connect and Cloud follow the series and keep explicit choices per organization', () => {
+  const agentId = AgentId.parse('2b1d6f0e-6c1b-4a57-8f0e-0d9a4f1c7e55')
+  const latest = 'anthropic/claude-opus-5.6'
+  const pin = 'anthropic/claude-sonnet-5.6'
+  // The newer Sonnet is cheaper and better than the older Opus and replaces it.
+  const previous = build(without(without(sample(), latest), pin)).catalog
   const { catalog } = build()
-  const free = { ...sample(), reviewed: { data: [] } }
-  free.endpoints.data = free.endpoints.data.filter((e) => e.safety_retention === false)
-  const alone = build(free).catalog
-  const kept = catalog.models.filter((m) => m.storage.kind === 'none').map((m) => m.model)
-  assert.deepEqual(kept.sort(), ids(alone))
-  assert.equal(
-    modelOptions(catalog, sale, ['anthropic/claude-opus-5.5']).find((o) => o.state === 'superseded')
-      ?.successor,
-    'anthropic/claude-sonnet-5.6',
-  )
+  const lead = { agentId, role: 'strategist' as const, assignment: null }
+  const auto = { ...lead, policy: { policy: 'auto' as const } }
+  const team = { rules, selection: { policy: 'auto' as const } }
+  const fixed = (model: string) => ({
+    ...lead,
+    policy: { policy: 'fixed' as const, fixedModel: { provider: 'crawlfoundry' as const, model } },
+  })
+  for (const channel of ['connect', 'cloud'] as const) {
+    const before = publishCatalog(previous, '1', channel)
+    assert.equal(before.defaultModel, 'anthropic/claude-opus-5.5')
+    assert.equal(platformOrder(team, before, channel, auto)?.price.model, before.defaultModel)
+    const offer = publishCatalog(catalog, '1', channel)
+    assert.equal(offer.defaultModel, latest)
+    assert.notEqual(offer.tariff, before.tariff)
+    assert.notEqual(offer.tariff, publishCatalog(catalog, '1.1', channel).tariff)
+    assert.equal(offer.fetchedAt, catalog.fetchedAt)
+    assert.ok(!('earlier' in offer) && !('selection' in offer))
+    const consent = { policy: 'chosen' as const, models: [latest], stored: [latest] }
+    assert.equal(
+      platformOrder({ rules, selection: consent }, offer, channel, fixed(latest))?.price.model,
+      latest,
+    )
+    assert.equal(platformOrder(team, offer, channel, fixed(latest)), null)
+    assert.notEqual(platformOrder(team, offer, channel, auto)?.price.model, latest)
+    const privateList = structuredClone(catalog)
+    const opus = privateList.models.find((m) => m.model === latest)!
+    opus.storage = { kind: 'none' }
+    opus.price.route!.storage = 'none'
+    const updated = publishCatalog(privateList, '1', channel)
+    assert.equal(platformOrder(team, updated, channel, auto)?.price.model, latest)
+    const order = (list: AgentModelCatalog, fx = '1') =>
+      platformOrder(team, publishCatalog(list, fx, channel), channel, auto)
+    const approved = order(privateList)
+    assert.ok(approved?.tariff)
+    assert.notEqual(approved.tariff, updated.tariff)
+    const matches = (p: { tariff: string }) => p.tariff === approved.tariff
+    const reordered = { ...updated, defaultModel: pin }
+    assert.equal(platformOrder(team, reordered, channel, auto)?.price.model, pin)
+    assert.deepEqual(platformOrder(team, reordered, channel, auto, matches), approved)
+    assert.equal(
+      platformOrder(team, offer, channel, auto, (p) => p.price.model === latest),
+      null,
+    )
+    const refreshed = structuredClone(privateList)
+    refreshed.fetchedAt++
+    refreshed.models.find((m) => m.model === pin)!.price.outputUsdPer1M = '123'
+    assert.deepEqual(order(refreshed), approved)
+    assert.notEqual(order(refreshed, '1.1')?.tariff, approved.tariff)
+    const ordered = refreshed.models.find((m) => m.model === latest)!
+    ordered.price.outputUsdPer1M = '123'
+    assert.notEqual(order(refreshed)?.tariff, approved.tariff)
+    ordered.price = structuredClone(opus.price)
+    ordered.price.route!.operators = ['another']
+    assert.notEqual(order(refreshed)?.tariff, approved.tariff)
+    assert.equal(platformOrder(team, offer, channel, fixed(pin))?.price.model, pin)
+    assert.equal(platformOrder(team, offer, channel, fixed('unknown/model')), null)
+    assert.equal(platformOrder(team, offer, channel, fixed(before.defaultModel)), null)
+    const unpriced = structuredClone(catalog)
+    unpriced.models.find((m) => m.model === pin)!.price.outputUsdPer1M = '0'
+    assert.ok(!publishCatalog(unpriced, '1', channel).models.some((m) => m.model === pin))
+    // Without an offered release of the series the recommendation is what automatic takes.
+    const replaced = publishCatalog(build(without(sample(), latest)).catalog, '1', channel)
+    assert.ok(!replaced.models.some((m) => m.series === 'anthropic/claude-opus'))
+    const barred = publishCatalog(catalog, '1', channel, { ...rules, blocked: [latest] })
+    for (const other of [replaced, barred]) {
+      assert.equal(other.defaultModel, pin)
+      assert.equal(platformOrder(team, other, channel, auto)?.price.model, pin)
+    }
+  }
 })
 
 await test('storage needs the choice of a person and is never automatic', () => {
@@ -239,6 +351,73 @@ await test('storage needs the choice of a person and is never automatic', () => 
   const strict = { ...sale, rules: { ...rules, allowStorage: false } }
   assert.equal(pick(agreed, opus, undefined, strict), 'model_blocked')
   assert.ok(modelOptions(catalog, strict).every((o) => o.storage.kind === 'none'))
+})
+
+await test('automatic carries a consent, but only an agent fixed to that model may use it', () => {
+  const { catalog } = build()
+  const opus = 'anthropic/claude-opus-5.6'
+  const other = catalog.models.find((m) => m.storage.kind !== 'none' && m.model !== opus)!.model
+  // Rows and answers without the field stay what they were.
+  assert.deepEqual(ModelSelection.parse({ policy: 'auto' }), { policy: 'auto' })
+  const selection = ModelSelection.parse({ policy: 'auto', stored: [opus] })
+  for (const broken of [
+    { policy: 'auto', stored: [] },
+    { policy: 'auto', stored: [opus, opus] },
+    { policy: 'auto', models: [opus] },
+  ])
+    assert.ok(!ModelSelection.safeParse(broken).success)
+
+  const state = (used: string[], given?: ModelSelection) =>
+    modelOptions(catalog, sale, used, given).find((o) => o.model === opus)?.state
+  assert.equal(state([opus], { policy: 'auto' }), 'storage_changed', 'in use, but nobody agreed')
+  assert.equal(state([opus], selection), 'offered')
+  assert.equal(state([], { policy: 'auto' }), 'offered')
+  assert.equal(state([opus]), 'offered', 'the operator sees the offer, not one organization')
+
+  const agentId = AgentId.parse('2b1d6f0e-6c1b-4a57-8f0e-0d9a4f1c7e55')
+  const strict = { ...rules, allowStorage: false }
+  const fixed = (model: string) => ({
+    policy: 'fixed' as const,
+    fixedModel: { provider: 'crawlfoundry' as const, model },
+  })
+  const auto = { policy: 'auto' as const }
+  const assigned = (chosenBy: 'user' | 'strategist') => ({
+    ...{ agent: agentId, provider: 'crawlfoundry' as const, model: opus },
+    ...{ chosenBy, reason: 'Probe', decidedAt: now, briefVersion: 1 },
+  })
+  for (const channel of ['selfhost', 'connect', 'cloud'] as const) {
+    const offer = channel === 'selfhost' ? null : publishCatalog(catalog, '1', channel)
+    const order = (
+      model: ReturnType<typeof fixed> | typeof auto,
+      assignment: ReturnType<typeof assigned> | null = null,
+      on = rules,
+    ) => {
+      const desk = { rules: on, selection }
+      const input = { role: 'strategist' as const, agentId, policy: model, assignment }
+      if (offer && channel !== 'selfhost')
+        return platformOrder(desk, offer, channel, input)?.price.model ?? null
+      const picked = orderModel({
+        ...{ desk: { ...desk, catalog }, sale: { eurPerUsd: '1', channel } },
+        ...input,
+      })
+      return typeof picked === 'string' ? null : picked.price.model
+    }
+    assert.equal(order(fixed(opus)), opus)
+    assert.equal(order(fixed(opus), null, strict), null, 'the operator stays above every consent')
+    assert.equal(order(fixed(other)), null, 'another model needs its own consent')
+    const taken = order(auto)
+    assert.ok(taken && catalog.models.find((m) => m.model === taken)?.storage.kind === 'none')
+    for (const by of ['user', 'strategist'] as const)
+      assert.notEqual(order(auto, assigned(by)), opus, 'a task cannot use the consent')
+    // The page names exactly what the next run takes.
+    const sold = { rules, eurPerUsd: '1', channel }
+    assert.equal(strategistModel({ catalog, rules, selection }, sold, offer), taken)
+    const nothing = { ...sold, rules: { ...rules, blocked: ids(catalog) } }
+    const closed = offer && { ...offer, models: [], defaultModel: null }
+    assert.equal(strategistModel({ catalog, rules, selection }, nothing, closed), null)
+  }
+  const offered = deskModels({ catalog, rules, selection }, sale)
+  assert.ok(offered.length && !offered.some((m) => m.model === opus))
 })
 
 await test('a price without storage ends when the model starts to store', () => {
@@ -377,7 +556,7 @@ await test('the dearest hour of a day-time tariff counts', () => {
 function memory(saved: AgentModelCatalog | null) {
   const state = { saved }
   const store: CatalogStore = {
-    state: () => Promise.resolve({ catalog: state.saved, probes: allPassed, used: [] }),
+    state: () => Promise.resolve({ catalog: state.saved, excluded: [], used: [] }),
     save(catalog, expected) {
       if ((state.saved?.fetchedAt ?? null) !== expected) return Promise.resolve(false)
       state.saved = catalog
@@ -417,6 +596,10 @@ await test('the refresh runs once a day, sends no key and keeps the last good li
   data.models.data = data.models.data.slice(0, 5)
   assert.equal((await refreshCatalog({ store, send, now: later })).status, 'invalid', 'most models lost')
   assert.equal(state.saved, good)
+  data.models = sample().models
+  assert.equal((await refreshCatalog({ store, send, now: later + 3_600_000 })).status, 'updated')
+  const former = memory({ ...good!, models: [] })
+  assert.equal((await refreshCatalog({ store: former.store, send, now: now + 1 })).status, 'updated')
 })
 
 await test('a request goes out only at the ordered price and to the ordered operators', async () => {
@@ -473,7 +656,7 @@ await test('a request goes out only at the ordered price and to the ordered oper
   }
 })
 
-await test('automatic follows a tested series on the next order even when its price rose', () => {
+await test('automatic follows a newer release on the next order even when its price rose', () => {
   const data = sample()
   const old = 'anthropic/claude-sonnet-5.6'
   const first = build(data).catalog
@@ -484,11 +667,7 @@ await test('automatic follows a tested series on the next order even when its pr
   const endpoint = data.endpoints.data.find((e) => e.model_id === old && !e.safety_retention)!
   const pricing = { ...endpoint.pricing, prompt: '0.0000022' }
   data.endpoints.data.push({ ...endpoint, model_id: id, pricing })
-  const pending = build(data, first, now + catalogEvery)
-  assert.ok(pending.untested.some((m) => m.release === release))
-  assert.ok(ids(pending.catalog).includes(old))
-  const probes = [...allPassed, pass(release)]
-  const update = () => buildCatalog(data, probes, first, now + catalogEvery, [old])!.catalog
+  const update = () => buildCatalog(data, [], first, now + catalogEvery, [old])!.catalog
   const catalog = update()
   const base = { catalog, sale, role: 'maker' as const, selection: { policy: 'auto' as const } }
   const next = pickModel({ ...base, assigned: old })
@@ -516,7 +695,7 @@ await test('built-in models cost what OpenRouter charges and none of them stores
 
 await test('a model a person assigned to a task stays, one of the strategist follows its series', () => {
   const old = 'anthropic/claude-sonnet-5.5'
-  const { catalog } = buildCatalog(sample(), allPassed, null, now, [old])!
+  const { catalog } = buildCatalog(sample(), [], null, now, [old])!
   const desk = { catalog, rules, selection: { policy: 'auto' as const } }
   const agentId = AgentId.parse('2b1d6f0e-6c1b-4a57-8f0e-0d9a4f1c7e55')
   const order = (chosenBy: 'user' | 'strategist') => {
@@ -547,4 +726,256 @@ await test('self-hosted task defaults respect the selection and price ceiling', 
   const restricted = pickModel({ ...base, selection: { policy: 'chosen', models: [only] } })
   assert.ok(typeof restricted === 'object')
   assert.equal(restricted.price.model, only)
+})
+
+await test('a silent relay never holds a page or a transaction for long', async () => {
+  const grant = randomUUID()
+  const silent = () => Promise.withResolvers<never>().promise
+  await assert.rejects(readOffer(silent, grant, 5), { code: 'unavailable' })
+  const broken = () => Promise.reject(new Error('Network'))
+  await assert.rejects(readOffer(broken, grant), { code: 'unavailable' })
+  await assert.rejects(
+    readOffer(() => Promise.resolve(null), null),
+    { code: 'forbidden' },
+  )
+  assert.equal(await readOffer(() => Promise.resolve(null), grant), null)
+})
+
+await test('a silent relay postpones only the planned starts through Connect', async () => {
+  const { catalog } = build()
+  const grantId = randomUUID()
+  const selection = { policy: 'auto' as const }
+  const candidate = {
+    ...{ packageId: PackageId.parse(randomUUID()), brief: 1, own: false, role: 'maker' as const },
+    ...{ model: selection, capCents: null, assignment: null, models: null },
+  }
+  const planned = (['connect', 'connect', 'own_key'] as const).map((source) => ({
+    source,
+    row: {
+      ...{ agentId: id(), workspaceId: site, role: 'maker' as const, pace: 'daily' as const },
+      ...{ timeZone: 'Europe/Berlin', slot: null, outcome: null, checkedAt: null },
+    },
+  }))
+  const pass = async (answer: ReadPlatformCatalog, failFirst = false) => {
+    let asked = 0
+    const models: string[] = []
+    const sources: string[] = []
+    const reasons: string[] = []
+    const store: StartStore = {
+      planned: () => Promise.resolve(planned.map((p) => p.row)),
+      async start(due, _at, choose) {
+        if (failFirst) {
+          failFirst = false
+          throw new Error('Failed to record start')
+        }
+        const { source } = planned.find((p) => p.row.agentId === due.agentId)!
+        await Promise.resolve()
+        const desk =
+          source === 'connect'
+            ? { rules, selection, revision: 0, catalog: null, connectGrant: grantId, approved: null }
+            : { rules, selection, revision: 0, catalog, approved: null }
+        const choice = choose({ ...candidate, source }, desk)
+        if (!choice || choice === 'payer') return choice ?? 'no_model'
+        if ('reason' in choice) {
+          reasons.push(choice.reason)
+          return 'refused'
+        }
+        sources.push(source)
+        models.push(choice.model!)
+        return 'started'
+      },
+    }
+    const read: ReadPlatformCatalog = (grant) => {
+      asked++
+      return answer(grant)
+    }
+    const connect = { grantId, catalog: read }
+    const outcomes = await startPass({
+      ...{ store, own: false, connect, eurPerUsd: () => '1', clock: () => now },
+    })
+    assert.equal(asked, 1)
+    return { outcomes: outcomes.toSorted(), models, sources, reasons }
+  }
+  const offer = publishCatalog(catalog, '1', 'connect')
+  const open = await pass(() => Promise.resolve(offer))
+  assert.deepEqual(open.outcomes, ['started', 'started', 'started'])
+  for (const model of open.models) assert.ok(offer.models.some((m) => m.model === model))
+  const silent = await pass(() => Promise.reject(new Error('Network')))
+  assert.deepEqual(silent.outcomes, ['refused', 'refused', 'started'])
+  assert.deepEqual(silent.reasons, ['relay_unavailable', 'relay_unavailable'])
+  assert.deepEqual(silent.sources, ['own_key'])
+  assert.equal(silent.models.length, 1)
+  const interrupted = await pass(() => Promise.resolve(offer), true)
+  assert.deepEqual(interrupted.outcomes, ['started', 'started'])
+  const refused = await pass(() => Promise.reject(new Fault('forbidden')))
+  assert.deepEqual(refused.outcomes, ['payer', 'payer', 'started'])
+})
+
+await test('the strategist of a run through Connect assigns what the relay offers', async () => {
+  const offer = publishCatalog(build().catalog, '1', 'connect')
+  const grantId = randomUUID()
+  const selection = { policy: 'auto' as const }
+  const sold = deskModels({ catalog: build().catalog, rules, selection }, sale)
+  const wanted = sold.find((m) => !platformModels.some((p) => p.model === m.model))!.model
+  const price = priceProof(offer.models.find((m) => m.model === wanted)!.price)
+  const lead = agentCard('strategist', 'strategist')
+  const maker = agentCard('maker', 'content_maker')
+  const assigned = async (catalog: ReadPlatformCatalog, connectGrant = grantId) => {
+    const open = task(null)
+    const { store, state, runId } = fakeStore({
+      agent: lead,
+      team: [lead, maker],
+      tasks: [open],
+      info: { model: wanted, price, connect: { grantId }, priceVersion: 1, maximumCents: 500 },
+    })
+    store.models = () => Promise.resolve({ rules, selection, connectGrant })
+    store.openRemote = () => Promise.resolve(true)
+    store.receipt = () => Promise.resolve(true)
+    const plan = call('plan_task', {
+      packageId: open.packageId,
+      goal: 'More clicks for the pricing page',
+      rationale: 'Clicks fell by 30 %',
+      assignee: maker.agentId,
+      model: { provider: 'crawlfoundry', model: wanted },
+      reason: 'A shorter writing task',
+      acceptance: ['Title under 60 characters'],
+      knowledge: [],
+      verify: { method: 'observe', windowDays: 28 },
+    })
+    const base = connectAgents({
+      ...{ id: grantId, simulated: true, priceVersion: 1 },
+      send: () => Promise.resolve({ kind: 'agent-unknown' }),
+    })
+    const connect: ConnectAgents = {
+      ...base,
+      catalog,
+      run: (run) => ({
+        open: () => Promise.resolve('ready'),
+        close: () => base.close(run),
+        turn: (round) =>
+          Promise.resolve({
+            outcome: reply([round === 1 ? plan : call('finish', { summary: 'Planned' })]),
+            spentCents: 1,
+          }),
+      }),
+    }
+    const { deps } = fakeModels(() => assert.fail('No own model call'))
+    const channel = () => Promise.resolve('connect' as const)
+    const result = await runAgent(runId, { ...deps, store, connect, channel })
+    assert.partialDeepStrictEqual(result, { status: 'settled', state: 'completed' })
+    const written = state.writes.findLast((w) => w.op === 'brief')
+    return (written?.args[2] as WorkBrief | undefined)?.assignment?.model
+  }
+  assert.equal(await assigned(() => Promise.resolve(offer)), wanted)
+  // An older relay sells the built-in models.
+  assert.equal(await assigned(() => Promise.resolve(null)), platformModels[0].model)
+  assert.equal(await assigned(() => Promise.reject(new Error('Network'))), undefined)
+  assert.equal(await assigned(() => Promise.resolve(offer), randomUUID()), undefined)
+})
+
+await test('the relay refuses an old order for a model the operator closed', async () => {
+  const { catalog } = build()
+  const model = platformModels.find((p) => !catalog.models.some((m) => m.model === p.model))!.model
+  const price = platformPrice(model)!
+  const entry = { ...catalog.models[0]!, model, release: model, price }
+  const retired = { model, name: model, maker: entry.maker, successor: null, entry }
+  const reached = new Error('Reached the order')
+  const order = async (change: Partial<AgentModelCatalog>, blocked: string[] = []) => {
+    const listed = { catalog: { ...catalog, ...change }, rules: { ...rules, blocked }, eurPerUsd: '1' }
+    let calls = 0
+    // The first question reads the list, the second one would reserve the order.
+    const db = {
+      serviceMode: 'connect-cloud',
+      entry: () => (calls++ ? Promise.reject(reached) : Promise.resolve(listed)),
+    } as never
+    const relay = agentRelay({
+      simulated: true,
+      available: () => [],
+      open: (choice) => ({
+        eurPerUsd: '1',
+        price: choice.price ?? price,
+        client: { chat: () => assert.fail('No model call') },
+      }),
+    })
+    const profile = {
+      ...{ model, priceHash: priceProof(price).hash, playbookVersion, name: null, instructions: '' },
+      ...{ type: 'strategist' as const, role: 'strategist' as const, workTypes: [], evidence: [] },
+      ...{ knowledge: false, company: false },
+    }
+    const call = {
+      ...{ action: 'agent-open' as const, operation: randomUUID(), priceVersion: 1 },
+      ...{ maximumCents: 50, profile },
+    }
+    await relay(db, { call } as never, 'key')
+  }
+  const closed = { code: 'forbidden' }
+  await assert.rejects(order({ retired: [] }), reached)
+  await assert.rejects(order({ retired: [{ ...retired, state: 'superseded' }] }), reached)
+  await assert.rejects(order({ retired: [] }, [model]), closed)
+  await assert.rejects(order({ retired: [{ ...retired, state: 'superseded' }] }, [model]), closed)
+  await assert.rejects(order({ retired: [{ ...retired, state: 'withdrawn' }] }), closed)
+  await assert.rejects(order({ retired: [], held: [{ model, price, since: now }] }), closed)
+})
+await test('Connect rejects unusable characters anywhere in a model reply before charging', async () => {
+  const catalog = publishCatalog(build().catalog, '1', 'connect')
+  const entry = catalog.models.find((m) => m.price.route?.storage === 'none')!
+  const priceHash = priceProof(entry.price).hash
+  const profile = {
+    model: entry.model,
+    priceHash,
+    tariff: modelTariff('connect', '1', priceHash),
+    playbookVersion,
+    name: null,
+    instructions: '',
+    type: 'strategist' as const,
+    role: 'strategist' as const,
+    workTypes: [],
+    evidence: [],
+    knowledge: false,
+    company: false,
+  }
+  const operation = randomUUID()
+  const line = await agentLine(
+    {
+      saleId: randomUUID(),
+      operation,
+      state: 'sent',
+      product: 'agent',
+      maximumCents: 500,
+      chargedCents: null,
+      receipt: null,
+      parts: [],
+      offer: {
+        externalUsd: '3',
+        eurPerUsd: '1',
+        maximumCents: 500,
+        supplier: 'openrouter',
+        agentHash: profileHash(profile),
+      },
+    },
+    {
+      action: 'agent-turn',
+      operation,
+      profile,
+      round: 1,
+      messages: [{ role: 'user', content: 'Check' }],
+    },
+    catalog,
+    () => Promise.resolve(null),
+  )
+  assert.ok(line && line !== 'budget')
+  const tool = { id: 'one', name: 'read_task', arguments: '{}' }
+  const accept = (text: string, call = tool) =>
+    line.text.accept({
+      ok: true,
+      text,
+      toolCalls: [call],
+      usage: { inputTokens: 10, outputTokens: 5, costUsd: '0.01' },
+    })
+  assert.ok(accept('😀'))
+  for (const invalid of ['\0', '\ud800', '\udfff']) {
+    assert.equal(accept('x'.repeat(4001) + invalid), null)
+    assert.equal(accept('Next', { ...tool, id: invalid }), null)
+    assert.equal(accept('Next', { ...tool, arguments: invalid }), null)
+  }
 })

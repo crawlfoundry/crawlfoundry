@@ -18,6 +18,7 @@ export const AiSource = z.strictObject({
   url: PublicPage,
   domain: WebsiteDomain,
   title: line(300).optional(),
+  place: z.int().min(1).max(2000).optional(),
 })
 export type AiSource = z.infer<typeof AiSource>
 
@@ -28,9 +29,19 @@ export const StoredAnswer = z.strictObject({
   // Null means the supplier states no volume. It is never read as zero.
   volume: count.nullable(),
   months: z.array(count).max(24),
+  // Parallel to months. No dates are inferred for earlier deliveries.
+  monthKeys: z
+    .array(
+      z
+        .string()
+        .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+        .nullable(),
+    )
+    .max(24)
+    .optional(),
   seen: z.int().positive().optional(),
   answer: text,
-  sources: z.array(AiSource).max(40),
+  sources: z.array(AiSource).max(2000),
 })
 export type StoredAnswer = z.infer<typeof StoredAnswer>
 export const StoredAnswers = z.strictObject({
@@ -38,6 +49,7 @@ export const StoredAnswers = z.strictObject({
   // Size of the whole list at the supplier. More than rows.length means an excerpt.
   total: count,
   rows: z.array(StoredAnswer).max(1000),
+  skipped: count.optional(),
 })
 export type StoredAnswers = z.infer<typeof StoredAnswers>
 
@@ -116,6 +128,7 @@ export type BrandFact = z.infer<typeof BrandFact>
 export const brandQuestions = ['known', 'facts', 'tone', 'advice'] as const
 export type BrandQuestion = (typeof brandQuestions)[number]
 export const BrandAnswers = z.strictObject({
+  engines: z.array(AiEngine).max(aiEngines.length).optional(),
   brand: line(120),
   domain: WebsiteDomain.nullable(),
   questions: z.strictObject({ known: line(300), facts: line(300), tone: line(300), advice: line(300) }),

@@ -175,6 +175,16 @@ await test('agents read the confirmed company state and people decide about prop
       work((tx) => company.run(tx, { ...lease, generation: 2 })),
       { code: 'forbidden' },
     )
+    const rule = await save(a, note('Never promise delivery', { category: 'rule' }))
+    for (let i = 0; i < 51; i++) await save(a, note('Catalog ' + i, { category: 'fact' }))
+    const first = await work((tx) => company.run(tx, lease))
+    assert.equal(first.notes[0]?.id, rule.id)
+    assert.equal(first.notes[0]?.content, 'Never promise delivery')
+    const more = await work((tx) => company.notes(tx, lease, undefined, first.notes.length))
+    assert.ok(more.notes.some((n) => n.id === goal.id))
+    assert.equal((await work((tx) => company.notes(tx, lease, 'promise', 0))).noteTotal, 1)
+    assert.equal((await work((tx) => company.notes(tx, lease, 'Secret', 0))).noteTotal, 0)
+    await assert.rejects(work((tx) => company.notes(tx, { ...lease, generation: 2 }, undefined, 0)))
     assert.equal(await settle(lease), 'settled')
     await assert.rejects(
       work((tx) => company.run(tx, lease)),
@@ -189,7 +199,13 @@ await test('agents read the confirmed company state and people decide about prop
        WHERE n.nspname='data' AND p.proname ~ 'company|run_site_pages' AND has_function_privilege('cf_worker',p.oid,'EXECUTE')`,
     )
     const listed = await readFile('deploy/agent-role.sql', 'utf8')
-    assert.equal(rows.length, 4)
+    assert.deepEqual(rows.map(({ name }) => name).sort(), [
+      'propose_company',
+      'run_company',
+      'run_company_note',
+      'run_company_notes',
+      'run_site_pages',
+    ])
     for (const { name } of rows) assert.ok(listed.includes(`data.${name}(`), name)
     for (const name of ['company_overview', 'decide_company', 'begin_company_analysis'])
       assert.ok(!listed.includes(name), name)

@@ -14,7 +14,6 @@ import {
 } from '@crawlfoundry/contracts/link-checks'
 import { nextCursor, skipOf, sortBy } from '@crawlfoundry/contracts/market-insights'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
-import type { MarketLink } from '@crawlfoundry/contracts/documents'
 import {
   backlinks,
   linkChecks,
@@ -23,7 +22,9 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { linkKey, singleLinks, sort, today } from './backlinks-analysis.ts'
+import { linkKey, pageAuthority, singleLinks, sort, today } from './backlinks-analysis.ts'
+import { inTarget } from '@crawlfoundry/contracts/market-target'
+import { fetchedFor } from './backlinks.ts'
 import { briefAddress, twin } from './company-brief.ts'
 import { Fault, noCrawler } from './fault.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
@@ -31,9 +32,6 @@ import { release } from './saved-lists.ts'
 
 // Checks for free whether the links of a saved list still stand (docs/backlinks.md). The web
 // server orders the check, the worker opens the pages through the protected fetch service.
-
-const authority = (link: MarketLink) =>
-  link.authority ? Math.round((link.authority.value / link.authority.max) * 100) : null
 
 // The lists that name the single links of a domain, as the page shows them.
 const lists = async (tx: Tx, s: Scope, domain: string, day: string) => [
@@ -45,13 +43,23 @@ export function linkCheckService(db: Database, { file = false } = {}) {
   return {
     // Only links the saved lists of the domain name as standing, so nobody names a page freely.
     start(actor: Principal, id: WorkspaceId, input: LinkCheckStart) {
-      const { domain: wanted, selection } = LinkCheckStart.parse(input)
+      const { domain: wanted, selection, target } = LinkCheckStart.parse(input)
       return moduleCommand('backlinks', db, actor, id, async (tx, s) => {
         const domain = wanted ?? marketDomain(s.domain)
         const saved = singleLinks(sort(await lists(tx, s, domain, today()), domain), today())
-        if (!saved.day) throw new Fault('not_found')
         const standing = saved.links.flatMap(({ link, lost }) => (lost ? [] : [link]))
         const known = new Map(standing.map((link) => [linkKey(link), link]))
+        let day = saved.day
+        if (target && selection.kind === 'links') {
+          const lists = await fetchedFor(tx, s, { domain, target }, today())
+          const list = lists.find((item) => item.type === 'targetLinks') ?? lists[0]
+          if (list && (!saved.current || saved.current.partial || saved.current.date < list.date)) {
+            known.clear()
+            for (const link of list.rows) if (!link.fromCut) known.set(linkKey(link), link)
+            day = list.date
+          }
+        }
+        if (!day) throw new Fault('not_found')
         const chosen =
           selection.kind === 'links'
             ? [...new Set(selection.links.map(linkKey))].map((name) => known.get(name))
@@ -59,13 +67,13 @@ export function linkCheckService(db: Database, { file = false } = {}) {
                 standing.filter(
                   (link) =>
                     selection.minAuthority === undefined ||
-                    (authority(link) ?? -1) >= selection.minAuthority,
+                    (pageAuthority(link) ?? -1) >= selection.minAuthority,
                 ),
-                authority,
+                pageAuthority,
                 true,
               ).slice(0, selection.count)
         const links = chosen.map((link) => {
-          if (!link) throw new Fault('not_found')
+          if (!link || (target && !inTarget(link.to, domain, target))) throw new Fault('not_found')
           return {
             host: new URL(link.from).hostname,
             from: link.from,
@@ -75,7 +83,7 @@ export function linkCheckService(db: Database, { file = false } = {}) {
           }
         })
         if (!links.length) throw new Fault('not_found')
-        const started = await linkChecks.start(tx, s, domain, saved.day, links)
+        const started = await linkChecks.start(tx, s, domain, day, links)
         if ('error' in started)
           throw started.error === 'not_configured' ? noCrawler() : new Fault(started.error)
         const [check] = await linkChecks.list(tx, s, started.id)

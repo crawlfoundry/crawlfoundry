@@ -21,12 +21,15 @@ import {
   TaskImpact,
 } from '@crawlfoundry/contracts/agents'
 import {
+  AgentRunQuery,
   CreateTask,
   FinishTask,
   StopResult,
   TaskApproved,
   TaskChanged,
   TaskCreated,
+  TaskPageInput,
+  TaskPageMatches,
   UpdateTask,
 } from '@crawlfoundry/contracts/task-work'
 import { Fault } from '@crawlfoundry/core'
@@ -59,7 +62,13 @@ import {
   taskBoard,
   taskDetail,
 } from '@crawlfoundry/core/tasks'
-import { createTask, finishTask, restoreTask, updateTask } from '@crawlfoundry/core/task-work'
+import {
+  createTask,
+  finishTask,
+  restoreTask,
+  suggestTaskPages,
+  updateTask,
+} from '@crawlfoundry/core/task-work'
 import type { Services } from '../services.ts'
 import { z } from 'zod'
 import { input, respond, type FailureStatus } from '../transport.ts'
@@ -72,9 +81,15 @@ import { input, respond, type FailureStatus } from '../transport.ts'
 
 const RevokeProposer = z.strictObject({ grantId: z.uuid() })
 
-export function taskRoutes({ db, actor }: Services, origin: string, repositoryChecks = false) {
-  async function session(req: Request) {
-    if (new URL(req.url).search) throw new Fault('invalid_request')
+export function taskRoutes(
+  { db, actor, agentCatalog }: Services,
+  origin: string,
+  repositoryChecks = false,
+) {
+  async function session(req: Request, allowed: string[] = []) {
+    const query = new URL(req.url).searchParams
+    if ([...query.keys()].some((key) => !allowed.includes(key) || query.getAll(key).length !== 1))
+      throw new Fault('invalid_request')
     if (req.headers.has('authorization')) throw new Fault('forbidden')
     if (!req.headers.get('X-Crawl-Session') || !req.headers.get('X-Crawl-Access'))
       throw new Fault('forbidden')
@@ -97,9 +112,30 @@ export function taskRoutes({ db, actor }: Services, origin: string, repositoryCh
         respond(
           c,
           TaskBoard,
-          await taskBoard(db, await session(c.req.raw), site(c.req.param('workspaceId'))),
+          await taskBoard(
+            db,
+            await session(c.req.raw, ['offset']),
+            site(c.req.param('workspaceId')),
+            input(z.coerce.number().int().min(0).max(2147483647), c.req.query('offset') ?? '0'),
+          ),
           200,
         ),
+      )
+      .post(
+        '/tasks/page-suggestions',
+        validator('json', (raw) => input(TaskPageInput, raw)),
+        async (c) =>
+          respond(
+            c,
+            TaskPageMatches,
+            await suggestTaskPages(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
       )
       // A task from a finding of another area. The same matter opens it only once.
       .post(
@@ -231,6 +267,7 @@ export function taskRoutes({ db, actor }: Services, origin: string, repositoryCh
               site(c.req.param('workspaceId')),
               task(c.req.param('packageId')),
               'key' in body ? key(c.req.raw, body) : body,
+              agentCatalog,
             ),
             200,
           )
@@ -338,7 +375,15 @@ export function taskRoutes({ db, actor }: Services, origin: string, repositoryCh
         respond(
           c,
           RunsView,
-          await agentRuns(db, await session(c.req.raw), site(c.req.param('workspaceId'))),
+          await agentRuns(
+            db,
+            await session(c.req.raw, ['cursor', 'limit']),
+            site(c.req.param('workspaceId')),
+            {
+              cursor: input(AgentRunQuery.shape.cursor, c.req.query('cursor')),
+              limit: input(z.coerce.number().int().min(1).max(200), c.req.query('limit') ?? '200'),
+            },
+          ),
           200,
         ),
       )

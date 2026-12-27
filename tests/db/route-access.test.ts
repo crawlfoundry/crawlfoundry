@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { globSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { fakeSmtp } from '../smtp.ts'
 import { setup } from '../setup.ts'
 import { agentRequests, connectionRequests } from './route-access-agents.ts'
 import { people, signIn, undoing, type Person } from './route-access-fixture.ts'
@@ -22,6 +24,10 @@ const refused = (reply: Reply) => [401, 403, 404].includes(reply.status)
 // proves nothing and an error even less.
 const passed = (reply: Reply) => !refused(reply) && reply.status !== 400 && reply.status !== 500
 const show = (reply: Reply) => String(reply.status) + (reply.error && ' ' + reply.error)
+// The sample website has a reserved address, which no crawl accepts. Only people who may start
+// one get this far, everyone else has to be refused before.
+const reservedAddress = (key: string, reply: Reply) =>
+  key === 'POST site/crawls' && show(reply) === '400 invalid_request'
 
 await test('access to every route', async (ctx) => {
   await using t = await setup()
@@ -34,7 +40,8 @@ await test('access to every route', async (ctx) => {
   const objects = await routeObjects(t, sessions, full.send)
   const connect = await accessServer(t, db, sessions, 'connect')
   servers.defer(() => connect.close())
-  const samples = { ...agentRequests(), ...connectionRequests(objects), ...requests(objects) }
+  await using smtp = await fakeSmtp()
+  const samples = { ...agentRequests(), ...connectionRequests(objects), ...requests(objects, smtp.port) }
   const registered = new Set([...full.routes, ...connect.routes])
   // Path parameters are taken by name from the prepared objects.
   const named = Object.fromEntries(
@@ -114,6 +121,27 @@ await test('access to every route', async (ctx) => {
     }),
   )
 
+  await ctx.test('only the operator can provision a saved payment account', async () => {
+    const key = 'POST /api/v1/operator/payments/command'
+    const body = { action: 'provision', id: randomUUID(), version: 1 }
+    for (const who of people) {
+      const reply = await ask(who, key, { body })
+      if (who === 'operator') assert.equal(reply.status, 200)
+      else assert.ok(refused(reply), who + ' ' + show(reply))
+    }
+  })
+
+  await ctx.test('only the operator sees invalid model filters', async () => {
+    const key = 'GET /api/v1/operator/providers/models'
+    for (const query of ['', '?kind=unknown', '?kind=openai&extra=1']) {
+      for (const who of people) {
+        const reply = await ask(who, key, { query })
+        if (who === 'operator') assert.equal(show(reply), '400 invalid_request')
+        else assert.deepEqual(reply, replies.get(key)?.get(who))
+      }
+    }
+  })
+
   await ctx.test('everyone is refused or admitted as the table says', () => {
     const wrong: string[] = []
     for (const [key, found] of replies) {
@@ -123,7 +151,12 @@ await test('access to every route', async (ctx) => {
         const gap = gaps[key]?.who.includes(person) ?? false
         const expected = who.includes(person) !== gap
         // Without anyone to admit, a wrong secret may also be an invalid request.
-        if (expected ? passed(reply) : refused(reply) || (!who.length && reply.status === 400)) continue
+        if (
+          expected
+            ? passed(reply) || reservedAddress(key, reply)
+            : refused(reply) || (!who.length && reply.status === 400)
+        )
+          continue
         wrong.push(
           `${key}: ${person} should ${expected ? 'get past the check' : 'be refused'}, got ${show(reply)}` +
             (gap ? ' (listed in gaps)' : ''),

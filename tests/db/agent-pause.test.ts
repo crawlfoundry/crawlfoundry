@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import { platformGateway, runAgent, schedulePass } from '@crawlfoundry/core/agent-loop'
+import { startTask } from '@crawlfoundry/core/tasks'
 import { agents } from '@crawlfoundry/database'
 import { agentMeter, knowledgePort, runStore } from '@crawlfoundry/worker/agent'
 import { pricing, schedulerStore } from '../../apps/worker/src/agent/store.ts'
@@ -231,6 +232,10 @@ await test('a held run does not count as stopping and a new start waits for the 
   await using stack = new AsyncDisposableStack()
   const t = await admitted(stack)
   const lease = await t.claim()
+  await assert.rejects(startTask(t.app, t.owner, t.a, t.packageId, { quote: true }), {
+    code: 'conflict',
+    details: { reason: 'busy', start: { runId: t.runId } },
+  })
   await t.change('paused', 1)
   await t.change('active', 2)
   // The first run still holds its whole maximum.

@@ -1,3 +1,4 @@
+import type { ModelPriceProof } from '@crawlfoundry/contracts/agent-model-catalog'
 import {
   paceTimes,
   type AgentId,
@@ -76,6 +77,9 @@ export type ScheduledAgent = {
   timeZone?: string | undefined
 }
 export type OpenWake = Wake & {
+  expiresAt?: number | null | undefined
+  legacyModel?: string | undefined
+  approved?: ModelPriceProof | undefined
   workspaceId: WorkspaceId
   model?: ModelPolicy | null | undefined
   assignment?: Assignment | null | undefined

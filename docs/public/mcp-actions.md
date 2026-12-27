@@ -25,6 +25,8 @@ With the first sentence the program reads the skill `crawlfoundry-tasks` through
 
 ## Tools
 
+Use `actions_list` with `view: pages` and `text`, or `GET /tasks/page-suggestions?text=roses`. With access to the latest audit, `pages` returns up to three page addresses that match whole words in the task. Pages matching more distinct words come first, even on large sites. Without audit access, `pages` is empty and `missing` lists `pages` with reason `no_right`. This lookup uses no AI and creates no task.
+
 | Tool           | What it does                                                                                                                                                                                                        | Right   |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | `actions_list` | Tasks, suggestions, own claims and changes on their way to the website                                                                                                                                              | `read`  |
@@ -42,7 +44,11 @@ Remove things with `items_delete` and `actions.task` or `actions.agent`. Both st
 
 The same matter stays one task. Once it is done, `measuredAt` opens the next one: when the data behind it was read after the change, and the impact is measured or 28 days are over. The new task names the earlier one under `previous`. What you removed stays removed.
 
+Only the signed-in operator sees provider account failures in agent runs and operator notices in the activity log. Other readers see `payer`, including owners and administrators. Connections also receive `payer` through `runs_get` and `GET /runs`, even when the operator created the connection.
+
 You confirm a higher budget, another model, the schedule and the start of an agent in the app. When a task rests on bought data that may only be shown in the app, the finding is left out and `missing` names the reason `not_shared`.
+
+Manual and scheduled starts share a per-run ceiling of €3 for watchers and €5 for the other roles. Lower task and spending limits still apply. An agent paused for its monthly budget (`pausedBy` set to `budget`) resumes at the start of the next UTC month. `budgetPauseUntil` gives that time in UTC. If you manage agents, choose **Change budget** in the actions column to raise the monthly budget sooner. A manual pause (`user`) stays in place. If you archive a website or organization, you must resume agents on a budget pause yourself after restoring it.
 
 ## REST paths
 

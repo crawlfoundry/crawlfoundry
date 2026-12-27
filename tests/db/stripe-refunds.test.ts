@@ -37,15 +37,24 @@ async function shop(t: TestSystem) {
     key: sim.key,
   })
   assert.equal(saved.result, 'ok')
+  assert.equal(saved.board.accounts[0]?.enabled, false)
+  const enabled = await service.command(other, {
+    action: 'enable',
+    id: accountId,
+    version: saved.board.accounts[0].version,
+  })
+  assert.equal(enabled.result, 'ok')
+  assert.equal(enabled.board.accounts[0]?.enabled, true)
   const info = (await dashboard(t.app, owner)).directory?.organizations.find(
     (o) => o.organizationId === org,
   )
   assert.ok(info)
   const buyer = { ...owner, expectedAccess: info.accessRevision }
+  const dispatch = () => runPayments(worker, key, providers)
   // Every open message is due, except a refund that waits for its next reading.
   const pass = async () => {
     await t.admin.query('UPDATE billing.payment_delivery SET due_at=1 WHERE done_at IS NULL')
-    await runPayments(worker, key, providers)
+    await dispatch()
   }
   const check = async () => {
     await t.admin.query("DELETE FROM billing.payment_delivery WHERE kind='check'")
@@ -152,7 +161,7 @@ async function shop(t: TestSystem) {
     ).rows
   return {
     [Symbol.asyncDispose]: () => worker.close(),
-    ...{ sim, worker, service, accountId, buyer, other, buy, pass, check, events },
+    ...{ sim, worker, service, accountId, buyer, other, buy, pass, dispatch, check, events },
   }
 }
 
@@ -354,10 +363,41 @@ await test('refunds at Stripe', async (s) => {
     assert.equal(second?.id, first.id)
     assert.equal(await payments.sendRefund(x.worker, first), null)
     await payments.answerRefund(x.worker, first, 'refused')
+    await payments.recordRefundAttempt(x.worker, first, 2, 'missing_refunds_write', true)
+    await assert.rejects(payments.recordRefundAttempt(t.app, first, 2, 'created', true))
     assert.partialDeepStrictEqual(await p.order(), { refund_state: 'sent', outcome: null })
     await pass()
     assert.equal(p.refunds().length, 1)
     assert.deepEqual(await p.booked(), [500, 0, 500])
+  })
+
+  await s.test('a denied refund returns immediately and one new approval pays once', async () => {
+    for (const [status, reason] of [
+      [401, 'invalid_key'],
+      [403, 'missing_refunds_write'],
+    ] as const) {
+      const p = await x.buy()
+      await p.ask()
+      sim.refundFaults.push({ status })
+      assert.equal(await p.decide('approve'), 'ok')
+      await pass()
+      assert.partialDeepStrictEqual(await p.wish(), { reason, failed: true, proof: 'none' })
+      const board = await x.service.board(x.other)
+      assert.partialDeepStrictEqual(board.accounts[0], { testReason: reason, enabled: true })
+      assert.deepEqual(await p.booked(), [0, 500, 500])
+      assert.equal(p.refunds().length, 0)
+      await pass()
+      assert.deepEqual(await p.keys(), [''])
+      assert.equal(await p.decide('approve'), 'ok')
+      await x.dispatch()
+      assert.equal(p.refunds().length, 1)
+      await pass()
+      assert.deepEqual(await p.keys(), ['', ':1'])
+      assert.equal(p.refunds().length, 1)
+      assert.deepEqual(await p.booked(), [500, 0, 500])
+      assert.equal(await p.wish(), undefined)
+      assert.equal((await x.service.board(x.other)).accounts[0]?.testReason, null)
+    }
   })
 
   await s.test('an attempt Stripe never ran leaves the earlier one as it was', async () => {
@@ -371,12 +411,21 @@ await test('refunds at Stripe', async (s) => {
       refund_sends: 0,
       outcome: null,
     })
-    // 403 is not documented, so it counts as unknown.
-    sim.refundFaults.push({ status: 403 }, { status: 401 })
+    sim.refundFaults.push({ status: 500 }, { status: 403 }, { status: 401 })
     await pass()
     await pass()
+    assert.partialDeepStrictEqual(await p.wish(), { proof: 'waiting', reason: 'missing_refunds_write' })
+    await pass()
+    assert.partialDeepStrictEqual(await p.wish(), { proof: 'waiting', reason: 'invalid_key' })
     assert.partialDeepStrictEqual(await p.order(), { refund_state: 'sent', refund_sends: 1 })
     assert.equal(await p.decide('transfer', true), 'unresolved')
+    sim.faults.push(401)
+    await pass()
+    assert.partialDeepStrictEqual(await p.order(), { refund_state: 'sent', refund_sends: 1 })
+    assert.equal(await p.decide('approve'), 'unresolved')
+    // The next attempt gets no answer again, so the old reason no longer holds.
+    await pass()
+    assert.partialDeepStrictEqual(await p.wish(), { proof: 'waiting', reason: null })
     sim.forgetKeys()
     await pass()
     assert.equal(p.refunds().length, 1)

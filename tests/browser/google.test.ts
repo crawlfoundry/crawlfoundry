@@ -10,6 +10,7 @@ import { WorkPackage } from '@crawlfoundry/contracts/evidence'
 import { samples } from '@crawlfoundry/worker/sample'
 import { accessibility } from './checks.ts'
 import { googleFixture } from '../google.ts'
+import { guided } from './guide.ts'
 import { product } from './product.ts'
 
 // Readable addresses carry the workspace slug in the path (ADR 0010). Only the
@@ -25,33 +26,49 @@ await test('Google consent returns to the right site, requires explicit property
   await using p = await product(providers, (args) => {
     const grant = args.get('scope')
     requests.push(grant ?? '')
-    return grant === scope.gsc ? 'fixture-gsc' : 'fixture-ga4'
+    // Analytics is left out of the first sign-in, which asks for both.
+    return grant?.includes(scope.gsc) ? 'fixture-gsc' : 'fixture-ga4'
   })
   const { page, site, visible, screens, click, accept, dialog } = p
+  const guide = guided(page, 'google')
   const website = site.origin + '/#/uebersicht?tab=google&site=' + site.fixture.a
+  for (const [reason, message] of [
+    ['invalid_client', 'Prüfe die Kennung und den Schlüssel.'],
+    ['unknown-answer', 'Starte die Anmeldung bei Google erneut.'],
+  ] as const) {
+    await page.goto(
+      site.origin + '/o/studio-nord/w/garten-example/overview/search?google=failed&reason=' + reason,
+    )
+    await guide.says(message)
+    assert.equal(new URL(page.url()).searchParams.has('reason'), false)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+  }
   await page.goto(website)
   await visible('Noch keine Suchdaten')
-  await click('Search Console verbinden')
-  await dialog.getByText('Google-Testmodus:').waitFor()
+  await click('Mit Google verbinden')
+  const choice = dialog.getByRole('combobox', { name: 'Property für Google Search Console' })
+  await dialog.getByText('Im Testmodus von Google endet der Zugang nach sieben Tagen.').waitFor()
+  await guide.press('Bei Google anmelden')
+  await guide.says('Google Analytics 4 fehlt.')
+  await guide.next()
+  await choice.waitFor()
   assert.equal(await dialog.locator('input').count(), 0)
-  await screens('google-consent')
-  await accept('Mit Google anmelden')
-  await visible('Property für garten.example wählen')
   assert.equal(new URL(page.url()).origin, site.origin)
   assert.match(new URL(page.url()).pathname, /^\/o\/studio-nord\/w\/garten-example\//)
   assert.ok(!page.url().includes('state=') && !page.url().includes('code='))
   // Both properties are named, the whole domain is preselected and nothing is
   // connected before the click.
-  const choices = dialog.getByRole('radio')
-  assert.equal(await choices.count(), 2)
-  assert.ok(
-    await dialog
-      .getByRole('radio', { name: property.slice('sc-domain:'.length) })
-      .first()
-      .isChecked(),
-  )
+  assert.deepEqual(await choice.locator('option').allInnerTexts(), [
+    property.slice('sc-domain:'.length),
+    'https://garten.example/',
+    'Nicht verbinden',
+  ])
+  assert.equal(await choice.locator('option:checked').innerText(), 'garten.example')
   await screens('google-property')
   await accept('Verbinden')
+  await guide.title('Google ist verbunden')
+  await guide.press('Zahlen ansehen')
   await dialog.waitFor({ state: 'hidden' })
   await visible('rosen pflegen')
   await visible('Sitemaps')
@@ -74,9 +91,8 @@ await test('Google consent returns to the right site, requires explicit property
   })
   await connection.click()
   await dialog.getByRole('heading', { name: 'Verbindung', exact: true }).waitFor()
-  await dialog.getByText('Täglich · 09:20 UTC').waitFor()
-  await dialog.getByRole('button', { name: 'Verbindung trennen', exact: true }).waitFor()
-  await accept('Tagesabruf aktivieren')
+  await dialog.getByRole('button', { name: 'Verwalten', exact: true }).waitFor()
+  // Connecting has switched the daily fetch on.
   await dialog.getByText('Nächster Termin').waitFor()
   await dialog.getByText('Eingeschaltet', { exact: true }).waitFor()
   await screens('google-daily-on')
@@ -285,13 +301,16 @@ await test('Google consent returns to the right site, requires explicit property
     if (response.status() === 403) refused.push(new URL(response.url()).pathname)
   })
   await connection.click()
-  await accept('Google-Zugang wechseln')
-  await accept('Anderes Konto hinzufügen')
+  await accept('Verwalten')
+  await guide.title('Google ist verbunden')
+  await guide.press('Google Search Console: Ändern')
+  await guide.press('Mit anderem Konto anmelden')
   // The new account reads the connected property as well. Only the account changes.
-  await dialog.getByText('Ganze Domain mit allen Unterdomains').waitFor()
-  assert.equal(await choices.count(), 0)
+  await guide.window.getByRole('radio', { name: /Google-Konto von Robin Keller 2/ }).waitFor()
   state.empty = true
-  await accept('Verbinden')
+  await guide.press('Übernehmen')
+  await guide.title('Google ist verbunden')
+  await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
   await visible('rosen pflegen')
   // The overview takes the consent return from the address as soon as it opens the
@@ -323,18 +342,26 @@ await test('Google consent returns to the right site, requires explicit property
   assert.equal(calls.length, beforeResearch)
   await page.goto(website)
   await connection.click()
-  await accept('Verbindung trennen')
-  await dialog.getByRole('heading', { name: 'Verbindung trennen', exact: true }).waitFor()
-  await accept('Verbindung trennen')
+  await accept('Verwalten')
+  await guide.press('Trennen')
+  const drop = page.locator('dialog[open]').last()
+  await drop.getByRole('button', { name: 'Google trennen', exact: true }).click()
   await visible('Noch keine Suchdaten')
   assert.deepEqual(refused, [])
   await click('Besucher')
   await click('Monitoring einrichten')
-  await dialog.getByRole('button', { name: /Google Analytics 4/ }).click()
-  await accept('Weiter')
-  await accept('Mit Google anmelden')
-  await dialog.getByText('Property 42', { exact: true }).waitFor()
+  await guide.title('Wer zählt deine Besucher?')
+  await guide.window.getByRole('radio', { name: /Google Analytics 4/ }).check({ force: true })
+  await guide.next()
+  await guide.press('Bei Google anmelden')
+  const analytics = dialog.getByRole('combobox', { name: 'Property für Google Analytics 4' })
+  await analytics.waitFor()
+  assert.equal(await analytics.locator('option:checked').innerText(), 'Garten Analytics')
+  // Search Console was just disconnected and stays so.
+  await choice.selectOption('Nicht verbinden')
   await accept('Verbinden')
+  await guide.title('Google ist verbunden')
+  await guide.press('Zahlen ansehen')
   await page.getByRole('button', { name: /^Verbindung · Google Analytics 4/ }).waitFor()
   await visible('16')
   await screens('analytics-connected')
@@ -362,14 +389,6 @@ await test('Google consent returns to the right site, requires explicit property
   const matrix = page.locator('.site-services')
   await matrix.getByRole('cell').getByText('Analytics', { exact: true }).waitFor()
   assert.doesNotMatch(await matrix.innerText(), /Garten Analytics|Google-Konto von|Statistik/)
-  // A service offers the websites that still miss it.
-  await click('Google Search Console verwalten')
-  await accept('Fertig')
-  await click('IndexNow verbinden')
-  assert.equal(await matrix.getByRole('combobox', { name: 'Dienst' }).inputValue(), 'indexNow')
-  await matrix.getByRole('combobox', { name: 'Dienst' }).selectOption('analytics')
-  await matrix.getByText('garten.example', { exact: true }).waitFor({ state: 'detached' })
-  await matrix.getByRole('combobox', { name: 'Dienst' }).selectOption('')
   await matrix.getByRole('button', { name: /^Alle/ }).click()
   await screens('organization-accounts')
   await click('Google Search Console verwalten')
@@ -387,9 +406,12 @@ await test('Google consent returns to the right site, requires explicit property
   )
   await accept('Fertig')
   await matrix.getByRole('button', { name: 'Verbindungen von garten.example ansehen' }).click()
-  await matrix.getByRole('link', { name: 'Ansehen · Besucher' }).click()
+  await page.goto(site.origin + '/o/studio-nord/w/garten-example/overview/visitors')
   await visible('16')
   assert.match(new URL(page.url()).pathname, /^\/o\/studio-nord\/w\/garten-example\/overview\/visitors$/)
-  assert.deepEqual(requests, [scope.gsc, scope.gsc, scope.ga4])
+  assert.deepEqual(
+    requests.map((asked) => asked.split(' ').sort()),
+    [[scope.ga4, scope.gsc], [scope.gsc], [scope.ga4]],
+  )
   p.clean()
 })

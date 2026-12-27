@@ -14,6 +14,14 @@ Die Domain-Übersicht zeigt, wie eine Domain in der Google-Suche dasteht. Beim �
 
 Traffic ist eine Schätzung aus Position und Suchvolumen. Bei deiner eigenen Website stehen im Überblick auch gemessene Besucher und Suchklicks zum Vergleich. Die Autorität reicht von 0 bis 100: ab 60 stark, ab 30 mittel, darunter schwach.
 
+Unter **Rankings** kannst du nach Keywords und Zielseiten suchen. Seiten auf verschiedenen Subdomains bleiben getrennt. Ist der geschätzte Traffic der Domain höher als die Summe der geladenen Seiten, beziehen sich die Anteile auf die ganze Domain. **Nicht geladen** zeigt den Rest. Für Bewegungen gelten die Gesamtzahlen der Domain, sofern vorhanden. Bei Ordnern und Seiten zählen die angezeigten Keywords.
+
+Fehlende Angaben zu Bewegungen bleiben unbekannt. Eine Null bedeutet, dass es in dieser Gruppe keine Veränderung gab.
+
+Die **Netto-Bilanz** im **Verlauf** zählt je Monat, wie viele Keywords gestiegen, neu dazugekommen, gefallen oder verschwunden sind. Über der Linie steht der Gewinn, darunter der Verlust.
+
+Im **Verlauf** bleiben fehlende Monate leer. Fehlt der Verlauf beim ersten Anbieter, siehst du den des zweiten. Ein Strich steht für einen unbekannten Wert. Bei der Linkherkunft beziehen sich die Anteile auf alle Links. Du kannst die gespeicherten Rankings beider Anbieter exportieren.
+
 ## Viele Domains auf einmal prüfen
 
 Der Reiter **Prüfungen** enthält die Massenprüfung. Sie vergleicht bis zu 1.000 Domains oder Seiten nach Besuchern, Keywords, Autorität, verweisenden Domains, Backlinks und Spam-Wert, jeweils mit dem Tag der Prüfung.
@@ -39,7 +47,7 @@ Gib statt einer Domain eine Adresse wie `example.com/blog` ein und wähle den Um
 
 - Eine Website mit und ohne www. zählt als dieselbe Domain. Die Werte gelten für ein Land auf dem Desktop, Links weltweit.
 - Listen sind Ausschnitte bis zur gewählten Zeilenzahl. Keyword-Listen beginnen mit den Keywords, die den meisten Traffic bringen. Gesamtwerte kommen vom Anbieter und zählen alles.
-- Ein Monatsverlauf umfasst ab Werk zwölf Monate. Er beginnt für Rankings im Oktober 2020 und für Links im Januar 2019. Fehlende Monate bleiben leer.
+- Für Rankings fragen wir 18 volle Monate an. So kannst du sechs Monate mit dem Vorjahr vergleichen. Bei Links sind es zwölf Monate. Die Vorschau zeigt die tatsächliche Menge und den Höchstpreis. Kürzere Verläufe bleiben lesbar. Rankings reichen bis Oktober 2020 zurück, Links bis Januar 2019. Fehlende Monate bleiben leer.
 - Eine Aktualisierung kostet den vollen Preis, auch wenn sich nichts geändert hat.
 
 [Angebote, Belege und Unterbrechungen](market-supplier.md) sind gesondert erklärt. Ist kein Abruf möglich, nennt die Seite den Grund: Gerät oder Region werden nicht angeboten, dir fehlen Bearbeitungsrechte oder der Betreiber hat keinen [Anbieter verbunden](providers.md).
@@ -49,6 +57,12 @@ Gib statt einer Domain eine Adresse wie `example.com/blog` ein und wähle den Um
 Veränderungen zählen nur Keywords, die in zwei vollständigen Ständen derselben Quelle, desselben Marktes und derselben Tiefe geprüft wurden. Ein unvollständiger Stand zeigt Positionen, aber keine Gewinne oder Verluste. Fehlt ein Keyword in einer späteren Liste, hat es seine Position nicht unbedingt verloren.
 
 Markiere in den Rankings oder in der Keyword-Lücke bis zu 200 Keywords und wähle **Keywords hinzufügen**. Sie landen in der Keyword-Datenbank, mit **Position beobachten** zusätzlich in den [Rankings](rankings.md). Das Übernehmen kauft nichts. Deine eigene Domain erscheint nie unter den Wettbewerbern.
+
+Die Keyword-Lücke unter **Wettbewerber** öffnet jedes Keyword neben der Liste: was die Menschen suchen, Schwierigkeit, Klickpreis, die Suchen im Jahr und die Seiten, die ranken. Dort merkst du es dir oder planst einen Inhalt.
+
+## Defekte Links auf die richtige Seite leiten
+
+Unter **Backlinks** steht an einer Domain, wie viele ihrer Links auf eine Seite zeigen, die es nicht mehr gibt. **Ziel fehlt** unter **Zuerst ansehen** zeigt nur diese Domains. Wähle eine davon, dann siehst du diese Seiten mit ihrem Status und einem Vorschlag, welche Seite passt. **Weiterleiten** legt eine Aufgabe an. Links, deren Ziel nie geprüft wurde, zählen nicht mit.
 
 ## Automatisch wiederholen
 

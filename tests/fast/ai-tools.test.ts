@@ -37,6 +37,8 @@ await test('reads stored answers with volume, months and real sources', () => {
   assert.deepEqual([first?.volume, first?.months.length], [260, 12])
   // Oldest month first, whatever order the supplier uses.
   assert.deepEqual([first?.months[0], first?.months.at(-1)], [150, 260])
+  assert.equal(first?.monthKeys?.[0], '2025-11')
+  assert.equal(first?.monthKeys?.at(-1), '2026-10')
   assert.equal(first?.seen, Date.UTC(2026, 9, 1, 21, 15, 29))
   assert.deepEqual(
     first?.sources.map((entry) => entry.url),
@@ -47,6 +49,29 @@ await test('reads stored answers with volume, months and real sources', () => {
   assert.deepEqual([third?.engine, third?.months], ['chatgpt', []])
 })
 
+await test('stored volumes keep calendar gaps and never invent a month', () => {
+  const row = { platform: 'google', question: 'a', answer: 'b', sources: null }
+  const monthly_searches = [
+    { year: 2026, month: 3, search_volume: 0 },
+    { year: 2026, month: 2, search_volume: null },
+    { year: 2026, month: 1, search_volume: 19 },
+    { year: 2026, month: 13, search_volume: 7 },
+    { year: 2026, month: 4, search_volume: 'bad' },
+  ]
+  const { report, partial } = readStoredAnswers({
+    items: [
+      { ...row, monthly_searches },
+      { ...row, question: 'other' },
+    ],
+  })
+  assert.equal(partial, false)
+  assert.deepEqual(report.rows[0]?.months, [7, 19, 0])
+  assert.deepEqual(report.rows[0]?.monthKeys, [null, '2026-01', '2026-03'])
+  assert.equal(report.rows[1]?.monthKeys, undefined)
+  const old = { ...report.rows[0], months: [10], monthKeys: undefined }
+  assert.equal(StoredAnswers.parse({ ...report, rows: [old] }).rows[0]?.monthKeys, undefined)
+})
+
 await test('an unknown volume stays unknown and a broken row does not discard the rest', () => {
   const row = { platform: 'google', question: 'a', answer: 'b', sources: null, ai_search_volume: null }
   const { report, partial } = readStoredAnswers({
@@ -54,7 +79,10 @@ await test('an unknown volume stays unknown and a broken row does not discard th
     items: [row, { platform: 'google' }, 7],
   })
   assert.equal(partial, true)
+  assert.equal(readStoredAnswers({ items: [7, {}, { ...row, answer: '  ' }] }).unreadable, 3)
+  assert.equal(readStoredAnswers({ items: [row, row] }).unreadable, 0)
   assert.equal(report.total, 9)
+  assert.equal(report.skipped, 2)
   assert.equal(report.rows[0]?.volume, null)
   assert.deepEqual(readStoredAnswers({ total_count: 0, items: null }).report.rows, [])
   assert.throws(() => readStoredAnswers({ items: 'x' }))
@@ -105,8 +133,23 @@ await test('sources drop unreadable and duplicate links and unwrap redirects', (
   ]
   assert.deepEqual(readSources(list, 9), [
     { url: 'https://www.a.example/x', domain: 'a.example', title: 'A' },
-    { url: 'https://b.example/', domain: 'b.example' },
+    { url: 'https://b.example', domain: 'b.example' },
   ])
+})
+
+await test('late citations keep the original position and all own pages', () => {
+  const sources = Array.from({ length: 44 }, (_, i) => ({ url: 'https://site' + i + '.example/' }))
+  sources.push({ url: 'https://shop.b.example/a' }, { url: 'https://b.example/b' })
+  const { report } = readStoredAnswers(
+    {
+      items: [{ platform: 'google', question: 'Where?', answer: 'Here', sources }],
+    },
+    'b.example',
+  )
+  assert.equal(report.rows[0]?.sources.length, 22)
+  const map = sourceMap(report.rows, 'b.example')
+  assert.deepEqual(map.own.places, [45])
+  assert.equal(map.pages.length, 2)
 })
 
 await test('answers keep their structure without source marks', () => {
@@ -161,10 +204,27 @@ await test('the source map weighs questions by known volume only', () => {
     ['groß', 'klein', 'unbekannt'],
   )
   assert.equal(map.withoutSources, 1)
+  const both = sourceMap(
+    [
+      row('same', 100, 'other.example'),
+      { ...row('same', 100, 'own.example'), engine: 'chatgpt' },
+      row('other', 100, 'other.example'),
+    ],
+    'own.example',
+  )
+  assert.deepEqual(both.platforms, [
+    { engine: 'google', count: 2, cited: 0 },
+    { engine: 'chatgpt', count: 1, cited: 1 },
+  ])
+  assert.equal(both.own.reach, 0.5)
+  assert.equal(both.sites[0]?.reach, 1)
   assert.deepEqual(map.own.places, [0, 2, 1])
   assert.equal(map.own.reach, 0.25)
   assert.equal(map.own.average, 1.5)
   assert.equal(map.rank, 2)
+  const tied = sourceMap([row('tie', null, 'a.example', 'own.example')], 'own.example')
+  assert.equal(tied.rank, 1)
+  assert.equal(tied.own.reach, null)
   assert.deepEqual(map.gaps, [0])
   assert.equal(map.pages.length, 2)
   // A similar name is no subdomain.
@@ -257,7 +317,10 @@ await test('a judgement without its literal quote never reaches the report', () 
     kept.facts.map((row) => row.fact),
     [0, 1],
   )
+  assert.equal(brandReport(data).prompted, false)
+  data.questions.advice = 'Welche Anbieter sind mit Gartenwerk vergleichbar?'
   const report = brandReport(data)
+  assert.equal(report.prompted, true)
   const cell = (row: number, column: number) => report.matrix[row]!.cells[column]!
   assert.deepEqual(cell(0, 1).result, { kind: 'open' })
   // A fact the answer leaves out does not count against the engine.
@@ -299,6 +362,11 @@ await test('reads the evaluation of a model and keeps usable entries', () => {
   assert.equal(found?.known.length, 1)
   assert.deepEqual(found?.tone, [])
   assert.equal(readJudgement(reply('Das kann ich nicht.'), data), null)
+  assert.equal(readJudgement(reply('{}'), data), null)
+  assert.equal(
+    readJudgement(reply('{"tone":[{"engine":"chatgpt","verdict":"positive","quote":"absent"}]}'), data),
+    null,
+  )
   const [body] = judgementRequest(data, 'de', 't').body
   assert.ok(String(body.user_prompt).includes('9,90'))
 })

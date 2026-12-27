@@ -379,7 +379,18 @@ await test('an organic result cannot supply an AI answer, brand or charge receip
     references: null,
     items: [
       { type: 'ai_overview_element', title: null, text: 'Eine andere Lösung.', references: null },
-      { components: [{ references: null }, { references: [{ url: 'https://example.org/facts' }] }] },
+      {
+        components: [
+          { references: null },
+          {
+            references: [
+              { url: 'https://example.org/facts' },
+              { url: 'https://google.com/goto?url=opaque', domain: 'www.b.example' },
+              { url: 'https://www.google.com/url?q=opaque', domain: 'b.example' },
+            ],
+          },
+        ],
+      },
     ],
   }
   const related = { type: 'related_searches', items: ['Alternativen'] }
@@ -443,7 +454,7 @@ await test('an organic result cannot supply an AI answer, brand or charge receip
     assert.equal(result.kind, 'completed')
     assert.equal(result.response, 'Eine andere Lösung.')
     assert.deepEqual(result.brands, [])
-    assert.deepEqual(result.citations, ['https://example.org/facts'])
+    assert.deepEqual(result.citations, ['https://example.org/facts', 'https://b.example'])
     assert.deepEqual(result.followUps, ['Alternativen'])
   }
   assert.deepEqual(charges, [0, 1, 1])

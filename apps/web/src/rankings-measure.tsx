@@ -506,8 +506,9 @@ export function useMeasure(r: Rankings) {
     busy,
     elements,
     enabled,
-    allowed: site.canStart && enabled && orders.data?.canOrder !== false,
+    allowed: site.canStart && enabled && !!orders.data && orders.data.canOrder !== false,
     known: !!orders.data,
+    orderError: orders.error,
     // Checked keywords of the measurements under way, their positions follow at the end.
     progress,
     missing: partial ? missing : 0,

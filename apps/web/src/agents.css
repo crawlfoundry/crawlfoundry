@@ -81,11 +81,6 @@
   text-align: end;
 }
 
-.as-step .ac-rows,
-dialog .ac-rows {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .ac-cell-name {
   display: none;
 }
@@ -103,10 +98,10 @@ dialog .ac-rows {
     width: 18%;
   }
   .ac-agents-table th.col-model {
-    width: 13%;
+    width: 14%;
   }
   .ac-agents-table th.col-rights {
-    width: 18%;
+    width: 15%;
   }
   .ac-agents-table th.col-pace {
     width: 16%;
@@ -115,7 +110,10 @@ dialog .ac-rows {
     width: 12%;
   }
   .ac-agents-table th.col-actions {
-    width: 7%;
+    width: 104px;
+  }
+  .ac-agents-table td.col-actions .actions {
+    flex-wrap: nowrap;
   }
 }
 
@@ -314,16 +312,16 @@ dialog .ac-rows {
     font-size: 0.85rem;
   }
 }
-/* The longest choice needs the whole line of a phone. */
+/* The longest choice and the longest model need the whole line of a phone. */
 @container action (width < 540px) {
-  .ac-agents-table tbody tr td:is(.col-pace, .col-next) {
+  .ac-agents-table tbody tr td:is(.col-pace, .col-next, .col-model, .col-budget) {
     grid-column: 1 / -1;
   }
-  .ac-agents-table tbody tr td:is(.col-model, .col-budget) {
+  .ac-agents-table tbody tr td.col-model {
     grid-row: 5;
   }
-  .ac-agents-table tbody tr td.col-model {
-    grid-column: 1;
+  .ac-agents-table tbody tr td.col-budget {
+    grid-row: 6;
   }
 }
 

@@ -2,7 +2,7 @@ import { SiteCrawl } from '@crawlfoundry/contracts/audit'
 import { admissions, auditPerformance, purchaseCover } from '@crawlfoundry/database'
 import { workspaceCommand } from '../access.ts'
 import { decimal } from '../amount.ts'
-import { renderingEnabled, startSiteCrawl } from '../audit.ts'
+import { renderingEnabled, requireCrawlDomain, startSiteCrawl } from '../audit.ts'
 import { crawlCost } from '../crawl-price.ts'
 import { Fault } from '../fault.ts'
 import { purchaseSource } from './source.ts'
@@ -18,6 +18,7 @@ export const siteCrawls = () =>
     order: SiteCrawl,
     offer: ({ db, actor, site }, choice) =>
       workspaceCommand(db, actor, site, async (tx, s) => {
+        requireCrawlDomain(s.domain)
         const { origin, online } = await admissions.siteCrawlStatus(tx, s)
         const { rendering, pageLimit } = choice
         if (!origin || !online || (rendering === 'all' && !renderingEnabled()))

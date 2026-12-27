@@ -89,6 +89,16 @@ export const reportSectionMessages = {
   rpImpact: ['Wirkung nach 28 Tagen gemessen', 'Impact measured after 28 days'],
   rpImpactMore: ['Danach mehr Klicks aus Google', 'More clicks from Google afterwards'],
   rpImpactFewer: ['Danach weniger Klicks aus Google', 'Fewer clicks from Google afterwards'],
+  rpImpactTask: ['Aufgabe', 'Task'],
+  rpImpactBefore: ['Klicks 28 Tage davor', 'Clicks in the 28 days before'],
+  rpImpactAfter: ['Klicks 28 Tage danach', 'Clicks in the 28 days after'],
+  rpImpactChange: ['Veränderung', 'Change'],
+  rpImpactName: ['#{number}, umgesetzt am {date}', '#{number}, done on {date}'],
+  rpImpactFrom: ['Ergebnis ab {date}', 'Result from {date}'],
+  rpImpactNote: ['Hinweis', 'Note'],
+  rpImpactPending: ['Messung läuft noch', 'Measurement in progress'],
+  rpImpactNoPage: ['Keine Seite angegeben', 'No page specified'],
+  rpImpactIncomplete: ['Einzelne Tage fehlen', 'Some days are missing'],
   rpImpactDetail: [
     'Die Wirkung vergleicht je Aufgabe die Klicks auf den geänderten Seiten in 28 Tagen vor und 28 Tagen nach der Umsetzung laut Google Search Console. Andere Änderungen, Saison und Google-Updates können mitwirken. Der Vergleich belegt keine Ursache.',
     'Impact compares, for each task, the clicks on the changed pages in the 28 days before and the 28 days after the change, according to Google Search Console. Other changes, season and Google updates can contribute. The comparison does not prove a cause.',
@@ -109,6 +119,10 @@ export const reportSectionMessages = {
   rpCompetitionSummary: [
     'Der Vergleich mit {domain} umfasst {count, plural, one {einen Suchbegriff} other {# Suchbegriffe}} aus den gespeicherten Google-Ergebnissen für Desktop.',
     'The comparison with {domain} covers {count, plural, one {one search term} other {# search terms}} from saved desktop Google results.',
+  ],
+  rpRivalChanged: [
+    'Der gewählte Wettbewerber ist nicht mehr verfügbar. Der Vergleich zeigt jetzt {domain}.',
+    'The selected competitor is no longer available. The comparison now shows {domain}.',
   ],
   rpCompetitionPartial: [
     'Grundlage sind die ersten {shown, number} von {total, number} Suchbegriffen.',
@@ -291,6 +305,10 @@ export const reportChapterMessages = {
   rsChange: ['Veränderung', 'Change'],
   rsQuery: ['Suchanfrage', 'Search query'],
   rsPage: ['Seite', 'Page'],
+  rsTableCount: ['{shown, number} von {total, number}', '{shown, number} of {total, number}'],
+  rsDailyClicks: ['Klicks pro Tag', 'Clicks per day'],
+  rsDailyVisits: ['Besuche pro Tag', 'Visits per day'],
+  rsDailyViews: ['Seitenaufrufe pro Tag', 'Page views per day'],
   rsVisits: ['Besuche', 'Visits'],
   rsChannel: ['Kanal', 'Channel'],
   rsShare: ['Anteil', 'Share'],

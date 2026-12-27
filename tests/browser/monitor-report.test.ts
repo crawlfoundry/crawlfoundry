@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { SourceState } from '@crawlfoundry/contracts/sources'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { withComponent } from './component-page.ts'
 import { connectedSources } from './connected-source.ts'
 
 await test('monitoring compares dated measurements, keeps empty days and sorts before paging', async () => {
@@ -15,6 +16,10 @@ await test('monitoring compares dated measurements, keeps empty days and sorts b
   const cursor = plot.getByRole('slider')
   const hover = plot.getByRole('tooltip')
   await connectedSources(page, site.fixture.a, 'garten.example')
+  await page.goto(website + '&zeit=7')
+  await visible('Dieser Zeitraum ist noch nicht geladen.')
+  await click('Zurück zu 1 Monat')
+  await visible('e-bike kaufen')
   await page.goto(website)
   await visible('e-bike kaufen')
   assert.deepEqual(await plot.locator('.daily-scale span').allInnerTexts(), [
@@ -154,5 +159,62 @@ await test('monitoring compares dated measurements, keeps empty days and sorts b
   assert.equal(await table.getByRole('button', { name: 'Exportieren' }).isDisabled(), true)
   await verifyLayout(page, 'Google partial period')
   await accessibility(page)
+
   p.clean()
+})
+await test('saved visits show their actual UTC date and expire the half-hour tile', async () => {
+  await withComponent(
+    `
+    import {createRoot} from 'react-dom/client'
+    import {PageContext} from './context.ts'
+    import {VisitorLive, VisitorShares} from './visitor-breakdown.tsx'
+    import {translator} from './messages.ts'
+    const live={active:1,today:{visitors:3,visits:5,views:6},latest:[],last30:2}
+    const data={current:{values:{visitors:10}},groupMetric:'visitors',groups:{
+      device:[{name:'desktop',value:6,before:null,share:60}]}}
+    createRoot(document.body).render(<PageContext.Provider value={{site:{domain:'a.example'},locale:'de',t:translator('de')}}>
+      <VisitorLive live={live} stamp={Date.UTC(2020,11,27,3,10)} utc/>
+      <VisitorShares data={data}/>
+    </PageContext.Provider>)`,
+    async (page, mount) => {
+      await mount()
+      const saved = page.locator('.mv-live')
+      await saved.waitFor()
+      const text = await saved.innerText()
+      assert.match(text, /27\.12\.20.*03:10 UTC/)
+      assert.doesNotMatch(text, /heute|30 Minuten/i)
+      const shares = await page.locator('.mv-shares').innerText()
+      assert.match(shares, /60,0/)
+      assert.match(shares, /Unbekannt/)
+      assert.match(shares, /40,0/)
+    },
+  )
+})
+
+await test('the event list separates failures, a missing period and an empty result', async () => {
+  await withComponent(
+    `
+    import {createRoot} from 'react-dom/client'
+    import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
+    import {PageContext} from './context.ts'
+    import {VisitorTables} from './visitor-tables.tsx'
+    const sample=(id,goalEvents)=><section id={id}>
+      <PageContext.Provider value={{site:{workspaceId:id},client:{goalEvents},search:{},locale:'de',t:key=>key}}>
+        <VisitorTables data={{groups:{}}} google/>
+      </PageContext.Provider></section>
+    createRoot(document.body).render(<QueryClientProvider client={new QueryClient()}>
+      {sample('missing',async()=>({period:null,events:[]}))}
+      {sample('empty',async()=>({period:{},events:[]}))}
+      {sample('fail',async()=>{throw new Error('failed')})}
+      {sample('busy',()=>new Promise(()=>{}))}
+    </QueryClientProvider>)`,
+    async (page, mount) => {
+      await mount()
+      await page.locator('#missing').getByText('vsEventsMissing').waitFor()
+      await page.locator('#empty').getByText('msEmptyGroup').waitFor()
+      await page.locator('#fail').getByRole('alert').waitFor()
+      await page.locator('#fail').getByRole('button').waitFor()
+      assert.equal(await page.locator('#busy').getByText('msEmptyGroup').count(), 0)
+    },
+  )
 })

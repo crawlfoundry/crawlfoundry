@@ -202,6 +202,7 @@ export function exportService(
       return run(tx)
     })
   async function create(actor: Principal, owner: Owner, input: ExportCreate): Promise<ExportFile> {
+    if (actor.kind === 'own_agent') throw new Fault('forbidden')
     const { kind, format, locale, filter } = ExportCreate.parse(input)
     const source = byKind.get(kind)
     if (!source || (source.level === 'site') !== 'site' in owner) throw new Fault('not_found')
@@ -239,6 +240,7 @@ export function exportService(
     throw new Fault('unavailable')
   }
   async function open(actor: Principal, owner: Owner, id: string) {
+    if (actor.kind === 'own_agent') throw new Fault('forbidden')
     const file = await read(actor, owner, (tx) => exportFiles.find(tx, owner, id))
     if (!file) throw new Fault('not_found')
     async function* body() {

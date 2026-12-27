@@ -1,3 +1,5 @@
+import { backupRole } from './backup-role.ts'
+import { backupSettings, startBackups, stopBackups } from './backup-host.ts'
 import { join } from 'node:path'
 import { readFileSync, rmSync, statfsSync, existsSync, unlinkSync } from 'node:fs'
 import { availableParallelism, totalmem } from 'node:os'
@@ -15,10 +17,13 @@ import {
 } from './provider-change.ts'
 import { stopAgent } from './agent.ts'
 import { repositoryStatus, requireRepositoryIdle } from './sandbox/prepare.ts'
+import { crawlTemplate } from './crawl-template.ts'
 import { checkIsolation } from './preview.ts'
 import { proxyDefinition } from './proxy.ts'
-import { atomicFile } from './files.ts'
+import { atomicFile, syncParent } from './files.ts'
 import {
+  inPostgres,
+  psql,
   checkProviderFiles,
   compose,
   configure,
@@ -30,8 +35,14 @@ import {
   stopDatabase,
   type Installation,
 } from './config.ts'
-import { rendererFiles, checkRendererImage, removeRenderer } from './renderer.ts'
-import { execute, localTag, release, runningImage, templates } from './docker.ts'
+import {
+  defaultRenderer,
+  rendererDescription,
+  rendererFiles,
+  checkRendererImage,
+  removeRenderer,
+} from './renderer.ts'
+import { execute, localTag, publishedRenderer, release, runningImage, templates } from './docker.ts'
 import type { SourceProbe } from './source-release.ts'
 import { checkTracking, verifyTracking } from './tracking-control.ts'
 import {
@@ -46,11 +57,89 @@ import {
 } from './providers.ts'
 
 const password = z.string().regex(/^[0-9a-f]{64}$/)
-const rendererUnavailable =
-  'Renderer unavailable. HTML mode active. Check the image and sandbox, then run start.'
+const unsafeVolume = new Error(
+  'Cannot confirm an empty database volume for this installation. Keep it and use a new directory for a fresh install or restore.',
+)
+
+function requireDatabaseVolume(i: Installation, volume: string) {
+  // A label in compose.yaml would let `compose up -y` replace every existing volume.
+  const format = ['com.docker.compose.project', 'com.docker.compose.volume']
+    .map((label) => '{{index .Labels "' + label + '"}}')
+    .join(' ')
+  if (execute(['volume', 'inspect', '--format', format, volume]) !== i.id + ' database')
+    throw unsafeVolume
+}
+
+function startDatabase(i: Installation) {
+  databaseOnly(i)
+  // pg_isready also succeeds when the requested database is missing.
+  const query = `SELECT CASE WHEN EXISTS (SELECT FROM pg_database WHERE datname='crawl') THEN 'ready'
+    WHEN NOT EXISTS (SELECT FROM pg_roles WHERE oid >= 16384)
+    AND NOT EXISTS (SELECT FROM pg_database WHERE datname NOT IN ('postgres','template0','template1'))
+    THEN 'empty' ELSE 'unknown' END`
+  return compose(i, [
+    ...inPostgres,
+    'psql',
+    '-XAt',
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-d',
+    'template1',
+    '-c',
+    query,
+  ])
+}
+
+function initializeDatabase(i: Installation) {
+  const pending = join(i.home, 'database-pending')
+  const volume = i.id + '_database'
+  const fresh = existsSync(pending)
+  if (fresh) {
+    if (
+      readFileSync(pending, 'utf8') !== i.epoch ||
+      readFileSync(join(i.home, 'initializing'), 'utf8') !== i.id ||
+      existsSync(join(i.home, 'restored.json'))
+    )
+      throw unsafeVolume
+    if (execute(['volume', 'ls', '-q', '--filter', 'name=^' + volume + '$']))
+      requireDatabaseVolume(i, volume)
+  }
+  const state = startDatabase(i)
+  if (state !== 'ready') {
+    if (!fresh || state !== 'empty') throw unsafeVolume
+    requireDatabaseVolume(i, volume)
+    const id = compose(i, ['ps', '-q', 'postgres'])
+    const mount = '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Name}}{{end}}{{end}}'
+    if (
+      !/^[a-f0-9]{64}$/.test(id) ||
+      execute(['container', 'inspect', '--format', mount, id]) !== volume
+    )
+      throw unsafeVolume
+    execute(['stop', id])
+    execute(['rm', id])
+    requireDatabaseVolume(i, volume)
+    execute(['volume', 'rm', volume])
+    if (startDatabase(i) !== 'ready') throw new Error('Incomplete database')
+  }
+  // Permanently close the recovery window before creating roles or migrating.
+  if (fresh) {
+    requireDatabaseVolume(i, volume)
+    unlinkSync(pending)
+    syncParent(pending)
+  }
+}
+
 export function firstDatabase(i: Installation) {
-  compose(i, ['config', '--quiet'])
-  compose(i, ['up', '-d', '--wait', '--wait-timeout', '390', 'postgres'])
+  try {
+    compose(i, ['config', '--quiet'])
+    initializeDatabase(i)
+  } catch (error) {
+    if (error === unsafeVolume) throw error
+    throw new Error(
+      'Database setup incomplete. Check Docker and the PostgreSQL logs. Repeat install with the same settings or restore into a new directory. Keep the volume.',
+      { cause: error },
+    )
+  }
   const roles = ['migrate', 'auth', 'app', 'worker']
   const sql = [
     'BEGIN;',
@@ -74,6 +163,7 @@ export function firstDatabase(i: Installation) {
       'CREATE ROLE cf_agent NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;',
     )
   sql.push(
+    backupRole,
     'ALTER ROLE cf_auth SET search_path=auth,pg_catalog;',
     'ALTER DATABASE crawl OWNER TO cf_migrate;',
     'GRANT CONNECT ON DATABASE crawl TO cf_auth,cf_app,cf_worker;',
@@ -114,13 +204,6 @@ export function refreshAgentRole(i: Installation) {
     '\\endif',
   ])
 }
-const inPostgres = ['exec', '-T', '-u', 'postgres', 'postgres']
-const psql = (i: Installation, sql: string[]) =>
-  compose(
-    i,
-    [...inPostgres, 'psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', 'crawl'],
-    sql.join('\n') + '\n',
-  )
 
 // A killed Docker client can leave an operator between create and start.
 // The installation lock excludes other callers. Never remove by name, force a
@@ -194,7 +277,14 @@ function startWithProfiles(i: Installation, mode: 'start' | 'restart' | 'existin
       } else compose(i, ['up', '-d', '--wait', '--wait-timeout', '240', '--no-deps', service])
       if (service === 'umami') verifyTracking(i)
     } catch {
-      if (mode !== 'existing') compose(i, ['stop', '--timeout', '75', service])
+      if (mode !== 'existing') {
+        try {
+          compose(i, ['stop', '--timeout', '75', service])
+        } catch (error) {
+          // A failed start may not have created a suggestions container.
+          if (service !== 'suggestions') throw error
+        }
+      }
       if (service === 'market' && i.providers?.connect)
         throw new Error(
           'Connect requires a healthy local market worker. Check the profile and retry start.',
@@ -239,7 +329,7 @@ export function up(i: Installation) {
   try {
     checkProviderFiles(i)
     checkIsolation(i, false)
-    const runtime = rendererRuntime(i, true)
+    const runtime = i.renderer && rendererRuntime(i).renderer ? i : startRendering(i)
     if (
       i.renderer ||
       i.github ||
@@ -263,11 +353,8 @@ export function up(i: Installation) {
       if (i.mode === 'caddy')
         compose(runtime, ['up', '-d', '--wait', '--wait-timeout', '420', '--no-deps', 'proxy'])
     } else compose(i, ['up', '-d', '--wait', '--wait-timeout', '420'])
-    checkIsolation(i, true)
-    if (i.renderer && !runtime.renderer) {
-      console.warn(rendererUnavailable)
-      return false
-    }
+    checkIsolation(runtime, true)
+    if (!existsSync(join(i.home, 'update.json'))) startBackups(runtime)
     return true
   } catch (error) {
     if (i.preview) stopPreview(i)
@@ -289,6 +376,7 @@ export function stopPreview(i: Installation) {
   }
 }
 export function down(i: Installation) {
+  stopBackups(i)
   stopAgent(i)
   const services = compose(i, ['ps', '-a', '--services'])
     .split(/\s+/)
@@ -394,58 +482,117 @@ export function setGithub(i: Installation, enabled: boolean) {
   return running
 }
 
-// One fetch service for the websites of all workspaces (ADR 0008).
-export function setCrawler(i: Installation, contact?: string) {
-  if (!contact && !i.siteCrawl) return
-  if (i.version !== release.version) throw new Error('Use the matching installer to configure crawls')
-  if (i.preview) throw new Error('The isolated HTTP preview already uses the fetch service')
+function startBrowser(i: Installation) {
+  compose(rendererRuntime(i), ['up', '-d', '--wait', '--wait-timeout', '120', '--no-deps', 'browser'])
+}
+
+export function disablePreview(i: Installation) {
+  if (!i.preview) return
+  if (i.version !== release.version) throw new Error('Use the matching installer to remove the preview')
   checkProviderFiles(i)
   const { home, ...previous } = i
-  const config = Instance.parse({ ...previous, siteCrawl: contact ? { contact } : undefined })
+  const config = Instance.parse({ ...previous, preview: undefined })
   const next = { home, ...config }
-  const file = readFileSync(join(templates, 'site-crawl.yaml'))
-  if (contact && !file.equals(readFileSync(join(home, 'site-crawl.yaml'))))
-    throw new Error('Review changed service definitions before enabling website crawls')
   const running = !!compose(i, ['ps', '-q', '--status', 'running', 'browser'])
-  const restart = (current: Installation) => {
-    if (running)
-      compose(rendererRuntime(current), [
-        'up',
-        '-d',
-        '--wait',
-        '--wait-timeout',
-        '120',
-        '--no-deps',
-        'browser',
-      ])
-  }
+  compose(next, ['config', '--quiet'])
+  compose(i, ['rm', '--stop', '--force', 'browser', 'preview-site', 'preview-dns'])
+  // Release the project's preview slot without touching the HTML export.
+  const network = execute([
+    'network',
+    'ls',
+    '-q',
+    '--filter',
+    'label=com.docker.compose.project=' + i.id,
+    '--filter',
+    'label=com.docker.compose.network=isolated',
+  ])
+  if (network) execute(['network', 'rm', network])
+  configure(home, config)
+  if (running) startBrowser(next)
+}
+
+// One fetch service for the websites of all workspaces (ADR 0008).
+export function setCrawler(i: Installation, siteCrawl: Installation['siteCrawl']) {
+  if (!siteCrawl && !i.siteCrawl) return
+  if (i.version !== release.version) throw new Error('Use the matching installer to configure crawls')
+  if (i.preview) throw new Error('Run site --disable before enabling website crawls')
+  checkProviderFiles(i, siteCrawl ? false : 'replace')
+  const { home, ...previous } = i
+  const config = Instance.parse({ ...previous, siteCrawl })
+  const next = { home, ...config }
+  if (siteCrawl && !crawlTemplate(next, templates, 'upgrade'))
+    throw new Error('Review changed service definitions before enabling website crawls')
+  const running = !!compose(next, ['ps', '-q', '--status', 'running', 'browser'])
+  if (!siteCrawl && running) compose(next, ['stop', '--timeout', '10', 'browser'])
   try {
     configure(home, config)
     compose(next, ['config', '--quiet'])
-    restart(next)
+    if (running) startBrowser(next)
   } catch (error) {
-    configure(home, previous)
-    restart(i)
+    // Never load a modified crawl template while switching off.
+    if (siteCrawl) {
+      configure(home, previous)
+      if (running) startBrowser(i)
+    }
     throw error
   }
 }
 
-export function setRenderer(i: Installation, renderer?: string) {
-  if (!renderer && !i.renderer) return
+function startRendering(i: Installation) {
+  if (i.renderer) {
+    // checkProviderFiles accepted only the shipped template or its exact predecessor.
+    const file = join(i.home, 'renderer.yaml')
+    const template = readFileSync(join(templates, 'renderer.yaml'), 'utf8')
+    if (readFileSync(file, 'utf8') !== template) atomicFile(file, template)
+  }
+  const runtime = rendererRuntime(i, true)
+  if (!i.renderer || runtime.renderer) return runtime
+  // Keep the operator's image choice separate from the failed service.
+  const { home, ...config } = runtime
+  const stopped = Instance.parse({
+    ...config,
+    rendererState: 'sandbox',
+    rendererLocal: i.rendererState === 'auto' ? undefined : i.renderer,
+  })
+  configure(home, stopped)
+  return { home, ...stopped }
+}
+
+function automaticChoice(home: string, offline: boolean) {
+  if (!publishedRenderer) {
+    const arch = execute(['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'])
+    return { rendererState: arch === 'linux/arm64' ? 'platform' : 'missing' } as const
+  }
+  return defaultRenderer(publishedRenderer.reference, offline, execute, publishedRenderer.source, home)
+}
+
+export function setRenderer(i: Installation, selection?: string, offline = false) {
   if (i.version !== release.version) throw new Error('Use the matching installer to configure rendering')
   checkProviderFiles(i)
+  const choice =
+    selection === 'auto'
+      ? automaticChoice(i.home, offline)
+      : selection
+        ? { renderer: selection }
+        : { rendererState: 'off' as const }
+  const { home, ...previous } = i
+  const config = Instance.parse({
+    ...previous,
+    renderer: undefined,
+    rendererState: undefined,
+    rendererLocal: undefined,
+    ...choice,
+  })
+  const next = { home, ...config }
   const running = ['worker', 'app'].filter((name) =>
     compose(i, ['ps', '-q', '--status', 'running', name]),
   )
-  if (renderer) {
+  if (next.renderer) {
     if (running.length !== 2) throw new Error('Start the installation before enabling rendering')
-    checkRendererImage(renderer, execute)
+    if (selection !== 'auto' && selection !== i.rendererLocal) checkRendererImage(next.renderer, execute)
   }
-  const { home, ...previous } = i
-  const config = { ...previous, renderer }
-  const next = { home, ...config }
   checkProviderFiles(next, true)
-  if (i.renderer && i.renderer !== renderer) removeRenderer((args) => compose(i, args))
+  if (i.renderer && i.renderer !== next.renderer) removeRenderer((args) => compose(i, args))
   try {
     configure(home, config)
     checkProviderFiles(next)
@@ -454,13 +601,26 @@ export function setRenderer(i: Installation, renderer?: string) {
     configure(home, previous)
     throw error
   }
-  if (!renderer) for (const name of rendererFiles) unlinkSync(join(home, name))
-  const runtime = rendererRuntime(next, true)
-  if (running.includes('worker'))
+  if (i.renderer && !next.renderer) for (const name of rendererFiles) unlinkSync(join(home, name))
+  const runtime = startRendering(next)
+  if ((i.renderer || runtime.renderer) && running.includes('worker'))
     compose(runtime, ['up', '-d', '--wait', '--wait-timeout', '420', '--no-deps', 'worker'])
   if (running.includes('app')) startWithProfiles(runtime, 'existing')
-  if (renderer && !runtime.renderer) throw new Error(rendererUnavailable)
+  return runtime
 }
+
+// Run only after base services have reached health, so their load counts.
+export function installRenderer(i: Installation, offline: boolean) {
+  if (i.renderer || i.rendererState === 'off') return i
+  if (i.rendererLocal) return setRenderer(i, i.rendererLocal, offline)
+  if (
+    !publishedRenderer &&
+    execute(['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}']) !== 'linux/arm64'
+  )
+    return i
+  return setRenderer(i, 'auto', offline)
+}
+
 export function setProviders(i: Installation, input: ProviderSettings | undefined, confirmed = false) {
   if (!input && !i.providers) return
   if (input?.cloudMetrics && (!confirmed || !i.cloud))
@@ -709,17 +869,23 @@ function databaseHealth(i: Installation, results: Record<string, unknown>) {
   }
 }
 
-export function diagnose(i: Installation) {
-  const names =
-    i.mode === 'caddy'
-      ? ['proxy', 'app', 'postgres', 'browser', 'worker', 'mail', 'valkey']
-      : ['app', 'postgres', 'browser', 'worker', 'mail', 'valkey']
+function serviceNames(i: Installation, backup: boolean) {
+  const names = ['app', 'postgres', 'browser', 'worker', 'mail', 'valkey']
+  if (i.mode === 'caddy') names.unshift('proxy')
+  if (backup) names.push('backup')
   if (i.preview) names.push('preview-dns', 'preview-site')
   if (i.tracking?.state === 'enabled') names.push('umami')
   if (i.renderer) names.push('renderer')
   if (i.github) names.push('github')
   names.push(...providerServices(i.providers))
+  return names
+}
+
+export function diagnose(i: Installation) {
+  const backup = backupSettings(i)
+  const names = serviceNames(i, !!backup)
   const output = compose(i, [
+    ...(backup && !backup.disabled ? ['--profile', 'backup'] : []),
     ...(i.agentKeyMode ? ['--profile', 'agent'] : []),
     'ps',
     '-a',
@@ -739,7 +905,7 @@ export function diagnose(i: Installation) {
   const services = Object.fromEntries(
     names.map((name) => {
       const item = entries.find((x) => x.Service === name)
-      return [name, serviceState(item)]
+      return [name, name === 'backup' && backup?.disabled ? 'disabled' : serviceState(item)]
     }),
   )
   const results: Record<string, unknown> = { ...capacity(i), services }
@@ -749,10 +915,19 @@ export function diagnose(i: Installation) {
       keyMode: i.agentKeyMode,
       state: serviceState(entries.find((x) => x.Service === 'agent')),
     }
+  results.renderer = {
+    ready: false,
+    reason: i.rendererState ?? 'missing',
+    detail: rendererDescription(i),
+  }
   let rendererHealthy = true
   if (i.renderer) {
     rendererHealthy = services.renderer === 'healthy' && !!rendererRuntime(i).renderer
-    results.renderer = { image: i.renderer, ready: rendererHealthy }
+    results.renderer = {
+      image: i.renderer,
+      ready: rendererHealthy,
+      ...(!rendererHealthy && { reason: 'stopped' }),
+    }
   }
   if (i.providers)
     results.providers = {
@@ -776,6 +951,8 @@ export function diagnose(i: Installation) {
   }
   let healthy = Object.entries(services).every(
     ([name, s]) =>
+      // Updates restart backups only after the new services pass this check.
+      (name === 'backup' && (s === 'disabled' || existsSync(join(i.home, 'update.json')))) ||
       ['suggestions', 'market', 'renderer', 'github'].includes(name) ||
       s === 'healthy' ||
       s === 'running',

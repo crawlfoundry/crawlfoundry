@@ -60,7 +60,7 @@ export function checkLabProfile(json: string, repository: boolean, installation?
     secrets,
     volumes: z.array(
       z.object({
-        type: z.literal('bind'),
+        type: z.enum(['bind', 'volume']),
         source: z.string(),
         target: z.string(),
         read_only: z.literal(true),
@@ -84,7 +84,11 @@ export function checkLabProfile(json: string, repository: boolean, installation?
       .sort()
       .join(',') !== 'agent,agent-key' ||
     agentSecrets.some(({ source, target }) => target !== '/run/secrets/' + source) ||
-    volumes.length !== (repository ? 2 : 1) ||
+    volumes.length !== (repository ? 3 : 2) ||
+    !volumes.some(
+      (v) => v.type === 'volume' && v.source === 'agent-catalog' && v.target === '/run/cf-catalog',
+    ) ||
+    volumes.some((v) => v.target !== '/run/cf-catalog' && v.type !== 'bind') ||
     !volumes.some((v) => v.source === '/run/cf-sandboxd/control' && v.target === '/run/cf-sandboxd') ||
     (repository && !volumes.some((v) => v.source === '/run/cf-repository' && v.target === v.source))
   )

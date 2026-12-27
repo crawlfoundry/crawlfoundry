@@ -11,6 +11,7 @@ import type {
   ScheduleScope,
   TrackingScopeConfig,
 } from '@crawlfoundry/contracts/automation'
+import type { ConnectMail } from '@crawlfoundry/contracts/connect-link'
 import type { Keyword } from '@crawlfoundry/contracts/keywords'
 import { OrderId, type RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { visibilityRunCents } from '@crawlfoundry/contracts/visibility'
@@ -19,12 +20,17 @@ import {
   automation,
   bind,
   keywordOrders,
+  mail as outbox,
+  providerSettings,
   type Database,
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
 import { balanceLines } from './supplier-prices.ts'
+import { measurementRefresh } from './providers/provider-model-lists.ts'
+import type { Transport } from './providers/provider-http.ts'
 import { Fault } from './access.ts'
+import { logError } from './log.ts'
 import {
   addDaysYmd,
   computeNextRunAt,
@@ -252,6 +258,27 @@ export function defaultRulesForCreator(
   }))
 }
 
+function noticeTemplate(
+  event: NotificationEvent,
+  tool: AutomationToolKind,
+): ConnectMail['template'] | null {
+  if (event === 'budget_low') return 5
+  if (event !== 'finished') return null
+  if (tool === 'reports') return 1
+  if (tool === 'audit') return 2
+  return 3
+}
+
+function connectNotice(
+  tx: Tx,
+  queue: Database['queue'],
+  run: string,
+  template: ConnectMail['template'],
+  language: Language,
+) {
+  return outbox.enqueueNotice(tx, queue, `auto:${run}:${template}:connect`, template, language, run)
+}
+
 async function emitForDecision(
   tx: Tx,
   queue: Database['queue'],
@@ -271,6 +298,8 @@ async function emitForDecision(
   const ctx = await automation.notificationContext(tx, scheduleId)
   if (!ctx) return
   let delivered = 0
+  const notice = noticeTemplate(event, ctx.toolKind)
+  let route: 'smtp' | 'connect' | undefined
 
   const matchingRules = ctx.rules.filter(
     (r) => r.enabled && r.event === event && (!onlyRule || r.id === onlyRule),
@@ -306,6 +335,24 @@ async function emitForDecision(
           },
         ]
 
+  async function immediate(userId: string, to: string, language: Language, title: string, body: string) {
+    if (route === 'connect') return false
+    const result = await automation.enqueueAutomationMail(tx, queue, {
+      key: `auto:${occasion}:${event}:${userId}`,
+      to,
+      subject: `[CrawlFoundry] ${title}`,
+      text: body,
+    })
+    if (result.queued || result.full) route = 'smtp'
+    // A payer notice is not a delivery to the rule's local recipient.
+    if (!route && notice) {
+      const queued = await connectNotice(tx, queue, occasion, notice, language)
+      if (queued && 'issue' in queued) return 'pending' as const
+      if (queued) route = 'connect'
+    }
+    return result.queued
+  }
+
   for (const target of targets) {
     const wantsInApp = target.channels.includes('in_app')
     const wantsEmail = target.channels.includes('email')
@@ -320,13 +367,17 @@ async function emitForDecision(
 
       const email = wantsEmail ? ctx.memberEmails[userId] : undefined
       if (email && target.bundling === 'immediate') {
-        const res = await automation.enqueueAutomationMail(tx, queue, {
-          key: `auto:${occasion}:${event}:${userId}`,
-          to: email,
-          subject: `[CrawlFoundry] ${title}`,
-          text: mailText(message, ctx.domain, ctx.scheduleName, language),
-        })
-        emailSent = res.queued
+        const sent = await immediate(
+          userId,
+          email,
+          language,
+          title,
+          mailText(message, ctx.domain, ctx.scheduleName, language),
+        )
+        if (sent === 'pending') {
+          digestStatus = 'pending'
+          digestDue = nowMs
+        } else emailSent = sent
       } else if (wantsEmail && target.bundling !== 'immediate') {
         digestStatus = 'pending'
         digestDue = nextDigestDueAt(nowMs, target.bundling, timeZone)
@@ -342,7 +393,7 @@ async function emitForDecision(
         event,
         title,
         message,
-        detail,
+        detail: notice ? { ...detail, runId: occasion } : detail,
         deliveredInApp: wantsInApp,
         deliveredEmail: emailSent,
         emailDigestStatus: digestStatus,
@@ -524,7 +575,10 @@ type SlotSchedule = Pick<
 >
 
 // Nothing runs any more until a person looks at it.
-const pausing: ReadonlySet<string> = new Set(['creator_permission', 'agent_access'])
+const pauses = (tool: SlotSchedule['toolKind'], reason: string | null) =>
+  reason === 'creator_permission' ||
+  reason === 'agent_access' ||
+  (tool === 'visibility' && reason === 'price_changed')
 
 // One slot of one schedule, planned by the worker or started by "Run now". A planned date
 // moves on under the claim's lock. "Run now" never moves the planned date.
@@ -627,7 +681,7 @@ export async function runSlot(
       'budget_low',
       words(
         schedule.name,
-        'budget',
+        pauses(schedule.toolKind, claim.reason) ? 'paused' : 'budget',
         (language) =>
           `${language === 'de' ? 'Geplante Ausführung wurde nicht gestartet.' : 'The scheduled run did not start.'} ${reasonText(claim.reason, language)}`,
       ),
@@ -635,6 +689,7 @@ export async function runSlot(
       nowMs,
       claim.runId,
       zone,
+      pauses(schedule.toolKind, claim.reason),
     )
   } else if (claim.decision === 'failed') {
     await emitForDecision(
@@ -644,7 +699,7 @@ export async function runSlot(
       'failed',
       words(
         schedule.name,
-        pausing.has(claim.reason) ? 'paused' : 'notStarted',
+        pauses(schedule.toolKind, claim.reason) ? 'paused' : 'notStarted',
         (language) =>
           `${language === 'de' ? 'Geplante Ausführung konnte nicht gestartet werden.' : 'The scheduled run could not start.'} ${reasonText(claim.reason, language)}`,
       ),
@@ -652,7 +707,7 @@ export async function runSlot(
       nowMs,
       claim.runId,
       zone,
-      pausing.has(claim.reason),
+      pauses(schedule.toolKind, claim.reason),
     )
   } else if (claim.decision === 'completed') {
     await emitForDecision(
@@ -699,14 +754,41 @@ async function plannerSlot(
   }
 }
 
+// Both the inline planner and the queue producer share one public lookup per cycle.
+async function refreshDue(db: Database, due: automation.DueSchedule[], send?: Transport) {
+  const refresh = measurementRefresh(send)
+  // Admission checks the prices again, so a failed refresh never holds back the other schedules.
+  async function attempt<T>(work: () => Promise<T>) {
+    try {
+      return await work()
+    } catch (error) {
+      logError('automation.prices_failed', error)
+      return null
+    }
+  }
+  const updates = await Promise.all(
+    due
+      .filter((item) => item.toolKind === 'visibility')
+      .map(({ id, nextRunAt }) =>
+        attempt(async () => {
+          const stale = await db.process((tx) => providerSettings.staleMeasurements(tx, id, nextRunAt))
+          return stale.length ? refresh(id, nextRunAt, stale) : null
+        }),
+      ),
+  )
+  for (const update of updates) if (update) await attempt(() => db.process(update))
+}
+
 export async function runAutomationPlannerTick(
   db: Database,
   getRates?: RateLookup,
   clock: () => number = Date.now,
   getMarket?: MarketLookup,
+  publicPrices?: Transport,
 ) {
   const n = clock()
   const due = await automation.dueSchedules(db, n, 20)
+  await refreshDue(db, due, publicPrices)
   for (const item of due) await plannerSlot(db, item, clock, getRates, getMarket)
   return due.length
 }
@@ -714,6 +796,7 @@ export async function runAutomationPlannerTick(
 export async function enqueueDueAutomationDeliveries(db: Database, clock: () => number = Date.now) {
   const n = clock()
   const due = await automation.dueSchedules(db, n, 25)
+  await refreshDue(db, due)
   let queued = 0
   for (const item of due) {
     const id = await automation.enqueueSlotJob(db, {
@@ -768,10 +851,12 @@ async function reportRun(db: Database, runId: AutomationRunId, nowMs: number) {
         nowMs,
         occasion,
         undefined,
-        false,
+        title === 'paused',
         rule,
       )
-    if (status === 'completed') {
+    if (pauses(facts.toolKind, facts.reason))
+      await send('failed', 'paused', (language) => reasonText(facts.reason, language), facts.summary)
+    else if (status === 'completed') {
       const outcome = {
         cents: facts.costCents ?? 0,
         partial: facts.toolKind === 'links' && facts.summary?.complete !== true,
@@ -822,9 +907,16 @@ async function sendDigest(db: Database, entries: automation.PendingDigestItem[])
       subject: `[CrawlFoundry] ${text.subject(entries.length)}`,
       text: `${text.intro}\n\n${lines.join('\n')}`,
     })
-    // A full mail queue is tried again on the next tick. Without mail settings nothing can be
-    // sent, so the entries close and are not retried forever.
+    // A full queue is retried on the next tick. A Connect notice carries no digest contents.
     if (mail.full) return
+    if (!mail.queued) {
+      for (const entry of entries) {
+        const template = noticeTemplate(entry.event, entry.toolKind)
+        if (!template || !entry.runId) continue
+        const result = await connectNotice(tx, db.queue, entry.runId, template, entry.language)
+        if (result && 'issue' in result) return
+      }
+    }
     await automation.markDigestSent(
       tx,
       entries.map((e) => e.id),

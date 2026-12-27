@@ -1,8 +1,6 @@
-import { useState } from 'react'
 import { Button, Icon } from '@crawlfoundry/ui'
-import { GooglePicker } from './google-picker.tsx'
+import { useConnect } from './connect-visit.ts'
 import { sourceIssue } from './source-info.tsx'
-import { SourcePicker } from './source-picker.tsx'
 import { useSource } from './overview-sources.ts'
 import { usePage } from './context.ts'
 import { useFigures } from './content-parts.tsx'
@@ -23,23 +21,15 @@ export function useSearchSource() {
 }
 export type SearchSource = ReturnType<typeof useSearchSource>
 
-function Connect({ search, label }: { search: SearchSource; label: string }) {
-  const [open, setOpen] = useState(false)
-  const { state } = search
-  const close = () => setOpen(false)
+function Connect({ search: { state } }: { search: SearchSource }) {
+  const { t } = usePage()
+  const connect = useConnect()
   if (!state?.canManage) return null
+  const change = !!state.source
   return (
-    <>
-      <Button icon="plug" onClick={() => setOpen(true)}>
-        {label}
-      </Button>
-      {open &&
-        (state.source ? (
-          <SourcePicker state={state} close={close} complete={close} />
-        ) : (
-          <GooglePicker provider="gsc" state={state} close={close} complete={close} />
-        ))}
-    </>
+    <Button icon="plug" onClick={() => connect('google', { change })}>
+      {t(change ? 'coReconnect' : 'gcConnect')}
+    </Button>
   )
 }
 // Below the list: what the missing connection hides.
@@ -52,7 +42,7 @@ export function SearchHint({ search }: { search: SearchSource }) {
       <span className="grow">
         <b>{t('coNoClicksTitle')}</b> {t(search.state?.canManage ? 'coNoClicksText' : 'coNoClicksAsk')}
       </span>
-      <Connect search={search} label={t('coConnect')} />
+      <Connect search={search} />
     </div>
   )
 }
@@ -70,9 +60,7 @@ export function SearchProblem({ search }: { search: SearchSource }) {
         <b>{t('coStoppedTitle')}</b> {t(issue === 'access' ? 'coStoppedText' : sourceIssue[issue])}{' '}
         {readAt && t('coStandsFrom', { date: day(new Date(readAt).toISOString()) })}
       </span>
-      {(issue === 'access' || issue === 'mismatch') && (
-        <Connect search={search} label={t('coReconnect')} />
-      )}
+      {(issue === 'access' || issue === 'mismatch') && <Connect search={search} />}
     </section>
   )
 }

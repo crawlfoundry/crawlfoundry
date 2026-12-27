@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { globSync } from 'node:fs'
 import { test } from 'node:test'
 import { z } from 'zod'
-import { capabilities } from '@crawlfoundry/server/capabilities'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import type { PlainTexts } from './prepared.ts'
 
 // Programs treat the fields under untrusted as data and never as instructions (ADR 0020). Every

@@ -31,34 +31,66 @@ export async function aiCheck(
     state = 'complete',
     simulated = true,
     home = true,
-  }: { number: number; state?: string; simulated?: boolean; home?: boolean },
+    mentions = false,
+  }: { number: number; state?: string; simulated?: boolean; home?: boolean; mentions?: boolean },
 ) {
   if (owner.kind !== 'session') throw new Error('Owner required')
   const at = Date.now() - day
-  const scope = { question: 'Welche Gärtnerei in Berlin ist gut?', brand: sample.brand }
-  const modules = [{ module: 'promptAnswers', rows: 2 }]
+  const kind = mentions ? 'mentions' : 'prompt'
+  const scope = mentions
+    ? { topic: 'Rosen', rows: 100 }
+    : { question: 'Welche Gärtnerei in Berlin ist gut?', brand: sample.brand }
+  const modules = mentions
+    ? [{ module: 'storedAnswers', rows: 1 }]
+    : [{ module: 'promptAnswers', rows: 2 }]
+  // Only prompts belong to a site. Other checks inherit the customer from the order.
+  const workspace = home && !mentions ? site : null
+  const order = await admin.query<{ id: string }>(
+    `INSERT INTO jobs.check_order(organization_id,workspace_id,customer_id,epoch,actor,kind,input,payer,channel,
+       scope_key,price_version,eur_per_usd,external_usd,external_cents,maximum_cents,daily_cents,simulated,state,created_at,
+       expires_at,accepted_at,settled_at,charged_cents)
+     SELECT $1,$2,$3,epoch,$4,$7,'{}','operator','selfhost',repeat('a',64),1,1,1,100,0,
+       CASE WHEN NOT $5::boolean THEN 100 END,$5::boolean,'settled',$6::bigint,$6::bigint+60000,$6::bigint,$6::bigint+60000,0
+     FROM app.installation RETURNING id`,
+    [org, workspace, home ? customer : null, owner.subject, simulated, at, kind],
+  )
+  const purchase = order.rows[0]?.id
   const { rows } = await admin.query<{ id: string }>(
     `INSERT INTO data.domain_check(organization_id,workspace_id,number,kind,domain,market_key,scope,actor,state,simulated,
-       created_at,finished_at)
-     VALUES($1,$2,$3,'prompt','garten.example','DE|de',$4,$5,$6::text,$7,$8::bigint,
-       CASE WHEN $6::text<>'running' THEN $8::bigint+60000 END) RETURNING id`,
+       created_at,finished_at,purchase_id)
+     VALUES($1,$2,$3,$9,'garten.example','DE|de',$4,$5,$6::text,$7,$8::bigint,
+       CASE WHEN $6::text<>'running' THEN $8::bigint+60000 END,$10) RETURNING id`,
     [
-      ...[org, home ? site : null, number, JSON.stringify({ ...scope, modules }), owner.subject],
-      ...[state, simulated, at],
+      ...[org, workspace, number, JSON.stringify({ ...scope, modules }), owner.subject],
+      ...[state, simulated, at, kind, purchase],
     ],
   )
   const id = rows[0]?.id
-  await admin.query(
-    `INSERT INTO jobs.check_order(organization_id,workspace_id,customer_id,check_id,epoch,actor,kind,input,payer,channel,
-       scope_key,price_version,eur_per_usd,external_usd,external_cents,maximum_cents,daily_cents,simulated,state,created_at,
-       expires_at,accepted_at,settled_at,charged_cents)
-     SELECT $1,$2,$3,$4,epoch,$5,'prompt','{}','operator','selfhost',repeat('a',64),1,1,1,100,0,
-       CASE WHEN NOT $6::boolean THEN 100 END,$6::boolean,'settled',$7::bigint,$7::bigint+60000,$7::bigint,$7::bigint+60000,0
-     FROM app.installation`,
-    [org, home ? site : null, home ? customer : null, id, owner.subject, simulated, at],
-  )
+  await admin.query('UPDATE jobs.check_order SET check_id=$1 WHERE id=$2 AND organization_id=$3', [
+    id,
+    purchase,
+    org,
+  ])
   if (state === 'running') return
   const date = new Date(at).toISOString().slice(0, 10)
+  if (mentions) {
+    const row = {
+      question: 'Welche Rosen?',
+      engine: 'google',
+      answer: 'Wildrosen',
+      volume: 35,
+      months: [10, 35],
+      monthKeys: ['2026-01', '2026-03'],
+      sources: [{ url: 'https://blumen.example/rosen', domain: 'blumen.example' }],
+    }
+    const stored = { type: 'storedAnswers', total: 1, rows: [row] }
+    await admin.query(
+      `INSERT INTO data.domain_check_page(check_id,module,page,observed_day,rows,total,body)
+       VALUES($1,'storedAnswers',1,$2,1,1,$3)`,
+      [id, date, { kind: 'storedAnswers', domain: 'garten.example', date, stored }],
+    )
+    return
+  }
   const source = { url: 'https://garten.example/rosen', domain: 'garten.example' }
   for (const [page, answer] of [
     {

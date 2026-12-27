@@ -4,7 +4,7 @@ import type { Locale, Translate } from './messages.ts'
 
 // Names of months in the language of the page. A month is written like 2026-12.
 const start = (name: string) => Date.parse(name + '-01T00:00:00Z')
-export const monthName = (name: string, locale: Locale, style: 'long' | 'short' = 'long') =>
+export const monthName = (name: string, locale: Locale, style: 'long' | 'short' | 'narrow' = 'long') =>
   new Intl.DateTimeFormat(locale, { month: style, timeZone: 'UTC' }).format(start(name))
 export const monthYear = (name: string, locale: Locale) =>
   new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(
@@ -48,7 +48,10 @@ export function heatOf({ index }: Pick<Trend, 'index'>, t: Translate, locale: Lo
 export type Advice = { title: string; note: string; tone: 'soon' | 'live' | 'calm' }
 export function adviceOf(row: Trend, t: Translate, locale: Locale): Advice {
   if (row.average === null) return { title: t('trNoVolume'), note: t('trNoVolumeHint'), tone: 'calm' }
-  if (row.advice === null) return { title: t('trUnknown'), note: t('trUnknownHint'), tone: 'calm' }
+  if (row.advice === null) {
+    const hint = row.seasonGap ? 'trGap' : (row.monthCount ?? 0) >= 24 ? 'trZeroYear' : 'trUnknownHint'
+    return { title: t('trUnknown'), note: t(hint), tone: 'calm' }
+  }
   if (row.advice === 'any_time') return { title: t('trAnyTime'), note: t('trNoSeason'), tone: 'calm' }
   const name = (month: string | null) => (month ? monthName(month, locale) : '')
   if (row.advice === 'in_season')
@@ -101,17 +104,37 @@ export function placeText(
 }
 // The one line below the table that says how old the figures are.
 export function asOfText(
-  { through, measuredAt, places }: Pick<TrendPage, 'through' | 'measuredAt' | 'places'>,
+  {
+    through,
+    oldestThrough,
+    measuredAt,
+    oldestAt,
+    places,
+  }: Pick<TrendPage, 'through' | 'oldestThrough' | 'measuredAt' | 'oldestAt' | 'places'>,
   t: Translate,
   locale: Locale,
 ) {
   if (measuredAt === null) return ''
-  const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(measuredAt)
+  const format = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' })
+  const date = format.formatRange(oldestAt ?? measuredAt, measuredAt)
+  const month =
+    through &&
+    (oldestThrough && oldestThrough !== through
+      ? monthYear(oldestThrough, locale) + ' – ' + monthYear(through, locale)
+      : monthYear(through, locale))
   const [place] = places
   return [
-    through ? t('trAsOf', { month: monthYear(through, locale), date }) : date,
+    month ? t('trAsOf', { month, date }) : date,
     places.length === 1 && place && placeText(place, t, locale),
   ]
     .filter(Boolean)
     .join(' · ')
+}
+
+export function trendAverage({ average, averageMonths }: Trend, t: Translate, locale: Locale) {
+  if (average === null) return '–'
+  const value = average.toLocaleString(locale)
+  return averageMonths && averageMonths < 12
+    ? t('trShortAverage', { value, count: averageMonths })
+    : value
 }

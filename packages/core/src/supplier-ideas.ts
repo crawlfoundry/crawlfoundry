@@ -116,8 +116,8 @@ async function publish(
   const figures = ideas.flatMap(({ phrase, stats }) => {
     const key = fold(phrase)
     if (!stats || !keep.has(key)) return []
-    const { volume, difficulty, competition, intent, trend } = stats
-    return [{ key, volume, difficulty, competition, intent, trend }]
+    const { volume, difficulty, competition, intent, trend, additionalIntents } = stats
+    return [{ key, volume, difficulty, competition, intent, trend, additionalIntents }]
   })
   // Checks the buyer and the research again. Nothing is published without them.
   const at = Date.now()
@@ -136,6 +136,14 @@ async function publish(
   if (changed && run.updated_at < at)
     await keywordDiscovery.updateRun(tx, task.workspaceId, run.id, { resultsChanged: true }, at)
   return inserted
+}
+
+// Check the remaining requests again after the wait in the queue.
+export async function ideasFit(tx: Tx, task: keywordDiscovery.Claimed) {
+  const { run, requests } = Plan.parse(task.plan)
+  const sent = new Set(task.sends.map((s) => s.step))
+  const needed = requests.reduce((n, r, i) => n + (sent.has(i) ? 0 : r.limit), 0)
+  return needed + (await keywordDiscovery.discoverySize(tx, run)) <= runLimits.candidates
 }
 
 export function ideasJob(task: keywordDiscovery.Claimed): SupplierJob {

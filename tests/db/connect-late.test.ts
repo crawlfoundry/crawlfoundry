@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { policy } from '@crawlfoundry/core'
 import { connect } from '@crawlfoundry/database'
 import { requireKeywordIdle } from '../../packages/database/src/maintenance-status.ts'
+import { backupBlocker } from '../../deploy/backup-counts.ts'
 import { recoveryProofs } from '../../deploy/recovery-roles.ts'
 import { prepareBankCommand } from '../../deploy/bank.ts'
 import { secret } from '../../tools/postgres.ts'
@@ -126,6 +127,7 @@ await test('late Connect supplier evidence never delivers or debits a released o
     (await sql.query<{ digest: string }>('SELECT billing.connect_book_hash($1) AS digest', [org]))
       .rows[0]!.digest
   const before = await create(true)
+  assert.equal(await backupBlocker(sql), 'connect_sent')
   await expire(before.id, before.grant, before.sentAt)
   assert.equal(await db.entry((tx) => connect.reviewAllowed(tx, before.id, ...scope)), false)
   assert.equal((await wallet()).reserved, 400)
@@ -136,6 +138,7 @@ await test('late Connect supplier evidence never delivers or debits a released o
   await db.entry(connect.cleanup)
   const released = await read(after.id)
   assert.equal(released.state, 'unresolved')
+  assert.equal(await backupBlocker(sql), 'connect')
   assert.deepEqual(await wallet(), { balance: 1000, reserved: 0 })
   const releasedBook = await book()
   assert.ok(releasedBook)
@@ -149,6 +152,7 @@ await test('late Connect supplier evidence never delivers or debits a released o
   await finish(after.id, after.invoice)
   await finish(after.id, after.invoice)
   await checkCost(after.id, after.invoice.supplierTask)
+  assert.equal(await backupBlocker(sql), null)
   assert.notEqual(await book(), releasedBook)
   assert.equal((await read(after.id)).settled_at, released.settled_at)
 

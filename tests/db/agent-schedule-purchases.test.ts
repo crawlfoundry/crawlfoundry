@@ -1,4 +1,5 @@
 // The tools for schedules that cost money: one preview, one confirmation, runs until the end.
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -148,7 +149,10 @@ await test('a program sets up schedules that cost money with its tools', async (
     for (const name of ['rhythm', 'end', 'total'] as const) assert.ok(shown.plan.chosen.includes(name))
     assert.equal(shown.step, 'purchases_confirm')
     const { scheduleId } = await confirm(program, shown.previewId)
-    assert.partialDeepStrictEqual(await one(program, scheduleId), { kind: 'keywords', state: 'active' })
+    assert.partialDeepStrictEqual(await one(program, scheduleId), {
+      kind: 'keywords',
+      state: 'active',
+    })
     await end(scheduleId)
   })
 
@@ -160,9 +164,17 @@ await test('a program sets up schedules that cost money with its tools', async (
     assert.equal(run.status, 200, run.text)
 
     const lower = await preview(program, { scheduleId: id, limits: { perMonthCents: 400 } })
-    assert.partialDeepStrictEqual(lower, { previewId: null, step: 'schedules_save', purchase: null })
+    assert.partialDeepStrictEqual(lower, {
+      previewId: null,
+      step: 'schedules_save',
+      purchase: null,
+    })
     const save = (perMonthCents: number) =>
-      call(program, 'schedules_save', { action: 'change', scheduleId: id, limits: { perMonthCents } })
+      call(program, 'schedules_save', {
+        action: 'change',
+        scheduleId: id,
+        limits: { perMonthCents },
+      })
     assert.equal((await save(400)).status, 200)
     assert.deepEqual(refusal(await save(500)), [
       ...[400, 'invalid_request'],
@@ -235,7 +247,7 @@ for (const [kind, on, items, install] of [
     if (kind === 'ai_visibility') {
       await admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
       const hub = providerHub(app, connectionKey)
-      const settings = providerSettingsService(app, connectionKey, hub, () => Promise.resolve('{}'))
+      const settings = providerSettingsService(app, connectionKey, hub, modelProbe)
       const saved = await settings.save(owner, {
         kind: 'openai',
         version: 0,

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, SelectionBar, type SelectionAction } from '@crawlfoundry/ui'
 import {
+  metricAge,
   runLimits,
   type CandidateQuery,
   type QuoteDiscovery,
@@ -19,8 +20,7 @@ import { filterOf, type Row } from './keyword-discovery-view.ts'
 import { euro } from './order-money.tsx'
 
 // Floating actions for the selected rows. The tool row above the table stays.
-// Purchases appear only where they apply: metrics for selected rows without
-// them, related keywords for the selected phrases.
+// Purchases appear only where they apply: missing or old metrics, related keywords for the selected phrases.
 export function ActionBar({
   discovery,
   run,
@@ -53,7 +53,10 @@ export function ActionBar({
   const count = chosenCount(selection, total)
   const query = withExceptions(filters, selection)
   const chosen = selection.keys.map((key) => known.get(key)).filter((row) => row !== undefined)
-  const open = selection.all ? [] : chosen.filter((row) => !row.metrics).map((row) => row.key)
+  const before = Date.now() - metricAge
+  const open = chosen
+    .filter((row) => !row.metrics || (row.metrics.fetchedAt ?? row.metrics.measuredAt) < before)
+    .map((row) => row.key)
   const picked = selection.keys
   // Prices follow the selection after a short pause, not on every click.
   const [settled, setSettled] = useState({ open, picked })
@@ -72,9 +75,7 @@ export function ActionBar({
   const metrics: QuoteDiscovery | undefined = !write
     ? undefined
     : selection.all
-      ? run.measured < run.candidates
-        ? { kind: 'metrics', filter: { ...query, page: 1 } }
-        : undefined
+      ? { kind: 'metrics', filter: { ...query, page: 1 } }
       : settled.open.length
         ? { kind: 'metrics', keys: settled.open.slice(0, runLimits.metricsPerOrder) }
         : undefined
@@ -163,24 +164,37 @@ export function ActionBar({
     }
   }
   const actions: SelectionAction[] = []
-  if (metrics)
+  function addMetrics(request: QuoteDiscovery) {
+    const price = ready ? metricsPrice.data : undefined
+    const pending = price?.blocked === 'pending'
+    if (price?.purchased === 0 && !pending) return
+    const renew = !!price?.metrics?.outdated
     actions.push({
       id: 'metrics',
-      label: t('kdLoadSelected', {
-        count:
-          metricsPrice.data?.purchased ??
-          (selection.all ? Math.min(count, runLimits.metricsPerOrder) : settled.open.length),
-      }),
-      short: t('kdBarMetrics'),
+      label: pending
+        ? t('kdMetricsPending')
+        : renew
+          ? t('kdRenewMetrics')
+          : price
+            ? t('kdLoadSelected', { count: price.purchased })
+            : t('kdLoadMetrics'),
+      short: t(pending ? 'kdMetricsPending' : renew ? 'kdRenewMetrics' : 'kdBarMetrics'),
       icon: 'chart',
-      price: metricsPrice.data && euro(metricsPrice.data.maximumCents, locale),
+      price: price && !pending ? euro(price.maximumCents, locale) : undefined,
       priority: 1,
       busy: purchases.busy,
-      disabled: !ready,
+      disabled: !ready || pending,
       run: () => {
-        if (ready) purchases.start(metrics, metricsPrice.data)
+        if (ready)
+          purchases.start(
+            request,
+            price,
+            selection.all ? 0 : Math.max(0, settled.open.length - runLimits.metricsPerOrder),
+          )
       },
     })
+  }
+  if (metrics) addMetrics(metrics)
   if (related)
     actions.push({
       id: 'related',

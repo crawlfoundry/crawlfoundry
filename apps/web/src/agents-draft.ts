@@ -64,23 +64,6 @@ export function newDraft(view: AgentsView): SetupDraft {
   }
 }
 
-// Without the model list the strategist keeps one fixed model. With it every
-// agent may follow the automatic choice.
-function defaultModel(view: AgentsView, type: AgentType): ModelPolicy | undefined {
-  if (type !== 'strategist') return { policy: 'auto' }
-  const model = view.models.find((row) => row.available) ?? view.models[0]
-  return (
-    model && {
-      policy: 'fixed',
-      fixedModel: {
-        provider: model.provider,
-        model: model.model,
-        ...(model.connectionId ? { connectionId: model.connectionId } : {}),
-      },
-    }
-  )
-}
-
 // The models of the team with the unsaved selection.
 export type Pool = { view: AgentModelsView; selection: ModelSelection; changed: boolean }
 export function modelPool(view: AgentModelsView | null | undefined, draft: SetupDraft) {
@@ -90,12 +73,11 @@ export function modelPool(view: AgentModelsView | null | undefined, draft: Setup
   return { view, selection, changed }
 }
 function savedModel(
-  view: AgentsView,
   row: { type: AgentType; saved?: AgentRow },
   chosen: ModelPolicy | undefined,
   pool: Pool | undefined,
 ) {
-  if (!pool) return chosen ?? row.saved?.model ?? defaultModel(view, row.type)
+  if (!pool) return chosen ?? row.saved?.model ?? ({ policy: 'auto' } as const)
   // An agent nobody touched keeps its model as long as the selection stays.
   if (!chosen && row.saved && !pool.changed) return row.saved.model
   return resolveModel(pool.selection, chosen ?? row.saved?.model ?? { policy: 'auto' })
@@ -137,7 +119,7 @@ export function teamRows(view: AgentsView, draft: SetupDraft, pool?: Pool): Team
         (draft.total === undefined ? row.saved?.budgetCents : undefined) ??
         share(row),
       wish: change?.model ?? row.saved?.model ?? { policy: 'auto' },
-      model: savedModel(view, row, change?.model, pool),
+      model: savedModel(row, change?.model, pool),
       ...(row.saved && { saved: row.saved }),
     }
   })

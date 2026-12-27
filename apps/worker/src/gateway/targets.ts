@@ -36,18 +36,14 @@ export const PublicHttpsNetwork = GatewayConfig.omit({ origin: true })
   })
 export type PublicHttpsNetwork = z.infer<typeof PublicHttpsNetwork>
 
-// A site crawl takes its origin from each job. The operator supplies only a public
-// contact for the user agent, an optional fixed resolver and the installation's own
-// addresses, which are never a crawl target.
+// Each job supplies the origin. Only the operator can publish a contact.
 export const SiteCrawlNetwork = z.strictObject({
-  contact: z.email().max(254),
+  contact: z.email().max(254).optional(),
   nameserver: z.ipv4().refine(publicAddress).optional(),
   own: GatewayConfig.shape.own.default([]),
 })
 export type SiteCrawlNetwork = z.input<typeof SiteCrawlNetwork>
-// The loopback developer installation may omit the contact. Never used by the service entry.
-export const LocalSiteCrawl = SiteCrawlNetwork.partial({ contact: true })
-export type LocalSiteCrawl = z.input<typeof LocalSiteCrawl>
+export { SiteCrawlNetwork as LocalSiteCrawl }
 
 // Every answer must be a public unicast address outside the installation. One
 // private, reserved, metadata, mapped or own address rejects the whole answer, so a

@@ -81,7 +81,7 @@ export function domainReportParams(
     ...base,
     item_types: ['organic', 'paid'],
     ...(type === 'pages'
-      ? { historical_serp_mode: 'live' }
+      ? { historical_serp_mode: 'live', order_by: ['metrics.organic.etv,desc'] }
       : { max_rank_group: 100, exclude_top_domains: false }),
   }
   // A pool filter asks only for the named domains of the competitor pool.
@@ -89,7 +89,11 @@ export function domainReportParams(
   return {
     body: { ...target, limit: rows, ...defaults, ...filter },
     defaults,
-    optional: { ...optional, filters: null, order_by: ['metrics.organic.count,desc'] },
+    optional: {
+      ...optional,
+      filters: null,
+      ...(type === 'rivals' && { order_by: ['metrics.organic.count,desc'] }),
+    },
   }
 }
 

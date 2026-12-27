@@ -29,9 +29,9 @@ const address = z
   .url()
   .max(512)
   .refine((raw) => {
-    const u = new URL(raw)
+    const u = URL.parse(raw)
     return (
-      u.protocol === 'https:' &&
+      u?.protocol === 'https:' &&
       !u.username &&
       !u.password &&
       !u.port &&
@@ -90,11 +90,8 @@ export const Attach = z.strictObject({
   request: z.uuid(),
   input: z.union([
     z.strictObject({ provider: z.literal('tracking') }),
-    z
-      .strictObject({ login: Login, target, replace: SourceId.optional() })
-      .refine(
-        (value) => !value.replace || value.login.provider === 'ga4' || value.login.provider === 'gsc',
-      ),
+    // Replacing the access keeps the numbers of the source.
+    z.strictObject({ login: Login, target, replace: SourceId.optional() }),
   ]),
 })
 export type Attach = z.infer<typeof Attach>

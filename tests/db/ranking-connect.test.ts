@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   discoveryRunner,
+  guidedSetup,
   importKeywords,
   keywordBatches,
   keywordDataService,
@@ -80,6 +81,9 @@ await test('an installation buys figures of the second supplier through Connect'
   )
   const open = (state: boolean) =>
     setPurchaseChannel(cloud.admin, { ...seller, by: 'operator', open: state })
+  // Whose SEO data the first setup shows on the card of Connect.
+  const setup = guidedSetup(own.app, t.hub, t.service)
+  const offered = async () => (await setup.sources(owner)).offersSuppliers
 
   const source = keywordSource(t.profile)
   assert.ok(source)
@@ -149,8 +153,10 @@ await test('an installation buys figures of the second supplier through Connect'
     await open(true)
     await t.refresh()
     assert.equal(await code(() => quote(ids)), 'not_configured', 'the export right is missing')
+    assert.deepEqual(await offered(), ['dataforseo'])
     await agree(['wallet', 'connect', 'app', 'export'])
     await t.refresh()
+    assert.deepEqual(await offered(), ['dataforseo', 'seranking'])
     const offer = await quote(ids)
     assert.partialDeepStrictEqual(offer.second, { channel: 'connect', markupPercent: 40, units: 20 })
     assert.deepEqual([offer.maximumCents, offer.remainingCents], [6, 4000])
@@ -288,5 +294,6 @@ await test('an installation buys figures of the second supplier through Connect'
     await t.refresh()
     assert.equal(await code(() => confirm(offer)), 'conflict')
     assert.equal(await code(() => buy('frost')), 'not_configured')
+    assert.deepEqual(await offered(), ['dataforseo'])
   })
 })

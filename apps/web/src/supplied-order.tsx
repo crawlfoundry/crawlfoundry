@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Dialog, Notice, SourcedValue } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import { LoadProblem, useExpired } from './evidence.tsx'
 import { useCommand } from './feature-state.tsx'
 import { euro, shortPrice } from './order-money.tsx'
@@ -202,7 +203,14 @@ function Review({
   return (
     <div className="stack kd-buy" aria-busy={!terms && !failed}>
       <div className="kd-buy-body">
-        {reason && <Notice tone="amber" title={t('dsoLast')} description={reason} />}
+        {reason && (
+          <Notice
+            tone="amber"
+            title={t('dsoLast')}
+            description={reason}
+            action={<MarketLink issue={props.stored.failed} />}
+          />
+        )}
         {terms && !offer && <Notice tone="teal" title={t('koAllCurrent')} />}
         {(offer || !terms) && !failed && <OrderPreview {...props} terms={terms} total={total} />}
         {offer?.blocked && (

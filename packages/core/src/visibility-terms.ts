@@ -4,7 +4,7 @@ import {
   isAppProvider,
   type VisibilityOffer,
   type VisibilityProvider,
-  type VisibilityTerms,
+  VisibilityTerms,
 } from '@crawlfoundry/contracts/visibility'
 import { decimal, scale, units } from './amount.ts'
 import { Fault } from './fault.ts'
@@ -35,6 +35,11 @@ function micros(usd: string | null, eurPerUsd: string | null, percent: number) {
   const exact = units(usd) * units(eurPerUsd) * BigInt(100 + percent)
   const step = (scale * scale * 100n) / 1_000_000n
   return Number((exact + step - 1n) / step)
+}
+
+export function fitsAnswerPrice(usd: string, rate: string, channel: PurchaseChannel = 'selfhost') {
+  const limit = VisibilityTerms.shape.lines.element.shape.maximumMicros
+  return limit.safeParse(micros(usd, rate, markupPercent[channel])).success
 }
 
 // A closed supplier sells nothing for the balance. An own account of the operator is not affected.
@@ -81,13 +86,21 @@ export function visibilityTerms(
   providers: readonly VisibilityProvider[],
   priceVersion: number,
   channel: PurchaseChannel,
+  profileOf: (offer: VisibilityOffer) => string = (offer) => offer.profile,
 ): VisibilityTerms | null {
   const { payer, offers } = sellable(available)
   const lines: VisibilityTerms['lines'] = []
   for (const provider of providers) {
     const offer = offers.find((o) => o.provider === provider)
     if (!offer) return null
-    lines.push({ provider, model: offer.model, ...answerPrice(offer, channel) })
+    lines.push({
+      provider,
+      model: offer.model,
+      ...(['openai', 'anthropic', 'gemini', 'openrouter', 'perplexity'].includes(provider) && {
+        profile: profileOf(offer),
+      }),
+      ...answerPrice(offer, channel),
+    })
   }
   const markup = payer === 'wallet' ? (100 + markupPercent[channel]) / 100 : 1
   return { payer, priceVersion, markup, lines }

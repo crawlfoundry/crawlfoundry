@@ -2,6 +2,8 @@
 
 Ein [verbundenes Programm](mcp.md) liest die gespeicherten Keywords einer Website, findet, was sich lohnt, und hält Listen, Status und Notizen aktuell. Lesen und Ändern kosten nichts. Den Preis fehlender Kennzahlen nennt `keyword_data_preview`, bevor etwas gekauft wird.
 
+In `keywords_list` zeigen dir `rows` und `details` unter `serpLinks` die Durchschnittswerte der ersten zehn Treffer. `links` zählt Links und `domains` verweisende Domains. Wenn vorhanden, zählt `follow` die Follow-Links. `rank` und `domainRank` geben die Stärke von Seite und Domain auf einer Skala von 0 bis 1.000 an. `additionalIntents` nennt weitere Suchabsichten, etwa `local` für die Suche vor Ort. Beim Filtern zählt weiter die Hauptabsicht `intent`. Fehlt eine Angabe, ist sie unbekannt.
+
 ## So fragst du
 
 - „Welche Seiten sollte ich zuerst überarbeiten?“

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DataSupplier } from './supplier-names.ts'
 import { Cents, OrganizationId, Revision, WorkspaceId } from './access.ts'
 import { Budget, BudgetUsage, DecimalAmount as decimal } from './order-money.ts'
 import { bulkLimit, KeywordId, KeywordSelection } from './keywords.ts'
@@ -36,6 +37,7 @@ export type QuoteRequest = z.infer<typeof QuoteRequest>
 export const QuoteItem = target
   .extend({
     measuredAt: instant.nullable(),
+    fetchedAt: instant.optional(),
     unit: KeywordId.nullable(),
     pending: z.literal(true).optional(),
   })
@@ -146,6 +148,7 @@ export const KeywordOrder = z.strictObject({
   priceVersion: z.int().positive(),
   state: OrderState,
   failure: KeywordFailure.optional(),
+  supplier: DataSupplier.optional(),
   requested: z.int().min(1).max(100),
   cached: z.int().min(0).max(100),
   delivered: z.int().min(0).max(100),

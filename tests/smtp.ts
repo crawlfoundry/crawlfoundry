@@ -3,7 +3,11 @@ import { createServer, type AddressInfo, type Socket } from 'node:net'
 
 // A loopback SMTP relay for tests. It never forwards anything.
 export async function fakeSmtp(
-  options: { capabilities?: string[]; reply?: (line: string) => string | undefined } = {},
+  options: {
+    capabilities?: string[]
+    reply?: (line: string) => string | undefined
+    dataReply?: string | null
+  } = {},
 ) {
   const commands: string[] = []
   const messages: string[] = []
@@ -26,7 +30,8 @@ export async function fakeSmtp(
           if (line === '.') {
             messages.push(body.join('\r\n'))
             body = undefined
-            socket.write('250 queued\r\n')
+            if (options.dataReply === null) socket.end()
+            else socket.write((options.dataReply ?? '250 queued') + '\r\n')
           } else body.push(line)
           continue
         }

@@ -42,9 +42,20 @@ await test('bought keyword figures are listed until they are outdated', async ()
   const free = async () => (await t.preview(program, { keywordIds: [...ids, ...more] })).reused.count
   const [row, ...rest] = await stock()
   assert.ok(row && !rest.length)
+  const { rows } = await t.admin.query<{ measured: string; fetched: string }>(
+    'SELECT max(observed_at) AS measured,min(fetched_at) AS fetched FROM data.keyword_reading WHERE order_id=$1',
+    [runs[0]],
+  )
+  const receipt = rows[0] ?? assert.fail()
+  assert.equal(row.measuredAt, new Date(Number(receipt.measured)).toISOString())
   assert.partialDeepStrictEqual(row, {
     ...{ area: 'keywords', market: 'DE', language: 'de', count: 2, current: 2, state: 'current' },
-    ...{ device: null, domain: null, part: null, freshUntil: until(row.measuredAt, 30) },
+    ...{
+      device: null,
+      domain: null,
+      part: null,
+      freshUntil: until(new Date(Number(receipt.fetched)).toISOString(), 30),
+    },
   })
   assert.equal(await free(), 2)
   assert.deepEqual(await summary(), {
@@ -54,7 +65,8 @@ await test('bought keyword figures are listed until they are outdated', async ()
   const age = async (days: number, id: string | null) => {
     await t.admin.query('ALTER TABLE data.keyword_reading DISABLE TRIGGER USER')
     await t.admin.query(
-      `UPDATE data.keyword_reading SET observed_at=observed_at-$1::bigint WHERE $2::uuid IS NULL OR keyword_id=$2`,
+      `UPDATE data.keyword_reading SET observed_at=observed_at-$1::bigint,
+        fetched_at=fetched_at-$1::bigint WHERE $2::uuid IS NULL OR keyword_id=$2`,
       [days * day, id],
     )
     await t.admin.query('ALTER TABLE data.keyword_reading ENABLE TRIGGER USER')

@@ -1,12 +1,59 @@
 import { agentPlanMessages } from './agent-plans-messages.ts'
+import { agentStateMessages } from './agent-state-messages.ts'
 import { agentModelsMessages } from './agent-models-messages.ts'
 import { agentsMessages } from './agents-messages.ts'
 
 export const actionMessages = {
   ...agentPlanMessages,
+  ...agentStateMessages,
   ...agentModelsMessages,
   ...agentsMessages,
   acTitle: ['Action Center', 'Action Center'],
+  naNew: ['Aufgabe anlegen', 'Create task'],
+  naNewFor: ['Aufgabe anlegen für {agent}', 'Create task for {agent}'],
+  naCreate: ['Anlegen', 'Create'],
+  naGoal: ['Was soll passieren?', 'What should happen?'],
+  naGoalHint: [
+    'Zum Beispiel: Preise auf der Seite Lackierung ergänzen',
+    'For example: Add prices to the page about painting',
+  ],
+  naPage: ['Auf welcher Seite?', 'On which page?'],
+  naPageHint: ['Seite suchen', 'Find a page'],
+  naPageNone: ['Keine Seite gefunden', 'No page found'],
+  naPageClicks: [
+    '{count, plural, one {# Klick} other {{shown} Klicks}}',
+    '{count, plural, one {# click} other {{shown} clicks}}',
+  ],
+  naWho: ['Wer macht es?', 'Who does it?'],
+  naSelf: ['Ich selbst', 'Myself'],
+  naAuto: ['Kommt automatisch dazu', 'Added automatically'],
+  naAutoHint: [
+    'Wähle eine Seite. Titel, Klicks, Position und offene Funde füllen sich von allein.',
+    'Choose a page. Title, clicks, position and open findings fill in by themselves.',
+  ],
+  naNoFacts: ['Zu dieser Seite gibt es noch keine Daten.', 'There is no data about this page yet.'],
+  naTitle: ['Titel', 'Title'],
+  naQuery: ['Wichtigste Suchanfrage', 'Main search query'],
+  naClicks: ['Klicks, {days} Tage', 'Clicks, {days} days'],
+  naPosition: ['Position im Schnitt', 'Average position'],
+  naFindings: ['Offene Funde', 'Open findings'],
+  naFindingCount: [
+    '{errors, plural, =0 {{others, plural, =0 {Keine} one {# Hinweis} other {# Hinweise}}} one {# Fehler{others, plural, =0 {} one {, # Hinweis} other {, # Hinweise}}} other {# Fehler{others, plural, =0 {} one {, # Hinweis} other {, # Hinweise}}}}',
+    '{errors, plural, =0 {{others, plural, =0 {None} one {# notice} other {# notices}}} one {# error{others, plural, =0 {} one {, # notice} other {, # notices}}} other {# errors{others, plural, =0 {} one {, # notice} other {, # notices}}}}',
+  ],
+  naStartHint: [
+    'Der Agent startet erst nach deiner Freigabe.',
+    'The agent only starts after you approve it.',
+  ],
+  naDoneHint: ['Du setzt die Aufgabe selbst auf erledigt.', 'You mark the task as done yourself.'],
+  naWhyAgent: [
+    'Selbst angelegt. Übernehmen soll: {agent}.',
+    'Written down by a person. To be done by: {agent}.',
+  ],
+  naWhySelf: [
+    'Selbst angelegt. Eine Person erledigt das ohne Agent.',
+    'Written down by a person, who does it without an agent.',
+  ],
   acTabs: ['Bereiche im Action Center', 'Action Center sections'],
   acPlan: ['Plan', 'Plan'],
   acImpact: ['Wirkung', 'Impact'],
@@ -15,7 +62,7 @@ export const actionMessages = {
   acReview: ['Zu prüfen', 'For review'],
   acPlanned: ['Geplant', 'Planned'],
   acWorking: ['In Arbeit', 'In progress'],
-  acLane: ['Spalte im Plan', 'Plan column'],
+  acLane: ['Bereich im Plan', 'Section of the plan'],
   acEmptyReview: ['Keine Vorschläge zu prüfen.', 'No suggestions to review.'],
   acEmptyPlanned: [
     'Hier stehen ausstehende Nachprüfungen und wartende Aufträge.',
@@ -29,6 +76,10 @@ export const actionMessages = {
   acLiveUnknown: ['Stand noch nicht bekannt', 'Status not known yet'],
   acLiveFailed: ['Prüfung fehlgeschlagen', 'Check failed'],
   acLiveAgain: ['Muss neu freigegeben werden', 'Needs a new approval'],
+  acAllLanes: ['Alle', 'All'],
+  acShowAll: ['Alle {count} zeigen', 'Show all {count}'],
+  acEmptyFilter: ['Von dieser Quelle gibt es keine Aufgaben.', 'There are no tasks from this source.'],
+  acOpenPage: ['Aufgabe öffnen', 'Open task'],
   acOpenTask: ['Aufgabe ansehen', 'View task'],
   acReviewChange: ['Änderung prüfen', 'Review change'],
   acViewChange: ['Änderung ansehen', 'View change'],
@@ -148,36 +199,20 @@ export const actionMessages = {
   acReviewResult: ['Ergebnis prüfen', 'Review result'],
   acReviewResultOf: ['Ergebnis prüfen: {task}', 'Review result: {task}'],
   acNothingToStart: ['Keine offene Aufgabe', 'No open task'],
-  acAgentPaused: ['{agent} ist pausiert', '{agent} is paused'],
-  acStartBlocked: ['Der Agent kann gerade nicht starten', 'The agent cannot start right now'],
-  acStartBlockedHint: [
-    'Prüfe Budget, Modell und Status deines Teams.',
-    'Check the budget, model and state of your team.',
-  ],
-  acRunsElsewhere: ['Dein Team arbeitet auf deinem eigenen Gerät', 'Your team works on your own device'],
-  acRunsElsewhereHint: [
-    'Dort holt es sich offene Aufgaben selbst ab.',
-    'It picks up open tasks there by itself.',
+  acConnectPrices: [
+    'Je Million Tokens kosten Eingaben {input} USD und Antworten {output} USD. 1 USD entspricht {rate} EUR.',
+    'Per million tokens, input costs {input} USD and output costs {output} USD. 1 USD equals {rate} EUR.',
   ],
   acConnectRate: [
     'Über Crawl Foundry Connect aus deinem Guthaben: Modellkosten plus {percent} %. Gültig bis {until}.',
     'Paid from your wallet through Crawl Foundry Connect: model cost plus {percent}%. Valid until {until}.',
   ],
-  acOfferChanged: [
-    'Preis oder Aufgabe haben sich geändert. Es wurde nichts gestartet.',
-    'The price or the task changed. Nothing was started.',
-  ],
-  acOfferRenew: ['Neu prüfen', 'Check again'],
   acOpenTeam: ['Team öffnen', 'Open team'],
   acTitleRanking: ['Ranking verbessern', 'Improve ranking'],
   acTitleGap: ['Keyword-Lücke schließen', 'Close keyword gap'],
   acTitleLink: ['Defektes Linkziel reparieren', 'Repair broken link target'],
   acTitleSpam: ['Verdächtige Links prüfen', 'Check suspicious links'],
   acWaitingCrawl: ['Wartet auf den nächsten Crawl', 'Waiting for crawl'],
-  acNoAgentYet: [
-    'Für diese Aufgabe ist noch kein Agent bereit. Richte zuerst dein Team ein.',
-    'No agent is ready for this task yet. Set up your team first.',
-  ],
   acNotReady: [
     'Agenten sind auf diesem Server noch nicht eingerichtet.',
     'Agents are not set up on this server yet.',
@@ -198,6 +233,7 @@ export const actionMessages = {
     'Paid directly to the provider, without wallet funds. Per million tokens, input costs {input} USD and output costs {output} USD. 1 USD = {rate} EUR. Valid until {until}.',
   ],
   acUpTo: ['höchstens {price}', 'up to {price}'],
+  acRunUpTo: ['höchstens {price} für diesen Lauf', 'up to {price} for this run'],
   acInstructionLabel: ['Deine Anweisung', 'Your instruction'],
   acInstructionHint: [
     'Zum Beispiel: Nur die Produktseiten, nicht den Blog.',
@@ -403,6 +439,9 @@ export const actionMessages = {
   acRunRevoked: ['Zugriff entzogen', 'Access revoked'],
   acRetried: ['Erneut versucht', 'Retried'],
   acCostWeek: ['Kosten diese Woche je Agent', 'Cost this week by agent'],
+  acReserved: ['{price} reserviert', '{price} reserved'],
+  acRunUnknown: ['Ungeklärt', 'Unsettled'],
+  acOlderRuns: ['Ältere laden', 'Load older'],
   acRunCount: [
     '{count, plural, one {# Lauf} other {# Läufe}}',
     '{count, plural, one {# run} other {# runs}}',

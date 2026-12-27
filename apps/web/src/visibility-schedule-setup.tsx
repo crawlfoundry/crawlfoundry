@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { AutomationSchedule } from '@crawlfoundry/contracts/automation'
+import { WeekdayNumber, type AutomationSchedule } from '@crawlfoundry/contracts/automation'
 import {
   isAppProvider,
   visibilityRunCents,
@@ -19,6 +19,7 @@ import {
   amountText,
   missingProviders,
   price,
+  priceChanged,
   startDraft,
   type Draft,
 } from './visibility-schedule-plan.ts'
@@ -177,6 +178,7 @@ function Rhythm({ page, draft, change }: Form) {
   const { endDate, whole } = price(draft, page)
   // 5 January 2026 was a Monday.
   const weekday = new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' })
+  const savedDay = page.schedule?.rhythm.monthDay
   const times = hours.includes(draft.time) ? hours : [...hours, draft.time].sort()
   return (
     <div className="kv-rhythm">
@@ -194,19 +196,27 @@ function Rhythm({ page, draft, change }: Form) {
         <Select
           label={t('vsMonthDay')}
           value={String(draft.monthDay)}
-          options={Array.from({ length: 28 }, (_, i) => ({ value: String(i + 1), label: `${i + 1}.` }))}
+          options={[
+            ...Array.from({ length: 28 }, (_, i) => i + 1),
+            ...(savedDay && savedDay > 28 ? [savedDay] : draft.monthDay > 28 ? [draft.monthDay] : []),
+          ].map((day) => ({ value: String(day), label: day + '.' }))}
           change={(day) => change({ monthDay: Number(day) })}
         />
       ) : (
         <Select
           label={t('vsWeekday')}
           disabled={draft.frequency === 'daily'}
-          value={String(draft.weekday)}
-          options={[1, 2, 3, 4, 5, 6, 7].map((day) => ({
-            value: String(day),
-            label: weekday.format(Date.UTC(2026, 0, 4 + day)),
+          value={draft.weekdays.join(',')}
+          options={[
+            ...(draft.weekdays.length > 1 ? [draft.weekdays] : []),
+            ...[1, 2, 3, 4, 5, 6, 7].map((day) => [day]),
+          ].map((days) => ({
+            value: days.join(','),
+            label: days.map((day) => weekday.format(Date.UTC(2026, 0, 4 + day))).join(', '),
           }))}
-          change={(day) => change({ weekday: Number(day) })}
+          change={(days) =>
+            change({ weekdays: days.split(',').map((day) => WeekdayNumber.parse(Number(day))) })
+          }
         />
       )}
       <Select
@@ -342,7 +352,7 @@ export function ScheduleSetup({
       capPerRunCents: p.runCents,
       capPerMonthCents: p.monthCents,
       ...(p.totalCents !== null && { capTotalCents: p.totalCents }),
-      ...(schedule?.state === 'ended' && { state: 'active' as const }),
+      ...((schedule?.state === 'ended' || priceChanged(page)) && { state: 'active' as const }),
     })
   }
   return (

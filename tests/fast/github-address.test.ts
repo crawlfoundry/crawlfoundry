@@ -65,7 +65,7 @@ await test('GitHub keeps the exact loopback origin, session and expiry through i
     const install = new URL(await connect.install(session, place)).searchParams
     install.set('installation_id', '23')
     const other = { ...session, sessionId: 'second' }
-    assert.equal(connect.destination(install, other), null)
+    assert.equal(connect.destination(install, other), undefined)
     await assert.rejects(connect.installed(install, other), { code: 'forbidden' })
     const { url } = await connect.installed(install, session)
     assert.ok(url)
@@ -77,7 +77,7 @@ await test('GitHub keeps the exact loopback origin, session and expiry through i
     assert.deepEqual(connect.destination(args, session), place)
     // The place to name a result goes too, so nothing grows with old attempts.
     time += 3_600_000
-    assert.equal(connect.destination(args, session), null)
+    assert.equal(connect.destination(args, session), undefined)
     const update = new URLSearchParams({ installation_id: '23', setup_action: 'update' })
     assert.equal((await connect.installed(update, session)).state, 'saved')
   }

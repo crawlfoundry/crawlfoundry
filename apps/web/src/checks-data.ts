@@ -1,3 +1,5 @@
+import { authorityOf } from '@crawlfoundry/contracts/backlink-check'
+import type { CheckResult } from '@crawlfoundry/contracts/domain-check-result'
 import { aiEngines, BrandFact, type AiEngine } from '@crawlfoundry/contracts/ai-tools'
 import {
   CheckRequest,
@@ -16,7 +18,7 @@ import {
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { canWork, type Directory } from '@crawlfoundry/contracts/organization'
 import { readBrandInput, type BrandInput, type KnownSite } from './brand-input.ts'
-import { foundDomain } from './domain-input.ts'
+import { bareDomain, foundDomain, normalizeDomainInput } from './domain-input.ts'
 import type { Label, Locale } from './messages.ts'
 
 export const linkParts = ['overview', 'referrers', 'links', 'pages'] as const
@@ -167,6 +169,24 @@ export function estimate(prices: CheckPrices, kind: CheckKind, draft: Draft) {
 
 // What the brand offers decides one of the four questions.
 const offers = /^(?:angebot|offer)$/iu
+// Only reuse an offer from the same customer and exact brand or website.
+export function previousOffer(draft: Draft, entries: readonly CheckEntry[]) {
+  const lead = draft.lead.trim().toLowerCase()
+  if (!lead) return ''
+  const entry = entries.find(
+    (row) =>
+      row.kind === 'brand' &&
+      (row.customer ?? '') === draft.customer &&
+      (row.domain ?? leadOf(row)).toLowerCase() === lead,
+  )
+  if (!entry || !Array.isArray(entry.asked.facts)) return ''
+  return (
+    entry.asked.facts
+      .flatMap((fact) => BrandFact.safeParse(fact).data ?? [])
+      .find((fact) => offers.test(fact.label))?.value ?? ''
+  )
+}
+
 // Undefined while something is missing or cannot be read.
 export function requestOf(
   kind: CheckKind,
@@ -174,11 +194,14 @@ export function requestOf(
   locale: Locale,
   sites: readonly KnownSite[],
   // A question about the opened website belongs to it.
-  site?: WorkspaceId,
+  site?: { workspaceId: WorkspaceId; domain: string } | null,
 ): CheckRequest | undefined {
   const lead = draft.lead.trim()
   const about = brandOf(kind, draft, sites)
   const place = draftPlace(kind, draft, locale)
+  const home = kind === 'prompt' && site ? bareDomain(site.domain) : null
+  const address = home && normalizeDomainInput(draft.brand)
+  if (address && bareDomain(address) !== home) return undefined
   const facts = readFacts(draft.facts)
   const offer = facts.find((fact) => offers.test(fact.label))?.value ?? ''
   const check = {
@@ -201,8 +224,8 @@ export function requestOf(
     },
     prompt: {
       kind,
-      domain: about?.domain ?? null,
-      brand: about?.brand ?? null,
+      domain: home ?? about?.domain ?? null,
+      brand: home && !address ? draft.brand.trim() || null : (about?.brand ?? null),
       question: lead,
       engines: draft.engines,
     },
@@ -210,7 +233,9 @@ export function requestOf(
   return CheckRequest.safeParse({
     check,
     ...(kind !== 'links' && { place }),
-    ...(kind === 'prompt' && site ? { site } : draft.customer && { customer: draft.customer }),
+    ...(kind === 'prompt' && site
+      ? { site: site.workspaceId }
+      : draft.customer && { customer: draft.customer }),
   }).data
 }
 
@@ -219,6 +244,38 @@ export const leadOf = ({ kind, domain, asked }: CheckEntry) =>
   kind === 'brand' ? text(asked.brand) : kind === 'prompt' ? text(asked.question) : (domain ?? '')
 const enginesOf = ({ asked }: CheckEntry) =>
   aiEngines.filter((engine) => Array.isArray(asked.engines) && asked.engines.includes(engine))
+export function longerLists(entry: CheckEntry) {
+  return (['referrers', 'links'] as const).filter((module) => {
+    const held = entry.modules?.[module]
+    return held && held.total !== null && held.rows < held.total && held.rows < linkAmounts.at(-1)!
+  })
+}
+
+export function missingEngines(entry: CheckEntry, result: CheckResult) {
+  const groups =
+    result.kind === 'brand'
+      ? Object.values(result.data.answers)
+      : result.kind === 'prompt'
+        ? [result.data.answers]
+        : []
+  return enginesOf(entry).filter((engine) =>
+    groups.some((answers) => !answers.some((answer) => answer.engine === engine)),
+  )
+}
+
+export function retryRequest(entry: CheckEntry, missing: AiEngine[], site?: WorkspaceId) {
+  return CheckRequest.safeParse({
+    check: {
+      ...entry.asked,
+      kind: entry.kind,
+      domain: entry.domain,
+      ...(entry.kind === 'prompt' && { engines: missing }),
+    },
+    place: placeOf(entry.market),
+    ...(site && entry.kind === 'prompt' ? { site } : entry.customer && { customer: entry.customer }),
+  }).data
+}
+
 const rowsOf = (entry: CheckEntry, module: string) =>
   entry.wanted.find((item) => item.module === module)?.rows
 
@@ -228,6 +285,8 @@ export function draftOf(entry: CheckEntry): Draft & { brandName: string | null }
   const facts = Array.isArray(asked.facts)
     ? asked.facts.flatMap((fact) => BrandFact.safeParse(fact).data ?? [])
     : []
+  const engines = enginesOf(entry)
+  const missing = engines.filter((engine) => !entry.figures.some((row) => row.engine === engine))
   const has = (module: string) => wanted.some((item) => item.module === module)
   return {
     ...emptyDraft,
@@ -246,7 +305,7 @@ export function draftOf(entry: CheckEntry): Draft & { brandName: string | null }
       ),
     }),
     ...((kind === 'brand' || kind === 'prompt') && {
-      engines: enginesOf(entry),
+      engines: kind === 'prompt' && entry.state === 'partial' && missing.length ? missing : engines,
       mood: has('webMood'),
     }),
   }
@@ -256,8 +315,11 @@ type Said = [Label, Record<string, string | number>?]
 export function scopeOf(entry: CheckEntry, locale: Locale): Said | string {
   if (entry.kind === 'mentions') return text(entry.asked.topic)
   if (entry.kind !== 'links') return ['ckSystems', { count: enginesOf(entry).length }]
-  const rows = rowsOf(entry, 'links') ?? rowsOf(entry, 'referrers')
-  return rows ? ['ckLinkCount', { count: rows.toLocaleString(locale) }] : ['ckOverview']
+  const links = rowsOf(entry, 'links')
+  const rows = links ?? rowsOf(entry, 'referrers')
+  return rows
+    ? [links ? 'ckLinkCount' : 'ckDomainCount', { count: rows.toLocaleString(locale) }]
+    : ['ckOverview']
 }
 const figure = (value: unknown) => (typeof value === 'number' ? value : null)
 export function valueOf(entry: CheckEntry): Said | string {
@@ -267,7 +329,7 @@ export function valueOf(entry: CheckEntry): Said | string {
   const { figures } = entry
   if (entry.kind === 'links') {
     const rank = figure(figures.find((row) => 'rank' in row)?.rank)
-    return rank === null ? '–' : String(Math.round(rank / 10))
+    return String(authorityOf(rank) ?? '–')
   }
   if (entry.kind === 'mentions') {
     const row = figures.find((item) => 'cited' in item)

@@ -8,7 +8,11 @@ import {
   crawlSeriesPoints,
   type CrawlSeriesPoint,
 } from '@crawlfoundry/contracts/audit-crawl-log'
-import { AuditPerformance, PerformanceSummary } from '@crawlfoundry/contracts/audit-performance'
+import {
+  AuditPerformance,
+  AuditPerformanceQuery,
+  PerformanceSummary,
+} from '@crawlfoundry/contracts/audit-performance'
 import type { Fetched, FetchPage } from '@crawlfoundry/contracts/fetch'
 import { collect, type JournalEntry } from '@crawlfoundry/core/worker'
 import { addPoint } from '../../packages/core/src/crawl.ts'
@@ -226,5 +230,11 @@ await test('live, template link and performance contracts accept the new fields'
     false,
   )
   assert.ok(PerformanceSummary.shape.lab.shape.transfer.safeParse(null).success)
-  assert.ok(AuditPerformance.options.length === 3)
+  const parts = ['page', 'pages', 'sample', 'summary']
+  assert.deepEqual(AuditPerformance.options.map((option) => option.shape.part.value).sort(), parts)
+  assert.deepEqual(AuditPerformanceQuery.options.map((option) => option.shape.part.value).sort(), parts)
+  const sample = { part: 'sample', workspaceId: run, auditId: run, measured: [] }
+  assert.ok(AuditPerformance.safeParse(sample).success)
+  const failed = { urlId: run, detail: { state: 'failed', reason: 'timeout' } }
+  assert.equal(AuditPerformance.safeParse({ ...sample, measured: [failed] }).success, false)
 })

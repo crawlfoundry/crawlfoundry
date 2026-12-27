@@ -12,6 +12,8 @@ import { runningRun, type Area } from './visibility-measured.ts'
 import { Composer, type Asked } from './visibility-new.tsx'
 import { gaps, nameOf } from './visibility-parts.tsx'
 import { answerCount } from './visibility-run-lines.tsx'
+import { AnswerLink } from './provider-link.tsx'
+import { settledOutside } from './provider-links.ts'
 
 export type Tab = 'overview' | 'questions' | 'topics' | 'sources'
 
@@ -176,6 +178,7 @@ function Failed({ area: { page }, tab, buying, run }: Props & { run: VisibilityR
     (line) => line.reason ?? 'unavailable',
   )
   const names = new Intl.ListFormat(locale)
+  const outside = [...reasons].find(([reason]) => settledOutside(reason))
   const note = [...reasons]
     .map(
       ([reason, lines]) =>
@@ -193,7 +196,14 @@ function Failed({ area: { page }, tab, buying, run }: Props & { run: VisibilityR
           <BuyButton buying={buying} label={t('kvAgain')} />
         ) : undefined
       }
-      fine={buying.refusal ?? (run.costCents === 0 ? t('esNothingCharged') : undefined)}
+      fine={
+        <>
+          {buying.refusal ?? (run.costCents === 0 ? t('esNothingCharged') : undefined)}{' '}
+          {outside && (
+            <AnswerLink providers={outside[1].map((line) => line.provider)} reason={outside[0]} />
+          )}
+        </>
+      }
       reference={
         stopped
           ? undefined

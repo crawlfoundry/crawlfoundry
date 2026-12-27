@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   SearchRowPage,
@@ -29,6 +29,8 @@ import {
   bing,
   google,
   indexMonitor,
+  modules,
+  providerSettings,
   settings,
   sources,
   type Database,
@@ -36,7 +38,8 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { Fault, digest } from './access.ts'
+import { Fault, digest, workspaceCommand } from './access.ts'
+import { logEvent } from './log.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { indexObservation } from './index-status.ts'
 import { besideBing, noGoogle } from './search-beside.ts'
@@ -50,9 +53,22 @@ import {
   ProviderError,
   type BackgroundTicket,
 } from './sources.ts'
-import { googleAuth } from './providers/google-auth.ts'
+import { ga4 } from './providers/ga4.ts'
+import { googleAuth, revokeGoogle } from './providers/google-auth.ts'
 import type { ProviderOptions } from './providers/providers.ts'
-import { transportFor } from './providers/provider-http.ts'
+import {
+  accountContext,
+  callbackFor,
+  validCallback,
+  revisionFor,
+  signInState,
+  denied,
+  signInFailure,
+  exchangeResult,
+  reportGrant,
+  observeGoogle,
+} from './sign-in.ts'
+import { ProviderResponse, SignInError, transportFor } from './providers/provider-http.ts'
 import { searchConsole, searchRowWindows } from './providers/search-console.ts'
 
 export type SearchRowRecord = {
@@ -120,13 +136,46 @@ export function googleAccounts(
   options: ProviderOptions,
   searchRows?: SearchRowStore,
 ) {
-  const config = options.external ? options.google : undefined
   const local = new URL(origin).hostname === '127.0.0.1' ? options.localGoogle : undefined
-  const callback = local?.callback ?? origin + '/api/v1/google/callback'
-  const network = (authorize?: () => Promise<boolean>) => transportFor(authorize)(options.externalSend)
-  const auth = config ? googleAuth(config, key, callback, network) : null
-  const context = (org: string, account: string, provider: GoogleProvider) =>
-    Buffer.from(JSON.stringify(['google', org, account, provider, config?.clientId]))
+  const callback = callbackFor('google', origin, local)
+  const transport = (authorize?: () => Promise<boolean>) => transportFor(authorize)(options.externalSend)
+  const observe = observeGoogle(db)
+  const config = () => (options.external && validCallback(callback) ? options.google : undefined)
+  function network(authorize?: () => Promise<boolean>) {
+    const client = config()
+    if (!client) throw new ProviderError('setup')
+    return observe(revisionFor(key, 'google', callback, client), transport(authorize))
+  }
+  function signIn() {
+    const client = config()
+    if (!client) return null
+    const auth = googleAuth(client, key, callback, transport)
+    const revision = revisionFor(key, 'google', callback, client)
+    const context = (org: string, account: string, provider: GoogleProvider) =>
+      accountContext(org, account, provider, client.clientId)
+    async function access(
+      org: string,
+      account: string,
+      provider: GoogleProvider,
+      sealed: string,
+      guard?: () => Promise<boolean>,
+    ) {
+      let refresh: unknown
+      try {
+        refresh = openSealed(key, sealed, context(org, account, provider))
+      } catch {
+        return reportGrant(db, revision, new SignInError('client_changed'))
+      }
+      const token = await auth
+        .access(provider, refresh, guard)
+        .catch((error: unknown) => reportGrant(db, revision, error))
+      // The operator saved in between. The next read starts with the new state.
+      if (revisionFor(key, 'google', callback, config()).stamp !== revision.stamp)
+        throw new ProviderError('unavailable')
+      return token
+    }
+    return { ...auth, client, revision, context, access }
+  }
   function list(actor: Principal, site: WorkspaceId, raw: GoogleProvider) {
     const provider = GoogleProvider.parse(raw)
     return moduleQuery(sourceFeature(provider), db, actor, site, AccountList, async (tx, s) => {
@@ -140,53 +189,151 @@ export function googleAccounts(
         provider,
         operator,
         owner,
-        callback,
-        configured: !!auth,
-        testing: !!config?.testing,
+        configured: !!config(),
+        // Google ends a sign-in of an app in testing after seven days. That concerns everyone.
+        testing: !!config()?.testing,
+        ...(operator && { callback }),
         accounts: await google.list(tx, s, provider),
       }
     })
   }
   async function begin(actor: Principal, site: WorkspaceId, raw: GoogleRequest) {
+    if (actor.kind !== 'session') throw new Fault('forbidden')
     const input = GoogleRequest.parse(raw)
-    if (!auth) throw new Fault('unavailable')
-    const state = randomBytes(32).toString('base64url')
-    await moduleCommand(sourceFeature(input.provider), db, actor, site, async (tx, s) => {
+    const requested = 'providers' in input ? input.providers : [input.provider]
+    const { auth, state, providers } = await workspaceCommand(db, actor, site, async (tx, s) => {
       await manage(tx, s)
-      await google.begin(tx, s, input, digest(state))
+      const allowed = await google.allowed(tx, s)
+      const selected = requested.filter((p) => allowed.includes(p))
+      if (!selected.length) throw new Fault('forbidden')
+      const auth = signIn()
+      if (!auth) throw new Fault('unavailable')
+      const state = signInState(auth.revision)
+      // The request and the record of this attempt exist together or not at all.
+      const providers = await google.start(tx, s, input, selected, digest(state))
+      if (!providers) throw new Fault('unavailable')
+      if (!(await providerSettings.observeSignIn(tx, auth.revision, 'attempt', null, digest(state))))
+        throw new Fault('forbidden')
+      return { auth, state, providers }
     })
     if (local)
       await local.prepare(state).catch(() => {
         throw new Fault('unavailable')
       })
-    return OAuthStart.parse({ url: auth.start(input.provider, state) })
+    return OAuthStart.parse({
+      url: auth.start(providers, state),
+      ...('providers' in input && { providers }),
+    })
   }
-  async function finish(actor: Principal, state: string, code: string | null) {
+  // Google names nobody without a further permission. A sign-in that does not see what the renewed
+  // account read last belongs to another Google account or lost its access there.
+  async function sees(access: string, proof: Awaited<ReturnType<typeof google.proof>>) {
+    for (const { provider, target, domain } of proof) {
+      const known =
+        provider === 'gsc'
+          ? (await searchConsole(access, network()).sites(domain)).some((item) => item.id === target)
+          : (await ga4(access, network()).properties()).has(target)
+      if (!known) throw new SignInError('other_account')
+    }
+  }
+  async function finish(
+    actor: Principal,
+    state: string,
+    code: string | null,
+    errorCode: string | null = null,
+    detail: string | null = null,
+  ) {
+    const auth = signIn()
     if (!auth || actor.kind !== 'session' || !/^[a-zA-Z0-9_-]{43}$/.test(state))
       throw new Fault('forbidden')
     // Burn the state before leaving the installation, including cancellations.
-    const pending = await db.write(actor, (tx) => google.finish(tx, digest(state)))
+    const hash = digest(state)
+    const pending = await db.write(actor, (tx) => google.finish(tx, hash))
     if (!pending || pending.provider === 'bing') throw new Fault('forbidden')
-    const { site, org, stamp, provider, renews } = pending
-    const restricted = { ...actor, expectedAccess: stamp }
-    if (!code || !/^[!-~]{1,4096}$/.test(code)) return { site, provider, status: 'cancelled' as const }
-    await moduleCommand(sourceFeature(provider), db, restricted, site, manage)
-    // A renewal keeps the account ID, so every website bound to it works again.
-    const account = renews ?? randomUUID()
-    let sealed: string
-    try {
-      const refresh = await auth.complete(provider, state, code)
-      sealed = seal(key, refresh, context(org, account, provider))
-    } catch {
-      return { site, provider, status: 'failed' as const }
+    const { site, org, stamp, provider, renews, peer } = pending
+    const requested: GoogleProvider[] = [provider]
+    if (pending.paired) requested.push(provider === 'gsc' ? 'ga4' : 'gsc')
+    if (signInState(auth.revision, state) !== state) throw new Fault('forbidden')
+    const failed = async (reason: ReturnType<typeof signInFailure>, part?: 'answer') => {
+      // The choice of another account says nothing about the login of the installation.
+      const noted = reason === 'other_account' ? null : reason
+      await db.write(actor, (tx) => exchangeResult(tx, auth.revision, hash, noted, part))
+      return { site, provider, status: reason === 'cancelled' ? 'cancelled' : 'failed', reason }
     }
-    await moduleCommand(sourceFeature(provider), db, restricted, site, async (tx, s) => {
+    if (!code || !/^[!-~]{1,4096}$/.test(code))
+      return failed(denied(errorCode, detail, auth.client.testing), 'answer')
+    const restricted = { ...actor, expectedAccess: stamp }
+    const check = async (tx: Tx, s: Scope) => {
+      if (s.org !== org || revisionFor(key, 'google', callback, config()).stamp !== auth.revision.stamp)
+        throw new Fault('forbidden')
       await manage(tx, s)
-      if (s.org !== org) throw new Fault('forbidden')
-      const store = renews ? google.renew : google.register
-      await store(tx, s, provider, account, digest(state), sealed)
+      for (const p of requested) if (p !== provider) await modules.lock(tx, s, sourceFeature(p))
+    }
+    const proof = await moduleCommand(sourceFeature(provider), db, restricted, site, async (tx, s) => {
+      await check(tx, s)
+      return google.proof(tx, s, hash)
     })
-    return { site, provider, status: account }
+    let grant: Awaited<ReturnType<typeof auth.complete>>
+    try {
+      const answer = await auth.complete(requested, state, code)
+      await sees(
+        answer.access,
+        proof.filter((item) => answer.providers.includes(item.provider)),
+      )
+      grant = answer
+    } catch (error) {
+      return failed(signInFailure(error, auth.client.testing))
+    }
+    const { refresh, providers } = grant
+    const missing = requested.filter((p) => !providers.includes(p))
+    const fingerprint = createHmac('sha256', key)
+      .update('google-release:' + refresh)
+      .digest('hex')
+    // A renewal keeps the account ID, so every website bound to it works again.
+    const accounts = providers.map((p) => {
+      const id = (p === provider ? renews : peer) ?? randomUUID()
+      const value = providers.length === 2 ? { refresh, both: true } : refresh
+      return { provider: p, id, sealed: seal(key, value, auth.context(org, id, p)) }
+    })
+    const first = accounts[0]
+    if (!first) throw new Fault('forbidden')
+    await moduleCommand(sourceFeature(provider), db, restricted, site, async (tx, s) => {
+      await check(tx, s)
+      await exchangeResult(tx, auth.revision, hash, null)
+      await google.saveSources(tx, s, hash, auth.client.clientId, fingerprint, accounts)
+    })
+    return {
+      site,
+      provider: first.provider,
+      status: missing.length ? 'partial' : first.id,
+      missing,
+      accounts: accounts.map(({ provider, id }) => ({ provider, id })),
+    }
+  }
+
+  // Also runs without outside connections, where it only clears what has expired.
+  async function release(signal: AbortSignal) {
+    if (signal.aborted) return false
+    // Starts before the claim, because new sign-ins wait only 15 seconds for this request.
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+    const next = await db.entry((tx) => google.nextRelease(tx, options.external === true))
+    if (!next) return false
+    const [org, account, provider, client] = next.context
+    const id = client ?? config()?.clientId
+    if (!id) return true
+    try {
+      const value = openSealed(key, next.sealed, accountContext(org, account, provider, id))
+      limit.throwIfAborted()
+      await revokeGoogle(transportFor(undefined, 5000)(options.externalSend), value, limit)
+    } catch (error) {
+      // 400: Google no longer knows this access. Anything else is tried again for a day.
+      if (!(error instanceof ProviderResponse && error.status === 400)) {
+        logEvent('warn', 'google.revoke_failed', { code: problem(error) })
+        return true
+      }
+    }
+    await db.entry((tx) => google.released(tx, next.fingerprint))
+    return true
   }
   async function authorize(
     actor: Principal,
@@ -195,6 +342,7 @@ export function googleAccounts(
     source?: string,
     guard?: () => Promise<boolean>,
   ) {
+    const auth = signIn()
     if (!auth) throw new ProviderError('setup')
     const current = () =>
       moduleCommand(sourceFeature(login.provider), db, actor, site, async (tx, s) => ({
@@ -203,18 +351,18 @@ export function googleAccounts(
         sealed: await google.use(tx, s, login, source),
       }))
     const initial = await current()
-    const refresh = openSealed(key, initial.sealed, context(initial.org, login.account, login.provider))
-    const token = await auth.access(login.provider, refresh, guard)
+    const token = await auth.access(initial.org, login.account, login.provider, initial.sealed, guard)
     const after = await current()
     if (after.stamp !== initial.stamp || after.sealed !== initial.sealed) throw new Fault('forbidden')
     return token
   }
   async function dailyAccess(ticket: BackgroundTicket, account: string, guard: () => Promise<boolean>) {
+    const auth = signIn()
     const { provider, identity, google } = ticket
-    if (!auth || !google || google.id !== account || (provider !== 'gsc' && provider !== 'ga4'))
+    if (!auth) throw new ProviderError('setup')
+    if (!google || google.id !== account || (provider !== 'gsc' && provider !== 'ga4'))
       throw new ProviderError('access')
-    const refresh = openSealed(key, google.sealed, context(identity.org, account, provider))
-    return auth.access(provider, refresh, guard)
+    return auth.access(identity.org, account, provider, google.sealed, guard)
   }
   async function forget(actor: Principal, site: WorkspaceId, raw: Forget) {
     const input = Forget.parse(raw)
@@ -454,7 +602,7 @@ export function googleAccounts(
       const summary = await searchConsole(token, network(valid)).streamRows(
         target,
         domain,
-        { period: windows.period, previous: windows.previous },
+        windows.delivered,
         {
           onCurrentBatch: async (dimension, rows) => {
             const added = await moduleCommand('googleSearch', db, actor, site, (tx, s) =>
@@ -490,10 +638,12 @@ export function googleAccounts(
   }
   return {
     list,
+    network,
     begin,
     finish,
     authorize,
     dailyAccess,
+    release,
     background,
     access: accessSite,
     forget,

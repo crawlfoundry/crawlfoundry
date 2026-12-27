@@ -3,12 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { policy } from '@crawlfoundry/core'
-import { operatorCents, runCents } from '@crawlfoundry/core/agent-loop'
+import { operatorCents, runAgent, runCents } from '@crawlfoundry/core/agent-loop'
 import { agents, openDatabase } from '@crawlfoundry/database'
 import { restore } from '@crawlfoundry/database/migrate'
 import { maintain } from '@crawlfoundry/database/operator'
 import { seed } from '@crawlfoundry/database/testing'
-import { agentMeter } from '@crawlfoundry/worker/agent'
+import { agentMeter, runStore } from '@crawlfoundry/worker/agent'
 import { RoleEvidence, recoveryProofs } from '../../deploy/recovery-roles.ts'
 import { previewRecovery } from '../../deploy/backup-readiness.ts'
 import { schemaLevel } from '../../packages/database/src/history.ts'
@@ -42,7 +42,8 @@ async function fixture(pg: Awaited<ReturnType<typeof sharedPostgres>>) {
   async function backup() {
     const replica = await pg.create(name)
     const targetEpoch = await restore(replica.urls.migrate, policy)
-    const target = (cmd: Command) => maintain(replica.urls.migrate, targetEpoch, cmd)
+    const target = (cmd: Command) =>
+      maintain(replica.urls.migrate, targetEpoch, cmd, { operatorCents, runCents })
     const read = async () => {
       const snapshot = RoleEvidence.parse({
         mode: 'source',
@@ -67,7 +68,7 @@ async function fixture(pg: Awaited<ReturnType<typeof sharedPostgres>>) {
       )
       return current
     }
-    return { read, before, stale, target }
+    return { read, before, stale, target, targetEpoch, replica }
   }
   return { urls, epoch, f, source, backup, edit }
 }
@@ -260,7 +261,36 @@ await test('an agent dispatch survives quarantine fencing but a verified operato
     source({ ...cmd, receipt: { ...cmd.receipt, amountUsd: '2' } }),
     /Agent receipt outside reservation/,
   )
-  await blocked()
+  const fenced = await readiness()
+  assert.partialDeepStrictEqual(fenced, { reserved: '0', recovery: 'ok' })
+  assert.equal(previewRecovery(schemaLevel, () => fenced).status, 'clear')
+  const { replica, targetEpoch, target, before } = await backup()
+  await target({ action: 'resume', ...before.proof, reconciled: true, hash: secret(), backupAt: 1 })
+  const restored = await openDatabase({
+    url: replica.urls.worker,
+    role: 'worker',
+    policy,
+    epoch: targetEpoch,
+  })
+  try {
+    assert.equal(await restored.process((tx) => agents.recoverRuns(tx, run.at + 1000000)), 0)
+    const result = await runAgent(run.runId, {
+      store: runStore(restored),
+      meter: agentMeter(restored),
+      clock: Date.now,
+      models: { available: () => [], open: () => assert.fail('Unexpected model call') },
+    })
+    assert.deepEqual(result, { status: 'skipped' })
+  } finally {
+    await restored.close()
+  }
+  const receipts = () => target({ action: 'agent-receipts', organization: f.org, workspace: f.a, email })
+  assert.partialDeepStrictEqual(await receipts(), {
+    pending: [{ runId: run.runId, ref, operatorMaximumCents: 20, operatorCents: null }],
+  })
+  assert.deepEqual(await target(cmd), { status: 'reconciled', chargedCents: 0, operatorCents: 9 })
+  assert.deepEqual(await target(cmd), { status: 'same', chargedCents: 0, operatorCents: 9 })
+  assert.deepEqual(await receipts(), { pending: [] })
   assert.partialDeepStrictEqual(await source(cmd), {
     status: 'reconciled',
     chargedCents: 0,

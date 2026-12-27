@@ -240,6 +240,26 @@ export const suggestionJobs = jobs
     ],
   )
   .enableRLS()
+export const oauthChecks = app
+  .table('oauth_check', {
+    step: text().primaryKey(),
+    epoch: uuid().notNull(),
+    revision: text().notNull(),
+    requestHash: text('request_hash'),
+    reason: text(),
+    checkedAt: millis('checked_at').notNull(),
+  })
+  .enableRLS()
+export const googleReleases = app
+  .table('google_release', {
+    fingerprint: text().primaryKey(),
+    epoch: uuid().notNull(),
+    sealed: text().notNull(),
+    context: jsonb().notNull(),
+    due: millis('due').notNull(),
+    expiresAt: millis('expires_at').notNull(),
+  })
+  .enableRLS()
 export const googleAccounts = app
   .table(
     'google_account',
@@ -254,6 +274,10 @@ export const googleAccounts = app
       provider: text().notNull(),
       label: text().notNull(),
       shared: boolean().notNull(),
+      clientId: text('client_id'),
+      clientCheckedAt: millis('client_checked_at'),
+      pairId: uuid('pair_id'),
+      grantHash: text('grant_hash'),
       sealed: text().notNull(),
       createdAt: millis('created_at').notNull(),
     },
@@ -286,6 +310,8 @@ export const googleRequests = app
       shared: boolean().notNull(),
       expiresAt: millis('expires_at').notNull(),
       renews: uuid().references(() => googleAccounts.id, { onDelete: 'cascade' }),
+      paired: boolean().notNull().default(false),
+      peer: uuid().references(() => googleAccounts.id, { onDelete: 'cascade' }),
     },
     (t) => [
       check(
@@ -496,6 +522,7 @@ export const readings = data
       profile: text().notNull().default(''),
       kind: text().notNull(),
       observedAt: millis('observed_at').notNull(),
+      fetchedAt: millis('fetched_at'),
       source: text().notNull(),
       value: jsonb().notNull(),
       position: integer(),
@@ -531,4 +558,35 @@ export const localImports = data
     result: jsonb().notNull(),
     expiresAt: millis('expires_at').notNull(),
   })
+  .enableRLS()
+
+// Only the foreign key target. provider_settings.sql owns the parent.
+const providerSetting = app.table('provider_setting', { kind: text().primaryKey() })
+export const providerModelList = app
+  .table(
+    'provider_model_list',
+    {
+      kind: text()
+        .primaryKey()
+        .references(() => providerSetting.kind, { onDelete: 'cascade' }),
+      grantId: uuid('grant_id').notNull(),
+      version: integer().notNull(),
+      fetchedAt: millis('fetched_at'),
+      attemptedAt: millis('attempted_at').notNull(),
+      nextAt: millis('next_at').notNull(),
+      problem: text(),
+      models: jsonb().notNull(),
+    },
+    (t) => [
+      check(
+        'provider_model_kind',
+        sql`${t.kind} in ('openai','gemini','anthropic','perplexity','openrouter')`,
+      ),
+      check('provider_model_problem', sql`${t.problem} in ('auth','invalid','unavailable')`),
+      check(
+        'provider_model_size',
+        sql`jsonb_typeof(${t.models})='array' and jsonb_array_length(${t.models})<=128 and octet_length(${t.models}::text)<=262144`,
+      ),
+    ],
+  )
   .enableRLS()

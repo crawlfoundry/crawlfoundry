@@ -161,34 +161,6 @@ export const agentComputerMessages = {
   pcStart: ['Neu starten', 'Restart'],
 
   // Why a run on the own computer ended, each with one next step
-  pcRunSignedOut: [
-    'Beim KI-Anbieter abgemeldet. Melde dich auf dem Computer neu an.',
-    'Signed out at the AI provider. Sign in again on the computer.',
-  ],
-  pcRunLimit: [
-    'Limit beim KI-Anbieter erreicht. Es geht von selbst weiter, sobald er wieder antwortet.',
-    'Limit at the AI provider reached. It continues on its own once the provider answers again.',
-  ],
-  pcRunOutdated: [
-    'Das Paket auf dem Computer ist zu alt. Aktualisiere es im Reiter „Agenten“.',
-    'The package on the computer is too old. Update it on the “Agents” tab.',
-  ],
-  pcRunBlocked: [
-    'Zum Schutz deiner Anmeldung gestoppt. Prüf die Aufgabe, bevor du sie noch einmal vergibst.',
-    'Stopped to protect your sign-in. Check the task before you assign it again.',
-  ],
-  pcRunPreview: [
-    'Das Abo ist hier nicht freigeschaltet. Melde dich mit einem API-Schlüssel an.',
-    'The subscription is not enabled here. Sign in with an API key.',
-  ],
-  pcRunLost: [
-    'Der Computer war nicht erreichbar. Schalte ihn ein und starte Docker.',
-    'The computer could not be reached. Switch it on and start Docker.',
-  ],
-  pcRunError: [
-    'Das KI-Programm brach ab. Passiert das öfter, richte es im Reiter „Agenten“ neu ein.',
-    'The AI program stopped. If this keeps happening, set it up again on the “Agents” tab.',
-  ],
 
   // Removing
   pcRemove: ['Entfernen', 'Remove'],

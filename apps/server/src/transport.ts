@@ -12,23 +12,16 @@ import {
 } from '@crawlfoundry/contracts/errors'
 import { imagePreviewBytes, sniffImage, type ImageType } from '@crawlfoundry/contracts/fetch'
 import { Fault } from '@crawlfoundry/core'
-import { fieldIssues } from './field-issues.ts'
+import { checked } from '@crawlfoundry/core/capabilities/transport'
 import type { Services } from './services.ts'
 import { logContext, logError, logEvent, withLogContext, type LogFields } from '@crawlfoundry/core/log'
 import { StorageError } from '@crawlfoundry/database'
 
+export { checked, programInput } from '@crawlfoundry/core/capabilities/transport'
 export type { FailureStatus } from '@crawlfoundry/contracts/errors'
 export function input<S extends z.ZodType>(schema: S, raw: unknown): z.output<S> {
   const result = schema.safeParse(raw)
   if (!result.success) throw new Fault('invalid_request')
-  return result.data
-}
-// The same for programs. They learn which field to correct and what it takes, the app marks its
-// fields itself.
-export function programInput<S extends z.ZodType>(schema: S, raw: unknown): z.output<S> {
-  const result = schema.safeParse(raw)
-  if (!result.success)
-    throw new Fault('invalid_request', { fields: fieldIssues(schema, result.error, raw) })
   return result.data
 }
 // The first middleware: one ID per request, sent back as X-Request-Id on every
@@ -43,21 +36,18 @@ export const requestContext: MiddlewareHandler = async (c, next) => {
     // Headers of a passed-through response may be immutable. The body still names the ID.
   }
 }
-// Account and operator endpoints accept only a session, with no URL parameters.
-export function sessionOnly(actor: Services['actor']) {
+// Opt in only on a route with its own strict query validator.
+export function sessionOnly(actor: Services['actor'], query?: 'validated') {
   return function session(request: Request) {
-    if (new URL(request.url).search) throw new Fault('invalid_request')
+    const { pathname, search } = new URL(request.url)
+    const models = request.method === 'GET' && pathname === '/api/v1/operator/providers/models'
+    if (search && !models && query !== 'validated') throw new Fault('invalid_request')
     if (!request.headers.get('X-Crawl-Session') || request.headers.has('Authorization'))
       throw new Fault('forbidden')
     return actor(request)
   }
 }
 
-export function checked<T>(schema: z.ZodType<T>, raw: T): T {
-  const value = schema.safeParse(raw)
-  if (!value.success) throw new Fault('internal_error')
-  return value.data
-}
 export function respond<T extends object, Status extends 200 | 202>(
   c: Context,
   schema: z.ZodType<T>,

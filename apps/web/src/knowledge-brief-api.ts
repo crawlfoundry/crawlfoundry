@@ -99,10 +99,11 @@ export function useAnalysis() {
 export function useOffer(groups: PageGroup[] | undefined, enabled: boolean) {
   const { locale } = usePage()
   const { preview } = useKnowledgeRoute()
-  const language = locale === 'de' ? 'de' : 'en'
+  // The server uses this only when neither pages nor market have a language.
+  const fallback = locale === 'de' ? 'de' : 'en'
   return useSiteQuery(
-    ['website-offer', language, { part: 'groups', groups }],
-    (signal) => preview({ language, ...(groups && { groups }) }, signal),
+    ['website-offer', fallback, { part: 'groups', groups }],
+    (signal) => preview({ language: fallback, ...(groups && { groups }) }, signal),
     enabled,
   )
 }

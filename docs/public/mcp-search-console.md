@@ -29,6 +29,8 @@ Clicks and impressions in `search_opportunities` belong to the whole query. `pag
 
 ## Periods and gaps
 
+In the overview you can fetch more rows for the selected report. The table, details and export show the last day Google delivered for each period.
+
 `period` counts back from the last day with data, because Google delivers two to three days later. `known` and `days` say how many days of the period are there. With `interval` a week or month with missing days names its own `known`, so its sum is not a drop. Queries and pages exist for periods that were read as a whole. If one is missing, `missing` names the reason `not_measured` and `search_sync` with `action: google` and the same `period` reads it.
 
 With `compare` the answer sets another period beside it, for example `year`. If nothing is stored for those days, `before` and `change` are `null` and `missing` says `no_comparison`.

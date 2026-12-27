@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { Client, Pool } from 'pg'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { sql } from 'drizzle-orm'
@@ -15,6 +16,15 @@ import { reportDatabase } from './log.ts'
 export type Tx = Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0]
 export type Principal =
   | { kind: 'session'; sessionId: string; subject: string; name: string; expectedAccess?: string }
+  | {
+      kind: 'own_agent'
+      runId: string
+      generation: number
+      proof: string
+      capability: string
+      area: AgentArea | 'any'
+      right: 'read'
+    }
   | {
       kind: 'mcp' | 'api'
       digest: string
@@ -37,8 +47,8 @@ type ConnectionOptions = {
   epoch: string
   policy: string
   size?: number
-  // The market service names its connections, see marketRunning.
-  task?: 'market'
+  // Dedicated services identify their active connections.
+  task?: 'market' | 'suggestions'
   // Set where purchases run in a service of their own, not in this process.
   marketService?: 'configured' | 'missing'
   onError?: (error: Error) => void
@@ -114,6 +124,9 @@ export function guardClients(pool: Pool) {
     client.on('error', () => undefined)
   })
 }
+// A queue runs on its own pool, outside the read-only transaction.
+const agentRead = new AsyncLocalStorage<boolean>()
+
 export async function openDatabase(options: ConnectionOptions): Promise<Database> {
   const { epoch, policy, url, role } = options
   const serviceMode = ServiceMode.parse(options.serviceMode ?? 'selfhost')
@@ -134,7 +147,7 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
   try {
     await verifyRole(pool, role)
     await db.transaction((tx) => context(tx, epoch, policy, undefined, serviceMode))
-    queue = await connectQueue(url, role, report)
+    queue = await connectQueue(url, role, report, options.task)
   } catch (error) {
     await pool.end()
     throw error
@@ -145,6 +158,8 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
     readOnly: boolean,
     callback: (tx: Tx) => Promise<T>,
   ): Promise<T> {
+    if (!readOnly && (actor?.kind === 'own_agent' || agentRead.getStore()))
+      throw new StorageError('forbidden')
     if ((role === 'app') !== Boolean(actor)) throw new StorageError('forbidden')
     for (let attempt = 0; ; attempt++) {
       try {
@@ -153,10 +168,14 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
             if (!readOnly)
               await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext('cf.schema'))`)
             await context(tx, epoch, policy, actor, serviceMode)
-            return callback(tx)
+            return actor?.kind === 'own_agent' ? agentRead.run(true, () => callback(tx)) : callback(tx)
           },
           readOnly
-            ? { accessMode: 'read only', isolationLevel: 'repeatable read' }
+            ? {
+                accessMode: 'read only',
+                // A stop or revocation must be visible to the next statement of this run.
+                isolationLevel: actor?.kind === 'own_agent' ? 'read committed' : 'repeatable read',
+              }
             : { isolationLevel: 'read committed' },
         )
       } catch (error) {
@@ -177,7 +196,7 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
     installationEpoch: epoch,
     ...(options.marketService && { marketService: options.marketService }),
     entry: async (callback) => {
-      if (role !== 'app') throw new StorageError('forbidden')
+      if (role !== 'app' || agentRead.getStore()) throw new StorageError('forbidden')
       return db.transaction(async (tx) => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext('cf.schema'))`)
         await context(tx, epoch, policy, undefined, serviceMode)
@@ -187,7 +206,10 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
     read: (actor, callback) => run(actor, true, callback),
     write: (actor, callback) => run(actor, false, (tx) => callback(tx, queue)),
     process: (callback) => run(undefined, false, callback),
-    queue,
+    get queue() {
+      if (agentRead.getStore()) throw new StorageError('forbidden')
+      return queue
+    },
     async listenKnowledge(handle) {
       if (role !== 'app') throw new StorageError('forbidden')
       const client = new Client({ connectionString: url, application_name: 'cf-knowledge' })

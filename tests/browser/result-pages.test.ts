@@ -118,6 +118,7 @@ await test('result pages: reading without a jump, buying, removing and layout', 
   // Own hit marked, a page without its path says so, the chart keeps the year.
   await open('hochbeet kaufen')
   await headed('hochbeet kaufen')
+  await reading.locator('.srp-body:not([aria-busy]) .srp-hits').waitFor()
   assert.equal(await reading.locator('.srp-hits > li.own').count(), 1)
   await reading.getByText('gartenratgeber.example').first().waitFor()
   assert.equal(await reading.locator('.srp-year .ca-line').count(), 1)
@@ -159,8 +160,8 @@ await test('result pages: reading without a jump, buying, removing and layout', 
     const box = await dialog.boundingBox()
     return [Math.round(box?.width ?? 0), Math.round(box?.height ?? 0)]
   }
-  const form = await size()
   await verifyLayout(page, 'look up')
+  const form = await size()
   await accessibility(page)
   await shot(page, 'nachschlagen-1440-hell', false)
   await windowEverywhere(page, 'nachschlagen-phrasen')
@@ -168,8 +169,8 @@ await test('result pages: reading without a jump, buying, removing and layout', 
   await price.click()
   await dialog.getByText('0,02 €').first().waitFor()
   await dialog.getByText(/Eine Phrase ist aktuell/).waitFor()
-  assert.deepEqual(await size(), form, 'the dialog keeps its size')
   await verifyLayout(page, 'price')
+  assert.deepEqual(await size(), form, 'the dialog keeps its size')
   await accessibility(page)
   await shot(page, 'preis-1440-hell', false)
   await windowEverywhere(page, 'nachschlagen-kosten')

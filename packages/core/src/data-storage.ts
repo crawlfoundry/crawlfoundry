@@ -56,6 +56,13 @@ export async function storeBought(
     ...rest,
     digest: digest(row.business, review),
   }))
-  const measured = { ...row, kind: 'reviews' as const, facts: null, stars: null, reviews }
+  const measured = {
+    ...row,
+    kind: 'reviews' as const,
+    received: found.received,
+    facts: null,
+    stars: null,
+    reviews,
+  }
   return businessDetails.insert(tx, site, id, measured, now)
 }

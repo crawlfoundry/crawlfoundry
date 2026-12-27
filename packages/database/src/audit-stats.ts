@@ -25,6 +25,7 @@ const stored = sql<unknown>`"data"."audit"."stats"`
 const order = [sql`${desc(a.checkedAt)} NULLS LAST`, sql`${desc(a.revision)} NULLS LAST`]
 const point = {
   auditId: a.id,
+  number: sql<number>`"data"."audit"."number"`,
   checkedAt: a.checkedAt,
   pagesChecked: a.pagesChecked,
   pageLimit: a.pageLimit,

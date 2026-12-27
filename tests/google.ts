@@ -20,6 +20,10 @@ export function googleFixture() {
   const state: {
     empty: boolean
     badScope: boolean
+    jointScope?: string
+    analyticsDown?: boolean
+    // The Analytics properties of this sign-in instead of the usual one.
+    analytics?: string[]
     down: boolean
     noRefresh: boolean
     hold?: () => Promise<void>
@@ -47,6 +51,10 @@ export function googleFixture() {
   const send: Transport = async ({ url: address, headers, body }) => {
     const endpoint = new URL(address)
     calls.push(endpoint.pathname)
+    if (endpoint.origin === 'https://oauth2.googleapis.com' && endpoint.pathname === '/revoke') {
+      if (endpoint.search || !new URLSearchParams(body).has('token')) throw new ProviderResponse(400)
+      return '{}'
+    }
     if (endpoint.origin === 'https://oauth2.googleapis.com' && endpoint.pathname === '/token') {
       const params = new URLSearchParams(body)
       if (
@@ -63,6 +71,14 @@ export function googleFixture() {
         state.redirect = params.get('redirect_uri') ?? ''
       }
       const value = begin ? params.get('code') : params.get('refresh_token')
+      if (value === (begin ? 'fixture-both' : 'private-both'))
+        return JSON.stringify({
+          token_type: 'Bearer',
+          access_token: access,
+          scope: state.jointScope ?? scope.ga4 + ' ' + scope.gsc,
+          expires_in: 3600,
+          ...(begin && { refresh_token: 'private-both' }),
+        })
       const extra = /^(?:fixture|private)-gsc-([a-z]+)$/.exec(value ?? '')?.[1]
       if (extra && !begin && state.expired?.has(extra)) throw new ProviderResponse(400)
       const kind = extra
@@ -232,17 +248,23 @@ export function googleFixture() {
         },
       })
     }
+    if (state.analyticsDown && path.endsWith('/accountSummaries')) throw new ProviderResponse(503)
     if (path.endsWith('/accountSummaries'))
       return JSON.stringify({
         accountSummaries: [
-          { propertySummaries: [{ property: 'properties/42', displayName: 'Garten Analytics' }] },
+          {
+            propertySummaries: (state.analytics ?? ['42']).map((id) => ({
+              property: 'properties/' + id,
+              displayName: 'Garten Analytics',
+            })),
+          },
         ],
       })
     if (path.endsWith('/dataStreams'))
       return JSON.stringify({
         dataStreams: [
           {
-            name: 'properties/42/dataStreams/1122',
+            name: path.slice(path.indexOf('properties/')) + '/1122',
             type: 'WEB_DATA_STREAM',
             webStreamData: { defaultUri: 'https://garten.example' },
           },

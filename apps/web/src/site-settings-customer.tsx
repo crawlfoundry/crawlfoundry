@@ -22,7 +22,7 @@ function Assignment({ view }: { view: OrgView }) {
   const page: OrganizationPage = {
     ...context,
     view,
-    change: (command) => orgApi(data.identity.session, organization).change(command),
+    change: (command) => feed.own(() => orgApi(data.identity.session, organization).change(command)),
   }
   const editor = useEditor(page, rows, feed.refresh)
   const row = useRow()

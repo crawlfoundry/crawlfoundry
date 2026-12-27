@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process'
-import { pipeline } from 'node:stream/promises'
 import type { Readable } from 'node:stream'
 import { dirname, join, resolve, basename } from 'node:path'
 import { mkdir, mkdtemp, realpath, rm, unlink } from 'node:fs/promises'
@@ -12,8 +11,10 @@ import { atomicFile } from './files.ts'
 import { control, firstDatabase, secureDatabase, databaseOnly, down } from './control.ts'
 import { requireRecoveryReady } from './backup-readiness.ts'
 import { reviewedReceipts, type ReceiptInput } from './receipts.ts'
-import { seal, unlock, makeKey, type Snapshot } from './archive.ts'
-import { captureDump, completed } from './dump.ts'
+import { unlock, makeKey } from './archive.ts'
+import { provisionBackupKey, defaultKey, databaseSnapshot } from './backup-host.ts'
+import { captureDump, dumpArgs, sealDatabases, restoreDump } from './dump.ts'
+export { dumpArgs, sealDatabases } from './dump.ts'
 import { prepareTrackingDatabase, quarantineTracking } from './tracking-control.ts'
 import {
   preflightRoles,
@@ -23,7 +24,7 @@ import {
   type RecoveryRequest,
 } from './recovery-roles.ts'
 
-export const defaultKey = (i: Installation) => join(dirname(i.home), 'recovery', i.id + '.key')
+export { defaultKey, databaseSnapshot } from './backup-host.ts'
 function postgres(i: Installation, args: string[]) {
   const child = spawn(
     'docker',
@@ -32,39 +33,6 @@ function postgres(i: Installation, args: string[]) {
   )
   child.stderr.resume()
   return child
-}
-type DatabaseName = 'crawl' | 'cf_umami'
-
-export function dumpArgs(database: DatabaseName) {
-  return [
-    'pg_dump',
-    '--no-owner',
-    '--format=custom',
-    '--no-password',
-    ...(database === 'cf_umami' ? ['--no-privileges'] : []),
-    '-U',
-    'postgres',
-    '-d',
-    database,
-  ]
-}
-
-export async function sealDatabases(
-  file: string,
-  key: string,
-  web: string,
-  description: Snapshot,
-  dump: (database: DatabaseName) => ReturnType<typeof captureDump>,
-) {
-  const main = dump('crawl')
-  let tracking: ReturnType<typeof captureDump> | undefined
-  try {
-    if (description.tracking) tracking = dump('cf_umami')
-    await seal(file, key, web, description, main.database, main.finished, tracking)
-  } finally {
-    main.close()
-    tracking?.close()
-  }
 }
 // A disconnected installation retains its Connect side. Check the imported
 // database too, including archives made before this guard was introduced.
@@ -78,19 +46,6 @@ function recoveryStatus(i: Installation) {
   const result = typeof recovery === 'string' ? recovery : ''
   requireRecoveryReady(blocked && (!result || result === 'ok') ? 'connect' : result)
   return status
-}
-export function databaseSnapshot(i: Installation, schema: unknown, at: number): Snapshot {
-  const side = connectSide(i)
-  return {
-    version: i.version,
-    schema: z.int().positive().parse(schema),
-    source: i.id,
-    at,
-    ...(i.agentKeyMode ? { agentKeyMode: i.agentKeyMode } : {}),
-    ...(i.cloud ? { cloud: true } : {}),
-    ...(side ? { connectSide: side } : {}),
-    ...(i.tracking ? { tracking: { id: i.tracking.id, version: i.tracking.version } } : {}),
-  }
 }
 
 export async function backup(i: Installation, file: string, key: string, update?: Installation) {
@@ -127,24 +82,7 @@ export function inactive(id: string) {
     throw new Error('Stop the previous installation first')
 }
 async function restoreDatabase(target: Installation, name: 'crawl' | 'cf_umami', stream: Readable) {
-  const child = postgres(target, [
-    'pg_restore',
-    '--no-password',
-    '--exit-on-error',
-    '--single-transaction',
-    '--no-owner',
-    ...(name === 'crawl' ? ['--role=cf_migrate'] : ['--role=cf_umami_owner', '--no-privileges']),
-    '-U',
-    'postgres',
-    '-d',
-    name,
-  ])
-  child.stdout.resume()
-  try {
-    await Promise.all([completed(child), pipeline(stream, child.stdin)])
-  } finally {
-    if (child.exitCode === null) child.kill()
-  }
+  await restoreDump(name, stream, (args) => postgres(target, args))
 }
 export async function restoreInto(
   home: string,
@@ -201,6 +139,7 @@ export async function restoreInto(
   if (!verifyFor) {
     secureDatabase(target)
     await makeKey(defaultKey(target))
+    await provisionBackupKey(target, defaultKey(target))
     atomicFile(
       marker,
       JSON.stringify({ ...record, epoch: target.epoch, fingerprint: archive.fingerprint }),

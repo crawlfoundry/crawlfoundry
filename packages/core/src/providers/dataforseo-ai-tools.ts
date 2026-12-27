@@ -10,11 +10,12 @@ import {
   type BrandAnswers,
 } from '@crawlfoundry/contracts/ai-tools'
 import { firstMention, verifiedJudgement } from '@crawlfoundry/contracts/ai-tools-report'
+import { belongsTo } from '@crawlfoundry/contracts/documents'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { locationCodes } from './dataforseo-products.ts'
 import { VISIBILITY_MODEL_DEFAULTS } from './visibility-models.ts'
-import { cleanPublicUrl } from './visibility-normalize.ts'
+import { googleSource } from './visibility-normalize.ts'
 
 type Place = Pick<Market, 'market' | 'language'>
 export type AiToolRequest = {
@@ -69,24 +70,23 @@ const hostOf = (value: string | null | undefined) => {
   const parsed = WebsiteDomain.safeParse((value ?? '').toLowerCase().replace(/^www\./u, ''))
   return parsed.success ? parsed.data : null
 }
-const google = (host: string) => host === 'google.com' || host.endsWith('.google.com')
 
-export function readSources(list: readonly RawSource[], max: number): AiSource[] {
+export function readSources(list: readonly RawSource[], max: number, own?: string | null): AiSource[] {
   const seen = new Set<string>()
   const result: AiSource[] = []
+  const sites = new Set<string>()
   for (const entry of list) {
-    // Google wraps some links in a redirect without a readable target. The named
-    // website still counts, its exact page is unknown.
-    const raw = URL.parse(entry.url ?? '')
-    const wrapped = !!raw && raw.pathname === '/goto' && google(raw.hostname.replace(/^www\./u, ''))
-    const url = cleanPublicUrl(entry.url)
-    const domain = hostOf(url ? new URL(url).hostname : wrapped ? entry.domain : null)
-    const page = url ?? `https://${domain}/`
+    const page = googleSource(entry)
+    if (!page) continue
+    const domain = hostOf(new URL(page).hostname)
     if (!domain || domain === 'google.com' || seen.has(page)) continue
     seen.add(page)
+    sites.add(domain)
+    const extra = result.length >= max
+    if (extra && (!own || !belongsTo(domain, own))) continue
     const title = line(entry.title, 300)
-    result.push({ url: page, domain, ...(title && { title }) })
-    if (result.length >= max) break
+    result.push({ url: page, domain, ...(title && { title }), ...(extra && { place: sites.size }) })
+    if (!own && result.length >= max) break
   }
   return result
 }
@@ -145,26 +145,54 @@ export function storedAnswersRequest(
   }
 }
 
+const monthly = z
+  .object({
+    year: z.int().min(2000).max(9999).nullish().catch(null),
+    month: z.int().min(1).max(12).nullish().catch(null),
+    search_volume: count.nullish().catch(null),
+  })
+  .nullable()
+  .catch(null)
+
+function volumes(raw: z.infer<typeof monthly>[] | null | undefined) {
+  const values = (raw ?? []).flatMap((point) => {
+    if (point?.search_volume == null) return []
+    const { year, month } = point
+    const key = year && month ? String(year) + '-' + String(month).padStart(2, '0') : null
+    return [{ key, volume: point.search_volume }]
+  })
+  const recent = values.sort((a, b) => (a.key ?? '').localeCompare(b.key ?? '')).slice(-24)
+  return {
+    months: recent.map(({ volume }) => volume),
+    ...(recent.length && { monthKeys: recent.map(({ key }) => key) }),
+  }
+}
+
 const mention = z.object({
   platform: z.string(),
   question: z.string(),
   answer: z.string().max(2000000).nullish(),
   sources,
   ai_search_volume: count.nullish().catch(null),
-  monthly_searches: z
-    .array(z.object({ year: z.int(), month: z.int().min(1).max(12), search_volume: count.nullable() }))
-    .nullish()
-    .catch(null),
+  monthly_searches: z.array(monthly).nullish().catch(null),
   last_response_at: z.string().nullish(),
 })
 const mentions = z.object({
   total_count: count.nullish(),
   items: z.array(z.unknown()).max(1000).nullish(),
 })
-export function readStoredAnswers(value: unknown): { report: StoredAnswers; partial: boolean } {
+export function readStoredAnswers(
+  value: unknown,
+  domain?: string | null,
+): {
+  report: StoredAnswers
+  partial: boolean
+  unreadable: number
+} {
   const data = mentions.parse(value)
   const items = data.items ?? []
   const rows: StoredAnswer[] = []
+  let unreadable = 0
   const seen = new Set<string>()
   for (const raw of items) {
     const { data: row } = mention.safeParse(raw)
@@ -172,31 +200,37 @@ export function readStoredAnswers(value: unknown): { report: StoredAnswers; part
       row &&
       ({ google: 'google', chat_gpt: 'chatgpt' } as Record<string, 'google' | 'chatgpt'>)[row.platform]
     const question = line(row?.question, 700)
-    if (!row || !engine || !question || seen.has(engine + question)) continue
-    seen.add(engine + question)
+    const answer = answerText(row?.answer, 8000)
+    if (!row || !engine || !question || !answer) {
+      unreadable++
+      continue
+    }
+    if (seen.has(engine + question)) continue
     const at = time(row.last_response_at)
     const parsed = StoredAnswer.safeParse({
       question,
       engine,
       volume: row.ai_search_volume ?? null,
-      months: [...(row.monthly_searches ?? [])]
-        .sort((a, b) => a.year - b.year || a.month - b.month)
-        .slice(-24)
-        .flatMap((month) => (month.search_volume === null ? [] : [month.search_volume])),
+      ...volumes(row.monthly_searches),
       ...(at && { seen: at }),
       // 100 answers share one stored page of at most 2 MB.
-      answer: answerText(row.answer, 8000),
-      sources: readSources(row.sources ?? [], 20),
+      answer,
+      sources: readSources(row.sources ?? [], 20, domain),
     })
-    if (parsed.success) rows.push(parsed.data)
+    if (parsed.success) {
+      seen.add(engine + question)
+      rows.push(parsed.data)
+    } else unreadable++
   }
   return {
     report: {
       type: 'storedAnswers',
+      ...(rows.length < items.length && { skipped: items.length - rows.length }),
       total: Math.max(data.total_count ?? rows.length, rows.length),
       rows,
     },
-    partial: rows.length < items.length,
+    unreadable,
+    partial: unreadable > 0,
   }
 }
 
@@ -509,5 +543,6 @@ export function readJudgement(
     tone: keep(lists.data.tone, shape.tone.element),
     themes: keep(lists.data.themes, shape.themes.element).slice(0, 12),
   }
-  return verifiedJudgement(judgement, data.answers, data.facts.length)
+  const verified = verifiedJudgement(judgement, data.answers, data.facts.length)
+  return Object.values(verified).some((list) => list.length) ? verified : null
 }

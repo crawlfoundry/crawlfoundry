@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import {
+  familiarModel,
   orderable,
   selectionLimit,
   type AgentModelsView,
@@ -10,6 +11,9 @@ import {
 } from '@crawlfoundry/contracts/agent-model-catalog'
 import type { ModelPolicy } from '@crawlfoundry/contracts/agents'
 import { Button, Check, ChoiceCard, Field, Notice, Select } from '@crawlfoundry/ui'
+import { useAgentCommands } from './action-api.ts'
+import { useCommand } from './evidence.tsx'
+import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
 import type { Label } from './messages.ts'
 import './agent-models.css'
@@ -20,14 +24,15 @@ import './agent-models.css'
 export type TeamModel = { id: string; name: string; model: ModelPolicy }
 type Shared = { view: AgentModelsView; disabled?: boolean | undefined }
 
-const auto: ModelPolicy = { policy: 'auto' }
-const fixedTo = (model: string): ModelPolicy => ({
+export const auto: ModelPolicy = { policy: 'auto' }
+export const fixedTo = (model: string): ModelPolicy => ({
   policy: 'fixed',
   fixedModel: { provider: 'crawlfoundry', model },
 })
-const optionOf = (view: AgentModelsView, model: string) => view.options.find((o) => o.model === model)
-export const modelName = (view: AgentModelsView, model: string) =>
-  optionOf(view, model)?.name ?? model.split('/').pop() ?? model
+export const optionOf = (view: AgentModelsView, model: string) =>
+  view.options.find((o) => o.model === model)
+export const modelName = (view: AgentModelsView | null | undefined, model: string) =>
+  (view && optionOf(view, model)?.name) ?? model.split('/').pop() ?? model
 
 // A fixed model counts only while the selection contains it.
 export function fixedModel(selection: ModelSelection, policy: ModelPolicy) {
@@ -35,9 +40,15 @@ export function fixedModel(selection: ModelSelection, policy: ModelPolicy) {
   const { model } = policy.fixedModel
   return selection.models.includes(model) ? model : undefined
 }
+// The model a saved agent keeps. Automatic leaves a fixed model alone.
+export function keptModel(selection: ModelSelection, policy: ModelPolicy) {
+  if (selection.policy === 'chosen') return fixedModel(selection, policy)
+  if (policy.policy === 'auto') return undefined
+  const { provider, model, connectionId } = policy.fixedModel
+  return provider === 'crawlfoundry' && !connectionId ? model : undefined
+}
 export const storesInput = (option: ModelOption) => option.storage.kind !== 'none'
-const accepted = (selection: ModelDraft) =>
-  selection?.policy === 'chosen' ? (selection.stored ?? []) : []
+const accepted = (selection: ModelDraft) => selection?.stored ?? []
 // The server knows the saved selection. A consent given here counts at once.
 const stateOf = (option: ModelOption, selection: ModelDraft): ModelState =>
   option.state === 'storage_changed' && accepted(selection).includes(option.model)
@@ -55,7 +66,7 @@ const free = (view: AgentModelsView, selection: ModelSelection) =>
   (selection.policy === 'chosen'
     ? usable(view, selection)
     : view.options.filter((o) => o.state === 'offered')
-  ).filter((o) => !storesInput(o))
+  ).filter((o) => familiarModel(o.model) && !storesInput(o) && o.state === 'offered')
 // The next selection. Ticking a model is the consent to the note next to it.
 function choose(view: AgentModelsView, models: string[], before: ModelDraft): ModelDraft {
   if (!models.length) return null
@@ -65,6 +76,46 @@ function choose(view: AgentModelsView, models: string[], before: ModelDraft): Mo
     return had.includes(model) ? accepted(before).includes(model) : !!option && storesInput(option)
   })
   return { policy: 'chosen', models, ...(stored.length && { stored }) }
+}
+
+const same = (a: ModelSelection, b: ModelSelection) => JSON.stringify(a) === JSON.stringify(b)
+// The selection to save so that one agent may use this model, or automatic without one.
+// Saving is the consent to the note next to the model, and to no other. Undefined while
+// the model cannot be chosen. `others` are the models the rest of the team is fixed to.
+export function selectionFor(
+  view: AgentModelsView,
+  model: string | undefined,
+  { old, others }: { old: string | undefined; others: readonly string[] },
+): ModelSelection | undefined {
+  const { selection, canManage } = view
+  const option = model === undefined ? undefined : optionOf(view, model)
+  const open = option && (orderable(option.state) || option.state === 'storage_changed')
+  if (model !== undefined && !open) return undefined
+  if (model === undefined && !free(view, selection).length) return undefined
+  const given = accepted(selection)
+  const asks = !!option && storesInput(option) && !given.includes(option.model)
+  let next: ModelSelection = selection
+  if (selection.policy === 'auto') {
+    // The consent leaves with the last agent that works with the model.
+    const stored = given.filter((name) => name === model || others.includes(name))
+    if (asks) stored.push(option.model)
+    next = { policy: 'auto', ...(stored.length && { stored }) }
+  } else if (option) {
+    let { models } = selection
+    if (!models.includes(option.model)) {
+      if (models.length < selectionLimit) models = [...models, option.model]
+      else if (old && !others.includes(old))
+        models = models.map((name) => (name === old ? option.model : name))
+      else return undefined
+    }
+    const stored = given.filter((name) => models.includes(name))
+    if (asks) stored.push(option.model)
+    next = { policy: 'chosen', models, ...(stored.length && { stored }) }
+  }
+  if (canManage || same(next, selection)) return next
+  // Whoever manages only some websites may choose from what the team already uses.
+  const narrow = option && selection.policy === 'chosen' && !selection.models.includes(option.model)
+  return asks || narrow ? undefined : selection
 }
 
 // The policy to save. A model outside the selection becomes automatic.
@@ -103,7 +154,7 @@ export const agentsWithoutModel = (
     ? team.filter((a) => !fixedModel(selection, a.model))
     : []
 
-function useModelText() {
+export function useModelText() {
   const { t, locale } = usePage()
   const money = (cents: number) =>
     new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' }).format(cents / 100)
@@ -112,16 +163,22 @@ function useModelText() {
   return {
     t,
     list,
+    // For a list, where the whole note would not fit.
+    keeps: ({ storage }: ModelOption) =>
+      storage.kind === 'kept'
+        ? t('amKeepsDays', { n: storage.days })
+        : storage.kind === 'abuse'
+          ? t('amKeepsAbuse')
+          : undefined,
     price: (o: ModelOption) =>
       o.typicalRunMilliCents < 1000
         ? t('amPriceSmall', { price: money(1) })
         : t('amPrice', { price: money(Math.ceil(o.typicalRunMilliCents / 1000)) }),
-    storage: ({ storage }: ModelOption) =>
-      storage.kind === 'kept'
-        ? t('amStoresDays', { n: storage.days })
-        : storage.kind === 'abuse'
-          ? t('amStoresAbuse')
-          : '',
+    storage: ({ storage, operators, maker }: ModelOption) => {
+      const names = operators?.length ? list(operators) : maker
+      if (storage.kind === 'kept') return t('amStoresDays', { operators: names, n: storage.days })
+      return storage.kind === 'abuse' ? t('amStoresAbuse', { operators: names }) : ''
+    },
     place: ({ place }: ModelOption) => {
       const names = place.countries.map((code) => regions.of(code) ?? code)
       if (!names.length) return t('amSeat', { countries: t('amUnknown') })
@@ -142,7 +199,36 @@ export function useModelSummary() {
   }
 }
 
-const tiers: [ModelTier, Label, Label][] = [
+const stateText: Record<Exclude<ModelState, 'offered'>, Label> = {
+  superseded: 'amOldShort',
+  withdrawn: 'amGoneShort',
+  blocked: 'amBlockedShort',
+  too_expensive: 'amCostlyShort',
+  price_changed: 'amPriceShort',
+  storage_changed: 'amStoreShort',
+}
+// How a row names the model of an agent: the full name and, in a few words, what is new.
+export function useModelLine() {
+  const { t } = usePage()
+  return (view: AgentModelsView, policy: ModelPolicy, strategist: boolean) => {
+    const model = keptModel(view.selection, policy)
+    if (!model) {
+      // Only the strategist has one model on automatic. The others follow the task.
+      const now = strategist && view.strategistModel
+      const news = now ? t('amNow', { model: modelName(view, now) }) : undefined
+      return { name: t('agAuto'), news, stopped: false }
+    }
+    const option = optionOf(view, model)
+    const state = option?.state ?? 'withdrawn'
+    const stopped = !orderable(state)
+    const next = option?.successor && t('amNew', { model: modelName(view, option.successor) })
+    const why = state !== 'offered' && (stopped || !next) && t(stateText[state])
+    const news = [why, next].filter(Boolean).join(' · ') || undefined
+    return { name: modelName(view, model), news, stopped }
+  }
+}
+
+export const tiers: [ModelTier, Label, Label][] = [
   ['strong', 'amStrong', 'amStrongHint'],
   ['balanced', 'amBalanced', 'amBalancedHint'],
   ['cheap', 'amCheap', 'amCheapHint'],
@@ -150,6 +236,25 @@ const tiers: [ModelTier, Label, Label][] = [
 
 // `null` stands for the choice "yourself" before the first model is ticked.
 export type ModelDraft = ModelSelection | null
+
+export function StorageRule() {
+  const { t, data } = usePage()
+  const { allowStorage } = useAgentCommands()
+  const command = useCommand('allow-model-storage')
+  return (
+    <Notice
+      title={t('amStorageBlocked')}
+      description={command.error ? t(errorLabel(command.error)) : undefined}
+      action={
+        data.directory?.operator && (
+          <Button disabled={command.busy} onClick={() => command.run(allowStorage)}>
+            {t('amAllowStorage')}
+          </Button>
+        )
+      }
+    />
+  )
+}
 
 export function ModelPool({
   view,
@@ -178,7 +283,8 @@ export function ModelPool({
           title={t('amAuto')}
           description={t('amAutoHint')}
           checked={!own}
-          change={() => change({ policy: 'auto' })}
+          // The saved choice keeps the consents that belong to it.
+          change={() => change(view.selection.policy === 'auto' ? view.selection : { policy: 'auto' })}
         />
         <ChoiceCard
           name={name}
@@ -188,6 +294,7 @@ export function ModelPool({
           change={() => pick(last)}
         />
       </div>
+      {own && view.storageBlocked && <StorageRule />}
       {own && <ModelList view={view} value={value} pick={pick} team={team} />}
     </fieldset>
   )
@@ -209,7 +316,7 @@ function ModelList({
   const [query, setQuery] = useState('')
   const wanted = query.trim().toLowerCase()
   const listed = view.options.filter(
-    (o) => ['offered', 'storage_changed'].includes(o.state) || models.includes(o.model),
+    (o) => ['offered', 'storage_changed', 'price_changed'].includes(o.state) || models.includes(o.model),
   )
   const groups = tiers
     .map(([tier, title, hint]) => ({
@@ -245,9 +352,13 @@ function ModelList({
                 return (
                   <div key={option.model} className="am-row">
                     <Check
-                      label={option.name}
+                      label={
+                        option.state === 'superseded'
+                          ? t('amReplaced', { model: option.name })
+                          : option.name
+                      }
                       checked={checked}
-                      disabled={full && !checked}
+                      disabled={!checked && (full || option.state === 'price_changed')}
                       change={(on) =>
                         pick(
                           choose(
@@ -262,7 +373,11 @@ function ModelList({
                     />
                     <span className="sub am-info">
                       {option.maker} · {place(option)}
+                      {option.model === view.defaultModel && <> · {t('amRecommended')}</>}
                     </span>
+                    {option.state === 'price_changed' && (
+                      <span className="am-info">{t('amWaitInfo')}</span>
+                    )}
                     {storesInput(option) && <span className="am-info am-stores">{storage(option)}</span>}
                     <span className="sub am-price">
                       <span className="sr">{t('amPriceLabel')} </span>
@@ -304,7 +419,7 @@ function useChoices({ view, selection }: Choices) {
     { value: 'auto', label: t(free(view, selection).length ? 'amAuto' : 'amPick') },
     ...usable(view, selection).map((o) => ({
       value: o.model,
-      label: o.name,
+      label: o.state === 'superseded' ? t('amReplaced', { model: o.name }) : o.name,
     })),
   ]
 }
@@ -320,7 +435,10 @@ export function AgentModelSelect({
   const { t } = usePage()
   const choices = useChoices(shared)
   const { view, selection, disabled = false } = shared
-  if (selection.policy === 'auto') return <span className="sub">{t('amAuto')}</span>
+  if (selection.policy === 'auto') {
+    const kept = keptModel(selection, value)
+    return <span className="sub">{kept ? modelName(view, kept) : t('amAuto')}</span>
+  }
   const model = fixedModel(selection, value)
   const option = model ? optionOf(view, model) : undefined
   const state = model && (option ? stateOf(option, selection) : 'withdrawn')
@@ -436,8 +554,8 @@ export function ModelSuccessor({
               (same
                 ? `${next.name} ${t('amSamePrice')}. `
                 : t('amNextInfo', { model: next.name, price: price(next) }) + ' ')}
-            {next && storesInput(next) && storage(next) + '. '}
-            {state === 'storage_changed' && storage(old) + '. '}
+            {next && storesInput(next) && storage(next) + ' '}
+            {state === 'storage_changed' && storage(old) + ' '}
             {info}
           </>
         }

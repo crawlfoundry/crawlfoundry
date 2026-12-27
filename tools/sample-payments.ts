@@ -42,21 +42,28 @@ export function samplePolar() {
       .map((entry) => entry.split(';')[0])
       .join('; ')
     const { identity } = Dashboard.parse(await (await send('dashboard', { cookie })).json())
+    const headers = { cookie, 'X-Crawl-Session': identity.session }
+    const id = randomUUID()
+    const saved = PaymentAccountResult.parse(
+      await (
+        await send('operator/payments/account', headers, {
+          id,
+          provider: 'polar',
+          mode: 'test',
+          version: 0,
+          key: sim.key,
+          product: sim.product,
+        })
+      ).json(),
+    )
+    if (saved.result !== 'ok') throw new Error('The sample payment provider could not be saved')
     const { result } = PaymentAccountResult.parse(
       await (
-        await send(
-          'operator/payments/account',
-          { cookie, 'X-Crawl-Session': identity.session },
-          {
-            id: randomUUID(),
-            provider: 'polar',
-            mode: 'test',
-            version: 0,
-            enable: true,
-            key: sim.key,
-            product: sim.product,
-          },
-        )
+        await send('operator/payments/command', headers, {
+          action: 'enable',
+          id,
+          version: saved.board.accounts[0]!.version,
+        })
       ).json(),
     )
     if (result !== 'ok') throw new Error('The sample payment provider could not be set up')

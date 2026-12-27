@@ -9,7 +9,8 @@ import {
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { areaScheduleService, changeModule, visibilityService } from '@crawlfoundry/core'
 import { documentRoutes } from '../../apps/server/src/routes/documents.ts'
-import { setup } from '../setup.ts'
+import { areaDispatch } from '@crawlfoundry/database'
+import { setSetupModules, setup } from '../setup.ts'
 import { exampleRates } from '../keyword-orders.ts'
 
 const day = 86400000
@@ -27,6 +28,78 @@ const baseConfig = (): AreaGridConfig =>
     devices: ['mobile'],
     depth: 10,
   })
+
+await test('editing a monthly grid keeps its calendar day across a short month', async () => {
+  await using t = await setup()
+  const { a, owner, org } = t.fixture
+  const rates = exampleRates({ validUntil: Date.now() + 90 * day })
+  const service = areaScheduleService(t.app, () => rates)
+  await t.admin.query('UPDATE billing.wallet SET balance=5000 WHERE organization_id=$1', [org])
+  const plan = {
+    config: baseConfig(),
+    cadence: 'monthly' as const,
+    maximumRuns: 12,
+    capPerRunCents: null,
+    capTotalCents: null,
+  }
+  const { item } = await service.change(owner, a, { ...plan, action: 'save', firstAt: null })
+  assert.ok(item)
+  const anchor = Date.UTC(2026, 0, 31, 8, 30)
+  const { rows } = await t.admin.query<{ due: string }>(
+    `UPDATE jobs.area_schedule SET first_at=$2,
+       next_at=jobs.campaign_after($2,cadence,$3),state='active'
+     WHERE workspace_id=$1 AND id=$4 RETURNING next_at AS due`,
+    [a, anchor, Date.now() + day, item.id],
+  )
+  const firstAt = Number(rows[0]!.due)
+  const edit = { ...plan, config: { ...baseConfig(), radiusM: 3000 }, firstAt }
+  const quote = await service.preview(owner, a, edit)
+  assert.ok(quote.offerId)
+  const { id, version } = item
+  const saved = await service.change(owner, a, { ...edit, action: 'save', id, version })
+  assert.ok(saved.item)
+  assert.equal(saved.item.firstAt, firstAt)
+  const active = await service.change(owner, a, {
+    action: 'activate',
+    id,
+    version: saved.item.version,
+    firstAt,
+    maximumRuns: plan.maximumRuns,
+    offerId: quote.offerId,
+    priceVersion: quote.priceVersion!,
+    maximumCents: quote.maximumCents!,
+    totalCents: quote.totalCents!,
+    externalUsd: quote.externalUsd,
+    totalExternalUsd: quote.totalExternalUsd,
+    confirmed: true,
+  })
+  assert.ok(active.item)
+  assert.equal(active.item.nextAt, firstAt)
+  assert.equal(active.item.firstAt, anchor)
+  const dates = await t.admin.query<{ due: string }>(
+    `SELECT jobs.campaign_after(first_at,cadence,at_ms) AS due
+     FROM jobs.area_schedule CROSS JOIN unnest($3::bigint[]) at_ms
+     WHERE workspace_id=$1 AND id=$2 ORDER BY at_ms`,
+    [a, id, [anchor, Date.UTC(2026, 1, 28, 8, 30)]],
+  )
+  assert.deepEqual(
+    dates.rows.map(({ due }) => Number(due)),
+    [Date.UTC(2026, 1, 28, 8, 30), Date.UTC(2026, 2, 31, 8, 30)],
+  )
+  const worker = await t.worker()
+  await using cleanup = new AsyncDisposableStack()
+  cleanup.defer(() => worker.close())
+  await t.admin.query('UPDATE jobs.area_schedule SET simulated=false,next_at=$2 WHERE id=$1', [
+    id,
+    Date.now() - 60000,
+  ])
+  await setSetupModules(t, owner, ['keywords'])
+  const target = { id, workspaceId: a, organizationId: org }
+  assert.deepEqual(await areaDispatch.due(worker), [])
+  assert.equal(await areaDispatch.claim(worker, target, rates), null)
+  const grid = await t.admin.query('SELECT state,admitted FROM jobs.area_schedule WHERE id=$1', [id])
+  assert.deepEqual(grid.rows, [{ state: 'active', admitted: 0 }])
+})
 
 await test('area schedules persist, preview pricing with existing rates, enforce budget caps and isolate tenants', async () => {
   await using t = await setup()

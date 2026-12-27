@@ -1,13 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ActionMenu, Button, EmptyState, GhostList, Icon, Notice, Panel } from '@crawlfoundry/ui'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import type { GithubAccounts } from '@crawlfoundry/contracts/repository'
-import { AgentProblem } from './agents-dialogs.tsx'
+import { AgentProblem } from './agent-problem.tsx'
 import { when } from './agents-labels.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import { useCommand } from './evidence.tsx'
 import { ResultPanel } from './feature-state.tsx'
 import type { OrganizationPage } from './organization-context.ts'
+import { ProviderLink } from './provider-link.tsx'
+import { serviceLinks } from './provider-links.ts'
 import {
   useAccountCommands,
   useGithubAccounts,
@@ -22,7 +24,7 @@ import { RepositoryFailed } from './repository-connect.tsx'
 
 const problems = {
   ready: null,
-  all: ['gkAll', 'gkAtGithub'],
+  all: null,
   ending: ['gkEnding', 'gkRetry'],
   gone: ['gkGone', 'gkReconnect'],
   lost: ['gkLost', 'gkReconnect'],
@@ -79,15 +81,27 @@ function Remove({ team, account, close }: { team: Organization; account: Account
         <p>{t('gkRemoveFree')}</p>
       )}
       <p className="sub">{t('gkRemoveGithub')}</p>
+      <div className="gp-links">
+        <ProviderLink t={t} to={serviceLinks.github} page="grants" />
+      </div>
     </Frame>
   )
 }
+
+// The website whose window was open on the way to GitHub. It opens again afterwards.
+const origin = 'github-site'
 
 // The project of one website. Its own state decides what the window offers. Without the
 // service there is nothing to choose, so it shows what is stored and what helps.
 function SiteProject({ place, team, close }: { place: Place; team: Organization; close: () => void }) {
   const { t } = useSessionPage()
   const query = useRepositoryOf(place)
+  const { workspaceId } = place
+  useEffect(() => {
+    sessionStorage.setItem(origin, workspaceId)
+    // Leaving for GitHub does not run this, closing the window does.
+    return () => sessionStorage.removeItem(origin)
+  }, [workspaceId])
   if (query.data)
     return (
       <RepositoryDialog
@@ -224,9 +238,13 @@ function Accounts({
 }) {
   const { t, locale } = useSessionPage()
   const name = useName()
-  const [open, show] = useState<Open | undefined>(
-    result === 'invite' && view.canManage && view.service === 'ready' ? { kind: 'invite' } : undefined,
-  )
+  const placeOf = (id: string) => places.find((row) => row.workspaceId === id)
+  const [open, show] = useState<Open | undefined>(() => {
+    if (view.service !== 'ready') return undefined
+    if (result === 'invite' && view.canManage) return { kind: 'invite' }
+    const place = result === 'choose' && placeOf(sessionStorage.getItem(origin) ?? '')
+    return place ? { kind: 'site', place } : undefined
+  })
   const command = useCommand('github-accounts')
   const { remove, withdraw } = useAccountCommands(team)
   const [first] = places
@@ -234,7 +252,6 @@ function Accounts({
   const close = () => show(undefined)
   const ready = view.service === 'ready'
   const outage = useOutage(view, false)
-  const placeOf = (id: string) => places.find((row) => row.workspaceId === id)
   const connected = new Map(
     view.accounts.flatMap((account) =>
       account.sites.map((site) => [site.workspaceId, { account, site }]),
@@ -268,7 +285,7 @@ function Accounts({
   const notices = (
     <>
       <RepositoryFailed />
-      {result === 'choose' && view.accounts.some((account) => account.state === 'ready') && (
+      {result === 'choose' && view.accounts.some((account) => !problems[account.state]) && (
         <Notice title={t('ghLinked')} />
       )}
       {result === 'taken' && (
@@ -374,7 +391,7 @@ function Accounts({
                 <ActionMenu
                   label={t('gkActions', { name: name(account) })}
                   items={[
-                    ...(ready && account.state === 'ready'
+                    ...(ready && !problems[account.state]
                       ? [
                           {
                             id: 'github',

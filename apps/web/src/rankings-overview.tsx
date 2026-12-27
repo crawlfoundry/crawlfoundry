@@ -7,6 +7,7 @@ import type {
   RankingSummary,
   RankingTimeline,
 } from '@crawlfoundry/contracts/rankings'
+import { LoadProblem } from './evidence.tsx'
 import { usePage, type Search } from './context.ts'
 import { rangeName } from './period-range.ts'
 import { CompetitorCard, Delta, MoversCard, RowChange, dayLabel, weightedBy } from './rankings-cards.tsx'
@@ -33,14 +34,11 @@ type State = Omit<Point, 'day' | 'never'>
 export function Overview({
   r,
   summary,
-  depth,
   open,
   openKeyword,
 }: {
   r: Rankings
   summary: RankingSummary
-  // The depth of the newest measurement, for what "not ranking" means.
-  depth: number
   open: (rows: RankingRow[], index: number) => void
   openKeyword: (keyword: { id: string; phrase: string }) => void
 }) {
@@ -61,9 +59,9 @@ export function Overview({
     })
   return (
     <>
-      <Histories r={r} summary={summary} depth={depth} points={points} loading={!timeline.data} />
+      <Histories r={r} summary={summary} points={points} timeline={timeline} />
       <div className="rk-cards rk-ov-row">
-        <Distribution r={r} points={points} loading={!timeline.data} pick={keywordsTab} />
+        <Distribution r={r} points={points} timeline={timeline} pick={keywordsTab} />
         <Demand summary={summary} />
         <section className="panel rk-card rk-ov-scatter">
           <header className="panel-title">
@@ -73,10 +71,10 @@ export function Overview({
         </section>
       </div>
       <div className="rk-ov-pair">
-        <CompetitorCard r={r} metric="visibility" data={rivals.data} />
+        <CompetitorCard r={r} metric="visibility" query={rivals} />
         <MoversCard
           r={r}
-          movers={movers.data}
+          query={movers}
           active={undefined}
           filter={(kind) => keywordsTab({ rkShow: kind })}
           open={open}
@@ -125,15 +123,13 @@ type History = {
 function Histories({
   r,
   summary,
-  depth,
   points,
-  loading,
+  timeline,
 }: {
   r: Rankings
   summary: RankingSummary
-  depth: number
   points: Point[]
-  loading: boolean
+  timeline: ReturnType<typeof useTimeline>
 }) {
   const { t, locale } = usePage()
   const [hover, setHover] = useState<number>()
@@ -144,6 +140,11 @@ function Histories({
   const before = (day: string) =>
     earlier.get(new Date(Date.parse(day) - length * 86400000).toISOString().slice(0, 10))
   const weighted = weightedBy(summary)
+  const unavailable =
+    weighted &&
+    r.compare &&
+    previous.data?.points.length &&
+    previous.data.points.every((p) => p.visibilityVolume === null)
   const now = summary.current
   // Keywords measured for the first time join the figure, so a change counts the others only.
   const ends = summary.comparison
@@ -178,7 +179,7 @@ function Histories({
       now: weighted ? now.visibilityVolume : now.visibility,
       better: 1,
       digits: 1,
-      sub: t(weighted ? 'rkWeighted' : 'rkUnweighted'),
+      sub: t(unavailable ? 'rkPreviousNoVolume' : weighted ? 'rkWeighted' : 'rkUnweighted'),
     },
     {
       id: 'top10',
@@ -206,11 +207,20 @@ function Histories({
       better: -1,
       digits: 0,
       sub: t('rkOfMeasured', { count: now.measured }),
-      hint: t('rkNotFoundHint', { depth }),
+      hint: t('rkNotFoundHint', { full: now.notFound, shallow: now.beyond }),
     },
   ]
   const tick = dayLabel(locale, r.range === '12m' || r.range === '16m')
   const day = hover === undefined ? undefined : points[hover]
+  const failed = timeline.isError ? timeline : r.compare && previous.isError ? previous : undefined
+  if (failed)
+    return (
+      <section className="panel rk-histories" aria-label={t('rkHistories')}>
+        <div className="rk-histories-problem">
+          <LoadProblem query={failed} />
+        </div>
+      </section>
+    )
   return (
     <section className="panel rk-histories" aria-label={t('rkHistories')}>
       {items.map((item) => {
@@ -238,7 +248,7 @@ function Histories({
                 <Delta value={change} digits={item.digits} />
               </span>
             </header>
-            {loading ? (
+            {!timeline.data || (r.compare && !previous.data) ? (
               <Loading label={t('loading')} />
             ) : (
               <TimeChart
@@ -317,12 +327,12 @@ function condense(points: Point[]) {
 function Distribution({
   r,
   points,
-  loading,
+  timeline,
   pick,
 }: {
   r: Rankings
   points: Point[]
-  loading: boolean
+  timeline: ReturnType<typeof useTimeline>
   pick: (patch: Partial<Search>) => void
 }) {
   const { t, locale } = usePage()
@@ -368,7 +378,9 @@ function Distribution({
           {count > 0 && count < points.length ? ' · ' + t('rkDistCondensed', { count }) : ''}
         </span>
       </header>
-      {loading ? (
+      {timeline.isError ? (
+        <LoadProblem query={timeline} />
+      ) : !timeline.data ? (
         <Loading label={t('loading')} />
       ) : !latest ? (
         <p className="sub rk-empty-list">{t('rkNoTimeline')}</p>
@@ -416,14 +428,19 @@ function Distribution({
                       className={
                         'rk-dist-bar heat-' +
                         heatOf(part.kind) +
-                        (hover?.index === i && hover.kind === part.kind ? ' on' : '')
+                        (hover?.index === i && hover.kind === part.kind ? ' on' : '') +
+                        (i === count - 1 ? '' : ' past')
                       }
                       x={left(i)}
                       y={part.y}
                       width={bar}
                       height={Math.max(1, part.h - 1)}
                       onPointerEnter={() => setHover({ index: i, kind: part.kind })}
-                      onClick={() => pick(classes.find(([k]) => k === part.kind)![2])}
+                      onClick={
+                        i === count - 1
+                          ? () => pick(classes.find(([k]) => k === part.kind)![2])
+                          : undefined
+                      }
                     />
                     {part.h >= 16 && bar >= 26 && (
                       <text
@@ -670,7 +687,7 @@ function TopKeywords({
         />
       </header>
       {table.isError ? (
-        <p className="sub rk-empty-list">{t('rkNoRows')}</p>
+        <LoadProblem query={table} />
       ) : !table.data ? (
         <Loading label={t('loading')} />
       ) : (
@@ -755,7 +772,7 @@ function TopPages({ r, all }: { r: Rankings; all: () => void }) {
         <h2>{t('rkTopPages')}</h2>
       </header>
       {groups.isError ? (
-        <p className="sub rk-empty-list">{t('rkGroupEmpty')}</p>
+        <LoadProblem query={groups} />
       ) : !groups.data ? (
         <Loading label={t('loading')} />
       ) : (

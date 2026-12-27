@@ -176,7 +176,8 @@ function readReceipt(
 }
 
 export type AppReading =
-  { state: 'pending' } | { state: 'complete'; answer: visibilityApp.AppAnswer; issue: 'empty' | null }
+  | { state: 'pending' }
+  | { state: 'complete'; answer: visibilityApp.AppAnswer; issue: 'empty' | 'invalid' | null }
 const pending = { state: 'pending' } as const
 
 const page = scraped.extend({
@@ -197,7 +198,9 @@ function readAnswer(
   if (body.status_code !== 20000 || body.tasks?.length !== 1 || row.status_code !== 20000) return pending
   const order = described(row.data, provider, queue, question)
   if (!order || row.id !== question.providerId || row.result?.length !== 1) return pending
-  const result = page.parse(row.result[0])
+  const result = page.safeParse(row.result[0]).data
+  if (!result || result.markdown === undefined)
+    return { state: 'complete', answer: { receipt: { provider } }, issue: 'invalid' }
   const observed = Date.parse((result.datetime ?? '').replace(' +00:00', 'Z').replace(' ', 'T'))
   const receipt = {
     provider,

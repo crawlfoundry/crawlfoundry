@@ -13,6 +13,7 @@ import { needsSetup } from '@crawlfoundry/core'
 import { issueCode } from '@crawlfoundry/database/operator'
 import { labBrowser } from '../apps/lab/src/measure.ts'
 import { upgradeDeveloper } from './developer-update.ts'
+import { developerBackups } from './developer-backup.ts'
 import { developer } from './local.ts'
 import { freePort, LocalPostgresError } from './postgres.ts'
 
@@ -206,6 +207,11 @@ async function run() {
   })
   try {
     await using app = await developer(join(home, 'postgres'), 3101)
+    await using backups = await developerBackups(home, app).catch(() => {
+      console.warn('Automatic backups unavailable. Check the recovery key and storage.')
+      return undefined
+    })
+    void backups
     await rm(command, { force: true })
     const controller = new AbortController()
     for (const signal of ['SIGINT', 'SIGTERM'] as const)

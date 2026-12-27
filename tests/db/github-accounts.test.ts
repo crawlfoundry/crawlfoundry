@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import type { Principal } from '@crawlfoundry/database'
+import { sqlState, type Principal } from '@crawlfoundry/database'
 import { sql } from 'drizzle-orm'
 import { site } from './action-agent-fixture.ts'
 import { setup } from '../setup.ts'
@@ -211,11 +211,18 @@ await test('an organization works with several GitHub accounts', async (suite) =
     assert.deepEqual(await chosen(owner, 1), [11, 12])
     await level('read')
   })
-  await suite.test('an account that shares everything locks only itself', async () => {
+  await suite.test('all offers confirmed projects only to authorized people', async () => {
+    assert.equal(await confirm(owner, a, 3, 'cafe-linde', [], true), 'stored')
+    assert.deepEqual(await chosen(owner, 3), [])
     assert.equal(await confirm(owner, a, 3, 'cafe-linde', [31], true), 'stored')
     const view = await accounts(owner, org)
     assert.equal(view?.accounts.find((x) => x.installationId === 3)?.state, 'all')
-    assert.deepEqual(view?.projects.map((p) => p.installationId).sort(), [1, 1, 2])
+    assert.deepEqual(view?.projects.map((p) => p.installationId).sort(), [1, 1, 2, 3])
+    await assert.rejects(connect(editor, a, org, 3, 31, 2), forbidden)
+    await assert.rejects(connect(other, c, foreignOrg, 3, 31, 0), forbidden)
+    await assert.rejects(connect(owner, a, org, 3, 32, 2), forbidden)
+    await confirm(owner, a, 3, 'cafe-linde', [32])
+    assert.deepEqual(await chosen(owner, 3), [32])
     await assert.rejects(connect(owner, a, org, 3, 31, 2), forbidden)
   })
   await suite.test(
@@ -229,6 +236,15 @@ await test('an organization works with several GitHub accounts', async (suite) =
       assert.equal((await accounts(owner, org))?.links.length, 1)
       assert.equal(await accept('wrong', 4, 'client', [41]), 'expired')
       assert.equal(await accept('one', 4, 'client', []), 'empty')
+      // Whoever shares everything hands over exactly one project.
+      const several = JSON.stringify([41, 42].map((id) => project(id, 'client')))
+      await assert.rejects(
+        guest(
+          sql`SELECT app.accept_github(${digest('one')},4,'client','person',${several}::jsonb,true)`,
+        ),
+        (error: unknown) => sqlState(error) === '42501',
+      )
+      assert.deepEqual(await chosen(owner, 4), [])
       await confirm(owner, a, 4, 'client', [42])
       assert.equal(await accept('one', 4, 'client', [41]), 'shared')
       // Neither the link nor a later sign-in of its sender replaces the other list.

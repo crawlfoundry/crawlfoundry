@@ -14,7 +14,7 @@ import {
   runService,
   startAudit,
 } from '@crawlfoundry/core'
-import { platformModels, schedulePass, type ModelGateway } from '@crawlfoundry/core/agent-loop'
+import { schedulePass, type ModelGateway } from '@crawlfoundry/core/agent-loop'
 import { agents } from '@crawlfoundry/database'
 import { pricing, schedulerStore } from '../../apps/worker/src/agent/store.ts'
 import { aiCheck } from '../capabilities/ai-visibility.ts'
@@ -358,9 +358,8 @@ await test('an agent run can be stopped before its model is called', async () =>
   const runs = runService(t.app)
   await t.start(t.lead)
   const models: ModelGateway = {
-    available: () => [
-      { ...platformModels.find((m) => m.model === t.model)!, provider: 'crawlfoundry', available: true },
-    ],
+    available: () => [],
+    eurPerUsd: () => '1',
     open: () => assert.fail('No model call'),
   }
   await schedulePass({

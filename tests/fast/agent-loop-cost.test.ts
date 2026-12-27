@@ -1,6 +1,17 @@
+import { ProviderResponse } from '@crawlfoundry/core/providers'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { RunBudget, roleSpecs, runAgent } from '@crawlfoundry/core/agent-loop'
+import { randomUUID } from 'node:crypto'
+import { AgentRunId } from '@crawlfoundry/contracts/agents'
+import {
+  linkedAgents,
+  reconcileConnect,
+  playbookVersion,
+  openRouterChat,
+  RunBudget,
+  roleSpecs,
+  runAgent,
+} from '@crawlfoundry/core/agent-loop'
 import {
   agentCard,
   brief,
@@ -144,6 +155,78 @@ await test('only a confirmed unbilled rejection permits another call', async () 
   }
 })
 
+await test('OpenRouter pre-execution failures settle once, a server error keeps the hold', async () => {
+  const agent = agentCard('maker', 'content_maker')
+  for (const [status, reason] of [
+    [402, 'provider_balance'],
+    [401, 'provider_access'],
+    [403, 'provider_access'],
+    [429, 'provider_busy'],
+    [400, 'model_unavailable'],
+    [404, 'model_unavailable'],
+    [422, 'model_unavailable'],
+    [503, null],
+  ] as const) {
+    const { store, state, runId } = fakeStore({
+      agent,
+      team: [agent],
+      tasks: [],
+      info: { maximumCents: 120, priceVersion: 1 },
+    })
+    let calls = 0
+    const { deps, meter } = fakeModels(() => assert.fail('Unexpected fallback'))
+    const open = deps.models.open.bind(deps.models)
+    deps.models.open = (choice) => {
+      const model = open(choice)!
+      const client = openRouterChat({ price: model.price, apiKey: 'fixture' }, () => {
+        calls++
+        return Promise.reject(new ProviderResponse(status))
+      })
+      return { ...model, client }
+    }
+    const result = await runAgent(runId, { store, ...deps })
+    assert.equal(calls, status === 429 ? 2 : 1)
+    assert.equal(meter.settled, 0)
+    assert.equal(meter.refs.size, reason ? 0 : 1)
+    assert.equal(state.settles.length, reason ? 1 : 0)
+    if (!reason) assert.equal(result.status, 'acceptance_unknown')
+    else {
+      assert.ok(result.status === 'settled')
+      assert.deepEqual([result.state, result.failure, result.chargedCents], ['failed', reason, 0])
+    }
+  }
+})
+
+await test('one busy response preserves paid work and settles each call once', async () => {
+  const agent = agentCard('maker', 'content_maker')
+  const t = task(brief(agent))
+  const { store, state, runId } = fakeStore({
+    agent,
+    team: [agent],
+    tasks: [t],
+    info: { maximumCents: 120, priceVersion: 1 },
+  })
+  const { deps, meter, requests } = fakeModels((_request, n) => {
+    if (n === 2) return { ok: false, confirmedUnbilled: true, reason: 'provider_busy' }
+    const answer = reply(n === 1 ? [call('read_task', { packageId: t.packageId })] : [])
+    return { ...answer, usage: { ...answer.usage, costUsd: '0.01' } }
+  })
+  const charges: number[] = []
+  const settle = deps.meter.settle.bind(deps.meter)
+  deps.meter.settle = (ref, cents) => {
+    charges.push(cents)
+    return settle(ref, cents)
+  }
+  const result = await runAgent(runId, { store, ...deps })
+  assert.ok(result.status === 'settled' && result.state === 'completed')
+  assert.equal(result.failure, undefined)
+  assert.equal(requests.length, 3)
+  assert.deepEqual(charges, [1, 0, 1])
+  assert.equal(meter.refs.size, 0)
+  assert.equal(result.chargedCents, 2)
+  assert.equal(state.settles.length, 1)
+})
+
 await test('parallel reservations never exceed the budget', async () => {
   const budget = new RunBudget(100)
   const holds = await Promise.all(
@@ -169,4 +252,68 @@ await test('two deliveries of the same run settle it once', async () => {
   ])
   assert.deepEqual([a.status, b.status].sort(), ['settled', 'skipped'])
   assert.equal(state.settles.length, 1)
+})
+await test('a late Connect turn is collected only by a running agent', async (t) => {
+  const grant = randomUUID()
+  const operation = AgentRunId.parse(randomUUID())
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  let reads = 0
+  const peer = linkedAgents(grant, {
+    open: () => Promise.resolve({ state: 'open' } as const),
+    agentModels: () => assert.fail(),
+    close: () => Promise.resolve({ state: 'refused', reason: 'unknown' } as const),
+    agentTurn: () => Promise.resolve({ state: 'pending' } as const),
+    part: () => {
+      if (++reads === 1) {
+        now += 180_000
+        return Promise.resolve({ state: 'pending' as const })
+      }
+      return Promise.resolve({
+        state: 'answered' as const,
+        answer: JSON.stringify({
+          text: 'Done',
+          toolCalls: [],
+          inputTokens: 20,
+          outputTokens: 1,
+          spentCents: 1,
+        }),
+      })
+    },
+  })
+  const run = peer.run(operation, 100, {
+    model: 'model',
+    priceHash: 'a'.repeat(64),
+    playbookVersion,
+    role: 'strategist',
+    type: 'strategist',
+    name: null,
+    workTypes: [],
+    instructions: '',
+    knowledge: false,
+    company: false,
+    evidence: [],
+  })
+  const result = await run.turn(1, [{ role: 'user', content: 'Check' }], () => Promise.resolve(true))
+  assert.ok(typeof result !== 'string' && result.outcome.ok)
+  assert.equal(reads, 2)
+  const later = AgentRunId.parse(randomUUID())
+  const held = [operation, later].map((runId) => ({ runId, grantId: grant }))
+  const settled = await reconcileConnect(
+    {
+      held: () => Promise.resolve(held),
+      recover: (id, proof) => {
+        assert.equal(id, later)
+        assert.equal(proof.chargedCents, 0)
+        return Promise.resolve(true)
+      },
+    },
+    {
+      ...peer,
+      close: (id) =>
+        id === operation ? Promise.reject(new SyntaxError('Unreadable receipt')) : peer.close(id),
+    },
+  )
+  assert.equal(settled, 1)
+  assert.equal(reads, 2, 'recovery does not fetch another answer')
 })

@@ -14,6 +14,9 @@ import {
   CheckStarted,
   CheckTerms,
   checkModules,
+  checkPageSize,
+  extensionDeadline,
+  oldestCheckDay,
   placeKey,
   roundUp,
   type CheckEntry,
@@ -46,7 +49,7 @@ type Line = { id: string; rows: number; lines: { id: string; quantity: number; u
 type AiRequest = CheckRequest & { check: AiCheck }
 const [Current, Offer] = CheckOffer.options
 
-const sizeOf = (account: CheckAccount) => account.config.marketLinks?.rows ?? 1000
+const sizeOf = (account: CheckAccount) => account.config.marketLinks?.rows ?? checkPageSize
 const ready = (account: CheckAccount | undefined, kind: CheckKind): account is CheckAccount =>
   !!account && (kind === 'links' ? account.links : account.ai)
 const rateOf = (account: CheckAccount) => account.config.dataforseo!.eurPerUsd
@@ -65,7 +68,11 @@ function prices(account: CheckAccount, kind: CheckKind): CheckTerms['prices'] {
   return Object.fromEntries(
     units.map(([id, { baseUsd, rowUsd }]) => [
       id,
-      { base: Number(baseUsd) * each, row: Number(rowUsd) * each },
+      {
+        base: Number(baseUsd) * each,
+        row: Number(rowUsd) * each,
+        ...(kind === 'links' && sizeOf(account) !== checkPageSize && { pageSize: sizeOf(account) }),
+      },
     ]),
   )
 }
@@ -102,6 +109,11 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
     })
   const one = async (tx: Tx, team: OrganizationId, number: number, site: string | null = null) =>
     (await domainChecks.list(tx, team, 1, { number, site, size: 1 }))?.items[0]
+  const running = async (tx: Tx, team: OrganizationId, subject: domainChecks.Subject) => {
+    const found = await domainChecks.active(tx, team, subject)
+    if (found?.state === 'conflict') throw new Fault('conflict', { reason: 'already_running' })
+    return found
+  }
 
   async function links(tx: Tx, team: OrganizationId, request: CheckRequest, account: CheckAccount) {
     const { check, fresh, site, customer } = request
@@ -112,6 +124,7 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
       item.module === 'linkHistory' ? { ...item, rows: Math.min(item.rows, months) } : item,
     )
     let number = request.extends
+    let candidate: CheckEntry | undefined
     const subject: domainChecks.Subject = {
       kind: 'links',
       domain: check.domain,
@@ -120,6 +133,13 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
       simulated: account.simulated,
       ...(site && { site }),
       ...(customer && { customer }),
+    }
+    if (!fresh || number !== undefined) {
+      const active = await running(tx, team, {
+        ...subject,
+        ...(number && { extends: number }),
+      })
+      if (active) return { current: active }
     }
     const stock = await domainChecks.stock(tx, team, subject)
     if (number === undefined && !fresh && stock.current) {
@@ -132,14 +152,17 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
           },
         }
       // A smaller current check grows. Only the difference is bought.
-      number = stock.current.number
+      candidate = await one(tx, team, stock.current.number)
+      if (candidate && extensionDeadline(candidate.modules) > Date.now()) number = candidate.number
     }
     let held: HeldModules = {}
     const free: { id: string; rows: number; day: string }[] = []
     const reuse: CheckModule[] = []
     if (number !== undefined) {
-      const entry = await one(tx, team, number)
+      candidate ??= await one(tx, team, number)
+      const entry = candidate
       if (!entry || entry.kind !== 'links' || entry.domain !== check.domain) throw new Fault('not_found')
+      if (extensionDeadline(entry.modules) <= Date.now()) throw new Fault('conflict')
       held = heldOf(entry)
       const rows = new Map<string, number>()
       for (const item of [...entry.wanted, ...wanted])
@@ -163,6 +186,8 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
       const lines = checkLines({ modules: [{ module, rows }] }, held, sizeOf(account))
       return lines.length ? [{ id: module, rows: lines[1]!.quantity, lines }] : []
     })
+    if (!parts.length && candidate && number !== undefined)
+      return { current: { number, day: oldestCheckDay(candidate.modules ?? {})! } }
     return { subject: { ...subject, scope }, parts, free, reuse, number }
   }
 
@@ -179,9 +204,13 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
       ...(site && { site }),
       ...(customer && { customer }),
     }
+    if (!fresh) {
+      const active = await running(tx, team, subject)
+      if (active) return { current: active }
+    }
     const { current } = fresh ? { current: null } : await domainChecks.stock(tx, team, subject)
     // A check with missing answers is no reason to open it instead of asking again.
-    if (current?.state === 'complete') {
+    if (current?.state === 'complete' && steps.every(({ module }) => current.modules[module])) {
       const days = Object.values(current.modules).map((part) => part.day)
       return { current: { number: current.number, day: days.toSorted()[0]! } }
     }
@@ -254,7 +283,11 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
         blocked: null,
         validUntil: account.config.validUntil,
       })
-      const quote = await domainChecks.quote(tx, team, subject, {
+      const selected = {
+        ...subject,
+        ...(request.fresh && !number && { fresh: true }),
+      }
+      const quote = await domainChecks.quote(tx, team, selected, {
         payer: offer.payer === 'wallet' ? 'wallet' : 'operator',
         channel: account.channel,
         scope: account.scope,
@@ -299,7 +332,8 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
       return write(actor, team, async (tx) => {
         const answer = await domainChecks.accept(tx, team, id, maximumCents, priceVersion, scope)
         if (answer.state === 'ok') return CheckStarted.parse({ number: answer.number })
-        if (answer.state === 'conflict') throw new Fault('conflict')
+        if (answer.state === 'conflict')
+          throw new Fault('conflict', answer.reason ? { reason: answer.reason } : {})
         if (answer.state === 'blocked') throw new Fault('not_configured')
         throw new Fault(await limitCode(tx, maximumCents))
       })

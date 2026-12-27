@@ -1,6 +1,7 @@
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { strongFrom } from '@crawlfoundry/contracts/backlink-check'
+import { authorityOf, pageAuthority, strongFrom } from '@crawlfoundry/contracts/backlink-check'
 import {
+  domainKey,
   pageKey,
   type BacklinkModule,
   type BacklinkView,
@@ -26,10 +27,7 @@ export const today = () => new Date().toISOString().slice(0, 10)
 export const shift = (day: string, days: number) =>
   new Date(Date.parse(day) + days * dayMs).toISOString().slice(0, 10)
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
-// The supplier ranks 0 to 1000. Rank 0 means it holds no rank for the domain, which is
-// unknown and not the weakest authority (docs/backlinks.md).
-export const authorityOf = (rank: number | undefined) =>
-  rank === undefined || rank <= 0 ? null : Math.round(clamp(rank / 10, 0, 100))
+export { authorityOf, pageAuthority }
 
 // Thresholds of the link strength (0 to 100) and its signals, as in the previous product.
 // What the pages call a strong domain is strongFrom, not a limit of this calculation.
@@ -429,13 +427,15 @@ const coverage = (saved: { date: string; total: number | undefined; report: { ro
 // Gained and lost links in a window. partial counts from the first covered day when
 // the series starts inside the window, otherwise such a window has no answer.
 function changesIn(saved: Saved<'linkChanges'> | undefined, from: string, to: string, partial = false) {
-  if (!saved || coverage(saved) > to || (!partial && coverage(saved) > from)) return null
+  if (!saved || saved.date <= from || coverage(saved) > to || coverage(saved) >= saved.date) return null
+  if (!partial && (coverage(saved) > from || saved.date <= to)) return null
   let newLinks = 0
   let lostLinks = 0
   let newDomains: number | null = 0
   let lostDomains: number | null = 0
   for (const row of saved.report.rows) {
-    if (row.date < from || row.date > to) continue
+    if (row.date < from || row.date > to || row.date >= saved.date || row.date < coverage(saved))
+      continue
     newLinks += row.newLinks
     lostLinks += row.lostLinks
     newDomains = row.newDomains === undefined || newDomains === null ? null : newDomains + row.newDomains
@@ -481,7 +481,7 @@ function withChanges(data: Observations, points: BacklinkPoint[], byMonth: boole
   // A covered day without a row had no change. A day or month the series does not
   // cover completely stays unknown.
   for (const p of points) {
-    if ((byMonth ? p.date.slice(0, 7) + '-01' : p.date) < covered) {
+    if (p.date >= changes.date || (byMonth ? p.date.slice(0, 7) + '-01' : p.date) < covered) {
       p.newLinks = p.lostLinks = p.newDomains = p.lostDomains = null
     } else if (p.newLinks === null) {
       p.newLinks = 0
@@ -628,6 +628,7 @@ export function map(read: Pick<Read, 'at' | 'data'> & { window: { current: { fro
     first: row.first ?? null,
     links: row.links,
     state: state(row.first),
+    ...(row.broken !== undefined && { broken: row.broken }),
     spam: (row.spam ?? 0) >= thresholds.spam,
   }))
   // Lists cut by the supplier's row limit cannot prove a loss.
@@ -642,6 +643,7 @@ export function map(read: Pick<Read, 'at' | 'data'> & { window: { current: { fro
             links: row.links,
             state: 'lost' as const,
             spam: (row.spam ?? 0) >= thresholds.spam,
+            ...(row.broken !== undefined && { broken: row.broken }),
           }))
       : null
   return { rows: [...rows, ...(lost ?? [])], lost }
@@ -776,31 +778,51 @@ function profileSignals(
   }
 }
 
+// A missing status cannot establish a total, even if the other links work.
+export function brokenCount(links: readonly { status?: number | null | undefined }[]) {
+  if (!links.length || links.some((link) => link.status == null)) return null
+  return links.filter((link) => (link.status ?? 0) >= 400).length
+}
+
+export function brokenPage(row: { broken: number | null; status: number | null; links: number }) {
+  return (row.broken ?? 0) > 0 || ((row.status ?? 0) >= 400 && row.links > 0)
+}
+
+export function targetPages(data: Observations, at: string) {
+  const report = newest(data.reports.linkPages, at)
+  if (report)
+    return report.report.rows.map((row) => ({
+      url: row.url,
+      authority: authorityOf(row.rank),
+      broken: row.broken ?? (row.status === undefined ? null : row.status >= 400 ? row.links : 0),
+      links: row.links,
+      domains: row.domains ?? null,
+      nofollow: row.nofollow ?? null,
+      first: row.first ?? null,
+      status: row.status ?? null,
+    }))
+  const active = singleLinks(data, at).links.flatMap(({ link, lost }) => (lost ? [] : [link]))
+  return [...group(active, (link) => link.to)].map(([url, list]) => ({
+    url,
+    links: list.length,
+    domains: new Set(list.map((link) => domainKey(link.from) ?? new URL(link.from).hostname)).size,
+    status:
+      list.find((link) => (link.status ?? 0) >= 400)?.status ??
+      list.find((link) => link.status !== undefined)?.status ??
+      null,
+    nofollow: list.some((link) => link.follow === null)
+      ? null
+      : list.filter((link) => !link.follow).length,
+    first: list.flatMap((link) => link.first ?? []).sort()[0] ?? null,
+    authority: null,
+    broken: brokenCount(list),
+  }))
+}
+
 function linkedPages(
   pagesDoc: Saved<'linkPages'> | undefined,
   linksDoc: Observations['links'][number] | undefined,
 ) {
-  const pages = pagesDoc
-    ? pagesDoc.report.rows
-        .toSorted((a, b) => b.links - a.links)
-        .slice(0, 6)
-        .map((row) => ({
-          url: row.url,
-          links: row.links,
-          domains: row.domains ?? null,
-          status: row.status ?? null,
-        }))
-    : linksDoc
-      ? [...group(linksDoc.links, (link) => link.to)]
-          .map(([url, list]) => ({
-            url,
-            links: list.length,
-            domains: new Set(list.map((link) => new URL(link.from).hostname)).size,
-            status: list[0]?.status ?? null,
-          }))
-          .toSorted((a, b) => b.links - a.links)
-          .slice(0, 6)
-      : []
   const linked = new Set<string>()
   for (const row of pagesDoc?.report.rows ?? []) {
     const key = pageKey(row.url)
@@ -810,7 +832,17 @@ function linkedPages(
     const key = pageKey(link.to)
     if (key) linked.add(key)
   }
-  return { pages, linked: [...linked].slice(0, 3000) }
+  return [...linked].slice(0, 3000)
+}
+
+export function unmatchedPages(clicked: string[], targets: { url: string }[]) {
+  const missing = new Set(clicked)
+  for (const { url } of targets) {
+    const key = pageKey(url)
+    if (key) missing.delete(key)
+    if (!missing.size) break
+  }
+  return [...missing]
 }
 
 export function readView(read: Read, market: Market, workspaceId: WorkspaceId): BacklinkView {
@@ -852,16 +884,9 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
   const anchorsDoc = newest(reports.anchors, at)
   const referrersDoc = newest(reports.referrers, at)
   const summary = totalsDoc?.report.rows[0]
-  // An error page counts only while links still point to it: count and links agree.
-  const brokenPages =
-    pagesDoc?.report.rows.filter((row) => (row.status ?? 0) >= 400 && row.links > 0) ?? []
-  const brokenLinks = linksDoc?.links.filter((link) => (link.status ?? 0) >= 400) ?? []
-  const wasted =
-    pagesDoc || linksDoc
-      ? pagesDoc
-        ? brokenPages.reduce((sum, row) => sum + row.links, 0)
-        : brokenLinks.length
-      : null
+  const targets = targetPages(data, at)
+  const brokenPages = targets.filter(brokenPage)
+  const wasted = pagesDoc || linksDoc ? brokenPages.reduce((sum, row) => sum + row.links, 0) : null
   const facts = totals && scoreFacts(read, totals, at, shape?.points ?? null)
   const score = facts && linkScore(...facts, wasted)
   const domains = map(read)
@@ -874,14 +899,18 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
       detail: domains.lost.filter((row) => (row.authority ?? 0) >= strongFrom).length,
     })
   if (pagesDoc || linksDoc) {
-    const count = pagesDoc ? brokenPages.length : new Set(brokenLinks.map((link) => link.to)).size
+    const count = brokenPages.length
     steps.push({ id: 'broken', count, detail: wasted ?? 0 })
   }
   if (spamDomains !== null && spamLinks !== null)
     steps.push({ id: 'spam', count: spamDomains, detail: spamLinks })
   const anchors = anchorOverview(anchorsDoc, read.domain)
   const { features, origin } = profileFeatures(summary)
-  const { pages, linked } = linkedPages(pagesDoc, linksDoc)
+  const pages = targets
+    .toSorted((a, b) => b.links - a.links)
+    .slice(0, 6)
+    .map(({ url, links, domains, status, broken }) => ({ url, links, domains, status, broken }))
+  const linked = linkedPages(pagesDoc, linksDoc)
   const modules: Partial<Record<BacklinkModule, string>> = {}
   for (const [type, list] of Object.entries(reports) as [LinkReportType, { date: string }[]][]) {
     const saved = newest(list, at)
@@ -905,6 +934,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
       current: currentChanges,
       previous: changesIn(changesDoc, window.previous.from, window.previous.to),
       since: changesSince,
+      ...(changesDoc && changesDoc.date <= window.current.to && { until: shift(changesDoc.date, -1) }),
     },
     course: shape,
     months: historyCourse(read),
@@ -922,6 +952,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
     origin,
     pages,
     linked,
+    partialTargets: !!(pagesDoc?.partial || linksDoc?.partial),
     rivals: [],
   }
 }

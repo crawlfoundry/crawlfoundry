@@ -98,6 +98,7 @@ const reasons = {
   permission: 'autoReasonPermission',
   previous_running: 'autoReasonPreviousRunning',
   price_changed: 'autoReasonPriceChanged',
+  prices_unavailable: 'autoReasonPricesUnavailable',
   no_quote: 'autoReasonNoQuote',
   not_supported: 'autoReasonNotSupported',
   site_crawl_unscheduled: 'autoReasonSiteCrawl',

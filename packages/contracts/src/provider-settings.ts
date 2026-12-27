@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { GoogleConfig } from './google.ts'
+import { Setup, SetupStep } from './setup.ts'
 import { DecimalAmount } from './order-money.ts'
 import { DataSupplier, supplierNames } from './data-suppliers.ts'
 
@@ -19,10 +21,18 @@ export const ProviderKind = z.enum([
   'openrouter',
   'crux',
   'bing',
+  'google',
 ])
 export type ProviderKind = z.infer<typeof ProviderKind>
+
+export const SuggestionSwitch = z.strictObject({ enabled: z.boolean() })
+export const SuggestionSetting = SuggestionSwitch.extend({
+  configured: z.boolean(),
+  stopped: z.literal(true).optional(),
+})
+
 // Free services with a key of the operator. They have no models, prices or limits.
-export const FreeProviderKind = z.enum(['crux', 'bing'])
+export const FreeProviderKind = z.enum(['crux', 'bing', 'google'])
 export type FreeProviderKind = z.infer<typeof FreeProviderKind>
 export const AiProviderKind = z.enum(['openai', 'gemini', 'anthropic', 'perplexity', 'openrouter'])
 export type AiProviderKind = z.infer<typeof AiProviderKind>
@@ -118,6 +128,98 @@ export const BingSettings = z.strictObject({
 })
 export type BingSettings = z.infer<typeof BingSettings>
 
+export const GoogleSettings = GoogleConfig.omit({ clientSecret: true })
+export const SignInProvider = z.enum(['google', 'bing'])
+export type SignInProvider = z.infer<typeof SignInProvider>
+export const SignInReason = z.enum([
+  'cancelled',
+  'redirect_mismatch',
+  'invalid_client',
+  'check_unavailable',
+  'check_inconclusive',
+  'missing_refresh',
+  'missing_scope',
+  'client_changed',
+  'grant_expired',
+  'unavailable',
+  'external_disabled',
+])
+export type SignInReason = z.infer<typeof SignInReason>
+export const GoogleReason = z.enum([
+  ...SignInReason.options,
+  'not_tester',
+  'no_return',
+  // A renewal with a sign-in that does not see the connected property. Never stored.
+  'other_account',
+  'search_console_disabled',
+  'analytics_admin_disabled',
+  'analytics_data_disabled',
+])
+export type GoogleReason = z.infer<typeof GoogleReason>
+export const SignInSetup = z.discriminatedUnion('provider', [
+  Setup.extend({
+    provider: z.literal('google'),
+    steps: z.array(SetupStep.extend({ reason: GoogleReason.nullable() })),
+  }),
+  Setup.extend({
+    provider: z.literal('bing'),
+    steps: z.array(SetupStep.extend({ reason: SignInReason.nullable() })),
+  }),
+])
+export type SignInSetup = z.infer<typeof SignInSetup>
+export const ProviderSetupReason = z.enum([
+  'invalid_key',
+  'balance',
+  'key_limit',
+  'blocked',
+  'unavailable',
+  'wrong_organization',
+])
+export type ProviderSetupReason = z.infer<typeof ProviderSetupReason>
+export const ProviderSetup = z.union([
+  SignInSetup,
+  Setup.extend({
+    provider: ProviderKind.exclude(['google', 'bing']),
+    steps: z.array(
+      SetupStep.extend({
+        id: z.enum(['account', 'key', 'limits', 'models']),
+        reason: ProviderSetupReason.nullable(),
+      }),
+    ),
+  }),
+])
+export type ProviderSetup = z.infer<typeof ProviderSetup>
+export const ProviderSetups = z.array(
+  z.strictObject({
+    provider: ProviderKind,
+    done: z.int().nonnegative(),
+    open: z.int().nonnegative(),
+    next: z.string().nullable(),
+    checkedAt: SetupStep.shape.checkedAt,
+    reason: z.union([GoogleReason, ProviderSetupReason]).nullable(),
+  }),
+)
+export type ProviderSetups = z.infer<typeof ProviderSetups>
+export const GithubSetup = Setup.extend({
+  provider: z.literal('github'),
+  steps: z.array(
+    SetupStep.extend({
+      id: z.enum(['app', 'key', 'installation', 'webhook']),
+      reason: z.literal('unavailable').nullable(),
+    }),
+  ),
+})
+export type GithubSetup = z.infer<typeof GithubSetup>
+export const SignInPreview = z.strictObject({
+  kind: SignInProvider,
+  clientId: z.string().max(512).nullable(),
+})
+export const SignInImpact = z.strictObject({
+  accounts: z.int().nonnegative(),
+  connections: z.int().nonnegative(),
+})
+export type SignInImpact = z.infer<typeof SignInImpact>
+export const SignInPreviewResult = z.strictObject({ setup: SignInSetup, impact: SignInImpact })
 const version = z.int().min(0)
 // Omitting the secret keeps the stored one. Changing the login, client or gateway needs it again.
 export const ProviderSettingsInput = z.discriminatedUnion('kind', [
@@ -156,7 +258,15 @@ export const ProviderSettingsInput = z.discriminatedUnion('kind', [
     kind: z.literal('bing'),
     version,
     settings: BingSettings,
+    impact: SignInImpact.optional(),
     secret: secret(8, 1024).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('google'),
+    version,
+    settings: GoogleSettings,
+    secret: GoogleConfig.shape.clientSecret.optional(),
+    impact: SignInImpact.optional(),
   }),
 ])
 function ai<K extends AiProviderKind>(kind: K) {
@@ -171,12 +281,46 @@ export type ProviderSettingsInput = z.infer<typeof ProviderSettingsInput>
 export const RemoveProviderSettings = z.strictObject({
   kind: ProviderKind,
   version: z.int().min(1),
+  impact: SignInImpact.optional(),
   confirmed: z.literal(true),
 })
 export const TestProviderSettings = z.strictObject({ kind: ProviderKind, version: z.int().min(1) })
 
 export const ProviderTestOutcome = z.enum(['ok', 'auth', 'unavailable', 'invalid'])
 export type ProviderTestOutcome = z.infer<typeof ProviderTestOutcome>
+export const ProviderModelRequest = z.strictObject({ kind: AiProviderKind })
+export const ProviderModelProblem = ProviderTestOutcome.exclude(['ok'])
+export const ProviderModel = z.strictObject({
+  model: ModelName,
+  name: z.string().min(1).max(120),
+  maker: z.string().min(1).max(64),
+  recommended: z.boolean(),
+  state: z.enum(['offered', 'superseded', 'gone']),
+  successor: ModelName.nullable(),
+  typicalEur: DecimalAmount.nullable(),
+  maximumEur: DecimalAmount.nullable(),
+  createdAt: z.int().positive().nullable(),
+})
+export type ProviderModel = z.infer<typeof ProviderModel>
+export const ProviderModelList = z
+  .strictObject({
+    kind: AiProviderKind,
+    via: z.literal('openrouter').nullable(),
+    models: z.array(ProviderModel).max(128),
+    fetchedAt: z.int().positive().nullable(),
+    nextAt: z.int().positive().nullable(),
+    problem: ProviderModelProblem.nullable(),
+  })
+  .refine(({ models }) => {
+    const available = models.filter((item) => item.state === 'offered')
+    const picks = models.filter((item) => item.recommended)
+    return (
+      new Set(models.map((item) => item.model)).size === models.length &&
+      (available.length ? picks.length === 1 && picks[0]?.state === 'offered' : !picks.length)
+    )
+  })
+export type ProviderModelList = z.infer<typeof ProviderModelList>
+
 // What the administrator confirms once for one own account of the installation. The window shows
 // this sentence and the agreement keeps it word for word (program_consent.sql, supplier_consent.sql).
 export function consentWording(language: 'de' | 'en', supplier: DataSupplier = 'dataforseo') {
@@ -215,10 +359,31 @@ export const ProviderSetting = z.strictObject({
   validUntil: z.int().positive().nullable(),
   testedAt: z.int().positive().nullable(),
   testOutcome: ProviderTestOutcome.nullable(),
+  // Why the last check found the account unusable. Without a value nothing is known against it.
+  testReason: ProviderSetupReason.nullish(),
   usage: Usage,
 })
 export type ProviderSetting = z.infer<typeof ProviderSetting>
+// What keeps a stored account from working. A check from before reasons were kept only has its outcome.
+export function accountProblem({
+  testOutcome,
+  testReason,
+}: Pick<ProviderSetting, 'testOutcome' | 'testReason'>): ProviderSetupReason | null {
+  if (testReason) return testReason
+  if (!testOutcome || testOutcome === 'ok') return null
+  return testOutcome === 'unavailable' ? 'unavailable' : 'invalid_key'
+}
+export const RendererInactive = z.enum([
+  'off',
+  'missing',
+  'platform',
+  'cpu',
+  'memory',
+  'disk',
+  'sandbox',
+])
 export const ProviderSettings = z.strictObject({
+  renderer: RendererInactive.or(z.enum(['ready', 'stopped'])).optional(),
   directMarket: z.literal(false).optional(),
   items: z.array(ProviderSetting).max(ProviderKind.options.length),
   // A file profile from an earlier setup is used while no setting exists here.
@@ -237,7 +402,15 @@ export const ProviderResult = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true), settings: ProviderSettings }),
   z.strictObject({
     ok: z.literal(false),
-    issue: z.enum(['conflict', 'secret_required', 'not_configured', 'invalid']),
+    issue: z.enum([
+      'conflict',
+      'secret_required',
+      'not_configured',
+      'invalid',
+      'invalid_client',
+      'check_unavailable',
+      'check_inconclusive',
+    ]),
   }),
 ])
 export type ProviderResult = z.infer<typeof ProviderResult>
@@ -246,3 +419,57 @@ export const ProviderTest = z.strictObject({
   settings: ProviderSettings,
 })
 export type ProviderTest = z.infer<typeof ProviderTest>
+
+const Coverage = z.enum(['connect', 'own', 'missing'])
+const Offers = z.strictObject({
+  seo: z.boolean(),
+  answers: z.boolean(),
+  texts: z.boolean(),
+  agents: z.boolean(),
+  mail: z.boolean(),
+})
+// Only enable a product once it is released for sale through Connect.
+export const connectOffers: z.infer<typeof Offers> = {
+  seo: true,
+  answers: true,
+  texts: false,
+  agents: false,
+  mail: false,
+}
+// Who delivers SEO data through Connect before a link says so itself. SE Ranking joins once its sale
+// is open.
+export const connectSuppliers: readonly DataSupplier[] = ['dataforseo']
+export const SetupSources = z.strictObject({
+  available: z.boolean(),
+  connected: z.boolean(),
+  offers: Offers,
+  offersModels: z.array(AiProviderKind),
+  // Whose SEO data Connect sells here. An answer without it offers none by name.
+  offersSuppliers: z.array(DataSupplier).default([]),
+  uses: z.strictObject({
+    seo: Coverage,
+    answers: Coverage,
+    texts: Coverage,
+    agents: Coverage,
+    mail: Coverage,
+  }),
+  providers: z.array(
+    z.strictObject({
+      provider: z.enum([...ProviderKind.options, 'mail']),
+      uses: z.array(
+        z.enum([
+          'seo',
+          'answers',
+          'agents',
+          'mail',
+          'suggestions',
+          'searchConsole',
+          'analytics',
+          'webmaster',
+          'speed',
+        ]),
+      ),
+      configured: z.boolean(),
+    }),
+  ),
+})

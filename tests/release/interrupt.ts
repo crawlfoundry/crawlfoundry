@@ -60,6 +60,7 @@ export async function interruptUpdate(
 ) {
   const state = await interrupt(tool, source, { args: ['update', ...args], env: {} }, 'migrate', () => {
     cli(source, 'update', args, { status: 1 })
+    cli(source, 'snapshot', ['--directory', dirname(source)], { status: 1 })
   })
   const wrong = join(dirname(source), 'wrong.key')
   writeFileSync(wrong, randomBytes(32).toString('hex'), { mode: 0o600 })

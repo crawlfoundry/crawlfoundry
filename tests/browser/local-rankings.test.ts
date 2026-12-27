@@ -308,3 +308,31 @@ await test('people without the right to measure see results and no way to buy', 
   assert.deepEqual(priced, [])
   p.clean()
 })
+
+await test('filter and sort include the forty-first measured keyword', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false })
+  const { site, page } = p
+  await using records = await localRecords(site)
+  const first = areaFixture(Date.now() - 60000)
+  for (let i = 0; i < 40; i++) await records.keep({ ...first, phrase: 'Baum ' + i })
+  const point = first.points.find((p) => p.urls !== null)!
+  await records.keep({
+    ...first,
+    phrase: 'Zeder',
+    points: [{ ...point, urls: ['https://rival.example/'] }],
+  })
+  await page.goto(address(site))
+  const table = page.locator('.lr-keywords')
+  await table.locator('tbody tr').nth(39).waitFor()
+  const sort = table.locator('th.col-phrase button')
+  await sort.click()
+  await sort.click()
+  assert.match(await table.locator('tbody tr').first().innerText(), /Zeder/)
+  await page
+    .locator('.lr-tools')
+    .getByRole('button', { name: /Nirgends dabei/ })
+    .click()
+  await exactly(parts(page).rows, 1)
+  await parts(page).row('Zeder').waitFor()
+  p.clean()
+})

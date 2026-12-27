@@ -14,6 +14,7 @@ export type Personal =
   | '/organisation/neu'
   | '/betreiber'
   | '/start'
+  | '/einrichtung'
   | '/einladung'
   | '/passwort'
   | '/adresse'
@@ -171,6 +172,7 @@ export const queryNames = words({
   kwText: 'q',
   kwOut: 'without',
   kwVolume: 'volume',
+  kwTrend: 'trend',
   kwDifficulty: 'difficulty',
   kwCpc: 'cpc',
   kwIntent: 'intent',
@@ -240,6 +242,7 @@ export const queryNames = words({
   kbDifficulty: 'kd',
   kbPriority: 'priority',
   kbPosition: 'ranked',
+  kbCurrency: 'currency',
   kbCpc: 'click',
   kbPotential: 'potential',
   kbMomentum: 'momentum',
@@ -297,6 +300,7 @@ export const queryNames = words({
   doList: 'expand',
   doSort: 'arrange',
   doShow: 'subset',
+  cpOpen: 'chosen',
   cpRel: 'versus',
   cpMetric: 'metric',
   cpScale: 'scale',

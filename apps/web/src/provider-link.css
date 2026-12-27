@@ -1,0 +1,50 @@
+/* The link shares the line with the name of its field and moves below it where both do not fit. */
+.linked-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  min-width: 0;
+}
+.linked-field > label.field:not(.search) {
+  display: contents;
+}
+.linked-field > label.field > input {
+  order: 2;
+  flex: 1 0 100%;
+}
+/* Two fields that belong together share the link below them. */
+.linked-pair {
+  display: grid;
+  gap: 6px;
+}
+.linked-pair > .btn.link {
+  justify-self: end;
+}
+/* Why the access does not work, right below its field. */
+.key-problem {
+  font-size: 13px;
+}
+.linked-field > .key-problem {
+  order: 3;
+  flex: 1 0 100%;
+}
+.gp-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+}
+:is(.linked-field, .linked-pair, .gp-links) > .btn.link {
+  min-height: 24px;
+  padding: 0;
+  font-size: 13px;
+}
+.linked-field > .btn.link {
+  order: 1;
+  margin-block: -3px;
+}
+:is(.linked-field, .linked-pair, .gp-links) > .btn.link svg {
+  width: 14px;
+  height: 14px;
+}

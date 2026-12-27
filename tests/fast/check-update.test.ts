@@ -1,13 +1,73 @@
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, randomUUID } from 'node:crypto'
-import { unlinkSync, writeFileSync } from 'node:fs'
+import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { checkUpdate } from '../../deploy/check-update.ts'
+import { crawlTemplate } from '../../deploy/crawl-template.ts'
+import { checkUpdate, sameServices, serviceFileMatches } from '../../deploy/check-update.ts'
 import { beginCapture, endCapture, requireWalIdle } from '../../deploy/wal-session.ts'
 import { sourceDigest } from '../../deploy/hash.ts'
 import { packagePredecessors } from '../../tools/release-package.ts'
 import { signedBundle } from './signed-bundle.ts'
+
+await test('only shipped service definitions can gain the renderer state and restart policy', () => {
+  const compose = readFileSync('deploy/templates/compose.yaml', 'utf8').replaceAll('\r\n', '\n')
+  const state = '      CF_JAVASCRIPT_STATE: ${CF_JAVASCRIPT_STATE:-missing}\n'
+  const beforeState = compose.replace(state, '')
+  const renderer = readFileSync('deploy/templates/renderer.yaml', 'utf8')
+  const previous = renderer.replace(
+    '    restart: unless-stopped',
+    "    # The controller checks each start and stops after three failures.\n    restart: 'no'",
+  )
+  for (const [file, current, old] of [
+    ['compose.yaml', compose, beforeState],
+    ['renderer.yaml', renderer, previous],
+  ] as const) {
+    assert.notEqual(current, old)
+    assert.equal(serviceFileMatches(file, old, current), true)
+    assert.equal(serviceFileMatches(file, old + ' ', current), false)
+    assert.equal(serviceFileMatches(file, old, current + ' '), false)
+  }
+  // Changed volume settings make Compose offer to recreate the volume and lose its data.
+  assert.match(compose, /^volumes:\n(?: {2}[a-z-]+:\n)+$/m)
+})
+
+await test('updates ignore disabled crawl templates and upgrade only the exact active predecessor', (t) => {
+  const { home, bundle } = signedBundle(t)
+  const templates = join(bundle, 'templates')
+  const name = 'site-crawl.yaml'
+  const path = join(home, name)
+  const current = readFileSync(join('deploy/templates', name), 'utf8')
+  const previous = current.replace('${CF_CRAWL_CONTACT:-}', '${CF_CRAWL_CONTACT:?}')
+  assert.notEqual(current, previous)
+  assert.equal(
+    createHash('sha256').update(previous).digest('hex'),
+    '0504818c8bc22be2adb0f2689f23135ec9fc9d2543997a747f34a2540649ab2c',
+  )
+  writeFileSync(join(templates, name), current)
+  const disabled = { home, mode: 'caddy' } as const
+  const enabled = { ...disabled, siteCrawl: { contact: 'crawl@site.example' } }
+  assert.equal(sameServices(disabled, templates), true)
+  assert.equal(sameServices(enabled, templates), false)
+  writeFileSync(path, previous)
+  assert.equal(sameServices(disabled, templates), true)
+  assert.equal(sameServices(enabled, templates), true)
+  assert.equal(readFileSync(path, 'utf8'), previous)
+  assert.equal(crawlTemplate(disabled, templates, 'upgrade'), true)
+  assert.equal(readFileSync(path, 'utf8'), previous)
+  assert.equal(crawlTemplate(enabled, templates, 'upgrade'), true)
+  assert.equal(readFileSync(path, 'utf8'), current)
+  assert.equal(sameServices(enabled, templates), true)
+  for (const edited of [previous + ' ', current + ' ']) {
+    writeFileSync(path, edited)
+    assert.equal(sameServices(disabled, templates), true)
+    assert.equal(crawlTemplate(disabled, templates, 'upgrade'), true)
+    assert.equal(readFileSync(path, 'utf8'), edited)
+    assert.equal(sameServices(enabled, templates), false)
+    assert.equal(crawlTemplate(enabled, templates, 'upgrade'), false)
+    assert.equal(readFileSync(path, 'utf8'), edited)
+  }
+})
 
 await test('packaging derives one predecessor from an older signed bundle and preserves its migrations', (t) => {
   const { root, home, key, bundle, file, manifest } = signedBundle(t)

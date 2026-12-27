@@ -123,3 +123,20 @@ await test('names leave the texts without tearing words apart', () => {
   assert.equal(withoutName('J. war da', 'J', 'answer'), '[…]. war da')
   assert.equal(withoutName('Alles gut', '', 'answer'), 'Alles gut')
 })
+
+await test('bulk figures distinguish exact addresses and never guess between aliases', () => {
+  const targets = ['http://a.example/A', 'https://www.a.example/a/', 'b.example']
+  const { order, sent } = ask({ product: 'bulkRanks', targets })
+  const text = bulkFigures(sent, (_, n) => n + 1, [])
+  const values = (body: string) => {
+    const found = read(body, order)
+    assert.ok(found.ok && found.bought?.kind === 'figures')
+    return found.bought.rows.map((row) => row.value)
+  }
+  assert.deepEqual(values(text), [1, 2, 3])
+  assert.deepEqual(values(text.replace('"target":"http://a.example/A"', '"target":"a.example/a"')), [
+    null,
+    2,
+    3,
+  ])
+})

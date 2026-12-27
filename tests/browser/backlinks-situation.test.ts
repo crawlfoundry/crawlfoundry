@@ -6,7 +6,8 @@ import { product } from './product.ts'
 import { backlinkWorkspace, seedBacklinks } from './backlinks-seed.ts'
 
 await test('backlink situation: overview, lists that open beside the row, and a purchase with one confirmation', async () => {
-  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  // The prices report running orders only until the simulated supplier delivers them.
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: { manual: true } })
   const { site, page, dialog, visible } = p
   const { ws, own, headers, confirmRivals } = await backlinkWorkspace(p)
   const rivals = ['gartenwelt.example', 'rosenhof.example', 'beetfreunde.example']
@@ -185,14 +186,6 @@ await test('backlink situation: overview, lists that open beside the row, and a 
   assert.ok((await buy.innerText()).includes(euro))
   await verifyLayout(page, 'costs')
   await accessibility(page, 'dialog[open]')
-  // The simulated supplier can deliver before the page paints the running state.
-  // Hold the page's next read until that state was seen.
-  const shown = Promise.withResolvers<void>()
-  const view = '**/backlinks/view'
-  await page.route(view, async (route) => {
-    await shown.promise
-    await route.continue().catch(() => undefined)
-  })
   const receipt = page.waitForResponse((r) => r.url().endsWith('/backlinks/buy'))
   await buy.click()
   const sent = await receipt
@@ -204,12 +197,7 @@ await test('backlink situation: overview, lists that open beside the row, and a 
     orders: offer.orders,
   })
   assert.ok(BacklinkPurchased.parse(await sent.json()))
-  try {
-    await page.getByText('Links werden geholt').first().waitFor()
-  } finally {
-    shown.resolve()
-  }
-  await page.unroute(view)
+  await page.getByText('Links werden geholt').first().waitFor()
   await dialog.waitFor({ state: 'detached' })
 
   // A refused purchase names what blocks it: here no running order, so the spent budget.

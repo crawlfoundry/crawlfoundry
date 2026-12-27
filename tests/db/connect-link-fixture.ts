@@ -57,3 +57,7 @@ export async function access(admin: TestSystem['admin'], org: string, user: stri
   )
   return [org, rows[0]!.stamp, rows[0]!.revision]
 }
+export async function releaseTexts(admin: Client) {
+  await admin.query(`CREATE OR REPLACE FUNCTION billing.connect_texts_released() RETURNS boolean
+    LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$ SELECT true $$`)
+}

@@ -1,6 +1,14 @@
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chmodSync, copyFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  changeBackups,
+  exportBackups,
+  optionalBackup,
+  provisionBackupKey,
+  startBackups,
+  stopBackups,
+} from './backup-host.ts'
 import { ensureKey } from './archive.ts'
 import { previewRecovery } from './backup-readiness.ts'
 import { lockInstallation } from './lock.ts'
@@ -56,10 +64,11 @@ import {
   PublicCadence,
   verificationPath,
 } from '@crawlfoundry/contracts/fetch'
+import { rendererDescription } from './renderer.ts'
 import { localEngine, release } from './docker.ts'
 import { requireKeptTarget } from './kept-path.ts'
 import { MapProfile } from '@crawlfoundry/contracts/documents'
-import { ConnectTicket, Mode, open, prepare, serviceMode } from './config.ts'
+import { ConnectTicket, Mode, open, compose, prepare, serviceMode } from './config.ts'
 import { requireOwnPort, requirePort } from './port.ts'
 import { readProviders } from './providers.ts'
 import { changingProviders } from './provider-change.ts'
@@ -76,11 +85,13 @@ import {
   capacity,
   databaseOnly,
   stopPreview,
+  disablePreview,
   remove,
   setProviders,
   releaseConnect,
   resumeProviders,
   setAutocomplete,
+  installRenderer,
   setRenderer,
   setMapProfile,
   setCrawler,
@@ -170,7 +181,11 @@ async function provision(action: 'install' | 'restore', home: string, v: Options
   )
     throw new Error('Resume installation with the same package and settings')
   if (resumed) await requireOwnPort(i)
-  await ensureKey(v.key ? resolve(v.key) : defaultKey(i))
+  const key = v.key ? resolve(v.key) : defaultKey(i)
+  await ensureKey(key)
+  await provisionBackupKey(i, key).catch(() => {
+    console.warn('Check the recovery key before using automatic backups.')
+  })
   console.log(JSON.stringify(capacity(i)))
   console.log('Starting isolated database')
   firstDatabase(i)
@@ -179,13 +194,19 @@ async function provision(action: 'install' | 'restore', home: string, v: Options
   secureDatabase(i)
   console.log('Starting services')
   up(i)
+  const active = i.renderer ? open(home) : installRenderer(i, Boolean(v.offline))
+  console.log('JavaScript rendering: ' + rendererDescription(active))
   if (i.mode === 'nginx') console.log('Install the generated nginx-location.conf in your HTTPS server.')
   const ticket = z.string().parse(control(i, { action: 'code' }).code)
   unlinkSync(marker)
   console.log('Open ' + origin + ' and enter the one-time setup code (15 minutes).')
   console.log(
-    'After setup, optional services: crawler for website crawls, tracking for internal analytics, autocomplete for web suggestions. See --help.',
+    `Website crawls ${i.siteCrawl ? 'enabled' : 'disabled'}. See --help for crawler, tracking and autocomplete.`,
   )
+  if (i.providers?.direct)
+    console.log(
+      'Google Web suggestions send terms, country and language as you type. Use autocomplete --disable to turn them off.',
+    )
   console.log(ticket)
 }
 
@@ -195,6 +216,8 @@ function installationFor(action: string, home: string) {
   if (!existsSync(join(home, 'instance.json')))
     throw new Error('No installation in ' + home + '. Check ' + place + ' or run install first.')
   const i = open(home)
+  if (i.siteCrawl && ['site', 'approve-https-lab', 'approve-public-https'].includes(action))
+    throw new Error('Run crawler --disable before using another fetch profile')
   // Only a full stop guarantees that the regular app will not be restored.
   const stopping = action === 'stop' || action === 'remove'
   if (existsSync(join(home, 'initializing')) && !stopping)
@@ -281,7 +304,30 @@ export async function main() {
   const run = commands.get(action)
   if (!run) throw new Error('Unknown command. Use --help.')
   // Hold the installation lock until the handler and any recovery locks have finished.
-  await run({ ...state, v, renderer })
+  const exclusive = [
+    'backup',
+    'snapshot',
+    'verify-backup',
+    'backup-export',
+    'tracking',
+    'providers',
+    'release-connect',
+  ].includes(action)
+  const stopped = exclusive && stopBackups(state.i)
+  if (action === 'start') optionalBackup(() => stopBackups(state.i))
+  try {
+    await run({ ...state, v, renderer })
+  } finally {
+    if (stopped) {
+      const current = open(home)
+      if (
+        current.version === release.version &&
+        ['tracking', 'providers', 'release-connect'].includes(action)
+      )
+        startBackups(current)
+      else optionalBackup(() => compose(current, ['--profile', 'backup', 'start', 'backup']))
+    }
+  }
 }
 
 // Written approvals, payments and receipts
@@ -437,13 +483,13 @@ register(['maps'], async ({ i, v }) => {
 })
 
 register(['renderer'], ({ i, renderer }) => {
-  setRenderer(i, renderer)
-  console.log(renderer ? 'Isolated renderer enabled.' : 'Renderer disabled.')
+  const active = setRenderer(i, renderer)
+  console.log('JavaScript rendering: ' + rendererDescription(active))
 })
 
 register(['crawler'], ({ i, v }) => {
-  setCrawler(i, v.contact)
-  console.log(v.contact ? 'Website crawls enabled.' : 'Website crawls disabled.')
+  setCrawler(i, v.disable ? undefined : { contact: v.contact })
+  console.log(v.disable ? 'Website crawls disabled.' : 'Website crawls enabled.')
 })
 
 register(['github'], ({ i, v }) => {
@@ -477,7 +523,7 @@ register(['autocomplete'], ({ i, v }) => {
   console.log(
     v.disable
       ? 'Autocomplete disabled.'
-      : 'Direct Google Web suggestions configured. Confirm each request in the app.',
+      : 'Direct Google Web suggestions configured. Keyword research sends terms as you type.',
   )
 })
 
@@ -583,6 +629,11 @@ register(['revoke-public-https', 'revoke-https-lab'], ({ i, v }, action) => {
 })
 
 register(['site'], ({ i, v }) => {
+  if (v.disable) {
+    disablePreview(i)
+    console.log('Isolated preview disabled. Use crawler --enable to start website crawls.')
+    return
+  }
   const { command, next, save, undo } = previewSettings(
     i,
     v.email,
@@ -833,7 +884,12 @@ register(['start'], async ({ i, recovered, approved, marker }) => {
       atomicFile(marker, i.epoch)
     }
   }
-  if (!up(resumeProviders(i))) process.exitCode = 2
+  const current = resumeProviders(i)
+  if (!up(current)) process.exitCode = 2
+  else if (!current.renderer && (current.rendererLocal || current.rendererState === 'sandbox')) {
+    const active = installRenderer(current, true)
+    console.log('JavaScript rendering: ' + rendererDescription(active))
+  }
   console.log(i.origin)
 })
 
@@ -860,6 +916,10 @@ register(['remove'], ({ i, v }) => {
   console.log('Removed ' + i.id + '. The recovery key remains at ' + defaultKey(i))
 })
 
+register(['backup-auto'], ({ i, v }) => changeBackups(i, !!v.disable, v.directory))
+register(['backup-export'], ({ i, v }) => {
+  console.log(exportBackups(i, z.string().min(1).parse(v.directory)))
+})
 register(['recovery-key'], ({ i, v }) => {
   const target = join(resolve(z.string().min(1).parse(v.directory)), i.id + '.key')
   if (existsSync(target)) throw new Error('The key already exists in that directory')

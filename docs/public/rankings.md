@@ -2,6 +2,8 @@
 
 Rankings shows where your website stands in Google for the keywords you track. Adding keywords and looking at results costs nothing. A measurement is bought from the [connected provider](market-supplier.md) after you have confirmed the price.
 
+If you track keywords on only one device, Rankings opens that device unless your link specifies another one. When you measure from the search results view, the keyword count, price and order follow your filters. The changes card counts individual changes across the selection. The filter counts affected keywords.
+
 ## Measure once or on a schedule
 
 1. Select keywords in **Rankings** and open **Measure**. It checks up to position 100. When you **add keywords** and in a schedule you choose a depth from 10 to 100 positions in steps of ten and see the price of each step.
@@ -56,6 +58,8 @@ Switch on **Threshold reached** in the schedule and choose lost positions or los
 A missing measurement does not prove a lost ranking. `>10` means that your website did not appear within the ten positions that were checked. **Not found** needs a check of 100 positions or the proven end of the result list.
 
 Researched search volume and cost per click apply to the whole country, also for keywords with a place. Figures you entered yourself appear as you entered them. Hover over a search volume or click price to see who measured it and when. **Keyword research** means that a research of this website found it. If the source is not known, no hint appears.
+
+**Visible place** in the keyword table counts every element of the result page, not only the classic results. Hover over it to see what stands above your result. With four or more elements in between the place turns amber, because you lose clicks there. Measurements from before this column show a dash.
 
 The tab **Search results** shows which extra elements Google displayed and whether they name your website. It covers AI Overviews, featured snippets and local results.
 

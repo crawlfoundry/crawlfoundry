@@ -1,7 +1,11 @@
 import { useState } from 'react'
 import { Button, DataTable, Dialog, Segments, type Column } from '@crawlfoundry/ui'
 import { isAppProvider } from '@crawlfoundry/contracts/visibility'
-import type { VisibilityRun, VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
+import type {
+  VisibilityGap,
+  VisibilityRun,
+  VisibilitySchedulePage,
+} from '@crawlfoundry/contracts/visibility-schedule'
 import { displayDate, elapsed, usePage } from './context.ts'
 import { Pages } from './documents.tsx'
 import { euro } from './order-money.tsx'
@@ -11,6 +15,8 @@ import { gaps, nameOf } from './visibility-parts.tsx'
 import { answerCount, answerTone, RunLines } from './visibility-run-lines.tsx'
 import { needsDecision, RaiseLimits, SchedulePane } from './visibility-schedule.tsx'
 import { useStop } from './visibility-start.tsx'
+import { AnswerLink } from './provider-link.tsx'
+import { settledOutside } from './provider-links.ts'
 
 export type RunsTab = 'runs' | 'schedule'
 type Page = VisibilitySchedulePage
@@ -208,6 +214,11 @@ function RunDetail({ page, run, close }: { page: Page; run: VisibilityRun; close
   const missing = run.lines.filter((line) => line.missing > 0)
   const apps = run.lines.filter((line) => isAppProvider(line.provider))
   const names = new Intl.ListFormat(locale)
+  const reasons = [...Map.groupBy(missing, (line) => line.reason ?? 'unavailable')]
+  const outside = reasons
+    .map(([reason]) => reason)
+    .filter(settledOutside)
+    .slice(0, 2) as VisibilityGap[]
   const retry = useRetry({ page })
   const stop = useStop(running ? run.id : undefined)
   return (
@@ -223,9 +234,15 @@ function RunDetail({ page, run, close }: { page: Page; run: VisibilityRun; close
             </li>
           ))}
         {/* Assistants with the same reason share one line. */}
-        {[...Map.groupBy(missing, (line) => line.reason ?? 'unavailable')].map(([reason, lines]) => (
+        {reasons.map(([reason, lines]) => (
           <li key={reason}>
             <strong>{names.format(lines.map((line) => nameOf(line.provider)))}</strong> {t(gaps[reason])}
+            {outside.includes(reason) && (
+              <>
+                {' '}
+                <AnswerLink providers={lines.map((line) => line.provider)} reason={reason} />
+              </>
+            )}
           </li>
         ))}
       </ul>

@@ -55,7 +55,7 @@ export function useObstacle(preview: AnalysisPreview | undefined, again: () => v
         {t('retry')}
       </Button>
     )
-  else if (status === 'balance' && team)
+  else if (status === 'balance' && team && !offer?.connectPayer)
     action = <TopUpButton {...page} variant="primary" view={{ organization: team }} />
   return {
     status,
@@ -85,21 +85,9 @@ const groupNames = {
 } as const satisfies Record<PageGroup, Label>
 const mostPages = 100
 
-// Which pages, then what it costs. Only the last button buys, and it names the maximum.
-export function AnalysisWindow({ close, started }: { close: () => void; started: () => void }) {
-  const { t, locale, site, data } = usePage()
-  const route = useKnowledgeRoute()
-  const command = useCommand('website-analysis')
-  const [left, leave] = useState<readonly PageGroup[]>([])
-  const [renewed, renew] = useState(false)
-  // Every group is known from the first answer, so the list never changes under the hand.
-  const all = useOffer(undefined, true)
-  const choices = all.data?.choices ?? []
-  const chosen = choices.map(({ group }) => group).filter((group) => !left.includes(group))
-  const part = left.length > 0 && chosen.length > 0
-  const some = useOffer(part ? chosen : undefined, part)
-  const query = part ? some : all
+function useAnalysisPrice(query: ReturnType<typeof useOffer>) {
   const offer = query.isPlaceholderData ? undefined : query.data?.offer
+  const [renewed, renew] = useState(false)
   const refetch = useRef(query.refetch)
   refetch.current = query.refetch
   const again = () => {
@@ -107,14 +95,33 @@ export function AnalysisWindow({ close, started }: { close: () => void; started:
   }
   const obstacle = useObstacle(query.data, again)
   const expired = useExpired(offer?.expiresAt ?? Infinity)
-  useEffect(() => {
-    if (!expired) return
+  function refreshPrice() {
     renew(true)
     again()
+  }
+  useEffect(() => {
+    if (expired) refreshPrice()
   }, [expired])
-  const team = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
-  const pages = choices.reduce((n, row) => (chosen.includes(row.group) ? n + row.pages : n), 0)
   const ready = !!offer && query.data?.status === 'ready' && !query.isFetching && !expired
+  return { offer, ready, renewed, refreshPrice, again, obstacle }
+}
+
+// Which pages, then what it costs. Only the last button buys, and it names the maximum.
+export function AnalysisWindow({ close, started }: { close: () => void; started: () => void }) {
+  const { t, locale, site, data } = usePage()
+  const route = useKnowledgeRoute()
+  const command = useCommand('website-analysis')
+  const [left, leave] = useState<readonly PageGroup[]>([])
+  // Every group is known from the first answer, so the list never changes under the hand.
+  const all = useOffer(undefined, true)
+  const choices = all.data?.choices ?? []
+  const chosen = choices.map(({ group }) => group).filter((group) => !left.includes(group))
+  const part = left.length > 0 && chosen.length > 0
+  const some = useOffer(part ? chosen : undefined, part)
+  const query = part ? some : all
+  const { offer, ready, renewed, refreshPrice, again, obstacle } = useAnalysisPrice(query)
+  const pages = choices.reduce((n, row) => (chosen.includes(row.group) ? n + row.pages : n), 0)
+  const team = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   const price = offer ? euro(offer.maximumCents, locale) : ''
   const own = offer?.payer === 'supplier'
   function buy() {
@@ -123,10 +130,7 @@ export function AnalysisWindow({ close, started }: { close: () => void; started:
       () =>
         route.start(offer.previewId, offer.maximumCents).catch((error: unknown) => {
           // Another price or a price of the past. The new one is asked for, never paid unseen.
-          if (error instanceof RequestError && error.code === 'conflict') {
-            renew(true)
-            again()
-          }
+          if (error instanceof RequestError && error.code === 'conflict') refreshPrice()
           throw error
         }),
       () => {
@@ -220,11 +224,17 @@ export function AnalysisWindow({ close, started }: { close: () => void; started:
                       note: t('kxTenPages'),
                     },
                   ]}
-                  payer={own ? t('ppOwnAccess') : t('ppBalanceOf', { name: team?.name ?? '' })}
+                  payer={
+                    offer.connectPayer
+                      ? t('kxConnectPayer', { name: offer.connectPayer })
+                      : own
+                        ? t('ppOwnAccess')
+                        : t('ppBalanceOf', { name: team?.name ?? '' })
+                  }
                   available={offer.availableCents}
                   expiresAt={offer.expiresAt}
                   blocked={query.data?.status !== 'ready'}
-                  note={t('kxUnchanged')}
+                  note={offer.connectPayer ? t('kxConnectTerms') : t('kxUnchanged')}
                 />
                 {trouble}
                 {(conflict || renewed) && !command.pending ? (
@@ -241,7 +251,12 @@ export function AnalysisWindow({ close, started }: { close: () => void; started:
             ),
           },
         ]}
-        finish={{ label: t('kxStart', { price }), icon: 'book', ready, run: buy }}
+        finish={{
+          label: t(offer?.connectPayer ? 'kxConnectStart' : 'kxStart', { price }),
+          icon: 'book',
+          ready,
+          run: buy,
+        }}
       />
       {obstacle?.dialog}
     </>
@@ -251,6 +266,7 @@ export function AnalysisWindow({ close, started }: { close: () => void; started:
 const failures = {
   no_access: 'kxNoAccess',
   unreachable: 'kxUnreachable',
+  no_text: 'kxNoText',
   invalid_response: 'kxBadAnswer',
   unknown_receipt: 'kxUnknown',
   interrupted: 'kxInterrupted',

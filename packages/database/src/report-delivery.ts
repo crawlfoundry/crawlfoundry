@@ -65,7 +65,9 @@ export async function record(
       input.note
     },${JSON.stringify(input.recipients)}::jsonb) AS value`,
   )
-  return z.enum(['ok', 'not_found', 'invalid_request', 'conflict']).parse(result.rows[0]?.value)
+  return z
+    .enum(['ok', 'not_found', 'invalid_request', 'conflict', 'not_shared'])
+    .parse(result.rows[0]?.value)
 }
 export async function activity(tx: Tx, s: Scope, ids: DocumentId[]) {
   const result = await tx.execute(
@@ -118,7 +120,7 @@ export async function planSend(
     note: string | null
     expiry: PublicLinkExpiry
     origin: string
-    at: number
+    at: number | null
   },
 ) {
   const result = await tx.execute(
@@ -127,7 +129,7 @@ export async function planSend(
     )}::jsonb,${input.note},${input.expiry},${input.origin},${input.at}) AS value`,
   )
   return z
-    .enum(['ok', 'not_found', 'invalid_request', 'limit_reached', 'conflict'])
+    .enum(['ok', 'not_found', 'invalid_request', 'limit_reached', 'conflict', 'not_shared'])
     .parse(result.rows[0]?.value)
 }
 export async function cancelSend(tx: Tx, s: Scope, id: string) {
@@ -174,17 +176,16 @@ export const EditionPlan = z.strictObject({
 export type EditionPlan = z.infer<typeof EditionPlan>
 export async function editionPlan(tx: Tx, delivery: string) {
   const result = await tx.execute(sql`SELECT app.report_edition_plan(${delivery}) AS value`)
-  return EditionPlan.nullable().parse(result.rows[0]?.value ?? null)
+  return DueSend.nullable().parse(result.rows[0]?.value ?? null)
 }
 type Link = { id: string; digest: string; expiresAt: number | null }
 type Mails = { address: string; mail: string | null }[]
-export async function deliverEdition(tx: Tx, delivery: string, link: Link, mails: Mails) {
-  const result = await tx.execute(
-    sql`SELECT app.deliver_report_edition(${delivery},${link.id},${link.digest},${
-      link.expiresAt
-    },${JSON.stringify(mails)}::jsonb) AS value`,
-  )
-  return z.enum(['ok', 'same', 'invalid_request']).parse(result.rows[0]?.value)
+export async function failSend(
+  tx: Tx,
+  id: string,
+  reason: 'not_shared' | 'limit_reached' | 'report' | 'recipients',
+) {
+  await tx.execute(sql`SELECT app.fail_report_send(${id},${reason})`)
 }
 const DueSend = z.strictObject({ id: z.uuid(), expiry: PublicLinkExpiry, plan: EditionPlan })
 export async function claimSend(tx: Tx) {
@@ -195,5 +196,7 @@ export async function finishSend(tx: Tx, id: string, link: Link, mails: Mails) {
   const result = await tx.execute(
     sql`SELECT app.finish_report_send(${id},${link.id},${link.digest},${link.expiresAt},${JSON.stringify(mails)}::jsonb) AS value`,
   )
-  return z.enum(['ok', 'same', 'invalid_request']).parse(result.rows[0]?.value)
+  return z
+    .enum(['ok', 'same', 'invalid_request', 'not_shared', 'report', 'recipients'])
+    .parse(result.rows[0]?.value)
 }

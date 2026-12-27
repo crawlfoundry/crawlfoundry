@@ -7,245 +7,23 @@ import {
   type ApproveTask,
   type ResultBody,
   type ResultKind,
-  type StartQuote,
   type TaskDetail,
   type TaskStep,
 } from '@crawlfoundry/contracts/agents'
 import type { AnyTask } from '@crawlfoundry/contracts/task-work'
-import { Button, ChoiceCard, Dialog, Icon, Notice, TextArea } from '@crawlfoundry/ui'
-import { errorLabel, RequestError } from './api.ts'
-import { OwnLimit } from './team-spending-request.tsx'
+import { Button, ChoiceCard, Dialog, Icon, TextArea } from '@crawlfoundry/ui'
+import { AgentProblem } from './agent-problem.tsx'
+import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useCommand } from './evidence.tsx'
-import { useSiteQuery } from './feature-state.tsx'
-import { Missing, useAgentCommands, useAgents, useTaskDetail } from './action-api.ts'
-import { agentName, euro, resultLabel, when } from './agents-labels.ts'
-import { blockText, useBlock } from './agents-place.tsx'
+import { Missing, useAgentCommands, useTaskDetail } from './action-api.ts'
+import { agentName, resultLabel } from './agents-labels.ts'
 import type { Label } from './messages.ts'
-import { decimal } from './order-money.tsx'
+import { StartNow } from './task-start.tsx'
 import { useBinned } from './trash-api.ts'
 
 type Work = AnyTask
 export type TaskDialog = 'start' | 'stop' | 'instruction' | 'remove' | 'approve'
-
-function Problem({ error, review }: { error: unknown; review?: boolean }) {
-  const { t, site, openSite } = usePage()
-  if (error === undefined || error === null) return null
-  if (review && error instanceof RequestError && error.code === 'conflict')
-    return <Notice tone="amber" alert title={t('conflict')} />
-  // Without an agent for the task the server answers conflict.
-  if (error instanceof Missing || (error instanceof RequestError && error.code === 'conflict'))
-    return (
-      <Notice
-        tone="amber"
-        icon="bot"
-        title={t(error instanceof Missing ? 'acNotReady' : 'acNoAgentYet')}
-        action={
-          <Button onClick={() => openSite(site, '/action', { action: 'einrichtung' })}>
-            {t('agSetUp')}
-          </Button>
-        }
-      />
-    )
-  return (
-    <OwnLimit error={error}>
-      <Notice tone="red" alert title={t(errorLabel(error))} />
-    </OwnLimit>
-  )
-}
-
-export function Rows({ rows }: { rows: [Label, string][] }) {
-  const { t } = usePage()
-  return (
-    <dl className="ac-rows">
-      {rows.map(([label, value]) => (
-        <div key={label}>
-          <dt>{t(label)}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-
-// Why an agent cannot start, with the place that changes it. The server refuses
-// with one code, so the reason comes from the state of the team.
-function useStartProblem(error: unknown, agentId: string | undefined) {
-  const { t, data, site, go, openSite } = usePage()
-  const view = useAgents().data?.view
-  const { block, checking } = useBlock()
-  const refused = error instanceof RequestError && error.code === 'conflict'
-  const operator = !!data.directory?.operator
-  const team = view?.agents.filter((row) => row.state !== 'removed') ?? []
-  const setUp = (action: 'einrichtung' | 'agenten', label: Label) => (
-    <Button onClick={() => openSite(site, '/action', { action })}>{t(label)}</Button>
-  )
-  if (checking || !view || !team.length) return undefined
-  if (block) {
-    const [title, hint] = blockText[block]
-    return (
-      <Notice
-        tone="amber"
-        icon={block === 'service' ? 'warning' : 'shield'}
-        title={t(title)}
-        description={t(hint === 'agBlockOperator' && operator ? 'agBlockYou' : hint)}
-        action={
-          block === 'unconnected' || block === 'device'
-            ? setUp('einrichtung', 'agSetUp')
-            : operator &&
-              (block === 'model' || block === 'connect') && (
-                <Button icon="plug" onClick={() => go('/betreiber', { s: 'providers' })}>
-                  {t('agOpenProviders')}
-                </Button>
-              )
-        }
-      />
-    )
-  }
-  if (view.environment.kind !== 'crawlfoundry')
-    return <Notice icon="monitor" title={t('acRunsElsewhere')} description={t('acRunsElsewhereHint')} />
-  if (!refused) return undefined
-  const paused = team.find((row) => (agentId ? row.agentId === agentId : row.type === 'strategist'))
-  return (
-    <Notice
-      tone="amber"
-      icon="bot"
-      title={
-        paused?.state === 'paused'
-          ? t('acAgentPaused', { agent: paused.name ?? t(agentName[paused.type]) })
-          : t('acStartBlocked')
-      }
-      description={t('acStartBlockedHint')}
-      action={setUp('agenten', 'acOpenTeam')}
-    />
-  )
-}
-
-export function StartNow({
-  packageId,
-  title,
-  close,
-  done,
-}: {
-  packageId: PackageId
-  title: string
-  close: () => void
-  // After the start, where the page behind does not show the run itself.
-  done?: () => void
-}) {
-  const { t, locale } = usePage()
-  const commands = useAgentCommands()
-  const agents = useAgents()
-  // The cap is asked once per opened dialog and never starts anything.
-  const quote = useSiteQuery(['start-quote', packageId], () => commands.quote(packageId))
-  const start = useCommand('start')
-  const offer: StartQuote | undefined = quote.data
-  const [key, renew] = useState(() => crypto.randomUUID())
-  const problem = useStartProblem(quote.error, offer?.agentId)
-  // The shown terms changed or ran out. Only a new look at them can be confirmed.
-  const outdated = start.error instanceof RequestError && start.error.code === 'conflict'
-  const terms = offer?.direct ?? offer?.connect
-  const agent = agents.data?.view?.agents.find((row) => row.agentId === offer?.agentId)
-  const name = agent ? (agent.name ?? t(agentName[agent.type])) : t('agAgent')
-  return (
-    <Dialog title={t('acStartTitle')} closeLabel={t('close')} close={() => !start.busy && close()}>
-      <div className="stack">
-        <p className="sub">{title}</p>
-        {offer ? (
-          <>
-            <p>
-              {t(offer.plannedAt ? 'acStartText' : 'acStartTextNow', {
-                agent: name,
-                time: offer.plannedAt ? when(t, locale, offer.plannedAt) : '',
-              })}
-            </p>
-            <Rows
-              rows={[
-                ['acAgentRow', name],
-                ...(terms
-                  ? [[offer.direct ? 'acOwnModel' : 'agModel', terms.model] as [Label, string]]
-                  : []),
-                ...(offer.plannedAt
-                  ? [
-                      ['acPlannedStart', t('acSkipped', { time: when(t, locale, offer.plannedAt) })] as [
-                        Label,
-                        string,
-                      ],
-                    ]
-                  : []),
-                ['acCostRow', t('acUpTo', { price: euro(locale, offer.maximumCents) })],
-              ]}
-            />
-            {offer.direct && (
-              <p className="sub">
-                {t('acOwnRate', {
-                  input: decimal(offer.direct.inputUsdPer1M, locale),
-                  output: decimal(offer.direct.outputUsdPer1M, locale),
-                  rate: decimal(offer.direct.eurPerUsd, locale),
-                  until: when(t, locale, offer.direct.expiresAt),
-                })}
-              </p>
-            )}
-            {offer.connect && (
-              <p className="sub">
-                {t('acConnectRate', {
-                  percent: offer.connect.markupPercent,
-                  until: when(t, locale, offer.connect.expiresAt),
-                })}
-              </p>
-            )}
-          </>
-        ) : (
-          !quote.isError && <p className="sub">{t('loading')}</p>
-        )}
-        {problem ??
-          (outdated ? (
-            <Notice
-              tone="amber"
-              alert
-              title={t('acOfferChanged')}
-              action={
-                <Button
-                  icon="refresh"
-                  onClick={() => {
-                    start.dismiss()
-                    renew(crypto.randomUUID())
-                    quote.refetch().catch(() => undefined)
-                  }}
-                >
-                  {t('acOfferRenew')}
-                </Button>
-              }
-            />
-          ) : (
-            <Problem error={quote.isError ? quote.error : start.error} />
-          ))}
-        <div className="actions end">
-          <Button disabled={start.busy} onClick={close}>
-            {t('cancel')}
-          </Button>
-          <Button
-            variant="primary"
-            icon="play"
-            disabled={!offer || !!problem || outdated || start.busy}
-            onClick={() =>
-              offer &&
-              start.run(
-                () => commands.start(packageId, key, offer),
-                () => {
-                  close()
-                  done?.()
-                },
-              )
-            }
-          >
-            {t('acStartNow')}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
-  )
-}
 
 // An instruction for whoever works on the task, or the answer to a question.
 export function InstructionForm({
@@ -307,7 +85,7 @@ export function InstructionForm({
           {t(question ? 'acAnswerSend' : 'save')}
         </Button>
       </div>
-      <Problem error={command.error} review={!!question} />
+      <AgentProblem error={command.error} />
     </form>
   )
 }
@@ -382,7 +160,7 @@ function Remove({ task, title, close }: { task: Work; title: string; close: () =
           <Icon name="bot" />
           {t('acRemoveLearn')}
         </p>
-        <Problem error={command.error} />
+        <AgentProblem error={command.error} />
         <div className="actions end">
           <Button disabled={command.busy} onClick={close}>
             {t('cancel')}
@@ -562,7 +340,7 @@ function Approve({
           {result && <ResultText summary={result.summary} body={result.instruction} />}
           {t(result ? approvalHint[result.source] : 'acApproveStartHint')}
         </p>
-        <Problem error={command.error ?? error} review />
+        <AgentProblem error={command.error ?? error} />
         <div className="actions end">
           <Button disabled={command.busy} onClick={close}>
             {t('cancel')}
@@ -592,7 +370,7 @@ function Stop({ packageId, title, close }: { packageId: PackageId; title: string
       <div className="stack">
         <p className="sub">{title}</p>
         <p>{t(stopping ? 'acStopping' : 'acStopHint')}</p>
-        <Problem error={command.error} review />
+        <AgentProblem error={command.error} />
         <div className="actions end">
           <Button disabled={command.busy} onClick={close}>
             {t(stopping ? 'close' : 'cancel')}
@@ -629,7 +407,9 @@ function ApproveCard({ task, title, close }: { task: Work; title: string; close:
       {query.isPending ? (
         <p className="sub">{t('loading')}</p>
       ) : (
-        <Problem error={query.error ?? new Missing()} />
+        <AgentProblem
+          error={query.error ?? new RequestError('not_found', undefined, { reason: 'task_removed' })}
+        />
       )}
     </Dialog>
   )

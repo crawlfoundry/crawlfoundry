@@ -1,3 +1,13 @@
+import type { TextSize } from './text-request.ts'
+import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import {
+  currentText,
+  quoteText,
+  type Consent,
+  type TextAccess,
+  type TextQuote,
+} from './connect-texts.ts'
+import { RelayUnavailable } from './connect-relay/client.ts'
 import type { ModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
 import { Cents } from '@crawlfoundry/contracts/access'
 import {
@@ -5,6 +15,7 @@ import {
   company,
   providerSettings,
   type Database,
+  type Principal,
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
@@ -32,9 +43,10 @@ import { channelCents, purchaseCharge } from './wallet-purchase.ts'
 // account. In the Cloud the balance pays the price of the channel, and only for a usable text.
 
 export type TextHub = { refresh(): Promise<unknown>; profile(): InstallationProfile }
-export type TextDeps = { hub: TextHub; send?: Transport | undefined }
+export type TextDeps = { hub: TextHub; send?: Transport | undefined; connect?: TextAccess }
 // Two amounts: what the payer confirms and what the operator's account pays.
 export type TextOffer = {
+  connect?: TextQuote
   picked: PickedModel
   maximumCents: number
   supplierCents: number
@@ -44,22 +56,7 @@ export type TextOffer = {
 // the person. account: the operator's account takes no order now. closed: nothing is sold here.
 export type NoText = 'setup' | 'limit' | 'account' | 'closed'
 export type TextResult = 'ready' | 'little' | 'failed'
-// The whole request, so its highest price is known before anything is read.
-export type TextSize = { chars: number; tokens: number; groups?: number }
-
-export const requestSize = ({ messages, tools }: ChatRequest) => JSON.stringify([messages, tools]).length
-// Escaping makes the sent text longer than the source.
-export function fitting(request: (room: number) => ChatRequest, chars: number) {
-  let room = chars
-  while (requestSize(request(room)) > chars) room -= 500
-  return request(room)
-}
-// One visible line. Invisible characters could hide words from the person.
-export const plain = (value: string) =>
-  value
-    .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ')
-    .replace(/[\p{Cf}\p{Cs}]/gu, '')
-    .trim()
+export { requestSize, fitting, plain, type TextSize } from './text-request.ts'
 
 export function textCharge(
   channel: 'cloud' | 'selfhost' | 'connect',
@@ -94,11 +91,31 @@ export function textPrice(
   }
 }
 
-export function modelTexts(db: Database, { hub, send }: TextDeps, size: TextSize) {
+export function modelTexts(db: Database, { hub, send, connect }: TextDeps, size: TextSize) {
   const channel = channelOf(db)
   const gateway = platformGateway(() => hub.profile(), send)
   // A second click waits for the same call instead of ordering another one.
   const running = new Map<string, Promise<unknown>>()
+
+  async function prepare(
+    actor: Principal,
+    site: WorkspaceId,
+    selection?: ModelSelection | null,
+    review?: string,
+    accepted?: Consent,
+  ) {
+    if (!connect || channel !== 'selfhost' || actor.kind !== 'session') {
+      if (accepted?.connect) throw new Fault('conflict')
+      return undefined
+    }
+    try {
+      return await quoteText(db, connect, actor, site, size, selection, review, accepted)
+    } catch (error) {
+      if (!(error instanceof RelayUnavailable)) throw error
+      if (accepted) throw new Fault('unavailable')
+      return null
+    }
+  }
 
   // Model, highest price and every limit. The caller checks the rights.
   async function offer(
@@ -108,7 +125,10 @@ export function modelTexts(db: Database, { hub, send }: TextDeps, size: TextSize
     // Without one the models the organization chose for its agents.
     selection: ModelSelection | undefined,
     rate: string | null,
+    quote?: TextQuote | null,
   ): Promise<TextOffer | NoText> {
+    if (quote === null) return 'closed'
+    if (quote) return currentText(tx, s, source, quote)
     if (channel === 'connect') return 'closed'
     const entry = hub.profile().ai.openrouter
     if (!rate || !entry || !gateway.eurPerUsd?.()) return 'setup'
@@ -140,19 +160,36 @@ export function modelTexts(db: Database, { hub, send }: TextDeps, size: TextSize
     tx: Tx,
     s: Scope,
     order: Pick<company.BriefOrder, 'ref' | 'automatic' | 'source' | 'review'> & {
+      quote?: TextQuote | null | undefined
+      destination?: { note: string; language: string }
       selection?: ModelSelection
       // What the person saw.
       agreedCents: number
       rate: string | null
     },
   ) {
-    const { selection, agreedCents, rate, ...rest } = order
-    const terms = await offer(tx, s, order.source, selection, rate)
+    const { selection, agreedCents, rate, quote, destination, ...rest } = order
+    const terms = await offer(tx, s, order.source, selection, rate, quote)
     const entry = hub.profile().ai.openrouter
-    if (typeof terms === 'string' || !entry || terms.maximumCents > agreedCents)
-      throw new Fault('conflict')
+    if (typeof terms === 'string' || terms.maximumCents > agreedCents) throw new Fault('conflict')
     const { maximumCents, supplierCents } = terms
-    const binding = providerSettings.priceBinding(entry)
+    if (quote && (order.automatic || maximumCents !== agreedCents || terms.balance === 'short'))
+      throw new Fault('conflict')
+    const binding = quote
+      ? {
+          channel: 'connect',
+          grantId: quote.link.grantId,
+          priceVersion: quote.link.priceVersion,
+          usd: quote.usd,
+          rules: quote.link.rules,
+          revision: quote.link.revision,
+          expiresAt: quote.preview.expiresAt,
+          priceHash: quote.picked.hash,
+          model: quote.picked.price.model,
+          ...destination,
+        }
+      : entry && providerSettings.priceBinding(entry)
+    if (!binding) throw new Fault('conflict')
     const status = await company.orderBrief(tx, s, { ...rest, maximumCents, supplierCents, binding })
     if (status === 'limit') throw new Fault(await limitCode(tx, maximumCents))
     if (status === 'balance') throw new Fault('limit_reached')
@@ -194,7 +231,7 @@ export function modelTexts(db: Database, { hub, send }: TextDeps, size: TextSize
   }
 
   return {
-    ...{ channel, offer, reserve, ask, settle },
+    ...{ channel, prepare, offer, reserve, ask, settle },
     // The caller has to check the rights first.
     once<T>(ref: string, work: () => Promise<T>): Promise<T> {
       const open = running.get(ref) as Promise<T> | undefined

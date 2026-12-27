@@ -12,7 +12,7 @@ cd crawlfoundry
 node deploy/start.mjs
 ```
 
-The command checks Docker, builds the package, installs the services and opens `http://127.0.0.1:3100`. Enter the one-time code from the terminal within 15 minutes with your email address and a password. You are then the operator, and the next page adds your first website. Keep the code private. Run `node dist/cf.mjs code` for a replacement.
+The command checks Docker, builds the package, installs the services and opens `http://127.0.0.1:3100`. Enter the one-time code from the terminal within 15 minutes, then your name, email address and a password. You are then the operator, and the [setup](#set-up-your-installation) leads you through everything else. Keep the code private. Run `node dist/cf.mjs code` for a replacement.
 
 - Port 3100 is taken: `node deploy/start.mjs --port 3200`. The port is fixed after installation.
 - Another data directory: add `--home DIR` here and to every later command. The default is `.local/crawlfoundry` in the checkout, with the recovery key next to it in `.local/recovery`.
@@ -20,7 +20,7 @@ The command checks Docker, builds the package, installs the services and opens `
 
 On Windows, `deploy/start.ps1` runs the same steps. If Docker Desktop is installed but closed, both variants open it.
 
-Next, [let members crawl public websites](#crawl-public-websites) and [create a backup](#back-up-and-update).
+Next, [review website crawl settings](#crawl-public-websites) and [create a backup](#back-up-and-update).
 
 ## Install published images
 
@@ -35,8 +35,35 @@ The installer downloads the images, starts the services and prints the address a
 - Other commands use the same prefix, for example `status`, `stop`, `start` or `code`.
 - Buy SEO data from your balance at Crawl Foundry: add `--connect CODE` to `install`. [Connect](connect.md#connect-while-installing) explains where the code comes from.
 - Another address: add `--origin http://127.0.0.1:3200` to `install`. A second installation needs its own `--name NAME` in every command.
-- Copy the recovery key out of the volume before you store data. Mount a private directory with `-v "$HOME/crawl-backups:/backups"` before the image name and run `recovery-key --directory /backups`. Backups work the same way with `backup --archive /backups/DATE.cfb`. The installer refuses a path that is not mounted, because its container is deleted after every command.
+- Copy the recovery key out of the volume before you store data. Mount a private directory with `-v "$HOME/crawl-keys:/keys"` before the image name and run `recovery-key --directory /keys`. Mount a separate archive folder at `/backups` for `backup --archive /backups/DATE.cfb`. The installer refuses a path that is not mounted, because its container is deleted after every command.
 - Umami, JavaScript rendering and a build from source currently need x64.
+
+## Set up your installation
+
+The setup asks one question per page and shows on the right what your answer changes. Only the operator account is required. Every other page has **Later** or keeps the suggested choice.
+
+1. **Account:** the one-time code, then your name, email address and password. Switch between German and English at the top of every page. Your account keeps the light or dark appearance you chose, or your system setting if you haven't chosen one.
+2. **Platform:** what you use Crawl Foundry for, which modules everybody sees and who may create an account.
+3. **Services:** what already runs, where SEO data, AI and email come from, and which other accounts you connect, such as Google, Bing or GitHub. Each opens its guided window right there. After a sign-in at the provider you are back on the same page. For a platform, one more page covers how your customers pay.
+4. **Start:** links to your legal pages, which then appear below the sign-in, and your first website with its first audit.
+
+If you enter a reserved address such as `studio.example`, setup saves the website and explains why a public audit cannot run. You can continue right away and [check exported files](getting-started.md#check-exported-html-files).
+
+If your installation offers Crawl Foundry Connect, it is preselected for the parts it delivers. Choose **Use my own access instead** to set up each source yourself. Connecting does not agree to any purchase.
+
+**Pause** leaves the setup at any page. The dashboard then shows **Continue setup** and opens the same page again. No other page waits for it. Later you find everything under **Settings → Operator → Overview**, one tile per topic, and a click changes just that page.
+
+You can check the one-time code before sending your email address and password. Checking it leaves it valid until it expires or you create the account. You can also give your name and choose English or German. Without a choice the server uses the browser language if supported, then English. If your installation can identify individual visitor addresses, checking the code and creating the account share 30 attempts per visitor per hour. A shared address does not block setup.
+
+Only the signed-in operator can save progress, skip steps, resume setup or change module defaults. Choosing team, agency or platform does not open sign-up, start sales or buy anything. Existing installations are marked complete.
+
+New websites inherit your module selection. Applying it to all websites replaces earlier defaults. Hidden modules keep their data. Their schedules pause and no new purchases or agent runs start on affected websites. Public links stop opening reports while reports are hidden. Each organization keeps its own restrictions.
+
+You can recheck crawling, search suggestions, background work and automatic backups during setup. You can continue while the first backup awaits verification. If backups are unavailable or switched off, check your [backup settings](#back-up-and-update). If a backup is overdue, check that the service is running. If it failed, follow the instructions in the backup notice.
+
+Before you link an account, the setup shows the SEO data and AI answer providers available through Connect. SE Ranking has a line of its own there as soon as Connect sells its keyword metrics. Once linked, the offer reflects the products and permissions of your connection. Gemini, text generation, agents and email currently require your own accounts. Setup also reports whether your account is ready to generate text. Checking these settings never places an order.
+
+Notices about agent runs and backups use the language saved in your operator account. If the account has no language preference, you receive both languages in one email.
 
 ## Start, stop and check
 
@@ -46,9 +73,15 @@ node dist/cf.mjs start
 node dist/cf.mjs status
 ```
 
-The default services are Caddy, the application, PostgreSQL, the worker, the mail worker, the fetch service, the market service and Valkey. Only the local application port is published. After a restart of Docker or the computer they start again unless you stopped them. `status` returns exit code 2 when something needs attention. That includes a new installation without a verified backup.
+The default services are Caddy, the application, PostgreSQL, the backup service, the worker, the mail worker, the fetch service, the market service and Valkey. Only the local application port is published. After a restart of Docker or the computer they start again unless you stopped them. `status` returns exit code 2 when something needs attention. That includes a new installation without a verified backup.
 
-In the app, **Settings → Operator → System** shows the same state. Only the operator account can open it. A service counts as ready when it reported within the past 45 seconds.
+New standard online installations also start the isolated `suggestions` service with Google Web. You need no account. Keyword research sends the phrase, country and language to Google as you type or start a run. Updates, restores, offline installs, Cloud and Connect do not enable it automatically. If the service fails, the app still starts. Check `services.suggestions` with `status` and run `start` again. [Turn suggestions off or change the source](providers.md#keyword-suggestions).
+
+In the app, **Settings → Operator → System** shows whether jobs, crawls and the page preview are running and what you can do if they are not. You can also switch search suggestions on and off there. Only the operator account can open the page. Jobs and crawls need a signal within the past 45 seconds. Setup and System also check whether the service for suggestions is connected. `status` lists the backup service under `services.backup`. An explicit opt-out shows as `disabled`.
+
+### Interrupted first installation
+
+Check that Docker is running and allow PostgreSQL time to start. Repeat `install` with the same package, directory and settings. The installer can recreate its own incomplete volume only before the first schema setup and only if PostgreSQL confirms that the `crawl` database is missing. A timeout never triggers replacement. If the check fails, keep the directory and volume. Check the PostgreSQL logs. For an empty first installation run `stop` for the old directory so that PostgreSQL no longer restarts, then choose a new directory. For existing data [restore a verified backup](recovery.md) into a new directory.
 
 ### When something does not connect
 
@@ -90,13 +123,29 @@ With published images, run `remove --confirm` through the installer. The volume 
 
 ## Crawl public websites
 
-The fetch service starts without network access. Checks of uploaded HTML work right away. Enable crawls of public websites once for the whole installation.
+New online self-hosted installations allow public website crawls without a contact address. Members with write access can start **Site Audit → New crawl** for their workspace website. Updates and restarts keep your choice. Offline installs and restores start with crawls off. You can always check uploaded HTML.
+
+Choose one command for the whole installation. Use `--disable` to turn crawls off, `--enable` to turn them on without a contact or `--contact` to turn them on with a public mailbox.
 
 ```sh
+node dist/cf.mjs crawler --home "$HOME/crawl/instance" --disable
+node dist/cf.mjs crawler --home "$HOME/crawl/instance" --enable
 node dist/cf.mjs crawler --home "$HOME/crawl/instance" --contact crawler@your-domain.example
 ```
 
-Every member with write access can then start **Site Audit → New crawl** for the website of their workspace. Visited sites see the contact address in the user agent. The service only connects to public addresses and follows robots.txt. [Network of the fetch service](public-https.md#network-of-the-fetch-service) describes the limits and the additional host firewall. Turn it off with `--disable`. A restored installation starts without it.
+With [published images](#install-published-images), replace `install` in the Docker command with `crawler --disable`, `crawler --enable` or `crawler --contact ADDRESS`. Keep your `--name` if you chose one.
+
+If the fetch service cannot verify its isolation, installation still finishes and `diagnostics.crawl` stays `false`. Check the container restrictions, including seccomp, and restart the fetch service after fixing them. If you used `site`, [remove the preview](public-https.md#test-static-files-without-the-internet) with `site --disable` before running `crawler --enable`.
+
+Visited websites see only the contact you specify. The service connects only to public addresses and follows robots.txt. See [network limits and host firewall](public-https.md#network-of-the-fetch-service).
+
+## JavaScript rendering
+
+The published Linux x64 package includes [JavaScript rendering](renderer.md). Once the other services are running, the installer checks for two free CPU cores and 1 GiB of free memory. A new download needs 4 GiB of free disk space, including the reserve for the base installation. Only then does the installer download the browser (about 500 MB) pinned by the signed package. Offline it uses only a cached copy. On ARM64 or with too little space, installation continues with HTML checks.
+
+The browser runs without network access and needs a working sandbox. **System → Services** shows the result of the worker’s latest check, made about once a minute. Use `status` for a live check. The browser restarts with Docker. After three failed starts during setup, startup or an update, the installer stops it and saves the reason. Run `start` after correcting the cause, or retry with the next update.
+
+Use `node dist/cf.mjs renderer --home DIR --disable` to keep it off across restarts and updates. Replace `--disable` with `--enable` to check the host again. With the published installer, replace `install` with `renderer --disable` or `renderer --enable`. Updates retain a manually selected image until a package supplies its own. Older versions left no record when switched off. Run `--disable` again after upgrading if you want to keep it off.
 
 ## Local ranking maps
 
@@ -126,9 +175,9 @@ This replaces the whole selection of optional sources. Add every source you alre
 
 ## Email delivery
 
-Email delivery stays off until the operator account configures an SMTP server under **Settings → Operator → Providers**. Enter a public SMTP host, port, `STARTTLS` or `TLS`, optional credentials and a sender address, save, and use **Send test email**. Passwords are encrypted and never returned to the browser. **Remove SMTP settings** disables email delivery again.
+Email delivery stays off until the operator account chooses **Set up** at email delivery under **Settings → Operator → Providers**. The window checks every step at the mail server itself: server and port, the sign-in, the sender and finally a test email to you. It finds the encryption on its own, `STARTTLS` or `TLS`. If it always reports that the server does not answer, an installation from an earlier version may still lack [outside access](#optional-dataforseo-account). Passwords are encrypted and never returned to the browser. Later the same window is the overview. There you change single values or disable delivery with **Remove**.
 
-To send through Resend, enter `smtp.resend.com`, port 465 with `TLS` or 587 with `STARTTLS`, the user name `resend`, an API key as password and a sender on a domain verified in Resend.
+To send through Resend, enter `smtp.resend.com`, port 465 or 587, the user name `resend`, an API key as password and a sender on a domain verified in Resend.
 
 **Report a problem** in the top bar sends a bug report or help request to the email address of the operator account. Until SMTP is configured it opens the report in the person's mail program. The report carries the description, the sender's name and email, organization, workspace, page path, version and the last three errors with code and reference. It never carries sessions, keys, cookies or inputs. Each person can send ten reports per hour.
 
@@ -136,17 +185,27 @@ To send through Resend, enter `smtp.resend.com`, port 465 with `TLS` or 587 with
 
 New people need an invitation at first. Under **Settings → Operator → Sign-up** you can let everybody create an account.
 
-- With a [mail server](#email-delivery) a new person confirms the address with a code of six digits. It works for 15 minutes and five attempts.
-- Without a mail server you approve every account. Nobody has proven the address then, so ask the person first.
+- Keep sign-up closed, approve each request yourself or ask for an email code. Invitations to an organization work independently. Public sign-up also requires permission to create organizations.
+- With a [mail server](#email-delivery) the six-digit code works for 15 minutes and five attempts. Without email delivery you approve requests until mail is available. Check the person's address yourself. If you choose manual approval it stays in effect even with mail. Closing and reopening sign-up keeps your last choice. Only installations without a previous choice switch automatically based on email availability. Pending approvals stay on your list. A public sign-up code works only while sign-up by code is active.
+- Codes, invitations, password links and operator notices use the language saved on the account. A new recipient gets the language of the request.
 - The form is protected by a small task that the browser solves on its own. No service of others is involved.
 - After several attempts from one address, or for one account, sign-in and sign-up pause for a while.
-- Under **Legal pages** you enter the links to your terms and your privacy policy. Without them the form shows no such note.
+- Links to terms, privacy policy and a legal notice are optional. Use HTTPS for each link.
 
 Behind a proxy of your own, every visitor seems to come from the same address. Let the proxy set the header `X-Crawl-Address` to the address of the visitor and set `CF_PROXY_ADDRESS=1`. It must replace a header that the visitor sent. Installations set up with the supplied proxy files do this already.
 
 ## Google Search Console and Google Analytics
 
-Create an OAuth web client in the Google Cloud console with the redirect address `https://YOUR-ORIGIN/api/v1/google/callback`. Store `clientId`, `clientSecret` and `testing` in the private provider file as described under [Data providers](providers.md). Members then sign in with Google in the app and choose their property. The app asks for read access only.
+Under **Settings → Operator → Providers** choose **Set up** at Google. The window leads you in this order:
+
+1. **Services:** Enable the three interfaces below.
+2. **App:** Enter Crawl Foundry as an app, open it for all Google accounts and publish it. In testing mode Google only admits listed test accounts, and every access ends after seven days.
+3. **Access:** In [Google Auth Platform](https://console.cloud.google.com/auth/clients) create a web application with the return address shown. Use HTTPS or a local loopback address. Copy the client ID and secret back into the window.
+4. **Trial:** Sign in once yourself. Only that proves the access.
+
+If sign-in fails, follow the advice shown when you return. If Google keeps you on its own page, the operator setup flags the missing return after one minute. Check the return address, client ID and test account list. A late return still counts while the sign-in is valid.
+
+Enable the [Search Console API](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com) for search data. Analytics needs both the [Admin API](https://console.cloud.google.com/apis/library/analyticsadmin.googleapis.com) and the [Data API](https://console.cloud.google.com/apis/library/analyticsdata.googleapis.com). The sign-in can request read access for both services at once. If you grant only one, you can still select a property for that service. Renewing a shared sign-in with both permissions keeps the existing website links. Use the same Google account for this. An account that does not see the connected property is refused, and the existing access stays. Removing one account leaves the other working. Google ends all access of a person to this installation at once. Crawl Foundry therefore only asks Google to revoke access when no Google account is connected in the whole installation. Before that, you can remove the access in your Google account, which disconnects every account of that person here. [Provider settings](providers.md) explains when an existing file applies.
 
 ## Optional website analytics
 
@@ -173,6 +232,40 @@ Other optional services have their own pages: [JavaScript rendering](renderer.md
 
 ## Back up and update
 
+Docker starts automatic backups on installation and after an update. An explicit opt-out survives updates. The first run follows setup. Further runs start at 02:00 UTC. A missed run starts when the service returns. Each encrypted `.cfb` includes the database, web assets and, if configured, the internal analytics database. The service restores each archive in isolation before keeping seven daily and four older weekly copies in the separate `backups` volume. The time limit grows with the combined database size, from two to 19 hours. The service budgets 5 MiB per second because export, decryption, restore and verification each process the data. Failures leave earlier archives intact. The first retry follows after 15 minutes. The delay doubles after further failures up to six hours. After 36 hours without a verified backup, the worker sends one notice even if the backup service has stopped. The worker must be running. After a restart, the worker allows up to two hours for catch-up. The deadline runs from the first overdue check and survives further restarts. The backup service checks for requests every 20 seconds, even after a connection failure.
+
+**Settings → Operator → System** shows when the last backup was made and checked, when the next one follows and how many are kept. **Back up now** starts one right away. If a backup fails, the reason and the next step are shown there. For a second location the page gives you the matching command.
+
+If the estimate exceeds 19 hours (about 334 GiB combined), the service alerts you before starting the export. Set up your own backups. Use `backup-export` to copy existing archives to another disk. Schedule `snapshot` for new backups or use [WAL archiving](wal.md).
+
+The service checks for open orders before decrypting an archive and again in the export snapshot. It retries every 15 minutes and alerts you after six hours. Wait for receipts for sales still in progress. For unresolved Connect sales, run `check-recovery` on the original installation and [review the invoice](connect.md#open-sales). Both cases block backups. Paid crawls wait up to 24 hours after dispatch for a receipt. A stopped agent run awaiting a receipt can be backed up if no wallet funds are reserved. After recovery the run stays stopped and the budget stays reserved until you match the receipt with `reconcile-agent`.
+
+If the latest archive is unreadable, the service keeps all earlier archives on this run. Check the key. The service removes interrupted exports before checking free space. A future date triggers one notice per file name. Check the clock and move the file to separate storage. The service leaves it untouched at both locations and never counts it as a daily backup, even when that date arrives. Local verification completes before the optional second copy. If the second destination is full or inaccessible, only the copy is retried. If the disk was absent at startup, reconnect it and run `start` again. Automatic backup errors do not prevent startup or updates. Updates still require their own verified backup and a valid key.
+
+Backups help with mistakes, damaged data and failed updates. Losing the computer also loses its local backups. Use a second location on another device or copy archives there. Keep the recovery key separate. Removing the installation also removes the local archives. You can still back up the entire stopped installation separately.
+
+Choose one command to export the current archives, set a second location for future backups, disable automatic backups or turn them back on with local storage only. Create the private destination on the Docker host first. User 1000 needs write access and the disk must support hard links. Export skips identical archives. A different file with the same name stops the export without being overwritten. Keep the second disk mounted.
+
+```sh
+node dist/cf.mjs backup-export --home "$HOME/crawl/instance" --directory /mnt/usb/export
+node dist/cf.mjs backup-auto --home "$HOME/crawl/instance" --directory /mnt/usb/daily
+node dist/cf.mjs backup-auto --home "$HOME/crawl/instance" --disable
+node dist/cf.mjs backup-auto --home "$HOME/crawl/instance"
+```
+
+With published images, set `IMAGE` to the installer image and mount the destination directly. Use the same installation name as before. The two commands are alternatives.
+
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /mnt/usb/export:/copies "$IMAGE" backup-export --directory /copies
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /mnt/usb/daily:/copies "$IMAGE" backup-auto --directory /copies
+```
+
+The service has a 768 MiB memory limit. Before decryption it estimates archive size B from the last backup. If missing or unreadable, B = total database size D + web assets. Building large indexes can require temporary files. Reserve R is the largest of 512 MiB, 10% of D and the estimated size of the largest index in the main database. On one disk allow 2 × B + D + R. On separate disks allow B for storage and B + D + R for verification. Add 64 MiB per disk. The second location needs the actual archive size plus 64 MiB. Verification compares each restored table’s row count with the export snapshot.
+
+Persistent local development checks for PostgreSQL 18 `pg_dump` and `pg_restore`. If available, backups go in `backups` beside `postgres`, with the key in `recovery/developer.key`. Otherwise the status is unavailable.
+
+### Additional manual backups
+
 Protect the installation and the separate recovery key in the neighboring `recovery` directory. Keep another copy of the key away from the archives. A snapshot writes an encrypted archive and restores a temporary copy to verify it.
 
 ```sh
@@ -181,12 +274,14 @@ node dist/cf.mjs verify-backup --home "$HOME/crawl/instance" --archive "$ARCHIVE
 node dist/cf.mjs check-recovery --home "$HOME/crawl/instance"
 ```
 
-- `backup` checks the source before export. Only `snapshot` and `verify-backup` also check the restored data.
+- `backup` checks the source before export. Among manual commands, only `snapshot` and `verify-backup` also check the restored data.
 - `check-recovery` reports `clear` when no open operation blocks a restore. `blocked` names the first reason and the next step. `unknown` indicates missing or inconsistent evidence. Both exit with 2. The command only reads.
 - Replace an archive older than 24 hours, even if you verified it recently.
 - The package includes systemd examples for daily backups in `templates/`. For signed installations set `CF_RELEASE_PUBLIC_KEY` and `CF_RELEASE_EVIDENCE` there. After an update that changes the schema or the protocol, point the timer to the installed version.
 
 Before an update, choose an unused archive path outside the installation and keep the prior package. Start the update with the new controller.
+
+The update replaces the original service files for the base installation, public crawls, JavaScript rendering and isolated agents where enabled. If you edited one of these files, review your changes before updating. The update stops to protect local edits.
 
 ```sh
 node dist/cf.mjs update --home "$HOME/crawl/instance" --archive "$NEW_ARCHIVE"

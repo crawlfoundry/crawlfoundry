@@ -1,11 +1,71 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
 import { Client } from 'pg'
 import { BacklinkConsent, BacklinkPackageQuery } from '@crawlfoundry/contracts/agent/market-data'
+import { BacklinkView } from '@crawlfoundry/contracts/backlinks'
+import { connectSearch } from '../db/index-fixture.ts'
+import { result, searchOn, storeReport } from '../db/measured-fixture.ts'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { backlinkWorkspace, seedBacklinks } from './backlinks-seed.ts'
+
+await test('5,000 long search addresses stay out of the backlink request', async () => {
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true, open: false })
+  const { site, page } = p
+  const { ws, own } = await backlinkWorkspace(p)
+  await seedBacklinks(site.urls.migrate, ws, own.domain, [])
+  const admin = new Client({ connectionString: site.urls.migrate })
+  const system = { admin, epoch: site.epoch }
+  const keys = Array.from({ length: 5000 }, (_, i) => own.domain + '/' + 'a'.repeat(500) + i)
+  const report = searchOn(own.domain)
+  report.groups.page = keys.map((key) => result('https://' + key, [1, 2, 3]))
+  await admin.connect()
+  try {
+    const source = await connectSearch(system, own.workspaceId, site.fixture.owner.subject)
+    await storeReport(system, source, report)
+  } finally {
+    await admin.end()
+  }
+  const reply = page.waitForResponse((r) => r.url().endsWith('/backlinks/view'))
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blTable=domains')
+  const response = await reply
+  assert.equal(response.status(), 200)
+  assert.deepEqual(response.request().postDataJSON(), {
+    domain: own.domain,
+    span: 30,
+    clicked: 'stored',
+  })
+  assert.deepEqual(BacklinkView.parse(await response.json()).unlinked, keys)
+  const rows = page.locator('.ln-panel .ln-table tbody tr')
+  await rows.nth(9).waitFor()
+  const first = await rows.first().locator('[data-row]').first().getAttribute('data-row')
+  assert.ok(first)
+  const height = await rows.first().evaluate((row) => row.closest('table')!.offsetHeight)
+  const pending = page.waitForRequest(
+    (request) =>
+      request.url().endsWith('/backlinks/table') &&
+      (request.postDataJSON() as { page?: number }).page === 2,
+  )
+  const release = Promise.withResolvers<void>()
+  await page.route('**/backlinks/table', async (route) => {
+    if ((route.request().postDataJSON() as { page?: number }).page === 2) await release.promise
+    await route.continue()
+  })
+  await page.locator('.ln-list-foot').getByRole('button', { name: 'Nächste Seite' }).click()
+  await pending
+  try {
+    assert.equal(await rows.count(), 10)
+    assert.equal(await rows.first().locator('[data-row]').first().getAttribute('data-row'), first)
+    assert.equal(await rows.first().evaluate((row) => row.closest('table')!.offsetHeight), height)
+  } finally {
+    release.resolve()
+  }
+  await rows.locator('[data-row="' + first + '"]').waitFor({ state: 'detached' })
+  await rows.nth(9).waitFor()
+  p.clean()
+})
 
 await test('a domain without its links offers them in its row, for one click', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
@@ -83,5 +143,160 @@ await test('a domain without its links offers them in its row, for one click', a
   } finally {
     await db.end()
   }
+  p.clean()
+})
+
+await test('the selection retains lost domains beyond twenty and names a partial check', async () => {
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  const { site, page } = p
+  const { ws, own } = await backlinkWorkspace(p)
+  await seedBacklinks(site.urls.migrate, ws, own.domain, [], { large: true })
+  const start = site.origin + '/#/backlinks?site=' + ws + '&blTable=domains'
+  await page.goto(start + '&filter=lost&blSize=%2225%22')
+  const rows = page.locator('.ln-panel .ln-table tbody tr')
+  await rows.nth(24).waitFor()
+  await page.getByRole('checkbox', { name: 'Alle Zeilen dieser Seite auswählen' }).check()
+  const picked = page.getByRole('region', { name: 'Auswahl' })
+  const domains = await rows
+    .locator('[data-row]')
+    .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('data-row')))
+  assert.equal(domains.length, 25)
+  const tasks = page.waitForResponse((r) => r.url().endsWith('/backlinks/tasks/lost'))
+  await picked.getByRole('button', { name: '20 Aufgaben anlegen' }).click()
+  const opened = await tasks
+  assert.equal(opened.status(), 200)
+  assert.deepEqual(opened.request().postDataJSON(), { domains: domains.slice(0, 20) })
+  await picked.getByText('5 ausgewählt', { exact: true }).first().waitFor()
+  // The list is read again after the tasks were created. The five remaining boxes stay checked.
+  for (let i = 20; i < 25; i++) await rows.nth(i).getByRole('checkbox', { checked: true }).waitFor()
+  assert.equal(await rows.getByRole('checkbox', { checked: true }).count(), 5)
+  assert.equal(await rows.nth(19).getByRole('checkbox').isChecked(), false)
+  await page.goto(start)
+  const many = rows.filter({ hasText: 'many.example' }).first()
+  await many.getByRole('checkbox').check()
+  await page.route('**/backlinks/verify', async (route) => {
+    const response = await route.fetch({
+      url: route
+        .request()
+        .url()
+        .replace(/verify$/, 'verifications'),
+      postData: '{}',
+    })
+    await route.fulfill({
+      response,
+      json: {
+        workspaceId: ws,
+        check: {
+          id: randomUUID(),
+          domain: own.domain,
+          day: '2026-01-01',
+          state: 'running',
+          createdAt: Date.now(),
+          finishedAt: null,
+          counts: { total: 100, open: 100, present: 0, changed: 0, gone: 0, unreachable: 0 },
+        },
+      },
+    })
+  })
+  await picked
+    .getByRole('button', { name: /prüfen/i })
+    .first()
+    .click()
+  await page.getByText('100 von 105 Links werden geprüft').first().waitFor()
+  p.clean()
+})
+
+await test('links to pages that are gone stand in their domain, with the way to a redirect', async () => {
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  const { site, page, visible } = p
+  const { ws, own } = await backlinkWorkspace(p)
+  await seedBacklinks(site.urls.migrate, ws, own.domain, [])
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blTable=domains')
+  const rows = page.locator('.ln-panel .ln-table tbody tr')
+  const dead = rows.filter({ hasText: /\d+ ohne Ziel/ })
+  // The strip leads to the domains with such links and to no other.
+  await page
+    .locator('.ln-strip')
+    .getByRole('button', { name: /^Ziel fehlt/ })
+    .click()
+  await page.waitForURL(/filter=broken/)
+  await dead.first().waitFor()
+  assert.equal(await rows.count(), await dead.count())
+  await dead.first().locator('[data-row]').click()
+  const end = page.locator('.ln-side .ln-dead')
+  await end.getByRole('heading', { name: /führt ins Leere|führen ins Leere/ }).waitFor()
+  await end.getByText('/alt/aktion-2023/').waitFor()
+  await end.getByText('Seite nicht gefunden').waitFor()
+  await p.screens('backlinks-dead')
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  await p.screens('backlinks-dead-dark')
+  const made = page.waitForResponse((r) => r.url().endsWith('/tasks') && r.request().method() === 'POST')
+  await end.getByRole('button', { name: 'Weiterleiten: /alt/aktion-2023/' }).click()
+  assert.equal((await made).status(), 200)
+  await visible('Aufgabe angelegt')
+  p.clean()
+})
+
+await test('the fourth latest check keeps its verdict, failure reason and retry', async () => {
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  const { site, page } = p
+  const { ws, own } = await backlinkWorkspace(p)
+  await seedBacklinks(site.urls.migrate, ws, own.domain, [])
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blTable=links')
+  const rows = page.locator('.ln-table tbody tr')
+  await rows.nth(3).waitFor()
+  const links = await rows
+    .locator('[data-row]')
+    .evaluateAll((buttons) =>
+      buttons.slice(0, 4).map((button) => button.getAttribute('data-row')!.split(' ')),
+    )
+  const checks = links.map((_, i) => ({
+    id: randomUUID(),
+    domain: own.domain,
+    day: '2026-01-01',
+    state: 'complete',
+    createdAt: Date.now() - 1000 * (i + 1),
+    finishedAt: Date.now(),
+    counts: { total: 1, open: 0, present: 0, changed: 0, gone: 0, unreachable: 1 },
+  }))
+  const reads: string[] = []
+  await page.route('**/backlinks/verifications', async (route) => {
+    await route.fulfill({ response: await route.fetch(), json: { workspaceId: ws, checks } })
+  })
+  await page.route('**/backlinks/verification', async (route) => {
+    const { id } = route.request().postDataJSON() as { id: string }
+    const i = checks.findIndex((check) => check.id === id)
+    reads.push(id)
+    const [from, to] = links[i]!
+    const response = await route.fetch({ url: route.request().url() + 's', postData: '{}' })
+    await route.fulfill({
+      response,
+      json: {
+        workspaceId: ws,
+        check: checks[i],
+        total: 1,
+        nextCursor: null,
+        rows: [
+          {
+            from,
+            to,
+            state: 'unreachable',
+            reason: 'denied',
+            status: null,
+            changes: [],
+            anchor: null,
+            follow: null,
+            now: null,
+            checkedAt: Date.now(),
+          },
+        ],
+      },
+    })
+  })
+  await page.reload()
+  await rows.nth(3).locator('.ln-verdict').waitFor()
+  assert.ok(reads.includes(checks[3]!.id))
+  await rows.nth(3).getByText('Gesperrt').first().waitFor()
+  await rows.nth(3).getByRole('button', { name: 'Erneut prüfen' }).waitFor()
   p.clean()
 })

@@ -7,7 +7,8 @@ import {
   authorityTone,
   bandLabels,
   bands,
-  depthOf,
+  pageHost,
+  pageKey,
   historySeries,
   intentSplit,
   trendPlaceholder,
@@ -72,6 +73,8 @@ import { Whole } from './target-field.tsx'
 import { OpenList, Outside } from './keyword-window.tsx'
 import { RivalsCard } from './domain-view-rivals.tsx'
 import { bandColors, intentStyle, keywordColumns, KeywordTable } from './domain-view-keywords.tsx'
+import { followShare } from '@crawlfoundry/contracts/link-report'
+import { LoadProblem } from './evidence.tsx'
 import { toneColor, PageFindings } from './domain-view-opportunities.tsx'
 
 const kpiStyle = {
@@ -122,7 +125,11 @@ export function OverviewTab({ shared }: { shared: Shared }) {
       )}
       <Whole on={whole}>
         <Row>
-          {hasFigures || hasLinks ? (
+          {supplied?.stored.error ? (
+            <Card title={t('dvPerformance')} span={12} className="dv-hero">
+              <LoadProblem query={supplied.stored} />
+            </Card>
+          ) : hasFigures || hasLinks ? (
             <Card
               title={t('dvPerformance')}
               span={12}
@@ -599,7 +606,7 @@ function TopKeywords({ shared }: { shared: Shared }) {
 // ---------------------------------------------------------------------------
 // Pages with the open findings of the newest site audit.
 const pageSorts = {
-  page: (p: PageRow) => p.path,
+  page: (p: PageRow) => pageKey(p.url),
   keywords: (p: PageRow) => p.keywords ?? -1,
   top: (p: PageRow) => p.top10 ?? -1,
   traffic: (p: PageRow) => p.traffic ?? -1,
@@ -641,10 +648,12 @@ export function TopPages({
         <span className="kw-page">
           {shared.ranked.length ? (
             <OpenList title={p.url} open={() => open({ kind: 'page', url: p.url })}>
-              {depthOf(p.path) === 0 ? t('dvHome') : p.path}
+              {shared.multipleHosts ? pageKey(p.url) : p.path === '/' ? t('dvHome') : p.path}
             </OpenList>
           ) : (
-            <span className="kw-cut">{depthOf(p.path) === 0 ? t('dvHome') : p.path}</span>
+            <span className="kw-cut">
+              {shared.multipleHosts ? pageKey(p.url) : p.path === '/' ? t('dvHome') : p.path}
+            </span>
           )}
           <Outside url={p.url} />
         </span>
@@ -710,7 +719,12 @@ export function TopPages({
             id: 'audit',
             title: t('dvFindings'),
             numeric: true,
-            display: (p: PageRow) => <PageFindings path={p.path} audit={audit} />,
+            display: (p: PageRow) =>
+              pageHost(p.url) === site.domain.replace(/^www\./, '') ? (
+                <PageFindings path={p.path} audit={audit} />
+              ) : (
+                '–'
+              ),
           },
         ]
       : []),
@@ -743,7 +757,7 @@ export function TopPages({
           }
           columns={columns}
           sorts={pageSorts}
-          text={(p) => p.path}
+          text={(p) => pageKey(p.url)}
           tools={
             shared.docs.target?.pages && (
               <SavedNote shared={shared} count={all.length} saved={shared.docs.target.pages} />
@@ -770,7 +784,7 @@ function Authority({ shared }: { shared: Shared }) {
   const tone = authorityTone(value)
   const s = strength(referrerRows(shared.docs))
   const top = [...referrerRows(shared.docs)].sort((a, b) => (b.rank ?? 0) - (a.rank ?? 0)).slice(0, 5)
-  const follow = summary.links - (summary.nofollow ?? 0)
+  const follow = followShare(summary)
   return (
     <Card
       title={t('dvAuthorityLinks')}
@@ -793,8 +807,8 @@ function Authority({ shared }: { shared: Shared }) {
             <dt>{t('dvFollow')}</dt>
             <dd>
               <Num
-                text={shared.fmt.pct((follow / (summary.links || 1)) * 100)}
-                tone={follow / (summary.links || 1) >= 0.5 ? 'good' : 'warn'}
+                text={follow === null ? '–' : shared.fmt.pct(follow)}
+                tone={follow === null ? 'neutral' : follow >= 50 ? 'good' : 'warn'}
               />
             </dd>
           </div>
@@ -831,15 +845,24 @@ function Authority({ shared }: { shared: Shared }) {
       ) : (
         <Stack
           label={t('dvFollow')}
-          parts={[
-            { key: 'f', value: follow, color: 'var(--viz-good)', title: t('dvFollow') },
-            {
-              key: 'n',
-              value: summary.nofollow ?? 0,
-              color: 'var(--viz-neutral)',
-              title: t('dvNofollow'),
-            },
-          ]}
+          parts={
+            summary.nofollow === undefined
+              ? []
+              : [
+                  {
+                    key: 'f',
+                    value: summary.links - summary.nofollow,
+                    color: 'var(--viz-good)',
+                    title: t('dvFollow'),
+                  },
+                  {
+                    key: 'n',
+                    value: summary.nofollow,
+                    color: 'var(--viz-neutral)',
+                    title: t('dvNofollow'),
+                  },
+                ]
+          }
         />
       )}
       {top.length > 0 && (

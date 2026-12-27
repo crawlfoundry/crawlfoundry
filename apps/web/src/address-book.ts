@@ -19,7 +19,8 @@ type Numbers = Record<NumberKind, Table>
 const numbers = new Map<string, Numbers | null>()
 // An object keeps its number for good. A new workspace revision therefore reads
 // the last loaded table of that workspace until a miss asks for a fresh one, so a
-// background change never swaps the open screen for a loading state.
+// background change never swaps the open screen for a loading state. An own command may renew
+// the access as well. Whoever loses some of it starts with empty tables (main.tsx).
 const latest = new Map<string, Numbers>()
 const jobs = new Map<string, { org: string; number: number; workspaceId: string } | null>()
 const slugs = new Map<string, { org: string; ws?: string } | null>()
@@ -59,8 +60,6 @@ const table = (rows: [string, number][]): Table => ({
 })
 const numberKey = (site: Pick<Site, 'workspaceId' | 'revision' | 'accessRevision'>) =>
   site.workspaceId + ':' + site.revision + ':' + site.accessRevision
-const accessKey = (site: Pick<Site, 'workspaceId' | 'accessRevision'>) =>
-  site.workspaceId + ':' + site.accessRevision
 
 function client(session: string, access?: string) {
   return hc<AddressApi>('/', {
@@ -134,7 +133,7 @@ export function load(data: Dashboard, needs: Need[]) {
                 package: table(value.packages),
               }
               numbers.set(key, loaded)
-              latest.set(accessKey(site), loaded)
+              latest.set(site.workspaceId, loaded)
             } catch (error) {
               if (missingAnswer(error)) numbers.set(key, null)
               throw error
@@ -227,7 +226,7 @@ export function addressBook(data: Dashboard, version = 0): AddressBook {
     const site = data.sites.find((s) => s.workspaceId === workspaceId)
     if (!site) return null
     const current = numbers.get(numberKey(site))
-    return current === undefined ? latest.get(accessKey(site)) : current
+    return current === undefined ? latest.get(site.workspaceId) : current
   }
   // A miss in a loaded table asks for one reload before it counts as unknown.
   const miss = (workspaceId: string, probe: string) => {

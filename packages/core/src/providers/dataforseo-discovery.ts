@@ -9,7 +9,9 @@ import { providerReceipt } from './receipt.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
 import type { Transport } from './provider-http.ts'
 import { rejected } from './keyword-data-protocol.ts'
-import { metrics } from './keyword-data-values.ts'
+import { belongsTo } from '@crawlfoundry/contracts/market-snapshots'
+import { linkStrength, strength } from './dataforseo-market-values.ts'
+import { metrics, resultPage } from './keyword-data-values.ts'
 import { locationCodes, products, type ProductKey } from './dataforseo-products.ts'
 import type { Bought } from './dataforseo-call.ts'
 import { asksMarket, marketCall, type MarketRequest } from './dataforseo-orders.ts'
@@ -149,22 +151,59 @@ const row = z.object({
   keyword_properties: z.unknown().optional(),
   search_intent_info: z.unknown().optional(),
 })
+const placement = z
+  .object({
+    rank_group: z.int().min(1).max(1000).nullish().catch(null),
+    url: z.string().max(4096).nullish().catch(null),
+    domain: z.string().nullish().catch(null),
+    is_malicious: z.literal(false).nullish(),
+    type: z.literal('organic').nullish(),
+  })
+  .nullish()
+  .catch(null)
 const rankedItem = z.object({
   ...marketFields,
-  keyword_data: row,
-  ranked_serp_element: z
-    .object({
-      serp_item: z.object({ rank_group: z.int().nullish() }).nullish(),
-    })
-    .nullish(),
-  first_domain_serp_element: z.object({ rank_group: z.int().nullish() }).nullish(),
+  keyword_data: row.extend({ avg_backlinks_info: strength }),
+  ranked_serp_element: z.object({ serp_item: placement }).nullish().catch(null),
+  first_domain_serp_element: placement,
 })
 
 export type DiscoveredRow = {
+  measuredAt?: number
   phrase: string
   stats: Statistics | null
   rank: number | null
+  page?: string
 }
+
+function competitor(request: PaidRequest, row?: z.infer<typeof rankedItem>) {
+  if (request.product !== 'domainSnapshot' && request.product !== 'gap') return { rank: null }
+  const hit =
+    request.product === 'gap' ? row?.first_domain_serp_element : row?.ranked_serp_element?.serp_item
+  if (!hit || (hit.domain && !belongsTo(hit.domain, request.domain))) return { rank: null }
+  const address = resultPage(hit.url, hit.domain)
+  if (address && !belongsTo(new URL(address.url).hostname, request.domain)) return { rank: null }
+  return { rank: hit.rank_group ?? null, ...(address && !address.cut && { page: address.url }) }
+}
+
+export function discoveryStats(
+  stats: Statistics | undefined,
+  serpLinks?: Statistics['serpLinks'],
+): Statistics | null {
+  if (!serpLinks) return stats ?? null
+  return {
+    ...(stats ?? {
+      volume: null,
+      difficulty: null,
+      competition: null,
+      cpc: null,
+      intent: null,
+      trend: [],
+    }),
+    serpLinks,
+  }
+}
+
 export type DiscoveryReading =
   | {
       ok: true
@@ -291,13 +330,12 @@ function rowsOf(order: Order, result: unknown, base: boolean): DiscoveredRow[] |
     const observation = metrics(value)
     if (observation.state === 'partial' && !observation.metrics && !expanding.has(request.product))
       return
+    const serpLinks = linkStrength(ranked?.keyword_data.avg_backlinks_info)
     rows.push({
       phrase: value.keyword,
-      stats: observation.metrics ?? null,
-      rank:
-        ranked?.ranked_serp_element?.serp_item?.rank_group ??
-        ranked?.first_domain_serp_element?.rank_group ??
-        null,
+      stats: discoveryStats(observation.metrics, serpLinks),
+      ...(observation.observedAt && { measuredAt: observation.observedAt }),
+      ...competitor(request, ranked),
     })
   }
   return rows

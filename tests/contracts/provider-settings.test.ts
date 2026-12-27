@@ -1,11 +1,19 @@
 // Installation providers saved by the operator. Secrets stay sealed and never
 // reach a browser, a log or the application role. The DataForSEO account
 // funds every workspace through derived grants under the installation limits.
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
-import { ProviderResult, ProviderSettings } from '@crawlfoundry/contracts/provider-settings'
+import {
+  ProviderResult,
+  ProviderSettings,
+  SuggestionSetting,
+  ProviderSetups,
+  ProviderSetup,
+  GithubSetup,
+} from '@crawlfoundry/contracts/provider-settings'
 import { VisibilityState } from '@crawlfoundry/contracts/visibility'
 import { Stored } from '@crawlfoundry/contracts/documents'
 import { MutationResult } from '@crawlfoundry/contracts/keywords'
@@ -29,11 +37,18 @@ async function operatorClient(t: Local, profile: string) {
     'X-Crawl-Session': identity.session,
     'content-type': 'application/json',
   }
-  const get = () => fetch(root + '/operator/providers', { headers })
-  const post = (suffix: '' | '/test' | '/remove', body: unknown) =>
-    fetch(root + '/operator/providers' + suffix, { method: 'POST', headers, body: JSON.stringify(body) })
+  const get = (suffix: '' | '/suggestions' = '') =>
+    fetch(root + '/operator/providers' + suffix, { headers })
+  const post = (suffix: '' | '/test' | '/remove' | '/suggestions', body: unknown) =>
+    fetch(root + '/operator/providers' + suffix, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    })
   const save = async (body: unknown) => ProviderResult.parse(await (await post('', body)).json())
-  return { get, post, save }
+  const setup = (path: string) => fetch(root + '/operator/' + path + '/setup', { headers })
+  const steps = (kind: string) => fetch(root + '/operator/providers/setup/' + kind, { headers })
+  return { get, post, save, steps, setup }
 }
 
 function captureLogs() {
@@ -67,7 +82,7 @@ const dataforseo = (version: number, limits: { day: number; month: number }, rat
 
 await test('only the operator manages providers and no secret leaves the server', async () => {
   using logs = captureLogs()
-  await using t = await local({ worker: false })
+  await using t = await local({ worker: false, providers: { externalSend: modelProbe } })
   const db = new Client({ connectionString: t.urls.migrate })
   await db.connect()
   try {
@@ -76,21 +91,43 @@ await test('only the operator manages providers and no secret leaves the server'
     const openai = {
       kind: 'openai',
       version: 0,
-      settings: { models: ['gpt-6-luna', 'gpt-6.2-sol'], eurPerUsd: '0.92', monthlyLimitCents: 2000 },
+      settings: {
+        models: ['gpt-6-luna', 'gpt-6.2-sol'],
+        eurPerUsd: '0.92',
+        monthlyLimitCents: 2000,
+      },
       secret: apiKey,
     }
     // Owning an organization does not make anyone the installation operator.
     await expectProblem(await owner.get(), 403)
     await expectProblem(await owner.post('', openai), 403)
+    await expectProblem(await owner.get('/suggestions'), 403)
+    await expectProblem(await owner.post('/suggestions', { enabled: false }), 403)
     await expectProblem(
-      await fetch(t.origin + '/api/v1/operator/providers', { headers: readHeaders(t.fixture.grant) }),
+      await fetch(t.origin + '/api/v1/operator/providers', {
+        headers: readHeaders(t.fixture.grant),
+      }),
       403,
     )
     await db.query('UPDATE app.installation SET operator_id=$1', [t.fixture.owner.subject])
     await expectProblem(await editor.get(), 403)
     await expectProblem(await editor.post('', openai), 403)
     await expectProblem(await editor.post('/test', { kind: 'openai', version: 1 }), 403)
+    await expectProblem(await editor.post('/suggestions', { enabled: false }), 403)
+    await expectProblem(await owner.post('/suggestions', { enabled: false, direct: 'google-web' }), 400)
+    const setting = async () => SuggestionSetting.parse(await (await owner.get('/suggestions')).json())
+    assert.deepEqual(await setting(), { enabled: true, configured: false })
+    for (const enabled of [false, true]) {
+      const saved = await owner.post('/suggestions', { enabled })
+      assert.deepEqual(await saved.json(), { enabled, configured: false })
+      assert.deepEqual(await setting(), { enabled, configured: false })
+    }
 
+    await expectProblem(await editor.setup('providers'), 403)
+    await expectProblem(await editor.steps('openrouter'), 403)
+    await expectProblem(await editor.setup('github'), 403)
+    const github = GithubSetup.parse(await (await owner.setup('github')).json())
+    assert.equal(github.steps.find((s) => s.id === 'webhook')?.state, 'skipped')
     const empty = ProviderSettings.parse(await (await owner.get()).json())
     assert.deepEqual(empty.items, [])
     const saved = await owner.save(openai)
@@ -98,6 +135,17 @@ await test('only the operator manages providers and no secret leaves the server'
     const item = saved.settings.items[0]
     assert.equal(item?.secretSet, true)
     assert.equal(item?.hint, '9c1d')
+    const steps = ProviderSetup.parse(await (await owner.steps('openai')).json())
+    const overview = ProviderSetups.parse(await (await owner.setup('providers')).json())
+    const summary = overview.find((s) => s.provider === 'openai')
+    assert.deepEqual(
+      steps.steps.map((s) => s.state),
+      ['skipped', 'done', 'done', 'done'],
+    )
+    assert.equal(summary?.done, 3)
+    assert.equal(summary?.open, 0)
+    assert.equal(summary?.next, null)
+    assert.equal(JSON.stringify([overview, steps]).includes('9c1d'), false)
     assert.deepEqual(await owner.save(openai), { ok: false, issue: 'conflict' })
     // Keeping the key needs no secret. A query string is refused.
     const kept = await owner.save({ ...openai, version: 1, secret: undefined })
@@ -151,7 +199,7 @@ await test('only the operator manages providers and no secret leaves the server'
 })
 
 await test('the installation account funds workspaces only within the operator limits', async () => {
-  await using site = await local({ worker: false })
+  await using site = await local({ worker: false, providers: { externalSend: modelProbe } })
   const db = new Client({ connectionString: site.urls.migrate })
   await db.connect()
   try {
@@ -267,7 +315,11 @@ await test('an operator-paid AI provider runs the Prompt Explorer without a wall
       {
         type: 'message',
         content: [
-          { type: 'output_text', text: 'Für Balkone empfehlen wir **GartenHaus**.', annotations: [] },
+          {
+            type: 'output_text',
+            text: 'Für Balkone empfehlen wir **GartenHaus**.',
+            annotations: [],
+          },
         ],
       },
     ],
@@ -282,7 +334,7 @@ await test('an operator-paid AI provider runs the Prompt Explorer without a wall
     },
   }
   // The visibility settings accept test transports that the public type leaves out.
-  const providers: Record<string, unknown> = { visibility }
+  const providers: Record<string, unknown> = { visibility, externalSend: modelProbe }
   await using site = await local({
     worker: false,
     providers,
@@ -397,8 +449,13 @@ await test('an operator-paid AI provider runs the Prompt Explorer without a wall
     const view = ProviderSettings.parse(await (await operator.get()).json())
     const version = view.items.find((item) => item.kind === 'openai')?.version ?? 0
     assert.ok(
-      (await operator.save({ kind: 'openai', version, settings: { ...settings, monthlyLimitCents: 0 } }))
-        .ok,
+      (
+        await operator.save({
+          kind: 'openai',
+          version,
+          settings: { ...settings, monthlyLimitCents: 0 },
+        })
+      ).ok,
     )
     await expectProblem(await owner.call('documents/visibility-runs', buy), 409, 'conflict')
     const refreshed = (await call({ action: 'explorer-quote', ...question, providers: ['openai'] }))

@@ -10,6 +10,7 @@ import {
 } from '@crawlfoundry/contracts/keywords'
 import {
   hasHead,
+  firstCurrency,
   headCurrency,
   importBytes,
   importRows,
@@ -246,4 +247,22 @@ await test('a stopped or failed import continues where it was and repeats nothin
   // Starting over changes nothing.
   const again = await sendKeywords(send, input, nothingSent, track, () => false)
   assert.deepEqual([again.changed, saved.size], [0, 5000])
+})
+
+await test('price signs preselect the currency and conflicts refuse only that row', () => {
+  const rows = readRows('Keyword;CPC\na;$2\nb;2 USD\nc;£2\nd;2 EUR\ne;2 XYZ').slice(1)
+  assert.equal(firstCurrency(rows, 1), 'USD')
+  const result = readKeywords(rows, { keyword: 0, cpc: 1 }, { ...defaults, currency: 'USD' })
+  assert.deepEqual(
+    result.entries.map((row) => row.metrics?.value.cpc),
+    [
+      { minor: 200, currency: 'USD' },
+      { minor: 200, currency: 'USD' },
+    ],
+  )
+  assert.deepEqual(
+    result.refused.map((row) => row.line),
+    [4, 5, 6],
+  )
+  assert.equal(table('Keyword;CPC;Currency\na;£2;EUR').refused.length, 1)
 })

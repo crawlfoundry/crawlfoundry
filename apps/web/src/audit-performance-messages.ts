@@ -63,6 +63,12 @@ export const auditPerformanceMessages = {
     '{measured, number} von {total, number} Seiten gemessen{failed, plural, =0 {} other {, # ohne Ergebnis}}',
     '{measured, number} of {total, number} pages measured{failed, plural, =0 {} other {, # without result}}',
   ],
+  pfDesktopProfile: ['Desktop, 4G', 'Desktop, 4G'],
+  pfDesktopScore: ['Desktop-Wertung', 'Desktop score'],
+  pfDesktopSample: [
+    '{measured, number}/{total, number} · Desktop 4G',
+    '{measured, number}/{total, number} · desktop 4G',
+  ],
   pfProfile: ['Mobil, langsames 4G', 'Mobile, slow 4G'],
   pfScore: ['Mobile-Wertung', 'Mobile score'],
   pfRating_good: ['Gut', 'Good'],

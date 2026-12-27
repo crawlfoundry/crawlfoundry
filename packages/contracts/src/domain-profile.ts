@@ -1,6 +1,7 @@
 import { z } from 'zod'
+import { DataSupplier } from './supplier-names.ts'
 import { WorkspaceId } from './access.ts'
-import { SecondDomainOverview } from './data-suppliers.ts'
+import { DomainDataQuery, SecondDomainOverview } from './data-suppliers.ts'
 import { Day } from './analytics.ts'
 import { Market } from './keywords.ts'
 import { CandidateKey, DiscoveryRunId, runLimits } from './keyword-discovery.ts'
@@ -8,7 +9,7 @@ import { WebsiteDomain } from './settings.ts'
 import { MarketDomain } from './market-domain.ts'
 import { MarketTarget } from './market-target.ts'
 import { TargetLinkReportType, TargetReportType } from './target-report.ts'
-import { marketFailureFamily } from './backlinks.ts'
+import { MarketFailure, marketFailureFamily } from './backlinks.ts'
 import { reasonEnum } from './errors.ts'
 import { shiftDay } from './period-data.ts'
 import { PoolState } from './competitors.ts'
@@ -31,6 +32,7 @@ export const MarketExport = z.discriminatedUnion('kind', [
     run: DiscoveryRunId,
     keys: z.array(CandidateKey).min(1).max(runLimits.candidates),
   }),
+  DomainDataQuery.extend({ kind: z.literal('suppliedKeywords'), observedAt: z.int().positive() }),
   // The saved documents behind a keyword list of the domain overview.
   z.strictObject({
     kind: z.literal('domainKeywords'),
@@ -242,7 +244,7 @@ const keywordSorts = {
   position: ['position'],
   volume: ['stats', 'volume'],
   traffic: ['traffic'],
-  cpc: ['stats', 'cpc'],
+  cpc: ['stats', 'cpc', 'minor'],
   difficulty: ['stats', 'difficulty'],
 } as const
 const linkSorts = { ...bySighting, links: ['links'], domains: ['domains'], rank: ['rank'] } as const
@@ -371,6 +373,8 @@ export type DomainObservations = z.infer<typeof DomainObservations>
 // The newest saved document per module of each domain, from every website of
 // the customer. Bodies are parsed by the reader with the document contracts.
 export const ModulesQuery = z.strictObject({
+  competitionGaps: z.boolean().optional(),
+  watch: z.array(z.uuid()).max(100).optional(),
   domains: z.array(MarketDomain).min(1).max(20),
   group: ProfileGroup,
   market: Market,
@@ -391,6 +395,9 @@ export const ProfileDocument = z.strictObject({
 export const DomainModules = z.strictObject({
   workspaceId: WorkspaceId,
   documents: z.array(ProfileDocument).max(400),
+  failures: z
+    .array(z.strictObject({ id: z.uuid(), reason: MarketFailure.or(z.literal('unknown')) }))
+    .optional(),
 })
 export type DomainModules = z.infer<typeof DomainModules>
 
@@ -491,6 +498,7 @@ export const ModuleStatus = z.strictObject({
   // running: accepted at. failed: closed at. UTC milliseconds.
   since: z.int().positive().nullable(),
   reason: ModuleReason.nullable(),
+  supplier: DataSupplier.optional(),
   // Binding maximum of a new purchase for missing, failed or stale modules,
   // null without the right to buy or for fresh and running modules.
   price: z.strictObject({ rows: z.int().nonnegative(), maximumCents: z.int().nonnegative() }).nullable(),
@@ -525,6 +533,7 @@ export const TargetStatus = ModuleStatus.pick({
   fresh: true,
   since: true,
   reason: true,
+  supplier: true,
   orderId: true,
   chargedCents: true,
   canCancel: true,

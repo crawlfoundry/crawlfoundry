@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { PackageId } from '@crawlfoundry/contracts/access'
@@ -14,7 +15,8 @@ import {
   type ModelGateway,
 } from '@crawlfoundry/core/agent-loop'
 import { InstructionResult } from '@crawlfoundry/core/tasks'
-import { agents, listScopes, openDatabase } from '@crawlfoundry/database'
+import { buildCatalog, type CatalogData } from '@crawlfoundry/core/agent-model-catalog-source'
+import { agentModels, agents, listScopes, openDatabase } from '@crawlfoundry/database'
 import { maintain, Maintenance } from '@crawlfoundry/database/operator'
 import { seed } from '@crawlfoundry/database/testing'
 import { createApp } from '@crawlfoundry/server/app'
@@ -177,15 +179,17 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
     })
   let mode = 'complete'
   let calls = 0
+  let dispatchedPrice: unknown
   const models: ModelGateway = {
     available: () => [{ provider: 'crawlfoundry', model, label: 'Synthetic', available: true }],
-    open: () => ({
+    open: ({ price }) => ({
       account,
       eurPerUsd: '1',
-      price: platformPrice(model)!,
+      price: price ?? platformPrice(model)!,
       client: {
         async chat(request, authorize) {
           assert.ok(await authorize())
+          dispatchedPrice = price
           calls++
           if (calls === 1) {
             const { rows } = await admin.query<{ ref: string; generation: number }>(
@@ -231,15 +235,13 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
       },
     }),
   }
-  const funds = async (balance: number, reserved: number) => {
+  const funds = async (balance: number, reserved: number, recovery = 'ok') => {
     const state = await admin.query(
       `SELECT balance,reserved,(billing.reconciliation($1,$2)->>'matched')::boolean AS matched FROM billing.wallet WHERE organization_id=$1`,
       [org, Date.now()],
     )
     assert.deepEqual(state.rows, [{ balance, reserved, matched: true }])
-    assert.deepEqual((await admin.query(recoveryCheckSql)).rows, [
-      { recovery: reserved ? 'agent' : 'ok' },
-    ])
+    assert.deepEqual((await admin.query(recoveryCheckSql)).rows, [{ recovery }])
   }
   await funds(1000, 0)
   assert.equal(await prices.price(a), null)
@@ -271,7 +273,7 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
     return run.runId
   }
   const first = await admit(task, offered)
-  await funds(1000, 50)
+  await funds(1000, 50, 'agent')
   const run = (runId: typeof first) =>
     runAgent(runId, {
       store: runStore(worker),
@@ -292,11 +294,41 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
     [a],
   )
   assert.deepEqual(saved.rows, [{ package_id: task, source: 'instruction', state: 'ready' }])
+  const file = new URL('../fast/agent-model-catalog-fixture.json', import.meta.url)
+  const data = JSON.parse(readFileSync(file, 'utf8')) as CatalogData & {
+    models: { data: { id: string }[] }
+  }
+  data.models.data = data.models.data.filter((row) => row.id === model)
+  const { catalog } = buildCatalog(data, [], null, Date.now())!
+  const entry = catalog.models[0]!
+  const otherModel = { model: 'other/model', release: 'other/model' }
+  const extra = { ...entry, ...otherModel, price: { ...entry.price, ...otherModel } }
+  catalog.models.push(extra)
+  assert.ok(await app.entry((tx) => agentModels.save(tx, catalog, null)))
+  const refresh = async () => {
+    const previous = catalog.fetchedAt++
+    assert.ok(await app.entry((tx) => agentModels.save(tx, catalog, previous)))
+  }
   const second = await quote(other)
+  extra.price.outputUsdPer1M = '42'
+  await refresh()
   const failed = await admit(other, second)
+  // Cloud has one call. The list changes after admission but before dispatch.
+  const ordered = entry.price
+  catalog.earlier = [{ price: ordered, until: Date.now() + 60_000 }]
+  entry.price = { ...ordered, outputUsdPer1M: '29' }
+  catalog.held = [{ model, price: ordered, since: Date.now() }]
+  extra.price.outputUsdPer1M = '43'
+  await refresh()
   mode = 'invalid'
   const fail = await run(failed)
   assert.ok(fail.status === 'settled' && fail.state === 'failed' && fail.chargedCents === 0)
+  assert.equal(calls, 2)
+  assert.deepEqual(dispatchedPrice, ordered)
+  entry.price = ordered
+  catalog.earlier = []
+  catalog.held = []
+  await refresh()
   await call(other, { ...second, key: randomUUID() }, 409)
   await funds(998, 0)
   mode = 'unknown'
@@ -304,13 +336,30 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
   const held = await admit(third, await quote(third))
   assert.deepEqual(await run(held), { status: 'acceptance_unknown' })
   assert.deepEqual(await run(held), { status: 'skipped' })
-  await funds(998, 50)
+  await funds(998, 50, 'wallet')
   // A daily limit set now counts the charged run and the one without a receipt.
   const limit = dayLimit({ app, db: admin, owner, org })
   await limit.first({ reserved: 50, consumed: 2 })
   const fourth = await create()
+  // A new price for the exact authorized model needs a new preview.
+  const stale = await quote(fourth)
+  const changed = structuredClone(catalog)
+  changed.fetchedAt++
+  changed.earlier.push({ price: structuredClone(ordered), until: Date.now() + 60_000 })
+  changed.models[0]!.price.outputUsdPer1M = '31'
+  assert.ok(await app.entry((tx) => agentModels.save(tx, changed, catalog.fetchedAt)))
+  await call(fourth, stale, 409)
+  await funds(998, 50, 'wallet')
+  const current = await call(fourth, { quote: true }, 200)
+  assert.ok(current?.status === 'quoted' && current.tariff)
+  assert.equal(current.fetchedAt, changed.fetchedAt)
   const stopped = await admit(fourth, await quote(fourth))
-  await funds(998, 100)
+  const kept = await admin.query<{ tariff: string }>(
+    "SELECT proof->>'tariff' AS tariff FROM jobs.agent_run_price WHERE run_id=$1",
+    [stopped],
+  )
+  assert.equal(kept.rows[0]!.tariff, current.tariff)
+  await funds(998, 100, 'agent')
   await maintain(
     urls.migrate,
     epoch,
@@ -326,7 +375,7 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
   assert.deepEqual(await run(stopped), { status: 'skipped' })
   await call(fourth, { quote: true }, 409)
   assert.equal(calls, 3)
-  await funds(998, 50)
+  await funds(998, 50, 'wallet')
   const receipt = await admin.query<{ ref: string; generation: number }>(
     'SELECT ref,generation FROM billing.agent_dispatch WHERE run_id=$1',
     [held],
@@ -338,7 +387,7 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
   assert.equal(await agentMeter(worker).record(lease, ref, late), false)
   await assert.rejects(agentMeter(worker).settle(ref, 1))
   assert.deepEqual(await run(held), { status: 'skipped' })
-  await funds(998, 50)
+  await funds(998, 50, 'wallet')
   const reconcile = (externalId = 'vendor-3') =>
     maintain(
       urls.migrate,

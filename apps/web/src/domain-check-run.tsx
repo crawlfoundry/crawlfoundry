@@ -3,23 +3,27 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   CheckRequest,
+  extensionDeadline,
+  oldestCheckDay,
   partCents,
   placeOf,
   roundUp,
   type CheckEntry,
   type CheckTerms,
 } from '@crawlfoundry/contracts/domain-checks'
+import type { CheckResult } from '@crawlfoundry/contracts/domain-check-result'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import { Button, EmptyState, Loading, Panel } from '@crawlfoundry/ui'
 import {
   draftOf,
   estimate,
   leadOf,
-  linkAmounts,
+  longerLists,
   placeLabel,
   progressOf,
   reasonLabel,
-  requestOf,
+  missingEngines,
+  retryRequest,
 } from './checks-data.ts'
 import {
   AdoptDialog,
@@ -32,8 +36,9 @@ import {
 } from './checks-dialogs.tsx'
 import { useCheckList, useCheckResult, useChecksApi, useCheckTerms } from './checks-query.ts'
 import { useSessionPage } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import { CheckResultView } from './domain-check-result.tsx'
-import { LoadProblem } from './evidence.tsx'
+import { LoadProblem, useExpired } from './evidence.tsx'
 import { useCommand } from './feature-state.tsx'
 import { euro } from './order-money.tsx'
 import { PromptTracking } from './prompt-tracking.tsx'
@@ -177,7 +182,13 @@ function Ended(props: Shown & { terms: CheckTerms }) {
         state={stopped ? 'empty' : 'failed'}
         backdrop={backdrop}
         title={t(stopped ? 'ckStoppedTitle' : 'ckFailedTitle')}
-        note={stopped ? undefined : t(reasonLabel(entry.reason))}
+        note={
+          !stopped && (
+            <>
+              {t(reasonLabel(entry.reason))} <MarketLink issue={entry} />
+            </>
+          )
+        }
         action={
           buys ? (
             <Button variant="primary" onClick={start}>
@@ -217,7 +228,6 @@ function Ended(props: Shown & { terms: CheckTerms }) {
 function linkState(entry: CheckEntry, modules: NonNullable<CheckEntry['modules']>) {
   const held = modules.links ?? modules.referrers
   const have = held?.rows ?? 0
-  const total = held?.total ?? have
   const asked = entry.wanted.find((item) => item.module === (modules.links ? 'links' : 'referrers'))
   const request = (list: CheckEntry['wanted']) =>
     CheckRequest.safeParse({
@@ -231,8 +241,8 @@ function linkState(entry: CheckEntry, modules: NonNullable<CheckEntry['modules']
   return {
     have,
     // What the supplier has, never more than was asked for.
-    goal: Math.min(held?.total ?? Infinity, asked?.rows ?? 0),
-    longer: total > have && have < (linkAmounts.at(-1) ?? 0),
+    goal: modules.links ? Math.min(held?.total ?? Infinity, asked?.rows ?? 0) : 0,
+    longer: longerLists(entry).length > 0,
     wanted: request(entry.wanted),
     lost:
       entry.kind === 'links' && !modules.lostLinks
@@ -258,10 +268,11 @@ function Result({
   answer: ReactNode
   modules: NonNullable<CheckEntry['modules']>
 }) {
-  const { t, locale, data } = useSessionPage()
+  const { t, locale } = useSessionPage()
+  const partName = usePartName()
   const [open, setOpen] = useState<'more' | 'adopt' | 'remove' | 'rest' | 'lost'>()
   const backdrop = useBackdrop(entry.kind)
-  const { result, gone, loadingRest, failed } = useCheckResult(team, entry)
+  const { result, gone, loadingRest, failed, ready } = useCheckResult(team, entry)
   const { kind, domain } = entry
   const close = () => setOpen(undefined)
   const spent = entry.cost?.spentCents
@@ -270,39 +281,37 @@ function Result({
 
   const partial = entry.state !== 'complete'
   const { have, goal, longer, lost, wanted } = linkState(entry, modules)
+  const expired = useExpired(extensionDeadline(modules))
+  const stale = kind === 'links' && expired
+  const missing = ready ? missingEngines(entry, ready) : []
   const rest =
-    kind === 'links' ? wanted : requestOf(kind, asked, locale, data.sites, area.site?.workspaceId)
+    kind === 'links' ? !stale && wanted : ready && retryRequest(entry, missing, area.site?.workspaceId)
+  const retryTitle = t(kind === 'links' ? 'ckRest' : 'ckAgain')
+  const systems = missing.map((engine) => partName(engine)).join(', ')
   const place = placeOf(entry.market)
-  const days = Object.values(modules).map((part) => part.day)
-  const date = day(days.toSorted().at(-1) ?? '', locale)
-  const stand = loadingRest
-    ? t('ckLoadingRest')
-    : kind === 'links'
-      ? t(longer ? 'ckStandLinksPart' : 'ckStandLinks', { date })
-      : kind === 'mentions'
-        ? t('ckStandMentions', { date, topic: asked.topic, place: placeLabel(entry, locale) })
-        : t('ckStandLive', { date, place: placeLabel(entry, locale) })
   const view = (track?: (() => void) | 'done') =>
     result && (
       <CheckResultView
         result={result}
         actions={{
-          ...(kind === 'links' && {
-            ...(buys &&
-              longer &&
-              !partial && {
-                more: <Button onClick={() => setOpen('more')}>{t('ckMore')}</Button>,
-              }),
-            ...(buys &&
-              lost && {
-                checkLost: (
-                  <Button onClick={() => setOpen('lost')}>
-                    {t('ckCheckLost')}
-                    <Price cents={roundUp(partCents(terms.prices, 'lostLinks', 1000))} />
-                  </Button>
-                ),
-              }),
-          }),
+          exportDisabled: !ready,
+          ...(kind === 'links' &&
+            !stale &&
+            !partial && {
+              ...(buys &&
+                longer && {
+                  more: <Button onClick={() => setOpen('more')}>{t('ckMore')}</Button>,
+                }),
+              ...(buys &&
+                lost && {
+                  checkLost: (
+                    <Button onClick={() => setOpen('lost')}>
+                      {t('ckCheckLost')}
+                      <Price cents={roundUp(partCents(terms.prices, 'lostLinks', 1000))} />
+                    </Button>
+                  ),
+                }),
+            }),
           ...(ask && { ask }),
           // One main step at a time: a missing part comes first.
           ...(track && !partial && { track }),
@@ -349,11 +358,13 @@ function Result({
                     })
                   : t('ckPartMissing')}
               </h2>
+              {systems && <p>{t('ckMissingSystems', { systems })}</p>}
+              {ready && kind === 'brand' && <p>{t('ckAskAll')}</p>}
               {spent !== undefined && <p>{t('ckPartNote', { price: euro(spent, locale) })}</p>}
             </div>
             {buys && rest && (
               <Button variant="primary" onClick={() => setOpen('rest')}>
-                {t('ckRest')}
+                {retryTitle}
               </Button>
             )}
           </div>
@@ -376,20 +387,23 @@ function Result({
         view()
       )}
       {result && (
-        <p className="dc-stand" role="status">
-          {stand}
-          {gone && ' ' + t('ckGoneNote')}
-        </p>
+        <DataStand
+          entry={entry}
+          result={result}
+          loading={loadingRest}
+          stale={stale && buys}
+          gone={gone}
+        />
       )}
-      {open === 'more' && <MoreDialog {...{ entry, team, terms, have, close }} open={area.open} />}
+      {open === 'more' && !stale && <MoreDialog {...{ entry, team, terms, close }} open={area.open} />}
       {open === 'remove' && <RemoveDialog {...{ entry, team, close }} removed={area.back} />}
       {open === 'adopt' && domain && (
         <AdoptDialog {...{ entry, domain, team, close }} stored={!!result && !gone} />
       )}
       {open === 'rest' && rest && (
-        <OfferDialog title={t('ckRest')} request={rest} {...{ team, terms, close }} open={area.open} />
+        <OfferDialog title={retryTitle} request={rest} {...{ team, terms, close }} open={area.open} />
       )}
-      {open === 'lost' && lost && (
+      {open === 'lost' && !stale && lost && (
         <OfferDialog
           title={t('ckCheckLost')}
           request={lost}
@@ -398,5 +412,51 @@ function Result({
         />
       )}
     </>
+  )
+}
+
+function DataStand({
+  entry,
+  result,
+  loading,
+  stale,
+  gone,
+}: {
+  entry: CheckEntry
+  result: CheckResult
+  loading: boolean
+  stale: boolean
+  gone: boolean
+}) {
+  const { t, locale } = useSessionPage()
+  const { kind } = entry
+  const excerpt = (module: 'links' | 'referrers') => {
+    const held = entry.modules?.[module]
+    return held && held.total !== null && held.total > held.rows
+  }
+  const linkStand = excerpt('links')
+    ? excerpt('referrers')
+      ? 'ckStandLinksPart'
+      : 'ckStandStrongest'
+    : excerpt('referrers')
+      ? 'ckStandReferrers'
+      : 'ckStandLinks'
+  const date = day(oldestCheckDay(entry.modules!)!, locale)
+  const skipped = result.kind === 'mentions' ? result.data.report.skipped : undefined
+  const stand = loading
+    ? t('ckLoadingRest')
+    : kind === 'links'
+      ? t(linkStand, { date })
+      : kind === 'mentions'
+        ? t('ckStandMentions', { date, topic: draftOf(entry).topic, place: placeLabel(entry, locale) })
+        : t('ckStandLive', { date, place: placeLabel(entry, locale) })
+
+  return (
+    <p className="dc-stand" role="status">
+      {stand}
+      {skipped ? ' ' + t('ckSkipped', { count: skipped }) : null}
+      {stale && ' ' + t('ckTooOld')}
+      {gone && ' ' + t('ckGoneNote')}
+    </p>
   )
 }

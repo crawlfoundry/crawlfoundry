@@ -24,8 +24,8 @@ export const addressMessages = {
   plTitle: ['Öffentlicher Link', 'Public link'],
   plOpen: ['Öffentliche Links', 'Public links'],
   plIntro: [
-    'Jeder mit dem Link sieht diesen Bericht, ohne Anmeldung und nur lesend. Der Bericht wird beim Erzeugen eingefroren.',
-    'Anyone with the link sees this report without signing in and read-only. The report is frozen when the link is created.',
+    'Wer den Link hat, kann diese Fassung ohne Anmeldung lesen. Gib Berichte mit gekauften Rankings nur an den Kunden dieser Website weiter.',
+    'Anyone with the link can read this version without signing in. Share reports with purchased rankings only with this website’s client.',
   ],
   plExpiry: ['Gültig für', 'Valid for'],
   plExpiry30d: ['30 Tage', '30 days'],

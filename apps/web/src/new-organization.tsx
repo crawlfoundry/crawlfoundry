@@ -65,14 +65,14 @@ function OrganizationForm({ close, addSite }: { close: () => void; addSite: () =
     }
     // The new organization gets its address from the next session data, so the
     // view waits in the address module until that has loaded (paths.ts).
-    pendingView.set(site ? '/audit' : '/dashboard', site ? { site } : {})
-    feed.restart()
+    pendingView.set(site ? '/audit' : '/dashboard', site ? { site } : {}, true)
+    close()
   }
   function submit() {
     if (!input.success || twin || busy) return
     setBusy(true)
     setFailed(undefined)
-    create(input.data).catch(feed.fail)
+    feed.own(() => create(input.data)).catch(feed.fail)
   }
   const dismiss = () => {
     if (!busy) close()

@@ -1,9 +1,11 @@
+import { optionalBackup, provisionBackupKey, startBackups, stopBackups } from './backup-host.ts'
 import { existsSync, readFileSync, unlinkSync, statfsSync, mkdirSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { z } from 'zod'
+import { rendererUpgrade } from './renderer.ts'
 import { stageWeb } from './assets.ts'
 import { isDeepStrictEqual } from 'node:util'
-import { unlock } from './archive.ts'
+import { keyFrom, unlock } from './archive.ts'
 import { atomicFile } from './files.ts'
 import { sourceDigest } from './hash.ts'
 import {
@@ -26,13 +28,14 @@ import {
   up,
   databaseOnly,
   inspectSource,
+  installRenderer,
   refreshAgentRole,
 } from './control.ts'
 import { matchesSource, sourceInstructions } from './source-release.ts'
 import { checkTracking } from './tracking-control.ts'
-import { buildImages, release, samePublisher, supports, templates } from './docker.ts'
+import { buildImages, publishedRenderer, release, samePublisher, supports, templates } from './docker.ts'
 import { backup, verifyArchive } from './recovery.ts'
-import { installedBundle, sameServices, updateBlocker } from './check-update.ts'
+import { installedBundle, sameServices, updateBlocker, upgradeServices } from './check-update.ts'
 
 const Upgrade = z.strictObject({
   before: Instance,
@@ -78,7 +81,11 @@ function plan(i: Installation, path: string, offline: boolean): Upgrade {
   )
     throw new Error('Signed installations require a signed update')
   const images = buildImages(offline, i.mode, i.version)
-  const after = Instance.parse({ ...before, images, version: release.version })
+  const after = Instance.parse({
+    ...rendererUpgrade(before, !!publishedRenderer),
+    images,
+    version: release.version,
+  })
   compose(i, ['config', '--quiet'])
   return Upgrade.parse({
     before,
@@ -110,7 +117,11 @@ function validateUpgrade(i: Installation, state: Upgrade, path: string, offline:
   if (
     state.path !== path ||
     !isDeepStrictEqual(
-      { ...state.before, images: current.images, version: current.version },
+      {
+        ...rendererUpgrade(state.before, !!publishedRenderer),
+        images: current.images,
+        version: current.version,
+      },
       state.after,
     ) ||
     !expectedInstallation ||
@@ -171,6 +182,7 @@ export async function update(
   const staged =
     state.phase === 'migrate' && readFileSync(join(home, '.env'), 'utf8') === environment(current)
   checkProviderFiles(staged ? current : i)
+  if (state.phase === 'prepare') await keyFrom(key)
   // Image downloads can outlast the window. Until this final admission no
   // service has been restarted or drained and no resume marker is needed.
   if (!resume) {
@@ -185,7 +197,18 @@ export async function update(
     if (!resume || !fromSource) databaseOnly(i)
     checkTracking(i)
   }
+  const ready = await provisionBackupKey(current, key).then(
+    () => true,
+    () => {
+      console.warn('Automatic backups unavailable. Check the recovery key.')
+      return false
+    },
+  )
   if (state.phase === 'prepare') {
+    let stopped = false
+    optionalBackup(() => {
+      stopped = stopBackups(old)
+    })
     try {
       stopAgent(old)
       control(old, { action: 'drain' })
@@ -219,6 +242,7 @@ export async function update(
         up(old)
       }
       unlinkSync(stateFile(i))
+      if (stopped) optionalBackup(() => compose(old, ['--profile', 'backup', 'start', 'backup']))
       throw error
     }
   }
@@ -226,8 +250,11 @@ export async function update(
     await using snapshot = await unlock(path, key, home)
     if (snapshot.fingerprint !== state.fingerprint)
       throw new Error('Provide the verified update archive before continuing')
+    if (!sameServices(old, templates))
+      throw new Error('Review changed service definitions before updating')
     control(current, { action: 'migrate' })
     refreshAgentRole(current)
+    upgradeServices(old, templates)
     configure(home, state.after)
     advance('start')
   }
@@ -243,6 +270,8 @@ export async function update(
     throw new Error('Check the upgraded services and resume the same update')
   if (state.bundle) atomicFile(installedBundle(home), state.bundle)
   unlinkSync(stateFile(i))
+  const runtime = installRenderer(active, offline)
+  if (ready) startBackups(runtime)
   return { from: old.version, version: current.version, schema: db.schema, verifiedAt: db.verifiedAt }
 }
 

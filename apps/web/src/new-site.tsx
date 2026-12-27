@@ -231,19 +231,19 @@ function NewSiteForm({
   async function add(site: string, target: ClientChoice) {
     if (!org) return
     const previous = currentAddress()
-    const outcome = await addWebsite(
-      {
-        view: () => orgApi(session, org).view(new AbortController().signal),
-        change: ({ organization }, command) => orgApi(session, organization).change(command),
-      },
-      { domain: site, client: target },
+    const outcome = await feed.own(() =>
+      addWebsite(
+        {
+          view: () => orgApi(session, org).view(new AbortController().signal),
+          change: ({ organization }, command) => orgApi(session, organization).change(command),
+        },
+        { domain: site, client: target },
+      ),
     )
     if (!outcome.site) {
       // The client exists already, so the next attempt chooses it by its id.
       if (outcome.client) pick(outcome.client.id)
       setFailed(outcome)
-      // Someone else changed the organization. The next attempt needs its state.
-      feed.refresh()
       return
     }
     const { workspaceId, domain: created } = outcome.site
@@ -256,6 +256,7 @@ function NewSiteForm({
       previous,
       !!outcome.missing,
     )
+    close()
   }
   function submit() {
     if (!domain || !ready || !isChosen(chosen) || busy) return

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Bar, Button, Dot, Icon, ShareSplit, Table, Tap, TwoSides } from '@crawlfoundry/ui'
-import type { BrandAnswers, BrandQuestion } from '@crawlfoundry/contracts/ai-tools'
+import type { BrandQuestion } from '@crawlfoundry/contracts/ai-tools'
+import type { CheckResults } from '@crawlfoundry/contracts/domain-check-result'
 import {
   brandReport,
   citedSites,
@@ -11,6 +12,7 @@ import { belongsTo } from '@crawlfoundry/contracts/documents'
 import { useSessionPage } from './context.ts'
 import { AnswerText, Card, Emphasis, Sites, useEngineName } from './tools-parts.tsx'
 
+type BrandAnswers = CheckResults['brand']
 const questions = { known: 'tbKnown', facts: 'tbFacts', tone: 'tbTone', advice: 'tbAdvice' } as const
 const verdicts = { yes: 'tbYes', confused: 'tbConfused', no: 'tbNo' } as const
 const tones = {
@@ -26,7 +28,7 @@ function useWording(data: BrandAnswers) {
   const list = (names: string[]) =>
     new Intl.ListFormat(locale, { type: 'unit', style: 'short' }).format(names)
   return ({ result, answer }: BrandCell): [string, string] => {
-    if (!answer) return [t('tbUnasked'), t('tbUnaskedHint')]
+    if (!answer) return [t('tbUnasked'), data.engines && data.missingUncharged ? t('tbUnaskedHint') : '']
     if (result.kind === 'open')
       return answer.answer == null ? [t('tbNoAnswer'), ''] : [t('tbOpen'), t('tbOpenHint')]
     if (result.kind === 'known') return [t(verdicts[result.verdict]), result.note]
@@ -63,14 +65,27 @@ function Lead({ data, report }: { data: BrandAnswers; report: BrandReport }) {
     <Card>
       <p className="tl-lead">
         {judged.length && judged.length === advice.length ? (
-          <Emphasis text={t('tbVerdict', { known, count: judged.length, brand: data.brand, advised })} />
+          <Emphasis
+            text={t(report.prompted ? 'tbPrompted' : 'tbVerdict', {
+              known,
+              count: judged.length,
+              brand: data.brand,
+              advised,
+            })}
+          />
         ) : (
           <>
             {judged.length > 0 && (
               <Emphasis text={t('tbKnows', { known, count: judged.length, brand: data.brand })} />
             )}{' '}
             {advice.length > 0 && (
-              <Emphasis text={t('tbAdvised', { advised, count: advice.length, brand: data.brand })} />
+              <Emphasis
+                text={t(report.prompted ? 'tbMentioned' : 'tbAdvised', {
+                  advised,
+                  count: advice.length,
+                  brand: data.brand,
+                })}
+              />
             )}
           </>
         )}{' '}
@@ -170,11 +185,9 @@ function Proof({
       <div className="tl-scroll fill" tabIndex={0} role="region" aria-label={t('tlAnswer')}>
         {answer?.answer ? (
           <AnswerText text={answer.answer} own={[data.brand]} />
-        ) : (
-          <p className="sub">
-            {t(!answer ? 'tbUnaskedHint' : cell.engine === 'aiOverview' ? 'tlNoOverview' : 'tlNoAnswer')}
-          </p>
-        )}
+        ) : answer ? (
+          <p className="sub">{t(cell.engine === 'aiOverview' ? 'tlNoOverview' : 'tlNoAnswer')}</p>
+        ) : null}
       </div>
       {cell.result.kind === 'facts' && !!checked?.length && (
         <ul className="tb-facts">

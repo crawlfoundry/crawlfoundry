@@ -9,12 +9,14 @@ import {
   buckets,
   concentration,
   depthSplit,
+  domainTraffic,
   difficultyBounds,
   difficultyLabels,
   historySeries,
   keywordEntity,
   monthsBack,
   movements,
+  pageKey,
   pageList,
   pageMoves,
   paidKeywords,
@@ -158,6 +160,12 @@ function Moves({ shared, span }: { shared: Shared; span: 3 | 4 }) {
     { key: undefined, label: t('dvKwLost'), value: m.lost, color: 'var(--viz-lost)' },
     // A list that does not tell a figure leaves its column out.
   ].flatMap(({ value, ...item }) => (value === null ? [] : [{ ...item, value }]))
+  if (!items.length)
+    return (
+      <Card title={t('dvMoves')} span={span}>
+        <span className="dv-state-text">{t('dvNoData')}</span>
+      </Card>
+    )
   return (
     <Card title={t('dvMoves')} info={t(shared.target ? 'tgMovesInfo' : 'dvMovesInfo')} span={span}>
       <Columns
@@ -336,7 +344,7 @@ function AllKeywords({ shared }: { shared: Shared }) {
             show === 'all' && !shared.target
               ? {
                   kind: 'keyword',
-                  read: keywordEntity,
+                  read: (entity) => keywordEntity(entity, shared.domain),
                   sorts: {
                     phrase: 'key',
                     position: 'position',
@@ -378,9 +386,9 @@ function Depth({ shared, span }: { shared: Shared; span: 3 | 4 }) {
   const { t } = usePage()
   const pages = pageList(shared.docs, shared.ranked)
   if (!pages.length) return <Missing shared={shared} block="pages" title={t('dvDepth')} span={span} />
-  const split = depthSplit(pages)
-  const labels = [t('dvHome'), t('dvDepth1'), t('dvDepth2')]
-  const colors = ['var(--viz-info)', 'var(--viz-domain-7)', 'var(--viz-domain-2)']
+  const split = depthSplit(pages, domainTraffic(shared.docs))
+  const labels = [t('dvHome'), t('dvDepth1'), t('dvDepth2'), t('dvNotLoaded')]
+  const colors = ['var(--viz-info)', 'var(--viz-domain-7)', 'var(--viz-domain-2)', 'var(--viz-neutral)']
   const total = split.reduce((s, d) => s + d.traffic, 0)
   return (
     <Card title={t('dvDepth')} info={t('dvDepthInfo')} span={span}>
@@ -394,8 +402,8 @@ function Depth({ shared, span }: { shared: Shared; span: 3 | 4 }) {
             </>
           ),
           value: d.traffic,
-          text: shared.fmt.pct((d.traffic / (total || 1)) * 100),
-          sub: t('dvPagesShort', { count: shared.fmt.int(d.pages) }),
+          text: total ? shared.fmt.pct((d.traffic / total) * 100) : '–',
+          sub: d.pages === null ? null : t('dvPagesShort', { count: shared.fmt.int(d.pages) }),
           color: colors[i],
         }))}
       />
@@ -430,7 +438,7 @@ function PageMoves({ shared, span }: { shared: Shared; span: 4 | 6 }) {
       title: t('dvPage'),
       mobile: true,
       display: (p) => {
-        const name = p.path === '/' ? t('dvHome') : p.path
+        const name = shared.multipleHosts ? pageKey(p.url) : p.path === '/' ? t('dvHome') : p.path
         return shared.ranked.length ? (
           <OpenList cover title={p.url} open={() => open({ kind: 'page', url: p.url })}>
             {name}
@@ -477,7 +485,7 @@ function PageMoves({ shared, span }: { shared: Shared; span: 4 | 6 }) {
 // Share of the traffic on the strongest pages: a high share is a cluster risk.
 function Concentration({ shared, span }: { shared: Shared; span: 4 | 6 }) {
   const { t } = usePage()
-  const spread = concentration(pageList(shared.docs, shared.ranked))
+  const spread = concentration(pageList(shared.docs, shared.ranked), domainTraffic(shared.docs))
   if (!spread) return <Missing shared={shared} block="pages" title={t('dvConcentration')} span={span} />
   const { sorted, share } = spread
   const top1 = share(1) * 100

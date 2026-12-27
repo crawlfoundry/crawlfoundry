@@ -8,11 +8,11 @@ Open **Site Audit → New crawl**.
 
 - **Mode**: **Crawl website** follows links from the homepage and can use the sitemap. **Sitemap only** checks the addresses in the sitemap. **URL list** checks exactly the addresses you enter.
 - **Page limit**: up to 5,000 pages. The operator can approve [up to 10,000 pages](public-https.md#check-5001-to-10000-pages-in-self-hosting) for a site of their own.
-- **Render JavaScript** appears when the operator has enabled [JavaScript rendering](renderer.md). **Automatic per template** renders samples and extends them where the content differs. **All pages** renders every page. **Off** reads the original HTML.
+- **Render JavaScript** appears when [JavaScript rendering](renderer.md) is available. You can still crawl HTML without it. **Automatic per template** renders samples and extends them where the content differs. **All pages** renders every page. **Off** reads the original HTML.
 
 The crawler identifies itself, follows robots.txt and slows down when the server asks for it. It only reads. It never submits forms and never signs in.
 
-Every crawl requests the pages as a mobile browser, as Google does. Where the desktop version can differ, it also fetches that. Switch between **Mobile** and **Desktop** in the header of the report.
+The crawler requests the mobile page first. It also checks a sample of desktop pages and pages that may differ by device. Each request identifies the device and Crawl Foundry, with or without a contact address. Switch between **Mobile** and **Desktop** in the report header.
 
 ## Repeat crawls and get alerted
 
@@ -27,6 +27,8 @@ Select **Cancel audit** in a running crawl to stop it yourself. Only the person 
 ## Compare two crawls
 
 Open **Crawls** and select two runs. Both keep the rules they were checked with. A finding counts as fixed only if both runs measured the same page under the same conditions. A different source, page limit or path selection and rules that are newer than the older run show as not comparable.
+
+A saved comparison opens the same run numbers even after they leave the recent list. Totals compare checks both runs share. A new check is marked separately. When the checks change, the Health Score trend marks the change and omits the difference. The trend shows mobile results even in the desktop view.
 
 **Structured data in both crawls** compares the share of measured pages with JSON-LD. Select a value to see its URLs.
 
@@ -52,6 +54,8 @@ Open **Links** and then **Click depth**. Under **Internal link strength** you ca
 The internal authority from 0 to 100 is a percentile within the links of this crawl. Values near 0 belong to the least linked pages. Links in the content count more than links in menu and footer. It is not a search engine metric and ignores links from other websites.
 
 ## Compare loading times by URL group
+
+Under **Performance**, the lab updates while measurements are running. Open a page from the lab to see its measurements for the selected device under **Technical**. When a measurement from the last 24 hours is reused, its desktop result comes with it if available. If desktop data is missing, switch to mobile to see those results. A blocking file counts once per page, with its longest delay on that page. Sizes use 1,000 bytes per KB.
 
 Open **Performance**. With connected visitor analytics, **Performance by URL group** groups the pages of the saved report. **Directory** uses the first directory of the address. **URL pattern** combines addresses with the same structure, for example all posts of a blog.
 

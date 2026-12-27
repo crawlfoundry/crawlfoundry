@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   backlinkReport,
   filterDomains,
+  singleLinks,
   type BacklinkCheck,
 } from '@crawlfoundry/contracts/backlink-check'
 
@@ -69,6 +70,33 @@ await test('joins single links to their referring domain', () => {
   )
 })
 
+await test('lists every link of its own with the strongest page first and keeps unknown apart', () => {
+  const rows = singleLinks({
+    ...base,
+    links: {
+      total: 12,
+      rows: [
+        link('plain.example'),
+        link('strong.example', {
+          ...{ authority: { name: 'Seitenrang', value: 44, max: 100 }, domainRank: 612 },
+          ...{ title: 'Ratgeber', before: 'Mehr dazu bei', after: 'im Detail', status: 404 },
+          ...{ position: 'content', first: '2026-12-01', follow: false },
+        }),
+        link('gone.example', { lost: '2026-11-02' }),
+        link('sub.own.example'),
+      ],
+    },
+  })
+  assert.deepEqual(
+    rows.map((row) => [new URL(row.from).hostname, row.state, row.authority, row.status, row.title]),
+    [
+      ['strong.example', 'new', 44, 404, 'Ratgeber'],
+      ['plain.example', 'active', null, null, null],
+    ],
+  )
+  assert.deepEqual(singleLinks(base), [])
+})
+
 await test('reports lost links, never lost domains, and keeps unchecked apart from none', () => {
   assert.equal(backlinkReport(base).lost, null)
   assert.deepEqual(backlinkReport({ ...base, lost: { rows: [], total: 0 } }).lost, {
@@ -123,4 +151,36 @@ await test('reads growth from the first to the last complete month', () => {
   assert.equal(backlinkReport({ ...base, history: months(100, 101) }).growth.rating, 'medium')
   assert.equal(backlinkReport({ ...base, history: months(100, 80) }).growth.rating, 'bad')
   assert.equal(backlinkReport({ ...base, history: months(100) }).growth.rating, null)
+})
+
+await test('mixed domains pass link value and unknown attributes stay out of the sample', () => {
+  const report = backlinkReport({
+    ...base,
+    referrers: {
+      total: 40,
+      rows: [
+        { domain: 'mixed.example', links: 2, nofollow: 1 },
+        { domain: 'none.example', links: 1, nofollow: 1 },
+        { domain: 'unknown.example', links: 1 },
+      ],
+    },
+  })
+  assert.deepEqual(report.clean.followSample, { count: 2, share: 0.5 })
+  assert.equal(backlinkReport({ ...base, referrers: undefined }).clean.followSample, null)
+})
+
+await test('only rated domains form the denominator for strength', () => {
+  assert.equal(backlinkReport(base).strength.rated, 2)
+  assert.equal(backlinkReport({ ...base, referrers: undefined }).strength.rated, 0)
+})
+
+await test('rank zero is unknown for the whole site and the individual domains', () => {
+  const report = backlinkReport({
+    ...base,
+    totals: { links: 1, rank: 0 },
+    referrers: { total: 1, rows: [{ domain: 'unknown.example', links: 1, rank: 0 }] },
+  })
+  assert.equal(report.strength.rank, null)
+  assert.equal(report.domains[0]?.authority, null)
+  assert.equal(report.strength.rating, null)
 })

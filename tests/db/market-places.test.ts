@@ -1,5 +1,6 @@
 // The list of towns (market_place.sql) on a real RLS database: one delivery per country,
 // states and intervals, who may ask, and the order of the search.
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -279,21 +280,24 @@ await test('an account saved after the start of the worker loads the list at onc
     const known = providerHub(worker, { providerKey: providerKey(key) })
     await known.refresh()
     assert.equal(known.checkAccount(), undefined)
-    const saved = await providerSettingsService(t.app, key, providerHub(t.app, key)).save(owner, {
-      kind: 'dataforseo',
-      version: 0,
-      secret: randomUUID(),
-      settings: {
-        login: 'test@studio.example',
-        eurPerUsd: '1',
-        keywords: true,
-        domainRows: 100,
-        linkRows: 100,
-        aiSearch: false,
-        dailyLimitCents: 500,
-        monthlyLimitCents: 1000,
+    const saved = await providerSettingsService(t.app, key, providerHub(t.app, key), modelProbe).save(
+      owner,
+      {
+        kind: 'dataforseo',
+        version: 0,
+        secret: randomUUID(),
+        settings: {
+          login: 'test@studio.example',
+          eurPerUsd: '1',
+          keywords: true,
+          domainRows: 100,
+          linkRows: 100,
+          aiSearch: false,
+          dailyLimitCents: 500,
+          monthlyLimitCents: 1000,
+        },
       },
-    })
+    )
     assert.ok(saved.ok)
     await requestPlaces(t.app, owner, a, { market: 'DE' })
     await loadPlaces(

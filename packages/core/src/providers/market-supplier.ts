@@ -8,6 +8,7 @@ import type { AnyLinkReport } from '@crawlfoundry/contracts/link-report'
 import {
   AnyLinkReportDelivery,
   DomainReportDelivery,
+  defaultHistoryMonths,
   isAnyLinkReport,
   MarketReport,
   MarketReportDelivery,
@@ -291,11 +292,10 @@ function sampleReport(
         rows: [{ organic: { keywords: 3, traffic: 180 }, paid: { keywords: 1 } }],
       }
     case 'history': {
-      // Up to twelve completed months with a gentle drift per domain, so a
-      // simulated series has a shape: keywords, traffic, bands and paid search.
+      // Give each domain a distinct trend across the completed months.
       const seed = [...domain].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7)
       const [year, month] = date.split('-').map(Number) as [number, number]
-      const count = Math.min(rows, 12)
+      const count = Math.min(rows, defaultHistoryMonths.history)
       return {
         type: 'history',
         rows: Array.from({ length: count }, (_, i) => {

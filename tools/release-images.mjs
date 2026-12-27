@@ -6,6 +6,8 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { sourceDigest } from '../deploy/hash.ts'
+import { installerManifest } from '../deploy/manifest.ts'
 
 process.chdir(resolve(import.meta.dirname, '..'))
 const { values: v } = parseArgs({
@@ -27,6 +29,11 @@ if (v.tag !== release.version)
   throw new Error('The tag must match the packaged version ' + release.version)
 if (platforms.some((name) => !['linux/amd64', 'linux/arm64'].includes(name)))
   throw new Error('Unsupported platform')
+
+const rendererDir = join('dist/images', 'renderer')
+const rendererSource = platforms.includes('linux/amd64') ? sourceDigest(rendererDir) : undefined
+if (rendererSource && readFileSync(rendererDir + '.sha256', 'utf8').trim() !== rendererSource)
+  throw new Error('Unexpected packaged renderer')
 
 const stage = resolve('.agent-work/staging')
 mkdirSync(stage, { recursive: true })
@@ -64,14 +71,14 @@ function mirror(name) {
   return target + '@' + result(file)
 }
 
-function build(name, dir, args) {
+function build(name, dir, args, targets = platforms, source = release.images[name]) {
   const target = v.registry + '/' + name
   const file = join(work, name + '.json')
   buildx(
     'build',
     ...builder,
     '--platform',
-    platforms.join(','),
+    targets.join(','),
     ...(v.attest ? ['--provenance=mode=max', '--sbom=true'] : ['--provenance=false']),
     '--metadata-file',
     file,
@@ -81,7 +88,7 @@ function build(name, dir, args) {
     '--label',
     'org.opencontainers.image.version=' + v.tag,
     '--label',
-    'org.crawlfoundry.source=' + (release.images[name] ?? 'installer'),
+    'org.crawlfoundry.source=' + (source ?? 'installer'),
     '-t',
     target + ':' + v.tag,
     '--push',
@@ -96,7 +103,13 @@ try {
   const images = {}
   for (const name of ['postgres', 'valkey', 'caddy']) images[name] = mirror(name)
   for (const name of Object.keys(release.images))
-    images[name] = build(name, join('dist/images', name), ['BASE=' + base])
+    images[name] = build(name, join('dist/images', name), [
+      'BASE=' + base,
+      ...(name === 'app' ? ['PG=' + images.postgres] : []),
+    ])
+  const renderer = rendererSource
+    ? build('renderer', rendererDir, [], ['linux/amd64'], rendererSource)
+    : undefined
   const context = join(work, 'installer')
   mkdirSync(join(context, 'images', 'app'), { recursive: true })
   for (const name of ['cf.mjs', 'templates', 'images/release.json', 'images/app/web'])
@@ -104,15 +117,18 @@ try {
   for (const name of ['Dockerfile', 'main.mjs'])
     cpSync(join('deploy/installer', name), join(context, name))
   cpSync('LICENSE', join(context, 'LICENSE'))
-  writeFileSync(
-    join(context, 'images/published.json'),
-    JSON.stringify({ platforms, images }, null, 2) + '\n',
-  )
+  for (const platform of platforms) {
+    const manifest = installerManifest(platform, { platforms, images, renderer, rendererSource })
+    writeFileSync(
+      join(context, 'published-' + platform.slice('linux/'.length) + '.json'),
+      JSON.stringify(manifest, null, 2) + '\n',
+    )
+  }
   const installer = build('crawlfoundry', context, ['BASE=' + base, 'CLI=' + cli])
   // One line per image for the signing step.
   writeFileSync(
     'dist/published-images.txt',
-    [installer, base, cli, ...Object.values(images)].join('\n') + '\n',
+    [installer, base, cli, ...Object.values(images), ...(renderer ? [renderer] : [])].join('\n') + '\n',
   )
   console.log(installer)
 } finally {

@@ -36,6 +36,9 @@ export function githubSimulator(files: Record<string, string>) {
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' })
   const clientSecret = createHash('sha256').update(pem).digest('hex')
   const state = {
+    all: false,
+    revoked: false,
+    removed: false,
     checks: 'success' as 'none' | 'pending' | 'success' | 'failure',
     preview: true,
     previewReadable: true,
@@ -273,7 +276,13 @@ export function githubSimulator(files: Record<string, string>) {
       case '/user/installations':
         return {
           installations: [
-            { id: 23, app_id: 78, account, repository_selection: 'selected', suspended_at: null },
+            {
+              id: 23,
+              app_id: 78,
+              account,
+              repository_selection: state.all ? 'all' : 'selected',
+              suspended_at: null,
+            },
             { id: 24, app_id: 999, account, repository_selection: 'selected', suspended_at: null },
           ],
         }
@@ -281,7 +290,20 @@ export function githubSimulator(files: Record<string, string>) {
         const row = { default_branch: 'main', archived: false }
         return {
           repositories: [
-            { ...row, ...repository, name: 'site', permissions: { admin: true } },
+            ...(state.removed
+              ? []
+              : [{ ...row, ...repository, name: 'site', permissions: { admin: true } }]),
+            ...(state.all || state.removed
+              ? [
+                  {
+                    ...row,
+                    id: 47,
+                    full_name: 'studio/news',
+                    name: 'news',
+                    permissions: { admin: true },
+                  },
+                ]
+              : []),
             { ...row, id: 46, full_name: 'studio/shop', name: 'shop', permissions: { admin: false } },
           ],
         }
@@ -292,7 +314,7 @@ export function githubSimulator(files: Record<string, string>) {
           app_id: 78,
           account,
           suspended_at: null,
-          repository_selection: 'selected',
+          repository_selection: state.all ? 'all' : 'selected',
           permissions: allowed,
         }
       case '/app/installations/23/access_tokens': {
@@ -343,6 +365,12 @@ export function githubSimulator(files: Record<string, string>) {
     const token = (request.headers.get('authorization') ?? '').replace('Bearer ', '')
     const text = await request.text()
     const body = (text ? JSON.parse(text) : {}) as Record<string, unknown>
+    if (url.pathname === '/app/installations/23' && state.revoked)
+      return Response.json({}, { status: 404 })
+    if (url.pathname === '/app/installations/23/access_tokens') {
+      assert.deepEqual(body.repository_ids, [45])
+      if (state.removed) return Response.json({}, { status: 422 })
+    }
     const wanted = url.pathname.endsWith('/merge')
       ? 'merge'
       : url.pathname.endsWith('/pulls') && request.method === 'POST' && 'pull'

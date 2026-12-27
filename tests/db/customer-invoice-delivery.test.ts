@@ -82,15 +82,21 @@ await test('a paid top-up becomes a stored document and a mail with it', async (
 
   await s.test('sent again, the mail carries the same file', async () => {
     const key = mailKey(randomBytes(32))
-    const saved = await saveMailSettings(t.app, other, key, {
-      version: 0,
-      host: 'smtp.studio.example',
-      port: smtp.port,
-      security: 'starttls',
-      username: 'relay',
-      password: 'Relay-Secret:7f3e',
-      sender: 'reports@studio.example',
-    })
+    const saved = await saveMailSettings(
+      t.app,
+      other,
+      key,
+      {
+        version: 0,
+        host: 'smtp.studio.example',
+        port: smtp.port,
+        security: 'starttls',
+        username: 'relay',
+        password: 'Relay-Secret:7f3e',
+        sender: 'reports@studio.example',
+      },
+      local,
+    )
     assert.ok(saved.ok)
     assert.deepEqual(await service.command(who, org, { action: 'resend', id }), {
       result: 'unavailable',

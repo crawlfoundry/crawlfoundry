@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import type {
   SearchRowBeside,
   SearchRowDimension,
@@ -48,13 +48,16 @@ import {
 } from './search-performance-data.ts'
 import { SearchDetail } from './search-performance-detail.tsx'
 import { SearchExport } from './search-performance-export.tsx'
+import { explainedShare, GoneRows } from './search-gone.tsx'
 import { besideColumns, besideHeads, BesideSides, type BesideMode } from './search-beside-table.tsx'
 import { selectedSpan } from './period.ts'
 
 const isRowDimension = (group: Group): group is SearchRowDimension =>
   group === 'query' || group === 'page' || group === 'queryPage'
 
-const all = { text: '', focus: 'all' as Focus, band: 'all' as Band }
+// gone: rows of the period before that are missing now. They come with the report.
+type View = Focus | 'gone'
+const all = { text: '', focus: 'all' as View, band: 'all' as Band }
 // Queries, pages and their pairs share one table. Countries, devices, search
 // types and appearances are shown as their own cards (search-dimensions.tsx).
 const groups: Group[] = ['query', 'page', 'queryPage']
@@ -73,6 +76,7 @@ const focusLabels = {
   overlap: 'gpOverlap',
   growth: 'msGrowth',
   decline: 'msDecline',
+  gone: 'gpGone',
 } as const
 
 function GroupChoice<T extends string>(props: {
@@ -96,7 +100,9 @@ export function GoogleTables({
   saved,
   canRefresh,
   beside,
+  weeks,
 }: {
+  weeks?: (period: GoogleReport['current']['period']) => ReactNode
   // Bing stands next to Google, or alone while Google has no report.
   beside?: BesideMode | undefined
   saved: SavedPeriod | undefined
@@ -176,6 +182,13 @@ export function GoogleTables({
     return { compared, serverActive: server && active !== undefined && isRowDimension(active) }
   }
   const needle = filters.text.trim().slice(0, 200)
+  const { goneRows, gone, rowFocus } = goneChoice()
+  function goneChoice() {
+    const goneRows =
+      !alone && (active === 'query' || active === 'page') ? data.gone?.[active] : undefined
+    const rowFocus: Focus = filters.focus === 'gone' ? 'all' : filters.focus
+    return { goneRows, rowFocus, gone: filters.focus === 'gone' ? goneRows : undefined }
+  }
   const { serverQueryParams, serverReq } = rowRequest()
   function rowRequest() {
     const serverQueryParams: Omit<SearchRowQuery, 'page' | 'pageSize'> | null =
@@ -190,7 +203,7 @@ export function GoogleTables({
                 }),
             ...(compared && { beside: side }),
             ...(needle ? { search: needle } : {}),
-            focus: filters.focus,
+            focus: rowFocus,
             band: filters.band,
             ...(pivot ? { pivot } : {}),
             sort: order.column as SearchRowSort,
@@ -247,6 +260,9 @@ export function GoogleTables({
       serverData?.source === 'none' &&
       effectiveOptions.every((g) => isRowDimension(g))
     )
+  }
+  function bingWeeks() {
+    return compared && serverData?.beside?.period && weeks?.(serverData.beside.period)
   }
   function syncButton(variant?: 'ghost') {
     if (!canManageSync || !source) return null
@@ -325,12 +341,12 @@ export function GoogleTables({
           counts: serverData?.counts ?? { all: 0, top: 0, first: 0, second: 0, beyond: 0, unranked: 0 },
           list: serverRows,
         }
-      : selectRows(inlineRows, overlap, filters, order, locale, pivot)
+      : selectRows(inlineRows, overlap, { ...filters, focus: rowFocus }, order, locale, pivot)
     const pairs = active === 'queryPage'
     const actionable = active === 'query' || active === 'page' || pairs
     const filtered =
       !!filters.text || filters.focus !== 'all' || filters.band !== 'all' || side !== 'all'
-    const focuses: Focus[] = ['all', 'near', 'lowCtr']
+    const focuses: View[] = ['all', 'near', 'lowCtr']
     if (serverActive) {
       if (serverData?.hasOverlap) focuses.push('overlap')
       if (serverData?.hasComparison) focuses.push('growth', 'decline')
@@ -339,6 +355,7 @@ export function GoogleTables({
         focuses.push('overlap')
       if (inlineRows.some((entry) => entry.prior)) focuses.push('growth', 'decline')
     }
+    if (goneRows) focuses.push('gone')
     const localPage = Math.min(page, Math.max(1, Math.ceil(list.length / pageSize)))
     const visibleRows: DetailedSearchRow[] = serverActive
       ? serverRows
@@ -364,6 +381,12 @@ export function GoogleTables({
   const pageTitle = (row: DetailedSearchRow) =>
     pairs && !pivot ? row.query + ' · ' + row.page : row.name
   const rowTitle = pageTitle
+  const explained = explains(active) ? explainedShare(data) : null
+  function explains(active: Group) {
+    // More rows were stored since than the report holds.
+    const more = (serverData?.unfilteredTotal ?? 0) > (data.groups.query?.length ?? 0)
+    return active === 'query' && !pivot && !filtered && (!serverActive || !!compared || !more)
+  }
   const notes = coverageNotes(active)
   function coverageNotes(active: Group) {
     // Why the rows may add up to less than the totals above.
@@ -386,7 +409,7 @@ export function GoogleTables({
           })
         : '',
       (serverActive ? serverData?.limited : data.limited?.includes(active)) ? t('gpLimited') : '',
-      data.partial ? t('msSearchSummary') : '',
+      data.partial && explained === null ? t('msSearchSummary') : '',
       pairs ? t('gpPairHint') : '',
     ].filter(Boolean)
     return notes
@@ -461,7 +484,21 @@ export function GoogleTables({
     }
     return list
   }
+  function turn(next: { page: number; pageSize: number }) {
+    setSize(next.pageSize)
+    setPage(next.page)
+  }
   function results(active: Group) {
+    if (gone && (active === 'query' || active === 'page'))
+      return (
+        <GoneRows
+          key={active}
+          {...{ rows: gone, by: active, field, needle }}
+          measuredAt={saved?.at ?? source?.fetchedAt}
+          paging={{ page, size: pageSize, change: turn }}
+        />
+      )
+    const pages = (serverActive ? !!serverData : true) && totalCount > 10
     return (
       <>
         {serverActive && serverResult.isError ? (
@@ -489,18 +526,24 @@ export function GoogleTables({
             }
           />
         )}
-        {(serverActive ? !!serverData : true) && totalCount > 10 && (
-          <Pager
-            page={serverActive ? page : localPage}
-            pageSize={pageSize}
-            total={totalCount}
-            sizes={[10, 25, 50, 100]}
-            text={pagerText(t, locale)}
-            change={(next) => {
-              setSize(next.pageSize)
-              setPage(next.page)
-            }}
-          />
+        {(pages || (explained !== null && totalCount > 0)) && (
+          <div className="gp-list-foot">
+            {explained !== null && (
+              <span className="gp-explained" title={t('gpExplainedWhy')} tabIndex={0}>
+                {t('gpExplained', { share: explained.toLocaleString(locale) })}
+              </span>
+            )}
+            {pages && (
+              <Pager
+                page={serverActive ? page : localPage}
+                pageSize={pageSize}
+                total={totalCount}
+                sizes={[10, 25, 50, 100]}
+                text={pagerText(t, locale)}
+                change={turn}
+              />
+            )}
+          </div>
         )}
       </>
     )
@@ -526,13 +569,14 @@ export function GoogleTables({
           value: key,
           label: t(bandLabels[key]) + ' · ' + counts[key].toLocaleString(locale),
         }))}
-      change={(band) => apply({ band })}
+      // Places and Bing belong to the rows of now, so choosing them leaves the lost ones.
+      change={(band) => apply({ band, focus: rowFocus })}
     />
   )
   const focusChoice = {
     label: t('gpFilter'),
     value: filters.focus,
-    change: (focus: Focus) => apply({ focus }),
+    change: (focus: View) => apply({ focus, ...(focus === 'gone' && { band: 'all' }) }),
     options: focuses.map((value) => ({ value, label: t(focusLabels[value]) })),
   }
   function reset() {
@@ -552,7 +596,7 @@ export function GoogleTables({
             </Button>
           )}
         </div>
-        {actionable && <GroupChoice<Focus> {...focusChoice} />}
+        {actionable && <GroupChoice<View> {...focusChoice} />}
       </div>
     )
   }
@@ -567,14 +611,15 @@ export function GoogleTables({
             total={serverData?.unfilteredTotal}
             change={(next) => {
               choose(next)
-              setPage(1)
+              if (gone) apply({ focus: 'all' })
+              else setPage(1)
             }}
           />
         )}
         <div className="sb-fields">
           {searchField}
           {!alone && bandChoice}
-          {!alone && <Select<Focus> {...focusChoice} />}
+          {!alone && <Select<View> {...focusChoice} />}
           <Button
             className={'icon-only' + (filtered ? '' : ' sb-hold')}
             variant="ghost"
@@ -604,23 +649,26 @@ export function GoogleTables({
             </span>
           )}
           {syncButton('ghost')}
-          <SearchExport
-            saved={saved}
-            key={JSON.stringify([active, pivot, filters, order, locale, serverActive])}
-            data={data}
-            source={source}
-            group={active}
-            field={field}
-            rows={serverActive ? serverRows : list}
-            serverQuery={serverActive && serverQueryParams ? serverQueryParams : undefined}
-            serverUnfilteredTotal={serverData?.unfilteredTotal}
-            serverLimited={serverData?.limited}
-            beside={
-              compared && serverData?.beside?.period
-                ? { period: serverData.beside.period, alone }
-                : undefined
-            }
-          />
+          {/* It writes the queries of the period. The ones that are gone are not among them. */}
+          <span className={gone ? 'sb-hold' : undefined}>
+            <SearchExport
+              saved={saved}
+              key={JSON.stringify([active, pivot, filters, order, locale, serverActive])}
+              data={data}
+              source={source}
+              group={active}
+              field={field}
+              rows={serverActive ? serverRows : list}
+              serverQuery={serverActive && serverQueryParams ? serverQueryParams : undefined}
+              serverUnfilteredTotal={serverData?.unfilteredTotal}
+              serverLimited={serverData?.limited}
+              beside={
+                compared && serverData?.beside?.period
+                  ? { period: serverData.beside.period, alone }
+                  : undefined
+              }
+            />
+          </span>
         </div>
       </div>
     )
@@ -657,6 +705,7 @@ export function GoogleTables({
       {pinned()}
       {beside ? besideFilters() : ownFilters()}
       {results(active)}
+      {bingWeeks()}
       {detail && (
         <SearchDetail
           saved={saved}

@@ -6,6 +6,7 @@ import { agents, type Database, type Tx } from '@crawlfoundry/database'
 import { ProposalId, type WorkBrief } from '@crawlfoundry/contracts/agents'
 import { setup } from '../setup.ts'
 import { day, agent, org, site, task, admission } from './action-agent-fixture.ts'
+import { change } from './closure-fixture.ts'
 
 await test('action center agents, tasks and runs', async (suite) => {
   await using t = await setup()
@@ -631,5 +632,83 @@ await test('action center agents, tasks and runs', async (suite) => {
     assert.deepEqual([charged?.state, charged?.chargedCents], ['completed', 150])
     const hidden = await site(t, editor, a, 'read', (tx, s) => agents.runs(tx, s))
     assert.equal(hidden.costs, true)
+    const now = new Date()
+    assert.equal(used?.budgetPauseUntil, Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))
+    await work(agents.expireStarts)
+    const read = () => org(t, owner, (tx) => agents.overview(tx, team))
+    assert.equal((await read()).agents.find((x) => x.agentId === writer.agentId)?.state, 'paused')
+
+    const manual = { ...agent('watcher', 500, a), state: 'paused' as const }
+    await org(t, owner, (tx) => agents.configureAgent(tx, team, manual))
+    await t.admin.query(
+      'UPDATE app.agent SET budget_pause_until=app.utc_month_start($1) WHERE id=$2 AND organization_id=$3',
+      [Date.now(), writer.agentId, team],
+    )
+    const beside = await t.worker()
+    stack.defer(() => beside.close())
+    // Keep the first sweep's transaction open while the other worker scans the same month.
+    await work(async (tx) => {
+      await agents.expireStarts(tx)
+      await beside.process(async (otherTx) => {
+        await otherTx.execute(sql`SET LOCAL lock_timeout='2s'`)
+        await agents.plannedAgents(otherTx, true)
+      })
+    })
+    assert.equal((await read()).agents.find((x) => x.agentId === writer.agentId)?.state, 'active')
+    await work(agents.expireStarts)
+    const after = await read()
+    const active = after.agents.find((x) => x.agentId === writer.agentId)
+    assert.partialDeepStrictEqual(active, {
+      state: 'active',
+      pausedBy: null,
+      budgetPauseUntil: null,
+      revision: used.revision + 1,
+    })
+    assert.partialDeepStrictEqual(
+      after.agents.find((x) => x.agentId === manual.agentId),
+      {
+        state: 'paused',
+        pausedBy: 'user',
+        budgetPauseUntil: null,
+      },
+    )
+    await assert.rejects(
+      org(t, other, (tx) => agents.overview(tx, team)),
+      { code: 'forbidden' },
+    )
+  })
+
+  await suite.test('restoring a site or organization never resumes a budget pause', async () => {
+    for (const [kind, target, id] of [
+      ['site', a, siteLead.agentId],
+      ['organization', team, writer.agentId],
+    ] as const) {
+      await t.admin.query(
+        `UPDATE app.agent SET state='paused',paused_by='budget',budget_pause_until=app.utc_month_start($1)
+         WHERE id=$2 AND organization_id=$3`,
+        [Date.now(), id, team],
+      )
+      const read = async () =>
+        (
+          await t.admin.query<{
+            state: string
+            paused_by: string | null
+            budget_pause_until: string | null
+          }>(
+            'SELECT state,paused_by,budget_pause_until FROM app.agent WHERE id=$1 AND organization_id=$2',
+            [id, team],
+          )
+        ).rows[0]
+      assert.equal((await read())?.paused_by, 'budget')
+      const archive = await change(t, owner, team, { kind, target, action: 'archive' })
+      assert.partialDeepStrictEqual(archive, { action: 'archive' })
+      const paused = { state: 'paused', paused_by: 'user', budget_pause_until: null }
+      assert.deepEqual(await read(), paused)
+      await work(agents.expireStarts)
+      const restore = await change(t, owner, team, { kind, target, action: 'restore' })
+      assert.partialDeepStrictEqual(restore, { action: 'restore' })
+      await work(agents.expireStarts)
+      assert.deepEqual(await read(), paused)
+    }
   })
 })

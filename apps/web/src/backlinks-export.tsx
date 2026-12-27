@@ -144,6 +144,7 @@ export function ExportBacklinks<T extends BacklinkTableName>({
         span: target.span,
         reported,
         ...(part && { part: { target: part, loaded: loadedText(data, t, locale) } }),
+        ...('fromLinks' in data && data.fromLinks === true && { fromLinks: true }),
         ...(data.fetched && { fetched: data.fetched }),
         ...(own && { own: { search: own.search.date, visits: own.visits } }),
       }),

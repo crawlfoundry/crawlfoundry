@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { Permission, type Spending } from '@crawlfoundry/contracts/organization'
 import {
   OperatorCredit,
@@ -8,11 +8,12 @@ import {
   type OperatorOrganizations,
   type OperatorUser,
 } from '@crawlfoundry/contracts/operator-users'
-import { Button, Dialog, Field, Select } from '@crawlfoundry/ui'
+import { Button, Field, Select } from '@crawlfoundry/ui'
 import { useOrganizations, usePeopleActions, useSearch } from './admin-people.ts'
 import { Row } from './admin-parts.tsx'
 import { errorLabel, RequestError } from './api.ts'
 import { useSessionPage } from './context.ts'
+import { Form } from './form-dialog.tsx'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
 
@@ -26,94 +27,6 @@ function cents(value: string) {
 }
 const uncertain = (error: unknown) =>
   error instanceof RequestError && ['network', 'proxy', 'unavailable'].includes(error.code)
-
-// One form for every intervention: it runs once at a time, stays open when it
-// fails and says what happened.
-export function Form({
-  title,
-  label,
-  ready,
-  close,
-  run,
-  failure,
-  done,
-  children,
-}: {
-  title: string
-  label: string
-  ready: boolean
-  close: () => void
-  run: () => Promise<unknown>
-  failure?: (error: unknown) => Label | undefined
-  // What the closed dialog would hide, such as a sent mail.
-  done?: string
-  children: ReactNode
-}) {
-  const { t } = useSessionPage()
-  const running = useRef(false)
-  const [busy, setBusy] = useState(false)
-  const [finished, setFinished] = useState(false)
-  const [error, setError] = useState<Label>()
-  const submit = () => {
-    if (running.current || !ready) return
-    running.current = true
-    setBusy(true)
-    setError(undefined)
-    run()
-      .then(() => (done ? setFinished(true) : close()))
-      .catch((e: unknown) => setError(failure?.(e) ?? errorLabel(e)))
-      .finally(() => {
-        running.current = false
-        setBusy(false)
-      })
-  }
-  return (
-    <Dialog
-      title={title}
-      close={() => {
-        if (!running.current) close()
-      }}
-      closeLabel={t('close')}
-      settled={finished}
-    >
-      {finished ? (
-        <div className="stack">
-          <p role="status">{done}</p>
-          <div className="actions end">
-            <Button variant="primary" onClick={close}>
-              {t('gotIt')}
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <form
-          className="stack"
-          onSubmit={(event) => {
-            event.preventDefault()
-            submit()
-          }}
-        >
-          <fieldset className="stack ad-form" disabled={busy}>
-            {children}
-          </fieldset>
-          {error && (
-            <p role="alert" className="feature-error">
-              {t(error)}
-            </p>
-          )}
-          <div className="actions end">
-            <Button disabled={busy} onClick={close}>
-              {t('cancel')}
-            </Button>
-            <Button type="submit" variant="primary" disabled={busy || !ready}>
-              {label}
-            </Button>
-          </div>
-        </form>
-      )}
-    </Dialog>
-  )
-}
 
 export function CreditDialog({ team, close }: { team: Team; close: () => void }) {
   const { t, locale } = useSessionPage()

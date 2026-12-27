@@ -136,7 +136,7 @@ function useOffers(shared: BuyScope, chosen: OrderLine[], surface: BuySurface) {
   return { review, byLine, updated, ready, failure, limited, expired, active, send, refresh }
 }
 
-function QuoteTerms({ review }: { review: ReturnType<typeof reviewOffers> }) {
+export function QuoteTerms({ review }: { review: ReturnType<typeof reviewOffers> }) {
   const { t, locale, site } = usePage()
   const { maximumCents, expiresAt, availableCents, simulated } = review
   if (!maximumCents || availableCents === null || !expiresAt) return null

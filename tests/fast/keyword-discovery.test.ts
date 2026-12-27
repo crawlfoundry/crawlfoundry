@@ -252,6 +252,38 @@ const ranked = {
     },
   ],
 }
+await test('optional competitor details never invalidate a paid keyword', () => {
+  function row(hit: unknown, strength?: unknown) {
+    const reply = structuredClone(ranked)
+    const item = reply.tasks[0]!.result[0]!.items[0]!
+    Object.assign(item, { ranked_serp_element: { serp_item: hit } })
+    Object.assign(item.keyword_data, { avg_backlinks_info: strength })
+    Object.assign(item.keyword_data.keyword_info, { last_updated_time: '2025-03-04 12:00:00 +00:00' })
+    const answer = read(JSON.stringify(reply), rankedOrder)
+    assert.ok(answer.ok)
+    assert.equal(answer.costUsd, '0.0102')
+    const first = answer.rows[0]!
+    assert.equal(first.stats?.volume, 880)
+    assert.equal(first.measuredAt, Date.parse('2025-03-04T12:00:00Z'))
+    return [first.rank, first.page, first.stats?.serpLinks]
+  }
+  assert.deepEqual(row({}), [null, undefined, undefined])
+  assert.deepEqual(row({ rank_group: -1, url: 3 }, { backlinks: 'bad' }), [null, undefined, undefined])
+  assert.deepEqual(row({ rank_group: 2, url: 'https://elsewhere.de/x' }), [null, undefined, undefined])
+  assert.deepEqual(
+    row(
+      { rank_group: 3, url: 'https://rival.de/a?q=1#x' },
+      {
+        backlinks: 12.5,
+        referring_domains: 4,
+        rank: 82,
+        dofollow: -1,
+      },
+    ),
+    [3, 'https://rival.de/a', { links: 12.5, domains: 4, rank: 82 }],
+  )
+})
+
 await test('DataForSEO discovery replies keep the exact cost and reject other markets', () => {
   const a = read(JSON.stringify(related), relatedOrder)
   assert.equal(a.ok, true)
@@ -260,6 +292,8 @@ await test('DataForSEO discovery replies keep the exact cost and reject other ma
   assert.equal(a.ok && a.rows[0]?.stats?.volume, 12100)
   const b = read(JSON.stringify(ranked), rankedOrder)
   assert.equal(b.ok && b.rows[0]?.rank, 4)
+  assert.equal(b.ok && b.rows[0]?.page, 'https://rival.de/a')
+  assert.equal(b.ok && b.rows[0]?.measuredAt, undefined)
   const foreign = read(
     JSON.stringify(related),
     discoveryOrder(relatedOrder.request, { market: 'US' }, 'de', relatedOrder.tag),
@@ -559,6 +593,18 @@ await test('web suggestions for discovery send one phrase with market and langua
   assert.deepEqual(list, ['café crème recette', 'https://x.example'])
   const url = new URL(seen[0]!.url)
   assert.equal(url.origin + url.pathname, 'https://suggestqueries.google.com/complete/search')
+  assert.equal(seen.length, 1)
+  assert.deepEqual(seen[0], { method: 'GET', url: url.href })
+  assert.deepEqual(
+    [...url.searchParams],
+    [
+      ['client', 'firefox'],
+      ['q', 'café crème'],
+      ['hl', 'fr'],
+      ['gl', 'fr'],
+      ['oe', 'utf-8'],
+    ],
+  )
   assert.equal(url.searchParams.get('hl'), 'fr')
   assert.equal(url.searchParams.get('gl'), 'fr')
   await assert.rejects(

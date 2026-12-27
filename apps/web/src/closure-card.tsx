@@ -201,13 +201,10 @@ function ClosureNote({ note }: { note: Extract<Announcement, { text: string }> }
           .filter((o) => o.id === org)
           .map((o) => ({ ...o, organizationId: o.id }))[0]
       if (!team) throw new RequestError('conflict')
-      const result = await closureApi.change(data.identity.session, team, {
-        action: 'restore',
-        kind,
-        target: id,
-      })
+      const result = await feed.own(() =>
+        closureApi.change(data.identity.session, team, { action: 'restore', kind, target: id }),
+      )
       announce({ text: result.ok ? t('arcDoneRestore', { name }) : t('arcIssueClosed') })
-      feed.refresh()
     } catch (error) {
       if (error instanceof RequestError && error.code === 'unauthorized') feed.fail(error)
       else announce({ text: t(errorLabel(error)) })

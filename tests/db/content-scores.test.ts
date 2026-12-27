@@ -10,6 +10,7 @@ import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
 import {
   addBriefFact,
+  addReading,
   briefTask,
   changeModule,
   contentOpportunities,
@@ -18,16 +19,19 @@ import {
   createBrief,
   getOperation,
   importKeywords,
+  listBriefs,
+  saveProfile,
   startAudit,
   startSiteCrawl,
   writingPlan,
 } from '@crawlfoundry/core'
-import { listStatements } from '@crawlfoundry/core/website-knowledge'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import { addStatement, listStatements } from '@crawlfoundry/core/website-knowledge'
 import { work } from '@crawlfoundry/database'
 import { authorizedHttps } from '@crawlfoundry/database/testing'
 import { agentServer, without } from '../agent.ts'
 import { setup, type TestSystem } from '../setup.ts'
-import { origin, searchSource } from './content-fixture.ts'
+import { origin, report, searchSource } from './content-fixture.ts'
 
 // Own pages, as other tests change those of the fixture. Long enough for a score, and every
 // page says something else, so none is a duplicate.
@@ -264,6 +268,11 @@ await test('content from the audit to a new brief and the next measurement', asy
 
   await suite.test('the same brief opens only one task', async () => {
     const { briefId } = await createBrief(db, owner, a, { keyword })
+    assert.equal((await writingPlan(db, owner, a, { keyword }, briefId)).sameBrief, briefId)
+    assert.equal((await createBrief(db, owner, a, { keyword }, briefId)).briefId, briefId)
+    await assert.rejects(createBrief(db, owner, a, { keyword, notes: 'Neu' }, briefId), {
+      code: 'conflict',
+    })
     const task = await briefTask(db, hands, a, briefId)
     assert.equal(task.status, 'created')
     assert.equal((await briefTask(db, hands, a, briefId)).packageId, task.packageId)
@@ -271,6 +280,23 @@ await test('content from the audit to a new brief and the next measurement', asy
     await assert.rejects(briefTask(db, { reader: other, writer: other }, a, briefId), {
       code: 'not_found',
     })
+  })
+
+  await suite.test('planning pages over the newest versions per topic and address', async () => {
+    const keyword = 'Heckenbogen'
+    const save = (url: string) => createBrief(db, owner, a, { keyword, url })
+    await save('/eins')
+    await save('/eins')
+    await save('/zwei')
+    const all = await listBriefs(db, owner, a, { keyword })
+    assert.equal(all.total, 3)
+    const input = { keyword, latest: true, limit: 1 }
+    const first = await listBriefs(db, owner, a, input)
+    const second = await listBriefs(db, owner, a, { ...input, offset: 1 })
+    assert.equal(first.total, 2)
+    assert.notEqual(first.items[0]?.url, second.items[0]?.url)
+    for (const row of [...first.items, ...second.items])
+      assert.equal(row.briefId, all.items.find(({ url }) => url === row.url)?.briefId)
   })
 
   await suite.test('the app, REST and MCP agree', async () => {
@@ -447,6 +473,72 @@ await test('content from the audit to a new brief and the next measurement', asy
   })
 })
 
+await test('planning sorts before paging and prefers the website market', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  await opened(t)
+  await audit(t, website())
+  const phrases = ['Bambuszaun', 'Schwimmteich']
+  const { ids } = await saveKeywords(t, phrases)
+  const other = await importKeywords(t.app, owner, a, {
+    entries: [{ phrase: 'Bambuszaun', topic: null }],
+    ...{ market: 'AT', language: 'de', engine: 'google', device: 'desktop', location: null },
+    ...{ tracked: true, maximumCents: 0, source: 'manual', list: null },
+  })
+  for (const [i, id] of [...ids, ...other.ids].entries())
+    await addReading(t.app, owner, a, {
+      id,
+      reading: {
+        kind: 'metrics',
+        source: 'manual',
+        costCents: 0,
+        observedAt: Date.now() - 1000,
+        value: {
+          volume: [500, 100, 800][i]!,
+          difficulty: [40, 10, 5][i]!,
+          competition: null,
+          cpc: null,
+          intent: null,
+          trend: [],
+        },
+      },
+    })
+  const first = async (sort: 'volume' | 'difficulty', offset = 0) =>
+    (await contentOpportunities(t.app, owner, a, { reason: 'missing', sort, limit: 1, offset })).items[0]
+  assert.equal((await first('difficulty'))?.keyword, 'Schwimmteich')
+  const popular = await first('volume')
+  assert.equal(popular?.keywordId, ids[0])
+  assert.equal(popular?.market?.market, 'DE')
+  assert.equal(popular?.volume, 500)
+  assert.deepEqual(await first('difficulty', 1), popular)
+})
+
+await test('all queries are checked, only the strongest five count toward the score', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  await opened(t)
+  await audit(t, website())
+  const path = '/rosen-pflege'
+  const pageId = await page(t, path)
+  const extra = ['rosen kaufen', 'rosen wasser', 'rosen garten', 'winterjasmin', 'im'].map(
+    (name, i) => ({
+      name,
+      page: origin + path,
+      clicks: i === 0 ? 21 : 4 - i,
+      impressions: i < 3 ? 50 : 5,
+      position: 5,
+      previous: null,
+    }),
+  )
+  await searchSource(t, { ...report, queryPages: [...(report.queryPages ?? []), ...extra] })
+  const score = await contentScore(t.app, owner, a, pageId)
+  assert.deepEqual(score.coverage.winterjasmin, ['winterjasmin'])
+  assert.equal(score.coverage.im, undefined)
+  assert.ok(!score.parts[0]?.evidence?.terms.includes('winterjasmin'))
+  const list = await contentOpportunities(t.app, owner, a, { pageId })
+  assert.equal(list.items[0]?.keyword, 'rosen kaufen')
+})
+
 await test('pages only Google knows are listed before and beside the audit', async () => {
   await using t = await setup()
   const { a, owner } = t.fixture
@@ -483,6 +575,8 @@ await test('pages only Google knows are listed before and beside the audit', asy
   assert.deepEqual([score, unscored, reason, steps], [null, null, 'not_measured', []])
   // One page is found by its id, whatever the scope says.
   assert.deepEqual(names(await list({ pageId })), ['/rosen-pflege'])
+  assert.deepEqual(names(await list({ scope: 'all', path: '/', limit: 1 })), ['/'])
+  assert.equal((await list({ scope: 'all', path: '/rosen' })).total, 0)
   assert.equal((await list({ pageId, search: 'balkon' })).total, 0)
 })
 
@@ -548,6 +642,9 @@ await test('a part of the website is scored and leaves the whole run alone', asy
       { id: list, scored: 1, full: 1 },
     ])
     assert.equal(await pages(), 2)
+    const home = await page(t, '/')
+    const score = await contentScore(t.app, owner, a, home)
+    assert.equal(score.auditId, (await getOperation(t.app, owner, a, whole)).auditId)
     // The next whole run takes over.
     const next = await crawl(answer)
     assert.deepEqual(
@@ -557,4 +654,50 @@ await test('a part of the website is scored and leaves the whole run alone', asy
   } finally {
     await worker.close()
   }
+})
+
+await test('confirmed rules and a matching fact survive a hundred newer unrelated notes', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const rule = 'Keine Lieferzeit versprechen. '.repeat(20).trim()
+  await addStatement(t.app, owner, a, { id: DocumentId.parse(randomUUID()), area: 'taboos', text: rule })
+  await addStatement(t.app, owner, a, {
+    id: DocumentId.parse(randomUUID()),
+    area: 'offer',
+    text: 'Wir liefern Lavendel.',
+  })
+  await t.admin.query(
+    `INSERT INTO data.document(workspace_id,id,kind,title,body,fingerprint,created_at,updated_at)
+       SELECT $1,gen_random_uuid(),'note','Notiz '||n,jsonb_build_object('kind','note','category','fact','chamber','client',
+         'content','Beet Nummer '||n,'origin',NULL,'tags','[]'::jsonb,'reviewed',true),repeat('a',64),billing.now_ms(),billing.now_ms()
+       FROM generate_series(1,101) n`,
+    [a],
+  )
+  const plan = await writingPlan(t.app, owner, a, { keyword: 'Lavendel' })
+  assert.equal(plan.facts[0]?.text, rule)
+  assert.ok(plan.facts.some((f) => f.text === 'Wir liefern Lavendel.'))
+})
+
+await test('briefs keep the profile and share the remaining places between rules and matching facts', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const profile = { brand: 'Garten', offer: 'Pflanzen', audience: 'Gärtner', tone: 'Direkt' }
+  await saveProfile(t.app, owner, a, profile)
+  await t.admin.query(
+    `INSERT INTO data.document(workspace_id,id,kind,title,body,fingerprint,created_at,updated_at)
+       SELECT $1,gen_random_uuid(),'note','Notiz '||n,jsonb_build_object('kind','note',
+         'category',CASE WHEN n<=110 THEN 'rule' ELSE 'fact' END,'chamber','client',
+         'content',CASE WHEN n<=110 THEN repeat('Keine Zusage. ',75) ELSE 'Lavendel im Beet ' END||n,
+         'origin',NULL,'tags','[]'::jsonb,'reviewed',true),repeat('a',64),billing.now_ms(),billing.now_ms()
+       FROM generate_series(1,150) n`,
+    [a],
+  )
+  const { facts } = await writingPlan(t.app, owner, a, { keyword: 'Lavendel' })
+  assert.equal(facts.length, 30)
+  assert.deepEqual(
+    facts.slice(0, 4).map((f) => f.text),
+    Object.values(profile),
+  )
+  assert.ok(facts.slice(4, 17).every((f) => f.category === 'rule' && !f.shortened))
+  assert.ok(facts.slice(17).every((f) => f.category === 'fact' && f.text.includes('Lavendel')))
 })

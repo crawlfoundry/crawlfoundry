@@ -1,3 +1,4 @@
+import { brandReport } from '@crawlfoundry/contracts/ai-tools-report'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { checkResult } from '@crawlfoundry/contracts/domain-check-result'
@@ -101,6 +102,13 @@ await test('brand and stored answers keep what was asked and what is still open'
   const brand = checkResult(check('brand', asked), [page('brandTone', 1, answer('chatgpt'))])
   assert.ok(brand?.kind === 'brand')
   assert.equal(brand.data.answers.tone.length, 1)
+  const missing = checkResult(check('brand', { ...asked, engines: ['chatgpt', 'gemini'] }), [
+    page('brandTone', 1, answer('chatgpt')),
+  ])
+  assert.ok(missing?.kind === 'brand')
+  const report = brandReport(missing.data)
+  assert.deepEqual(report.engines, ['chatgpt', 'gemini'])
+  assert.ok(report.matrix.every((row) => row.cells[1]?.answer === null))
   assert.deepEqual([brand.data.answers.known, brand.data.judgement, brand.data.mood], [[], null, null])
   const stored = { type: 'storedAnswers', total: 157, rows: [] }
   const mentions = checkResult(check('mentions', { topic: 'stauden' }), [
@@ -108,4 +116,11 @@ await test('brand and stored answers keep what was asked and what is still open'
   ])
   assert.ok(mentions?.kind === 'mentions')
   assert.deepEqual([mentions.data.topic, mentions.data.report.total], ['stauden', 157])
+})
+
+await test('paid lists survive a missing summary without inventing totals', () => {
+  const result = checkResult(check('links'), [page('links', 1, linkList([1, 2], 80), 80)])
+  assert.ok(result?.kind === 'links')
+  assert.equal(result.data.totals, undefined)
+  assert.equal(result.data.links?.rows.length, 2)
 })

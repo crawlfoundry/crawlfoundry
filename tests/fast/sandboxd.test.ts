@@ -100,11 +100,12 @@ await test('only an isolated self-host agent gets its own database role and opti
     read_only: true,
   }
   const source = { ...mount, source: '/run/cf-repository', target: '/run/cf-repository' }
+  const catalog = { type: 'volume', source: 'agent-catalog', target: '/run/cf-catalog', read_only: true }
   const agent = {
     environment,
     networks: { 'agent-outbound': null, state: null },
     secrets: ['agent', 'agent-key'].map((source) => ({ source, target: '/run/secrets/' + source })),
-    volumes: [mount],
+    volumes: [mount, catalog],
   }
   const githubMount = { type: 'bind', source: '/run/cf-github', target: '/run/cf-github' }
   const github = {
@@ -140,9 +141,10 @@ await test('only an isolated self-host agent gets its own database role and opti
       repository,
     )
   check({})
+  assert.throws(() => check({ volumes: [mount, { ...catalog, read_only: false }] }))
   const withFiles = {
     environment: { ...environment, CF_REPOSITORY_SOCKET: '1' },
-    volumes: [mount, source],
+    volumes: [mount, source, catalog],
   }
   check(withFiles, true)
   assert.throws(() => check(withFiles, true, { app }))
@@ -183,7 +185,7 @@ await test('only an isolated self-host agent gets its own database role and opti
   }
   assert.throws(() => check({ networks: { ...agent.networks, 'github-egress': null } }))
   for (const change of [{ read_only: false }, { source: '/var/run/docker.sock' }])
-    assert.throws(() => check({ volumes: [{ ...mount, ...change }] }))
+    assert.throws(() => check({ volumes: [{ ...mount, ...change }, catalog] }))
 })
 
 await test('reject root, missing or duplicate controls and retained capabilities', () => {

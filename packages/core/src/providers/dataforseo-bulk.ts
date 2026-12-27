@@ -92,7 +92,12 @@ export function bulkCall({ product, targets }: BulkRequest): Call {
       ),
     paths: ['v3/' + path],
     read(result, where) {
-      const wanted = new Map(targets.map((target) => [key(target), target]))
+      const exact = new Set(targets)
+      const aliases = new Map<string, string | null>()
+      for (const target of targets) {
+        const alias = key(target)
+        aliases.set(alias, aliases.has(alias) ? null : target)
+      }
       const rows = new Map<string, Figure>()
       if (result !== null) {
         const found = group.safeParse(result).data
@@ -103,13 +108,21 @@ export function bulkCall({ product, targets }: BulkRequest): Call {
           (labs && found.language_code != null && found.language_code !== where.language_code)
         )
           return
+        const fallback = new Map<string, Figure | null>()
         for (const item of found.items ?? []) {
           const row = readers[product].safeParse(item).data
-          const target = row && wanted.get(key(row.target))
-          // One address nobody asked for says that the answer belongs to another request.
-          if (!row || !target || rows.has(target)) return
-          rows.set(target, { ...row, target })
+          if (!row) return
+          if (exact.has(row.target)) {
+            if (rows.has(row.target)) return
+            rows.set(row.target, row)
+            continue
+          }
+          const target = aliases.get(key(row.target))
+          // Ambiguous aliases cannot identify a page. A foreign address rejects the response.
+          if (target === undefined) return
+          if (target !== null) fallback.set(target, fallback.has(target) ? null : { ...row, target })
         }
+        for (const [target, row] of fallback) if (row && !rows.has(target)) rows.set(target, row)
       }
       // A target without an entry is stored as asked, so it is not bought again.
       const all = targets.map((target) => rows.get(target) ?? { target, value: null, extra: null })

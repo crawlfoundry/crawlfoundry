@@ -1,4 +1,10 @@
-import { call, docker, checkEntrypoints, checkOperatorSlot } from './commands.ts'
+import {
+  verifiedAutomaticArchive,
+  call,
+  docker,
+  checkEntrypoints,
+  checkOperatorSlot,
+} from './commands.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { interruptAfterMigration, interruptUpdate } from './interrupt.ts'
@@ -938,6 +944,18 @@ async function exercise() {
   const observed = OperatorStatus.parse(await body(await get(root + '/operator', { cookie })))
   assert.ok(observed.backupAt && observed.verifiedAt)
   cli(source, 'status')
+  const { headers: backupHeaders } = await sessionHeaders(cookie, site.workspaceId)
+  const automatic = await verifiedAutomaticArchive(
+    old.id,
+    home,
+    async () => body(await get(root + '/operator/backup', { cookie, ...backupHeaders })),
+    async () => {
+      assert.deepEqual(await body(await post('/operator/backup', {}, cookie, backupHeaders), 202), {
+        requested: true,
+      })
+    },
+    (action, args) => cli(source, action, args),
+  )
   const erase = [
     '--email',
     email,
@@ -955,7 +973,7 @@ async function exercise() {
   assert.equal((await get(root + packageRoute(erased), { cookie })).status, 404)
   cli(source, 'revoke', ['--grant', key.id])
   assert.equal((await get(url, auth)).status, 401)
-  const active = await restoreAndCheck(archive, lastReceipt)
+  const active = await restoreAndCheck(proxy === 'nginx' ? automatic : archive, lastReceipt)
   assert.equal((await get(root + packageRoute(externallyErased), { cookie: active })).status, 404)
   await afterRecovery(active, site.organizationId, proof, erased)
 }

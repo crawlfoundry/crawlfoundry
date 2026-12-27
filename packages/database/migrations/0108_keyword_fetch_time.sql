@@ -1,0 +1,1 @@
+ALTER TABLE "data"."keyword_reading" ADD COLUMN "fetched_at" bigint;

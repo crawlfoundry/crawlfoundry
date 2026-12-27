@@ -78,7 +78,8 @@ export async function deliverInstruction(info: Agenda['run'], ctx: ToolContext, 
     minOutputTokens: 256,
   })
   if (result === 'unknown') return 'unknown'
-  if (typeof result === 'string' || !result.outcome.ok) return 'failed'
+  if (typeof result === 'string') return result === 'budget' || result === 'no_model' ? 'failed' : result
+  if (!result.outcome.ok) return 'failed'
   const proposal = readInstruction(result.outcome.toolCalls)
   if (
     !proposal ||

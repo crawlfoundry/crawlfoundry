@@ -241,6 +241,8 @@ await test('a person compares listings and reads the reviews', async (suite) => 
   await suite.test('without values the saved businesses are there to choose', async () => {
     const board = await service.profiles(owner, site, {})
     assert.equal(board.businesses.length, 5)
+    assert.deepEqual([board.chosen?.weeklyHours, board.chosen?.attributes], [null, null])
+    assert.deepEqual(board.comparedAttributes, [])
     assert.deepEqual(
       [board.chosen?.measuredAt, board.chosen?.known, board.against, board.measuredAt],
       [null, false, [], null],
@@ -253,6 +255,8 @@ await test('a person compares listings and reads the reviews', async (suite) => 
     assert.partialDeepStrictEqual(board.chosen, {
       ...{ id: first, key: 'c1001', rating: 4.4, votes: 87, photos: 4, ours: true },
       ...{ category: 'Gärtnerei', otherCategories: ['Blumenladen'], openDays: ['monday'] },
+      weeklyHours: 7.5,
+      attributes: ['has_wheelchair_accessible_entrance'],
       topics: [
         { word: 'rosen', reviews: 30 },
         { word: 'beratung', reviews: 12 },
@@ -267,11 +271,16 @@ await test('a person compares listings and reads the reviews', async (suite) => 
     const picked = await service.profiles(owner, site, { business: 'c1002', against: ['c1003'] })
     assert.deepEqual([picked.chosen?.id, picked.against[0]?.id], [second, third])
     assert.equal(picked.against[0]?.measuredAt, null)
+    assert.equal(picked.against[0]?.weeklyHours, null)
+    assert.deepEqual(picked.comparedAttributes, ['has_wheelchair_accessible_entrance'])
     // Bought twice on one day, that is one point of the course.
     assert.equal(board.chosen?.history.length, 1)
-    // An address nobody saved here shows what stands there without one.
-    const usual = (await service.profiles(owner, site, {})).chosen?.id
-    assert.equal((await service.profiles(owner, site, { business: 'c9' })).chosen?.id, usual)
+    // Only an address without a selection opens the default business.
+    assert.equal((await service.profiles(owner, site, {})).chosen?.id, first)
+    await assert.rejects(service.profiles(owner, site, { business: 'c9' }), { code: 'not_found' })
+    await assert.rejects(service.profiles(owner, fixture.b, { business: 'c1001' }), {
+      code: 'not_found',
+    })
     assert.equal((await service.profiles(owner, fixture.b, {})).businesses.length, 0)
   })
   await suite.test('the own business is known by its website', async () => {

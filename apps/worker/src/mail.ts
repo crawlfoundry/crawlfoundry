@@ -11,7 +11,9 @@ export async function mailWorker(db: Database, key: Buffer, options: SmtpOptions
   await workJobs(db, mail.mailQueue, { batchSize: 1, pollingIntervalSeconds: 2 }, async (job) => {
     const entry = MailJob.parse(job.data)
     if (entry.id !== job.id) throw new Error('Unexpected mail identity')
-    if ((await deliverMail(db, entry.id, key, options)) === 'retry') throw new RetryLater()
+    // SMTP and Connect share the same job, backoff and attempt limit.
+    const result = await deliverMail(db, entry.id, key, options)
+    if (result === 'retry') throw new RetryLater()
   })
 }
 

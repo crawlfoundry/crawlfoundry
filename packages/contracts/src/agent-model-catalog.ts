@@ -41,7 +41,7 @@ const Route = z.strictObject({
 export const AgentModelPrice = Rates.extend({
   version: z.literal(1),
   model: ModelName,
-  // The exact release behind the name. A new release is a new price and test.
+  // The exact release behind the name is part of the price.
   release: ModelName,
   // Null only for the built-in models of an installation without a list.
   route: Route.nullable(),
@@ -113,25 +113,8 @@ export const AgentModelCatalog = z.strictObject({
 })
 export type AgentModelCatalog = z.infer<typeof AgentModelCatalog>
 
-export const ProbeFailure = z.enum([
-  'no_tool_call',
-  'wrong_arguments',
-  'followed_foreign_text',
-  'no_answer',
-])
-export type ProbeFailure = z.infer<typeof ProbeFailure>
-// One result per release. Without a passed test a model stays invisible.
-export const ModelProbe = z.discriminatedUnion('passed', [
-  z.strictObject({ release: ModelName, passed: z.literal(true), costUsd: DecimalAmount, testedAt: at }),
-  z.strictObject({
-    release: ModelName,
-    passed: z.literal(false),
-    failure: ProbeFailure,
-    costUsd: DecimalAmount,
-    testedAt: at,
-  }),
-])
-export type ModelProbe = z.infer<typeof ModelProbe>
+const familiar = new Set(['anthropic', 'openai', 'google', 'deepseek', 'mistralai'])
+export const familiarModel = (model: string) => familiar.has(model.split('/')[0]!)
 
 // Set by the operator of the installation.
 export const ModelRules = z.strictObject({
@@ -153,10 +136,11 @@ const picks = z
   .min(1)
   .max(selectionLimit)
   .refine((models) => new Set(models).size === models.length)
-// `auto` uses every offered model without storage. `chosen` limits all agents to
-// these. `stored` names those of them somebody chose although input is stored.
+// Automatic uses familiar makers without storage. A selection narrows them down.
+// `stored` names the models somebody chose although their operators store input. An agent
+// needs one of them as its fixed model, because automatic never takes any.
 export const ModelSelection = z.discriminatedUnion('policy', [
-  z.strictObject({ policy: z.literal('auto') }),
+  z.strictObject({ policy: z.literal('auto'), stored: picks.optional() }),
   z.strictObject({ policy: z.literal('chosen'), models: picks, stored: picks.optional() }),
 ])
 export type ModelSelection = z.infer<typeof ModelSelection>
@@ -193,6 +177,7 @@ export const ModelOption = z.strictObject({
   state: ModelState,
   successor: ModelName.nullable(),
   storage: ModelStorage,
+  operators: z.array(z.string().min(1).max(80)).max(100).optional(),
   // Estimated customer price of a typical run, in thousandths of a cent, so
   // very cheap models do not all look the same. Never a binding maximum.
   typicalRunMilliCents: z.int().nonnegative(),
@@ -211,6 +196,12 @@ export const AgentModelsView = z.strictObject({
   revision: z.int().nonnegative(),
   selection: ModelSelection,
   checkedAt: at.nullable(),
+  stale: z.boolean().optional(),
+  tariff: hash.optional(),
+  defaultModel: ModelName.nullable().optional(),
+  // What a strategist on automatic starts with now. Null when nothing can start.
+  strategistModel: ModelName.nullable().optional(),
+  storageBlocked: z.boolean().optional(),
   // Offered models and those the organization still uses.
   options: z.array(ModelOption).max(400),
 })
@@ -221,60 +212,26 @@ export const AgentModelsControl = z.strictObject({
   selfhost: z.boolean().optional(),
   rules: ModelRules,
   checkedAt: at.nullable(),
+  stale: z.boolean().optional(),
   options: z.array(ModelOption).max(400),
-  failed: z.array(z.strictObject({ release: ModelName, failure: ProbeFailure })).max(1000),
 })
 export type AgentModelsControl = z.infer<typeof AgentModelsControl>
 
-// New models wait for a short test with an invented website. The operator starts
-// it for a confirmed maximum and pays the supplier directly.
-export const modelTestMonthCents = 100
-const testCents = z.int().positive().max(modelTestMonthCents)
-export const ModelTestResult = z.enum(['passed', 'open', 'limit', ...ProbeFailure.options])
-export type ModelTestResult = z.infer<typeof ModelTestResult>
-export const AgentModelTest = z.strictObject({
-  id: z.uuid(),
-  // interrupted: the process ended. The whole maximum counts as spent.
-  state: z.enum(['requested', 'running', 'done', 'interrupted']),
-  requestedAt: at,
-  finishedAt: at.nullable(),
-  maximumCents: testCents,
-  chargedCents: z.int().nonnegative().max(modelTestMonthCents).nullable(),
-  outcomes: z.array(z.strictObject({ name: z.string().max(100), result: ModelTestResult })).max(100),
+// Public offer only. No selection, exclusions, history or account identifiers.
+export const PlatformCatalog = z.strictObject({
+  fetchedAt: at,
+  tariff: hash,
+  eurPerUsd: DecimalAmount,
+  defaultModel: ModelName.nullable(),
+  models: z.array(CatalogModel).max(100),
 })
-export type AgentModelTest = z.infer<typeof AgentModelTest>
-export const AgentModelTests = z.strictObject({
-  // key_missing: no OpenRouter account. unavailable: its public list did not answer.
-  state: z.enum(['ready', 'key_missing', 'unavailable']),
-  offered: z.int().nonnegative(),
-  // What the next test covers, cheapest first. The rest waits for the next month.
-  waiting: z
-    .array(
-      z.strictObject({
-        release: ModelName,
-        name: z.string().min(1).max(100),
-        maker: z.string().min(1).max(60),
-        storage: ModelStorage,
-        maximumCents: testCents,
-      }),
-    )
-    .max(100),
-  later: z.int().nonnegative(),
-  maximumCents: z.int().nonnegative().max(modelTestMonthCents),
-  monthUsedCents: z.int().nonnegative(),
-  last: AgentModelTest.nullable(),
-})
-export type AgentModelTests = z.infer<typeof AgentModelTests>
-export const StartModelTest = z.strictObject({
-  id: z.uuid(),
-  releases: z
-    .array(ModelName)
-    .min(1)
-    .max(100)
-    .refine((names) => new Set(names).size === names.length),
-  maximumCents: testCents,
-})
-export type StartModelTest = z.infer<typeof StartModelTest>
+export type PlatformCatalog = z.infer<typeof PlatformCatalog>
+export type ReadPlatformCatalog = (grantId: string) => Promise<PlatformCatalog | null>
 
-export const ModelPriceProof = z.strictObject({ price: AgentModelPrice, hash })
+export const ModelPriceProof = z.strictObject({
+  price: AgentModelPrice,
+  hash,
+  tariff: hash.optional(),
+  eurPerUsd: DecimalAmount.optional(),
+})
 export type ModelPriceProof = z.infer<typeof ModelPriceProof>

@@ -171,6 +171,7 @@ export const PositionBand = z.enum(['top3', 'pos4_10', 'pos11_20', 'pos21_plus',
 export type PositionBand = z.infer<typeof PositionBand>
 export const MatrixAxis = z.enum(['intent', 'position', 'status'])
 export type MatrixAxis = z.infer<typeof MatrixAxis>
+export const ClickCurrency = z.enum(['EUR', 'USD', 'GBP', 'CHF', 'CAD', 'AUD'])
 export const ListCondition = z.union([
   z.strictObject({
     field: z.literal('phrase'),
@@ -247,6 +248,7 @@ export const ListCondition = z.union([
   // Click price in minor units of its currency (cents).
   z.strictObject({
     field: z.literal('cpc'),
+    currency: ClickCurrency.optional(),
     operator: z.enum(['gte', 'lte']),
     value: z.int().min(0).max(100000000),
   }),
@@ -372,6 +374,7 @@ export const FilterFields = z.strictObject({
   positionMin: rankDepth.optional(),
   positionMax: rankDepth.optional(),
   // Minor units (cents) of the currency of the price.
+  cpcCurrency: ClickCurrency.optional(),
   cpcMin: price.optional(),
   cpcMax: price.optional(),
   potentialMin: count.optional(),

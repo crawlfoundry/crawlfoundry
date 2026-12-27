@@ -36,6 +36,7 @@ import {
   listBriefs,
   pageClicks,
   readBrief,
+  removeBriefTopic,
   stepTask,
   trashService,
   writingPlan,
@@ -52,7 +53,9 @@ export function contentRoutes({ db, actor }: Services, sources: WebsiteSources) 
   const trash = trashService(db)
   const site = (c: Context) => input(WorkspaceId, c.req.param('workspaceId'))
   const briefId = (c: Context) => input(BriefId, c.req.param('briefId'))
-  const brief = validator('json', (raw) => input(BriefRequest, raw))
+  const brief = validator('json', (raw) =>
+    input(BriefRequest.extend({ briefId: BriefId.optional() }), raw),
+  )
   return new Hono()
     .basePath('/api/v1/workspaces/:workspaceId/content')
     .post(
@@ -124,22 +127,16 @@ export function contentRoutes({ db, actor }: Services, sources: WebsiteSources) 
           200,
         ),
     )
-    .post('/plan', brief, async (c) =>
-      respond(
-        c,
-        WritingPlan,
-        await writingPlan(db, await person(c.req.raw), site(c), c.req.valid('json')),
-        200,
-      ),
-    )
-    .post('/briefs', brief, async (c) =>
-      respond(
-        c,
-        ContentBrief,
-        await createBrief(db, await person(c.req.raw), site(c), c.req.valid('json')),
-        200,
-      ),
-    )
+    .post('/plan', brief, async (c) => {
+      const { briefId, ...request } = c.req.valid('json')
+      const plan = await writingPlan(db, await person(c.req.raw), site(c), request, briefId)
+      return respond(c, WritingPlan, plan, 200)
+    })
+    .post('/briefs', brief, async (c) => {
+      const { briefId, ...request } = c.req.valid('json')
+      const saved = await createBrief(db, await person(c.req.raw), site(c), request, briefId)
+      return respond(c, ContentBrief, saved, 200)
+    })
     .post(
       '/briefs/list',
       validator('json', (raw) => input(BriefsQuery, raw)),
@@ -154,18 +151,17 @@ export function contentRoutes({ db, actor }: Services, sources: WebsiteSources) 
     .get('/briefs/:briefId', async (c) =>
       respond(c, ContentBrief, await readBrief(db, await person(c.req.raw), site(c), briefId(c)), 200),
     )
-    .delete('/briefs/:briefId', async (c) =>
-      respond(
-        c,
-        Deleted,
-        {
-          items: await trash.put(await person(c.req.raw), site(c), {
-            kind: 'content.brief',
-            items: [briefId(c)],
-          }),
-        },
-        200,
-      ),
+    .delete(
+      '/briefs/:briefId',
+      validator('query', (raw) => input(z.strictObject({ topic: z.literal('all').optional() }), raw)),
+      async (c) => {
+        const writer = await sessionOnly(actor, 'validated')(c.req.raw)
+        const id = briefId(c)
+        const items = c.req.valid('query').topic
+          ? await removeBriefTopic(db, writer, site(c), id)
+          : await trash.put(writer, site(c), { kind: 'content.brief', items: [id] })
+        return respond(c, Deleted, { items }, 200)
+      },
     )
     .post(
       '/facts',

@@ -32,6 +32,12 @@ Figures in `gaps` belong to the bought list and its day. If `research_metrics` n
 
 Bought lists reach a program only where the agreement with the data supplier covers it. Otherwise the answer says `not_shared`.
 
+The competition view compares rankings in the selected market, language, device and optional location. A duel counts every measured keyword and labels the number of points drawn. Partial gap reports show how many results were saved. Hidden keywords, ignored referring domains and keywords you have since ranked for drop out of the list.
+
+The comparison chart shows up to 18 completed months of domain history and 12 of link history by default. It shows fewer months if the supplier returns less data or your limit is lower.
+
+You can request fresh figures after 14 days for your site, 30 days for another domain and 7 days for links. Monthly histories renew in the next calendar month. Open the purchase window to see age and price, select the reports and check the separate preview. Only confirming the maximum starts a purchase. You cannot pay twice for the same report on the same day.
+
 ## REST paths
 
 All paths are below `/api/v1/sites/{siteId}`.

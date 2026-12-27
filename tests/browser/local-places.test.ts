@@ -140,6 +140,7 @@ await test('a place is found despite a typo and measured after one confirmed pri
   await dialog.getByText(/^50 Abfragen für höchstens 0,03\sUSD$/).waitFor()
   await fits(page, dialog, 'price')
   await accept('Einmal')
+  await dialog.getByText(/Dein Anbieter berechnet auch angenommene Abfragen/).waitFor()
   await dialog.getByRole('button', { name: /^Jetzt messen · höchstens 0,03\sUSD$/ }).waitFor()
   await accept('Monatlich')
   await dialog.getByText(/^12 Messungen, zusammen höchstens 0,36\sUSD\./).waitFor()

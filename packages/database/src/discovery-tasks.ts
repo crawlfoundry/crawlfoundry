@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { type Database, type Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { discoveryQueue } from './queue.ts'
-import { DiscoveryIssue } from '@crawlfoundry/contracts/keyword-discovery'
+import { DiscoveryIssue, DiscoveryOrder } from '@crawlfoundry/contracts/keyword-discovery'
 import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 
 export const TaskRow = z.object({
@@ -53,6 +53,8 @@ export const TaskRow = z.object({
   accepted_at: z.coerce.number().nullable(),
   finished_at: z.coerce.number().nullable(),
   issue: DiscoveryIssue.nullable(),
+  // The account of the operator refused the order (failure_supplier.sql). Only they get this.
+  account_issue: DiscoveryOrder.pick({ supplier: true, reason: true }).nullable(),
   // A queued or running task its starter or a manager may stop (paid_cancel.sql).
   can_cancel: z.boolean(),
 })
@@ -75,6 +77,9 @@ export const ofRun = (run: SQL) =>
   sql`(run_id=${run} OR (kind='supplier_ideas' AND plan->>'run'=${run}::text))`
 const taskColumns = sql`id,${runOf} AS run_id,kind,state,plan,progress,maximum_cents,charged_cents,held_cents,held_until,found,
   created_at,expires_at,accepted_at,finished_at,issue,
+  (SELECT jsonb_build_object('supplier',source,'reason',progress->>'reason')
+    FROM jobs.failure_supplier(id,state IN ('failed','partial') AND plan->>'channel'='selfhost'
+      AND plan->>'meter'='dataforseo',progress->>'reason') source WHERE source IS NOT NULL) AS account_issue,
   coalesce(state IN ('queued','running') AND kind<>'collect'
     AND (actor=app.config('actor') OR app.cancel_manager(organization_id)),false) AS can_cancel`
 export async function insertTask(
@@ -123,6 +128,29 @@ export async function orderedSince(tx: Tx, s: Scope, { id, kind, created_at: sin
     .parse(rows)
     .map(({ plan }) => plan)
 }
+// Pricing reuses deliveries of this run. Admission checks overlapping orders across the website.
+const ResearchOrder = TaskRow.pick({
+  kind: true,
+  state: true,
+  plan: true,
+  progress: true,
+  accepted_at: true,
+  found: true,
+})
+export async function researchOrders(
+  tx: Tx,
+  site: string,
+  kind: 'metrics' | 'related' | 'competitor' | 'supplier_ideas',
+  since: number,
+  scope: { run: string } | { except: string },
+) {
+  const where = 'run' in scope ? ofRun(sql`${scope.run}::uuid`) : sql`id<>${scope.except}`
+  const { rows } = await tx.execute(sql`SELECT kind,state,plan,progress,accepted_at,found
+    FROM data.discovery_task WHERE workspace_id=${site} AND kind=${kind} AND ${where}
+      AND accepted_at IS NOT NULL
+      AND (state IN ('queued','running') OR accepted_at>=${since} OR finished_at>=${since})`)
+  return z.array(ResearchOrder).parse(rows)
+}
 // Orders without a research that still run or ended lately, newest first.
 export async function recent(tx: Tx, s: Scope, kinds: readonly TaskRow['kind'][], since: number) {
   const { rows } = await tx.execute(sql`SELECT ${taskColumns} FROM data.discovery_task
@@ -150,6 +178,16 @@ export async function busy(tx: Tx, site: string, run: string) {
     WHERE workspace_id=${site} AND ${ofRun(sql`${run}::uuid`)} AND state IN ('queued','running')) AS busy`)
   return result.rows[0]?.busy === true
 }
+// Count outstanding expansion rows, including those from concurrent orders.
+export async function plannedRows(tx: Tx, site: string, run: string) {
+  const { rows } = await tx.execute(sql`SELECT coalesce(sum(greatest(0,(
+      SELECT sum((r->>'limit')::int) FROM jsonb_array_elements(plan->'requests') r
+    ) - found)),0) AS planned FROM data.discovery_task
+    WHERE workspace_id=${site} AND ${ofRun(sql`${run}::uuid`)}
+      AND kind IN ('related','competitor','supplier_ideas') AND state IN ('queued','running')`)
+  return z.coerce.number().int().parse(rows[0]?.planned)
+}
+
 // The runs among ids with queued or running work.
 export async function busyRuns(tx: Tx, site: string, runs: readonly string[]) {
   const result = await tx.execute(sql`SELECT DISTINCT ${runOf} AS run_id FROM data.discovery_task
@@ -408,20 +446,21 @@ export async function enqueue(
   })
   if (queued !== message.id) throw new Error('Discovery delivery was not recorded')
 }
-// Purchases of the website that still deliver, newest first, whoever started them.
+// The overview shows the newest 100. Pricing checks every open order of its kind.
 const OpenOrder = TaskRow.pick({ id: true, kind: true, plan: true }).extend({
   run: z.uuid(),
   market: z.string(),
   language: z.string(),
 })
 export type OpenOrder = z.infer<typeof OpenOrder>
-export async function openOrders(tx: Tx, site: string) {
+export async function openOrders(tx: Tx, site: string, kind?: 'metrics' | 'related' | 'competitor') {
   const result =
     await tx.execute(sql`SELECT t.id,CASE t.kind WHEN 'supplier_ideas' THEN 'related' ELSE t.kind END AS kind,t.plan,r.id AS run,r.market,r.language
     FROM (SELECT *,${runOf} AS run FROM data.discovery_task) t
     JOIN data.discovery_run r ON r.workspace_id=t.workspace_id AND r.id=t.run
-    WHERE t.workspace_id=${site} AND t.kind<>'collect' AND t.state IN ('queued','running','unresolved')
-    ORDER BY t.accepted_at DESC,t.id LIMIT 100`)
+    WHERE t.workspace_id=${site} AND t.kind<>'collect'
+      AND (t.state IN ('queued','running') OR (t.kind='fanout' AND t.state='unresolved'))
+    ${kind ? sql`AND t.kind=${kind}` : sql`ORDER BY t.accepted_at DESC,t.id LIMIT 100`}`)
   return z.array(OpenOrder).parse(result.rows)
 }
 // What the organization can still spend. Null for whoever does not see it.

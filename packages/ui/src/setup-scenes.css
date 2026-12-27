@@ -1,0 +1,537 @@
+/* Small drawings of the first setup. All sizes are in em, so a scene fits the window and a tile. */
+:is(.sp-serve, .sp-door, .sp-scene, .sp-mails) svg:not(.sp-curve) {
+  width: 1.2em;
+  height: 1.2em;
+}
+.sp-sheet {
+  align-self: center;
+  justify-self: center;
+  display: grid;
+  gap: 14px;
+  width: min(400px, calc(100% - 48px));
+  padding: 20px 22px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 12px 34px #0002;
+  font-size: 14px;
+}
+.sp-sheet-title {
+  font-size: 1.15em;
+  font-weight: 620;
+}
+.sp-amounts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.sp-amounts span {
+  padding: 11px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 560;
+  text-align: center;
+}
+.sp-amounts .on {
+  border-color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--fg);
+}
+.sp-pay {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.sp-pay b {
+  flex: none;
+  padding: 9px 16px;
+  border-radius: 9px;
+  background: var(--fg);
+  color: var(--surface);
+  font-weight: 600;
+}
+.sp-face {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 2.1em;
+  height: 2.1em;
+  border-radius: 50%;
+  background: var(--strong);
+  color: var(--fg);
+  font-size: 0.86em;
+  font-style: normal;
+  font-weight: 650;
+}
+.sp-face.a {
+  background: var(--primary);
+  color: var(--primary-text);
+}
+.sp-face.b {
+  background: var(--viz-source-search-clicks);
+  color: var(--surface);
+}
+.sp-face.c {
+  background: var(--viz-source-ai);
+  color: var(--surface);
+}
+.sp-faces {
+  display: flex;
+}
+.sp-faces .sp-face + .sp-face {
+  margin-left: -0.6em;
+  box-shadow: 0 0 0 0.16em var(--surface);
+}
+.sp-bars {
+  display: grid;
+  gap: 0.75em;
+}
+.sp-bars u {
+  display: block;
+  height: 0.6em;
+  border-radius: 0.3em;
+  background: var(--fg);
+  opacity: 0.1;
+  text-decoration: none;
+}
+.sp-curve {
+  display: block;
+  width: 100%;
+  height: 3.4em;
+}
+.sp-scene {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.sp-panel {
+  display: grid;
+  gap: 0.8em;
+  padding: 1.1em 1.2em;
+  border: 1px solid var(--edge);
+  border-radius: 0.95em;
+  background: var(--surface);
+  box-shadow: 0 0.7em 2.2em #0002;
+  color: var(--fg);
+  text-align: start;
+}
+.sp-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8em;
+  min-height: 2.1em;
+}
+.sp-panel strong {
+  font-size: 1.06em;
+  font-weight: 620;
+}
+.sp-panel small {
+  color: var(--sub);
+  font-size: 0.92em;
+}
+.sp-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 7.5em;
+  align-items: center;
+  gap: 0.8em;
+  min-height: 3.4em;
+  padding-top: 0.5em;
+  border-top: 1px solid var(--line);
+}
+.sp-row .sp-curve {
+  height: 2.2em;
+}
+.sp-fav {
+  display: grid;
+  place-items: center;
+  width: 1.9em;
+  height: 1.9em;
+  border-radius: 0.5em;
+  background: var(--teal-bg);
+  color: var(--teal);
+  font-size: 0.92em;
+  font-weight: 700;
+}
+.sp-fav.nil {
+  background: none;
+  border: 0.12em dashed var(--strong);
+}
+.sp-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sp-scene .main {
+  position: absolute;
+  inset: 0 14% auto 0;
+}
+.sp-scene.team .main {
+  right: 0;
+}
+.sp-scene .sheet {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 42%;
+  gap: 0.6em;
+}
+.sp-stamp {
+  display: grid;
+  place-items: center;
+  width: 2.6em;
+  height: 2.6em;
+  border-radius: 0.75em;
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+.sp-purse {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  color: var(--sub);
+}
+.sp-purse > span {
+  flex: 1;
+  height: 0.5em;
+  border-radius: 0.3em;
+  background: color-mix(in srgb, var(--viz-good-text) 20%, transparent);
+}
+.sp-purse i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--viz-good-text);
+}
+.sp-sums {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5em;
+}
+.sp-sums i {
+  height: 2.3em;
+  border: 1px solid var(--line);
+  border-radius: 0.55em;
+}
+.sp-sums .on {
+  border: 0.14em solid var(--fg);
+}
+.sp-key {
+  display: grid;
+  place-items: center;
+  min-height: 2.5em;
+  padding: 0 1em;
+  border-radius: 0.6em;
+  background: var(--fg);
+  color: var(--surface);
+  font-weight: 620;
+  white-space: nowrap;
+}
+.sp-in {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  min-height: 2.6em;
+  padding: 0 0.85em;
+  border: 1px solid var(--strong);
+  border-radius: 0.6em;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.sp-door {
+  display: grid;
+  place-items: center;
+  width: 100%;
+}
+.sp-door .sp-panel {
+  width: min(21em, 100%);
+}
+.sp-code {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 0.4em;
+}
+.sp-code i {
+  display: grid;
+  place-items: center;
+  height: 2.7em;
+  border: 1px solid var(--strong);
+  border-radius: 0.5em;
+  font-style: normal;
+  font-weight: 640;
+}
+.sp-code .nil {
+  border-style: dashed;
+}
+.sp-code i:nth-child(5) {
+  border: 0.14em solid var(--primary);
+}
+.sp-serve {
+  display: grid;
+  width: 100%;
+}
+.sp-page {
+  position: relative;
+  flex: none;
+  align-self: start;
+  width: 3em;
+  height: 3.7em;
+  border: 0.12em solid var(--strong);
+  border-radius: 0.45em;
+  background:
+    linear-gradient(var(--strong), var(--strong)) 0.55em 0.7em / 1.6em 0.22em no-repeat,
+    linear-gradient(var(--line), var(--line)) 0.55em 1.35em / 1.1em 0.22em no-repeat,
+    var(--surface);
+}
+.sp-page b {
+  position: absolute;
+  right: -0.55em;
+  bottom: -0.55em;
+  display: grid;
+  place-items: center;
+  width: 1.45em;
+  height: 1.45em;
+  border-radius: 50%;
+  background: var(--viz-good-text);
+  color: var(--surface);
+}
+.sp-crawl {
+  justify-items: center;
+}
+.sp-tree {
+  width: 13.6em;
+  height: 1.5em;
+  border: 0.12em solid var(--strong);
+  border-bottom: 0;
+  border-radius: 0.6em 0.6em 0 0;
+  margin-top: 0.8em;
+  position: relative;
+}
+.sp-tree::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -0.9em;
+  height: 0.8em;
+  border-left: 0.12em solid var(--strong);
+}
+.sp-leafs {
+  display: flex;
+  justify-content: space-between;
+  width: 16.6em;
+}
+.sp-suggest {
+  gap: 0.5em;
+  width: min(19em, 100%);
+  justify-self: center;
+}
+.sp-suggest .sp-in {
+  background: var(--surface);
+  color: var(--fg);
+}
+.sp-suggest .sp-in i {
+  display: inline-block;
+  width: 0.12em;
+  height: 1.1em;
+  margin-left: 0.1em;
+  background: var(--primary);
+  vertical-align: -0.2em;
+}
+.sp-list {
+  display: grid;
+  padding: 0.4em;
+  border: 1px solid var(--edge);
+  border-radius: 0.6em;
+  background: var(--surface);
+  box-shadow: 0 0.5em 1.4em #0002;
+  color: var(--sub);
+}
+.sp-list span {
+  padding: 0.32em 0.6em;
+  border-radius: 0.4em;
+}
+.sp-list b {
+  color: var(--fg);
+  font-weight: 620;
+}
+.sp-list span:first-child {
+  background: var(--hover);
+}
+.sp-suggest[data-off] .sp-list {
+  visibility: hidden;
+}
+.sp-backup {
+  grid-template-columns: auto 5em auto;
+  justify-content: center;
+  align-items: center;
+  gap: 0.7em 0.6em;
+}
+.sp-disk {
+  display: grid;
+  place-items: center;
+  width: 4em;
+  height: 4em;
+  border: 1px solid var(--edge);
+  border-radius: 1em;
+  background: var(--surface);
+  color: var(--sub);
+}
+.sp-disk.safe {
+  background: var(--viz-good-soft);
+  border-color: transparent;
+  color: var(--viz-good-text);
+}
+.sp-disk svg {
+  width: 1.9em;
+  height: 1.9em;
+}
+.sp-flow {
+  border-top: 0.16em dashed var(--viz-good-text);
+}
+.sp-week {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 0.35em;
+}
+.sp-week i {
+  height: 0.65em;
+  border-radius: 0.3em;
+  background: var(--viz-good-text);
+}
+.sp-worker {
+  gap: 0.9em;
+  width: min(18em, 100%);
+  justify-self: center;
+}
+.sp-job {
+  height: 0.9em;
+  border-radius: 0.45em;
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  overflow: hidden;
+}
+.sp-job i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+}
+.sp-disk svg:not(.sp-curve) {
+  width: 1.9em;
+  height: 1.9em;
+}
+.sp-page b svg {
+  width: 0.9em;
+  height: 0.9em;
+  stroke-width: 3;
+}
+.sp-bill {
+  gap: 0.4em;
+}
+.sp-bill small {
+  color: var(--sub);
+}
+.sp-bill strong {
+  font-size: 1.25em;
+}
+.sp-bill .sp-bars {
+  margin-top: 0.8em;
+}
+.sp-stamp.wait {
+  background: color-mix(in srgb, var(--viz-warn-text) 14%, transparent);
+  color: var(--viz-warn-text);
+}
+.sp-stamp.shut {
+  background: var(--inset);
+  color: var(--sub);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sp-page {
+    transition: border-color 0.3s;
+  }
+}
+.sp-mails {
+  flex: 1;
+  display: grid;
+  align-content: center;
+  gap: 0.6em;
+}
+.sp-mails > span {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0.55em 0.7em;
+  border: 1px solid var(--line);
+  border-radius: 0.6em;
+}
+.sp-mails svg {
+  color: var(--viz-source-rankings);
+}
+
+.sp-paper {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  width: 36px;
+  height: 56px;
+  padding: 7px 6px;
+  border: 1.5px dashed var(--strong);
+  border-radius: 8px;
+  color: var(--sub);
+}
+.sp-paper.on {
+  border: 1.5px solid var(--primary);
+  background: var(--surface);
+  color: var(--teal);
+}
+.sp-paper svg {
+  width: 14px;
+  height: 14px;
+}
+.sp-paper .sp-bars {
+  gap: 5px;
+}
+.sp-paper .sp-bars u {
+  height: 4px;
+}
+.su-cf {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+.su-cf .brand-mark {
+  zoom: 0.72;
+}
+.su-cf.big {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+}
+.su-cf.big .brand-mark {
+  zoom: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sp-job i {
+    animation: sp-job 2.6s ease-in-out infinite alternate;
+  }
+  .sp-job:nth-child(2) i {
+    animation-delay: 0.3s;
+  }
+  .sp-job:nth-child(3) i {
+    animation-delay: 0.6s;
+  }
+}
+@keyframes sp-job {
+  from {
+    width: 12%;
+  }
+}

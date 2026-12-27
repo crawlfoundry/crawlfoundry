@@ -114,16 +114,39 @@ const single = (
   number: number | null = null,
 ): Measured => ({ value, evidence, number, findings: [{ lost: 100 - value, action, evidence, number }] })
 
-// Words of the most important queries in the title and among the frequent words of the page.
-function topics({ title, text }: ScoreInput, queries: readonly Query[]) {
+function queryTerms(queries: readonly Query[]) {
   const terms = new Map<string, string>()
   for (const { name } of queries)
     for (const word of words(name))
-      // The audit keeps no shorter words, so their absence proves nothing.
       if (/^\p{L}{4,60}$/u.test(word) && topical(word) && separated(word)) terms.set(stem(word), word)
+  return terms
+}
+const knownWords = (title: string | null, terms: string) => [
+  ...new Set(words((title ?? '') + ' ' + terms).map(stem)),
+]
+const missingWords = (known: string[], terms: Map<string, string>) =>
+  [...terms].flatMap(([key, word]) => (covers(known, key) ? [] : [word]))
+
+export function queryCoverage(
+  title: string | null,
+  text: ScoreInput['text'],
+  queries: readonly Query[],
+): PageScore['coverage'] {
+  if (!text) return {}
+  const known = knownWords(title, text.terms)
+  return Object.fromEntries(
+    queries.flatMap((query) => {
+      const terms = queryTerms([query])
+      return terms.size ? [[query.name, missingWords(known, terms)] as const] : []
+    }),
+  )
+}
+
+// Words of the most important queries in the title and among the frequent words of the page.
+function topics({ title, text }: ScoreInput, queries: readonly Query[]) {
+  const terms = queryTerms(queries)
   if (!text || !terms.size) return null
-  const known = [...new Set(words((title ?? '') + ' ' + text.terms).map(stem))]
-  const missing = [...terms].flatMap(([key, word]) => (covers(known, key) ? [] : [word]))
+  const missing = missingWords(knownWords(title, text.terms), terms)
   const covered = terms.size - missing.length
   const example = queries.find(({ name }) => words(name).some((word) => missing.includes(word)))
   const evidence = proof(covered, terms.size, (example ?? queries[0])?.name, missing.slice(0, 20))

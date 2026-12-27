@@ -8,7 +8,7 @@ Lokale Rankings zeigt, wo deine Website bei Google an mehreren Punkten eines Geb
 2. Füge bis zu 20 Suchbegriffe hinzu, ohne Ortsnamen. Kostenlose Vorschläge kommen aus deinen Rankings, deinen Listen der Keyword-Datenbank und der Domain-Übersicht.
 3. Wähle **Einmal**, **Wöchentlich** oder **Monatlich**. Du siehst die Zahl der Abfragen, den Höchstpreis je Messung und bei einem Zeitplan den Höchstpreis aller Messungen zusammen. **Jetzt messen** kauft genau das mit einem Klick.
 
-Jeder Punkt zählt einmal je Suchbegriff und Gerät. Ein Suchbegriff auf einem Gerät mit neun Punkten sind neun Abfragen. Auch Punkte und Suchen ohne Treffer werden berechnet, Punkte ohne Ergebnis nicht. Ein Preis gilt höchstens fünf Minuten. Ohne Preis oder Guthaben kannst du den Standort speichern und später messen.
+Jeder Punkt zählt einmal je Suchbegriff und Gerät. Auch eine Trefferliste ohne deine Website zählt. In der Cloud reservieren wir zuerst den Höchstbetrag. Fehlende oder unlesbare Antworten kosten dich nichts. Ihre Kosten beim Anbieter trägt der Betreiber. Wir addieren die gelieferten Punkte, runden einmal und geben den Rest frei. Connect berechnet jede Abfrage, die der Datenanbieter beantwortet hat, auch wenn die Antwort kein lesbares Ergebnis enthält. Mit eigenem Konto kann dein Anbieter jede angenommene Abfrage berechnen. Preise gelten bis zu fünf Minuten. Du kannst den Standort speichern und später messen.
 
 [Orte: GeoNames, CC BY 4.0](https://www.geonames.org/) · [Lizenz](https://creativecommons.org/licenses/by/4.0/). Der Server nutzt eine gefilterte und zusammengeführte Kopie der Orts- und Postleitzahllisten.
 
@@ -18,13 +18,15 @@ Jeder Punkt zählt einmal je Suchbegriff und Gerät. Ein Suchbegriff auf einem G
 
 Während der Messung zeigen Liste und Karte jeden Punkt, sobald sein Ergebnis da ist. Du kannst die Seite verlassen. Von einem Standort läuft immer nur eine Messung. Bricht eine Lieferung ab, bleibt der Höchstbetrag reserviert, bis der ursprüngliche Beleg gefunden ist. Nichts wird doppelt bestellt.
 
-Einen Zeitplan pausierst, änderst oder entfernst du am Standort. Pausen holt er nicht nach. Ändert sich später der Tarif oder das Konto, hält er an. Zum Fortsetzen bestätigst du den neuen Preis.
+Einen Zeitplan pausierst, änderst oder entfernst du am Standort. Beim Ändern oder Fortsetzen siehst du den Preis für die übrigen Termine. Fehlt der gewählte Tag in einem Monat, fällt die Messung auf den Monatsletzten. Danach gilt wieder der gewählte Tag, auch wenn du den Zeitplan im kurzen Monat änderst. Pausen holt der Zeitplan nicht nach. Ändert sich später der Tarif oder das Konto, hält er an. Zum Fortsetzen bestätigst du den neuen Preis.
+
+Lässt du die Seite offen, siehst du eine Meldung, sobald die Messung Ergebnisse geliefert hat. Das gilt auch, wenn der Bericht vor der Karte da ist.
 
 ## Die Liste und den Verlauf lesen
 
-Jede Zeile ist ein Suchbegriff mit seinem Raster als Punkte. Grün heißt Platz 1 bis 3, Blau Platz 4 bis 10, Rot nicht dabei, Grau ohne Ergebnis. **Ø Position** zählt nur Punkte, an denen deine Website gefunden wurde. Deshalb steht daneben, an wie vielen Punkten sie auf Seite 1 ist. **Meist vorn** nennt, wer an den meisten Punkten zuerst steht.
+Filter und Sortierung gelten für den ganzen gewählten Standort. Jede Zeile ist ein Suchbegriff mit seinem Raster als Punkte. Grün heißt Platz 1 bis 3, Blau Platz 4 bis 10, Rot nicht dabei, Grau ohne Ergebnis. **Ø Position** zählt nur Punkte, an denen deine Website gefunden wurde. Deshalb steht daneben, an wie vielen Punkten sie auf Seite 1 ist. **Meist vorn** nennt, wer an den meisten Punkten zuerst steht.
 
-Der Verlauf darüber zeigt den Durchschnitt aller Suchbegriffe, für einen Standort oder alle, getrennt nach Websuche und Google Maps. Jeder Tag zählt den neuesten Stand der letzten 35 Tage. So springt die Linie nicht, wenn Orte an verschiedenen Tagen gemessen werden, und ein großes Raster zählt nicht mehr als ein kleines. Eine Markierung zeigt, wann sich Suchbegriffe oder Raster geändert haben.
+Der Verlauf darüber zeigt den Durchschnitt aller Suchbegriffe, für einen Standort oder alle, getrennt nach Websuche und Google Maps. Jeder Tag zählt den neuesten Stand der letzten 35 Tage. So springt die Linie nicht, wenn Orte an verschiedenen Tagen gemessen werden, und ein großes Raster zählt nicht mehr als ein kleines. Eine Markierung zeigt, wann sich Suchbegriffe oder Raster geändert haben. Der Vergleich beginnt mit der letzten Änderung.
 
 Die Klicks daneben kommen aus der Search Console. Google zählt sie für die ganze Website, nie für einen Ort. Das Land steht nur dabei, wenn alle Impressionen nachweislich von dort kamen. Verwaltest du die Website, lädt die Seite fehlende Tage beim Öffnen kostenlos nach, für bis zu 100 Suchbegriffe und ein Jahr zurück. Für Google Maps gibt es keine Klickzahlen.
 
@@ -41,15 +43,19 @@ Wähle einen Suchbegriff. Die Karte zeigt deinen Platz an jedem Punkt, daneben s
 
 1. Öffne den Reiter **Google Maps** und wähle **Unternehmen wählen**.
 2. Füge den Link zu deinem Unternehmen aus Google Maps ein, auch einen kurzen. Das ist kostenlos. Du kannst auch einen Eintrag aus einer vorhandenen Messung oder ein gespeichertes Unternehmen nehmen. Ein gespeichertes Unternehmen, das nichts mehr misst, entfernst du dort mit dem Papierkorb. Die Suche nach Namen und Ort kostet einen Abruf, der Höchstpreis steht am Knopf.
+   Passen Name, Ort und Sprache zu einer früheren Suche, siehst du die Treffer mit Datum und kannst erneut suchen.
 3. Wähle Suchbegriffe und Wiederholung wie bei einem Standort und starte.
 
 Das Raster liegt um dein Unternehmen herum. Je Punkt werden bis zu 20 Einträge geprüft. „Nicht dabei“ heißt, dass dein Unternehmen nicht darunter war. Solche Punkte zählen nicht im Durchschnitt.
 
 ## Profile vergleichen und Rezensionen beantworten
 
-Der Reiter **Profile** stellt dein Profil auf Google Maps neben bis zu vier andere Unternehmen: Bewertung, Fotos, Kategorien, Öffnungszeiten und was fehlt.
+Der Reiter **Profile** stellt dein Profil auf Google Maps neben bis zu vier andere Unternehmen: Bewertung, Fotos, Kategorien, Öffnungsstunden je Woche, Angaben für Kunden und was fehlt. Fahre über die Stunden, dann siehst du jeden Tag.
+
+Gespeicherte Rezensionen kannst du schon vor dem ersten Laden des Profils lesen. Für die Bewertung und die Zahl der Rezensionen siehst du jeweils den neuesten bekannten Wert. Am Profil erkennst du, von wann die Angaben stammen.
 
 - **Nächste Schritte** nennt, was zuerst zu tun ist. Jeder Schritt sagt, warum, zum Beispiel mit der Zahl kritischer Rezensionen ohne Antwort.
+- Zwei Schritte zeigen, was die anderen bieten: ob sie samstags geöffnet haben und du nicht, und welche Angaben für Kunden bei dir fehlen, etwa Parkplätze oder kontaktloses Zahlen. Öffne einen Schritt, um alle Zeilen zu sehen und daraus eine Aufgabe anzulegen.
 - **Darüber schreiben Kunden** zeigt die Wörter, die Google in den Rezensionen am häufigsten findet. Ein Klick zeigt die geladenen Rezensionen, in denen eines vorkommt.
 - **Antworten** öffnet eine Rezension mit Platz für deine Antwort an den Kunden. **Kopieren und bei Google öffnen** kopiert den Text und öffnet das Profil. Crawl Foundry veröffentlicht dort nichts.
 - **Vorschlag schreiben** entwirft diese Antwort in der Sprache der Rezension, mit Marke, Ton und Regeln, die du unter **Wissen** bestätigt hast. Ein Text, der eine Erstattung, einen Rabatt oder einen Betrag verspricht, den du nicht bestätigt hast, wird verworfen. Der Höchstpreis und wer zahlt stehen neben dem Knopf. Vom Guthaben wird nur ein brauchbarer Text berechnet. Beim eigenen KI-Zugang berechnet der Anbieter auch einen Versuch ohne brauchbaren Text. Dein eigener Text kommt mit **Rückgängig** zurück. Lies den Vorschlag immer, bevor du ihn veröffentlichst.

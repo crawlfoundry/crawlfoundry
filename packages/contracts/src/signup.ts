@@ -12,6 +12,7 @@ export const SignupInput = z.strictObject({
   email: Setup.shape.email,
   password: Setup.shape.password,
   proof: HumanProof,
+  language: Setup.shape.language,
 })
 export const SignupStep = z.enum(['code', 'approval', 'approved'])
 export type SignupStarted = z.infer<typeof SignupStarted>
@@ -27,8 +28,9 @@ export const SignupState = z.strictObject({
 })
 export const SignupStarted = SignupState.extend({ ticket: SignupTicket })
 // A new person with an invitation to a hosted installation. The code goes to the invited address.
-export const InvitedSignup = InvitationSignup
+export const InvitedSignup = InvitationSignup.extend({ language: Setup.shape.language })
 export const SignupTicketInput = z.strictObject({ ticket: SignupTicket })
+export const SignupRenew = SignupTicketInput.extend({ language: Setup.shape.language })
 export const SignupConfirm = z.strictObject({ ticket: SignupTicket, code: SignupCode })
 // done also signs in. gone: start again. spent: ask for a new code.
 export const SignupResult = z.strictObject({ result: z.enum(['done', 'wrong', 'spent', 'gone']) })
@@ -45,12 +47,17 @@ export const Registration = z.enum(['closed', 'code', 'approval'])
 export const SignupRequests = z.strictObject({
   allowed: z.boolean(),
   way: Registration,
+  chosen: Registration.optional(),
   links: RegistrationLinks,
   requests: z
     .array(z.strictObject({ id: z.uuid(), email: z.string(), createdAt: Time, known: z.boolean() }))
     .max(200),
 })
-export const RegistrationSetting = z.strictObject({ allowed: z.boolean() })
+export const RegistrationSetting = z.union([
+  z.strictObject({ allowed: z.boolean() }),
+  z.strictObject({ chosen: Registration }),
+])
+export type RegistrationSetting = z.infer<typeof RegistrationSetting>
 export const SignupDecision = z.strictObject({ approve: z.boolean() })
 
 // The size of the first audit after signing up. Bigger ones start in Site Audit.

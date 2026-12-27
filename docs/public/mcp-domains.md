@@ -23,6 +23,8 @@ Traffic and its value are estimates. An answer names the day of its data and eve
 
 Use `domains_get` with `history` for year-on-year comparisons and `domains_history` with `changes` for changes between two days.
 
+Ranking history defaults to 18 completed months within the supplier limit. The price preview accounts for reusable months. Shorter saved series remain readable.
+
 Without `domain` a tool means the website itself. Without `market` and `language` it takes those of the website. Name both or none.
 
 ## Different figures for the same thing

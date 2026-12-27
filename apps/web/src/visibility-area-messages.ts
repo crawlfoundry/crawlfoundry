@@ -165,6 +165,10 @@ export const visibilityAreaMessages = {
     '{count, plural, one {One answer is missing} other {# answers are missing}}',
   ],
   kvMoreComing: ['Weitere Antworten kommen gerade an.', 'More answers are arriving.'],
+  kvChanges: ['Änderungen', 'Changes'],
+  kvQuestionsChanged: ['Andere Fragen', 'Different questions'],
+  kvAssistantsChanged: ['Andere Assistenten', 'Different assistants'],
+  kvModelChanged: ['Neues Modell bei {name}', 'New model for {name}'],
   kvCourse: ['Verlauf', 'Trend'],
   kvCourseTitle: ['Genannt je Messung in Prozent', 'Mentioned per measurement in percent'],
   kvCourseLater: [
@@ -186,6 +190,8 @@ export const visibilityAreaMessages = {
   kvYou: ['Du', 'You'],
   kvRivals: ['Wettbewerber', 'Competitors'],
   kvOthers: ['Andere', 'Others'],
+  kvRelatedGoogle: ['Verwandte Fragen bei Google', 'Related questions on Google'],
+  kvNoRelated: ['Keine verwandten Fragen bei Google.', 'No related questions on Google.'],
   kvSearched: ['Gesucht', 'Searched'],
   kvSearches: ['Suchen', 'Searches'],
   kvSearchedBy: ['Danach hat {name} gesucht', '{name} searched for this'],
@@ -335,6 +341,11 @@ export const visibilityAreaMessages = {
 
   // Sources
   kvLinkedYou: ['Du bist verlinkt', 'You are linked'],
+  kvReadTip: ['{domain} nur gelesen', '{domain} read only'],
+  kvReadNote: [
+    'Anteil der Antworten, für die deine Website gelesen, aber nicht verlinkt wurde.',
+    'Share of answers that used your website without linking to it.',
+  ],
   kvReadYou: ['Du wurdest gelesen', 'You were read'],
   kvRivalsLinked: [
     'Wettbewerber stehen in {share} der Antworten.',

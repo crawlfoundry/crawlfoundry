@@ -44,7 +44,7 @@ const component = `
     const client={localVolumeQuote:(body)=>ask('/quote',body),buyLocalVolume:(body)=>ask('/buy',body)}
     const page={locale:'de',t:translator('de'),client,generation:1,path:'/datenbank',search:{},
       go:()=>undefined,feed:{getSnapshot:()=>({generation:1}),refresh:()=>undefined,fail:()=>undefined},
-      data:{identity:{session:'test'},directory:{organizations:[${JSON.stringify(organization)}]}},
+      data:{identity:{session:'test'},directory:{operator:true,organizations:[${JSON.stringify(organization)}]}},
       site:{workspaceId:'${site}',organizationId:'${site}',accessRevision:'a',domain:'example.org',canStart:true}}
     return <SessionContext.Provider value={page}><PageContext.Provider value={page}><main><h1>Test</h1>
       {order&&<LocalVolumeNotice order={order}/>}
@@ -301,6 +301,15 @@ await test('the purchase names price and gaps, buys once and explains every othe
       await show({ order: { ...order, ...more } })
       await page.getByText(title).first().waitFor()
       await page.getByText(/30000000/).waitFor()
+    }
+    // Whoever runs the installation settles a refused access or an empty account there.
+    for (const [failure, name] of [
+      ['account', 'Zugang beim Anbieter prüfen'],
+      ['balance', 'Konto beim Anbieter öffnen'],
+    ] as const) {
+      await show({ order: { ...order, state: 'failed', failure } })
+      const link = page.getByRole('link', { name })
+      assert.equal(await link.getAttribute('href'), 'https://app.dataforseo.com/api-access')
     }
     // The search has ended: only the details of the order still tell.
     await show({ order: { ...order, state: 'unresolved', sentAt: now, settledAt: now } })

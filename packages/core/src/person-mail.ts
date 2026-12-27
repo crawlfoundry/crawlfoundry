@@ -1,65 +1,90 @@
+import type { Language } from '@crawlfoundry/contracts/session'
+import { installation, type Tx } from '@crawlfoundry/database'
+
 // The token stays in the fragment, so no server or proxy log ever holds it.
 export const link = (origin: string, path: string, token: string) =>
   new URL(path + '#' + token, origin).href
 
-export const resetText = (url: string) =>
-  [
-    'Für dein Konto bei Crawl Foundry wurde ein neues Passwort angefordert. Öffne diesen Link innerhalb einer Stunde:',
-    '',
-    url,
-    '',
-    'Danach bist du auf allen Geräten abgemeldet. Hast du nichts angefordert, ignoriere diese E-Mail.',
-    '',
-    'A new password was requested for your Crawl Foundry account. Open the link above within one hour. You will then be signed out on all devices. If you did not expect this, ignore this email.',
-  ].join('\r\n')
-export const inviteText = (organization: string, url: string) =>
-  [
-    `Du wurdest eingeladen, bei Crawl Foundry in ${organization} mitzuarbeiten. Der Link gilt sieben Tage:`,
-    '',
-    url,
-    '',
-    `You have been invited to work with ${organization} on Crawl Foundry. The link above is valid for seven days.`,
-  ].join('\r\n')
-export const emailText = (url: string) =>
-  [
-    'Diese Adresse soll künftig zu deinem Konto bei Crawl Foundry gehören. Bestätige sie innerhalb einer Stunde:',
-    '',
-    url,
-    '',
-    'Bis dahin bleibt alles, wie es ist. Hast du nichts geändert, ignoriere diese E-Mail.',
-    '',
-    'This address is to become the address of your Crawl Foundry account. Confirm it with the link above within one hour. Until then nothing changes. If you did not ask for this, ignore this email.',
-  ].join('\r\n')
-export const takenText = [
-  'Jemand wollte diese Adresse für ein Konto bei Crawl Foundry eintragen. Sie gehört aber schon zu deinem Konto, deshalb wurde nichts geändert. Du musst nichts tun.',
-  '',
-  'Someone tried to use this address for a Crawl Foundry account. It already belongs to yours, so nothing was changed. You do not need to do anything.',
-].join('\r\n')
-// Without the new address, because the old mailbox may no longer be the person's own.
-export const changedText = [
-  'Die E-Mail-Adresse deines Kontos bei Crawl Foundry wurde geändert. Diese Adresse gehört nicht mehr dazu.',
-  '',
-  'Warst du das nicht, wende dich an den Betreiber dieser Installation.',
-  '',
-  'The email address of your Crawl Foundry account was changed. This address no longer belongs to it. If this was not you, contact the operator of this installation.',
-].join('\r\n')
-export const codeText = (code: string) =>
-  [
-    `Dein Code für Crawl Foundry: ${code}`,
-    '',
-    'Gib ihn innerhalb von 15 Minuten dort ein, wo du dich gerade registrierst. Gib ihn an niemanden weiter. Hast du dich nicht registriert, ignoriere diese E-Mail. Ohne den Code entsteht kein Konto.',
-    '',
-    `Your Crawl Foundry code: ${code}`,
-    '',
-    'Enter it within 15 minutes where you are signing up. Do not share it with anyone. If you did not sign up, ignore this email. No account is created without the code.',
-  ].join('\r\n')
-export const knownText = (url: string) =>
-  [
-    'Jemand wollte sich mit dieser Adresse bei Crawl Foundry registrieren. Du hast hier schon ein Konto, deshalb wurde nichts geändert. Warst du das, melde dich einfach an:',
-    '',
-    url,
-    '',
-    'Hast du dein Passwort vergessen, kannst du dort ein neues anfordern.',
-    '',
-    'Someone tried to sign up for Crawl Foundry with this address. You already have an account, so nothing was changed. If it was you, just sign in with the link above. You can also request a new password there.',
-  ].join('\r\n')
+const messages = {
+  de: {
+    reset: [
+      'Neues Passwort',
+      'Öffne den Link innerhalb einer Stunde. Danach bist du auf allen Geräten abgemeldet. Hast du kein neues Passwort angefordert, ignoriere diese E-Mail.',
+    ],
+    invite: [
+      'Einladung',
+      'Du wurdest eingeladen, bei {organization} mitzuarbeiten. Der Link gilt sieben Tage.',
+    ],
+    confirm: [
+      'E-Mail-Adresse bestätigen',
+      'Bestätige deine neue Adresse innerhalb einer Stunde. Hast du nichts geändert, ignoriere diese E-Mail.',
+    ],
+    taken: [
+      'Deine E-Mail-Adresse',
+      'Jemand wollte diese Adresse für ein Konto eintragen. Sie gehört schon zu deinem Konto. Es hat sich nichts geändert.',
+    ],
+    changed: [
+      'E-Mail-Adresse geändert',
+      'Diese Adresse gehört nicht mehr zu deinem Konto. Warst du das nicht, wende dich an den Betreiber dieser Installation.',
+    ],
+    known: [
+      'Du hast schon ein Konto',
+      'Jemand wollte sich mit deiner Adresse registrieren. Es hat sich nichts geändert. Warst du das, melde dich an oder fordere ein neues Passwort an.',
+    ],
+    code: [
+      'Dein Code',
+      'Gib diesen Code innerhalb von 15 Minuten bei der Registrierung ein. Gib ihn an niemanden weiter. Hast du dich nicht registriert, ignoriere diese E-Mail.',
+    ],
+  },
+  en: {
+    reset: [
+      'New password',
+      'Open the link within one hour. You will then be signed out on all devices. If you did not request a new password, ignore this email.',
+    ],
+    invite: [
+      'Invitation',
+      'You have been invited to work with {organization}. The link is valid for seven days.',
+    ],
+    confirm: [
+      'Confirm your address',
+      'Confirm your new email address within one hour. If you did not request this change, ignore this email.',
+    ],
+    taken: [
+      'Your email address',
+      'Someone tried to use this address for an account. It already belongs to yours. Nothing has changed.',
+    ],
+    changed: [
+      'Address changed',
+      'This address no longer belongs to your account. If you did not make this change, contact the operator of this installation.',
+    ],
+    known: [
+      'You already have an account',
+      'Someone tried to sign up with your address. Nothing has changed. If it was you, sign in or request a new password.',
+    ],
+    code: [
+      'Your code',
+      'Enter this code within 15 minutes where you are signing up. Do not share it. If you did not sign up, ignore this email.',
+    ],
+  },
+} as const
+
+export async function personMail(
+  tx: Tx,
+  email: string,
+  kind: keyof typeof messages.en,
+  value?: string,
+  fallback: Language = 'en',
+  organization = '',
+) {
+  const language = (await installation.mailLanguage(tx, email)) ?? fallback
+  const [title, body] = messages[language][kind]
+  const subject = 'Crawl Foundry: ' + (kind === 'code' ? value : title)
+  const text = [
+    kind === 'code' ? title + ' ' + value : undefined,
+    body.replace('{organization}', () => organization),
+    kind === 'code' ? undefined : value,
+  ]
+    .filter(Boolean)
+    .join('\r\n\r\n')
+  return { subject, text }
+}

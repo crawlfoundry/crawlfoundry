@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Notice } from '@crawlfoundry/ui'
 import type { SourceFailure, Provider } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
@@ -5,7 +6,7 @@ import type { Translate } from './messages.ts'
 export const sourceName = (t: Translate, provider: Provider) =>
   ({
     tracking: t('scTracking'),
-    umami: t('scOwn'),
+    umami: 'Umami',
     matomo: 'Matomo',
     ga4: 'Google Analytics 4',
     plausible: 'Plausible',
@@ -15,9 +16,11 @@ export const sourceName = (t: Translate, provider: Provider) =>
 export function SourceError({
   issue,
   stale = false,
+  action,
 }: {
   issue: SourceFailure | 'inputs'
   stale?: boolean
+  action?: ReactNode
 }) {
   const { t } = usePage()
   return (
@@ -27,6 +30,7 @@ export function SourceError({
       alert
       title={t(stale ? 'scStale' : 'scFailed')}
       description={t(sourceIssue[issue])}
+      action={action}
     />
   )
 }

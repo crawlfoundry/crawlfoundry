@@ -100,9 +100,10 @@ export function ReportRelease({ record, preview }: { record: DocumentInfo; previ
           value.id !== record.id || value.version !== record.version ? (
             <Notice title={t('conflict')} tone="amber" />
           ) : !value.eligible && !value.releasedAt ? (
-            <span className="sub">{t('rpReleaseBlocked')}</span>
+            <span className="sub">{t(value.restricted ? 'rpReportPrivate' : 'rpReleaseBlocked')}</span>
           ) : (
             <>
+              {value.restricted && <span className="sub">{t('rpReportPrivate')}</span>}
               {value.releasedAt && (
                 <Badge tone="teal" icon="eye">
                   {t('rpReleased')}

@@ -64,6 +64,7 @@ export const reportsLibraryMessages = {
   ],
   rlList: ['Bisherige und geplante E-Mails', 'Past and scheduled e-mails'],
   rlStatePlanned: ['Geplant für {date}', 'Scheduled for {date}'],
+  rlStatePending: ['Im Versand seit {date}', 'Sending since {date}'],
   rlStateSent: ['Gesendet am {date}', 'Sent on {date}'],
   rlStateFailed: ['Nicht gesendet am {date}', 'Not sent on {date}'],
   rlStateCancelled: ['Abgebrochen', 'Cancelled'],
@@ -73,6 +74,20 @@ export const reportsLibraryMessages = {
   ],
   rlFailReport: ['Der Bericht war nicht mehr verfügbar.', 'The report was no longer available.'],
   rlFailRecipients: ['Ein Empfänger war nicht mehr erlaubt.', 'A recipient was no longer allowed.'],
-  rlFailUnavailable: ['Es war kein Mailserver eingerichtet.', 'No mail server was set up.'],
+  rlFailUnavailable: ['Der E-Mail-Versand war nicht eingerichtet.', 'Email was not set up.'],
   rlCancelMail: ['Versand abbrechen', 'Cancel e-mail'],
 } as const satisfies Record<string, readonly [string, string]>
+
+export const mailLabels = {
+  access: 'rlFailAccess',
+  report: 'rlFailReport',
+  recipients: 'rlFailRecipients',
+  unavailable: 'rlFailUnavailable',
+  not_shared: 'rpReportPrivate',
+  limit_reached: 'limit',
+  planned: 'rpMailPlanned',
+  cancelled: 'rlStateCancelled',
+  sent: 'rsSent',
+  pending: 'rsQueued',
+  failed: 'rsFailed',
+} as const

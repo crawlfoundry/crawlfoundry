@@ -1,14 +1,16 @@
 import type { ReactNode } from 'react'
-import { Button, TimeChart } from '@crawlfoundry/ui'
+import { Button, Loading, TimeChart } from '@crawlfoundry/ui'
 import {
   byMove,
   type CompetitorTimeline,
-  type RankingMovers,
   type RankingRow,
   type RankingSummary,
+  type SerpType,
 } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
-import type { Rankings } from './rankings-data.ts'
+import { LoadProblem } from './evidence.tsx'
+import type { Rankings, useCompetitorTimeline, useMovers } from './rankings-data.ts'
+import { serpLabel } from './rankings-serp-types.ts'
 
 export type Metric = 'visibility' | 'position' | 'top10' | 'spread'
 
@@ -56,6 +58,39 @@ export function RowChange({ row }: { row: RankingRow }) {
   return <Delta value={row.change} />
 }
 
+// Where the hit really stands on its result page, with everything counted above it. Four or
+// more elements in between cost it clicks.
+export function VisiblePlace({ row }: { row: RankingRow }) {
+  const { t, locale } = usePage()
+  const { position, absolute, above } = row
+  if (position === null) return <span className="rk-nil">–</span>
+  if (absolute == null)
+    return (
+      <span className="rk-nil" title={t('rkVisibleNone')}>
+        –
+      </span>
+    )
+  const counts = new Map<string, number>()
+  for (const type of above ?? []) if (type !== 'organic') counts.set(type, (counts.get(type) ?? 0) + 1)
+  const names = [...counts].map(([type, count]) => {
+    const name = serpLabel(type as SerpType, t)
+    return count > 1 ? `${count} × ${name}` : name
+  })
+  const low = absolute - position >= 4
+  const text = [
+    t('rkVisibleAt', { place: absolute }),
+    names.length
+      ? t('rkVisibleAbove', { names: new Intl.ListFormat(locale).format(names) })
+      : above && absolute === 1 && t('rkVisibleFirst'),
+    low && names.length > 0 && t('rkVisibleLow'),
+  ]
+  return (
+    <b className={'rk-num' + (low ? ' low' : '')} title={text.filter(Boolean).join(' ')}>
+      {absolute}
+    </b>
+  )
+}
+
 export const dayLabel =
   (locale: string, long = false) =>
   (day: string) =>
@@ -75,20 +110,21 @@ const moverKinds = [
 
 export function MoversCard({
   r,
-  movers,
+  query,
   active,
   filter,
   open,
   limit = 6,
 }: {
   r: Rankings
-  movers: RankingMovers | undefined
+  query: ReturnType<typeof useMovers>
   active: string | undefined
   filter: (kind: 'up' | 'down' | 'new' | 'lost') => void
   open: (rows: RankingRow[], index: number) => void
   limit?: number
 }) {
   const { t, locale } = usePage()
+  const movers = query.data
   const counts = movers ? (r.baseline === 'previous' ? movers.sinceLast : movers.sinceStart) : undefined
   const lists = movers?.lists[r.baseline]
   // The first ones of every kind, so that many losses never hide what improved.
@@ -122,7 +158,11 @@ export function MoversCard({
           </Button>
         ))}
       </div>
-      {rows.length ? (
+      {query.isError ? (
+        <LoadProblem query={query} />
+      ) : !movers ? (
+        <Loading label={t('loading')} />
+      ) : rows.length ? (
         <ul className="rk-list">
           {rows.map((row, i) => (
             <li key={row.id}>
@@ -146,16 +186,17 @@ export function MoversCard({
 export function CompetitorCard({
   r,
   metric,
-  data,
+  query,
   tools,
 }: {
   r: Rankings
   metric: Metric
-  data: CompetitorTimeline | undefined
+  query: ReturnType<typeof useCompetitorTimeline>
   // Replaces the metric note in the head, for example a metric choice.
   tools?: ReactNode
 }) {
   const { t, locale } = usePage()
+  const data = query.data
   const key = metric === 'spread' ? 'visibility' : metric
   const label = { visibility: t('rkVisibility'), position: t('rkPosition'), top10: t('rkTop10') }[key]
   type Day = CompetitorTimeline['own']['points'][number]
@@ -204,13 +245,20 @@ export function CompetitorCard({
       <header className="panel-title">
         <h2>{t('rkCompetitors')}</h2>
         {tools ?? (
-          <span className="sub" title={t(data?.weighted ? 'rkRivalsWeightedHint' : 'rkUnweightedHint')}>
+          <span
+            className="sub"
+            title={data && t(data.weighted ? 'rkRivalsWeightedHint' : 'rkUnweightedHint')}
+          >
             {t('rkSameKeywords', { metric: label })} ·{' '}
-            {t(data?.weighted ? 'rkWeighted' : 'rkUnweighted')}
+            {data ? t(data.weighted ? 'rkWeighted' : 'rkUnweighted') : '–'}
           </span>
         )}
       </header>
-      {own && lines.length > 1 && days.length > 0 ? (
+      {query.isError ? (
+        <LoadProblem query={query} />
+      ) : !data ? (
+        <Loading label={t('loading')} />
+      ) : own && lines.length > 1 && days.length > 0 ? (
         <>
           <div className="rk-rival-chart">
             <TimeChart

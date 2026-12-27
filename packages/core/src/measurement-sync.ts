@@ -37,18 +37,27 @@ const reportOf = (db: Database, actor: Principal, site: WorkspaceId, feature: So
     }),
   )
 
-// null: nothing is connected.
+// null: nothing is connected. The plan of the daily read is for whoever manages the source.
+export async function currentSource(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  feature: SourceFeature,
+) {
+  const { source, providers } = await measurementOf(db).sources.status(actor, site, feature)
+  const found = (await reportOf(db, actor, site, feature)).source
+  return { source: source && found?.id === source.id ? { ...source, found } : null, providers }
+}
 export async function connectedSource(
   db: Database,
   actor: Principal,
   site: WorkspaceId,
   feature: SourceFeature,
 ) {
+  const { source, providers } = await currentSource(db, actor, site, feature)
+  if (!source) return { source, providers }
+  const { id, target, label, restored, failure, fetchedAt, found } = source
   const { sources } = measurementOf(db)
-  const { source, providers } = await sources.status(actor, site, feature)
-  const found = (await reportOf(db, actor, site, feature)).source
-  if (!source || found?.id !== source.id) return { source: null, providers }
-  const { id, target, label, restored, failure, fetchedAt } = source
   const daily = restored ? null : await sources.schedule(actor, site, { action: 'status', feature, id })
   return {
     providers,

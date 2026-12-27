@@ -27,6 +27,7 @@ await test('a person changes the own address with the mailed link', async () => 
       data: {
         email: before,
         password,
+        language: 'de',
         code: await issueCode(t.urls.migrate, t.epoch),
         organization: 'Küste',
       },

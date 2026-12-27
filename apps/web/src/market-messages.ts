@@ -87,8 +87,8 @@ export const marketMessages = {
     'Organic and paid totals with eight position groups and movements in the selected market.',
   ],
   mrHistoryHint: [
-    'Ein Wert je abgeschlossenem Monat ab Oktober 2020. Fehlende Monate bleiben Lücken.',
-    'One value per completed month since October 2020. Missing months remain gaps.',
+    'Für den Jahresvergleich fragen wir bis zu 18 volle Monate ab. Fehlende Monate bleiben leer.',
+    'We request up to 18 complete months for the year-over-year comparison. Missing months stay blank.',
   ],
   mrPagesHint: [
     'Seiten der Domain mit organischen Keywords und geschätztem Traffic.',

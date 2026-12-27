@@ -18,6 +18,7 @@ import {
   domainProfile,
   keywordInsights,
   keywords,
+  serpLookups,
   knowledge,
   type Database,
   type Principal,
@@ -30,6 +31,9 @@ import { finder } from './content-links.ts'
 import { readingMetrics } from './keyword-discovery-sources.ts'
 import { fold } from './keyword-discovery-text.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
+import { newestPage, subjectOf } from './result-pages.ts'
+import type { LookupHit } from './serp-lookups.ts'
+import { trashService } from './trash.ts'
 
 // A briefing gathers what is already stored about one keyword, with source and date. It
 // fetches nothing, buys nothing and writes no text. What is missing is named, so the
@@ -63,13 +67,18 @@ async function storedFigures(tx: Tx, s: Scope, { market, keyword }: Pick<Body, '
     }
     return null
   }
-  return { detail, any: found.length > 0, volume: figure('volume'), intent: figure('intent') }
+  return { id: saved?.id, any: found.length > 0, volume: figure('volume'), intent: figure('intent') }
 }
 
 async function searchResults(tx: Tx, s: Scope, body: Body) {
   const read = await optional(tx, s, 'keywords', async (part) => {
+    const figures = await storedFigures(part, s, body)
+    const subject = subjectOf({ ...body.market, phrase: body.keyword })
+    const results = await newestPage(part, s, subject, figures.id)
     return {
-      ...(await storedFigures(part, s, body)),
+      ...figures,
+      results,
+      hidden: !results && (await serpLookups.withheld(part)),
       // Bought figures that stay in the app. Buying them again would not help.
       withheld: await agentContext.withheldKeywordData(part, s),
     }
@@ -81,14 +90,8 @@ async function searchResults(tx: Tx, s: Scope, body: Body) {
     for (const part of ['volume', 'intent', 'results', 'questions'] as const) gap(part, 'no_right')
     return
   }
-  const { detail, withheld, any, volume, intent } = read.value
-  const results = detail?.results
-  const kept = { metrics: withheld.includes('metrics'), serp: withheld.includes('serp') }
-  const origin = (reading: { observedAt: number; source: string }) => ({
-    at: reading.observedAt,
-    source: reading.source,
-    purchased: reading.source === 'provider',
-  })
+  const { results, withheld, hidden, any, volume, intent } = read.value
+  const kept = { metrics: withheld.includes('metrics'), serp: hidden || withheld.includes('serp') }
   body.volume = volume
   body.intent = intent
   const figures = { volume, intent }
@@ -99,34 +102,36 @@ async function searchResults(tx: Tx, s: Scope, body: Body) {
   }
   // Fetched figures without a volume would come back without one.
   if (!any && !kept.metrics) body.open.push('fetch_metrics')
-  if (results?.kind !== 'serp') {
+  if (!results || results.expired) {
     gap('results', kept.serp ? 'not_shared' : 'not_measured')
     gap('questions', kept.serp ? 'not_shared' : 'not_measured')
     if (!kept.serp) body.open.push('fetch_results')
     return
   }
-  const { value } = results
+  const { at, source, lookup, hits, questions, related, types } = results
+  const origin = { at, source, purchased: lookup !== null || source === 'provider' }
   body.results = {
-    items: value.results
-      .flatMap(({ organic, url, title }) =>
-        organic === null ? [] : [{ position: organic, url: url.slice(0, 1100), title }],
+    items: hits
+      .flatMap(({ position, url, title }: LookupHit) =>
+        url ? [{ position, url: url.slice(0, 1100), title }] : [],
       )
       .slice(0, 20),
-    types: value.types ?? [],
-    ...origin(results),
+    types,
+    ...(lookup && { lookupId: lookup }),
+    ...origin,
   }
-  body.sources.push({ part: 'results', source: results.source, at: results.observedAt })
-  body.related = value.related ?? []
-  if (value.questions?.length) {
-    body.questions = { items: value.questions, ...origin(results) }
-    body.sources.push({ part: 'questions', source: results.source, at: results.observedAt })
+  body.sources.push({ part: 'results', source, at })
+  body.related = related
+  if (questions.length) {
+    body.questions = { items: questions, ...origin }
+    body.sources.push({ part: 'questions', source, at })
     body.open.push('answer_questions')
   } else gap('questions', 'not_delivered')
 }
 
 async function companyFacts(tx: Tx, s: Scope, body: Body) {
   const read = await optional(tx, s, 'knowledge', async (part) => ({
-    facts: await knowledge.facts(part, s),
+    facts: await knowledge.facts(part, s, 100, body.keyword, 'brief'),
     unreviewed: await knowledge.unreviewed(part, s),
   }))
   if (!read) {
@@ -138,6 +143,7 @@ async function companyFacts(tx: Tx, s: Scope, body: Body) {
   // Facts somebody entered for this keyword or one of its questions (content-plan.ts).
   const asked = new Set([body.keyword, ...(body.questions?.items ?? [])].map(normalize))
   const profile: Body['facts'] = []
+  const rules: Body['facts'] = []
   const notes: { row: Body['facts'][number]; rank: number }[] = []
   for (const { id, title, updatedAt, body: value } of facts) {
     const base = { documentId: id, title, at: updatedAt }
@@ -147,21 +153,28 @@ async function companyFacts(tx: Tx, s: Scope, body: Body) {
         if (text) profile.push({ ...base, category, text: text.slice(0, chars), origin: null })
       }
     else {
+      const { category = 'other', content, origin } = value
+      if (category === 'rule' || category === 'tone') {
+        rules.push({ ...base, category, text: content, origin })
+        continue
+      }
       const about = new Set(words([title, ...value.tags, value.content].join(' ')))
       const shared = [...subject].filter((word) => about.has(word)).length
-      const { category = 'other', content, origin } = value
       notes.push({
         row: { ...base, category, text: content.slice(0, chars), origin },
-        // What names the keyword first, then the rules of the client.
-        rank:
-          shared * 2 +
-          Number(category === 'rule') +
-          (category === 'fact' && asked.has(normalize(title)) ? 1000 : 0),
+        rank: shared * 2 + (category === 'fact' && asked.has(normalize(title)) ? 1000 : 0),
       })
     }
   }
   notes.sort((a, b) => b.rank - a.rank || b.row.at - a.row.at)
-  body.facts = [...profile, ...notes.map(({ row }) => row)].slice(0, 30)
+  const slots = 30 - profile.length
+  const reserved = Math.min(Math.floor(slots / 2), notes.filter(({ rank }) => rank > 0).length)
+  const guidance = rules.slice(0, slots - reserved)
+  body.facts = [
+    ...profile,
+    ...guidance,
+    ...notes.slice(0, slots - guidance.length).map(({ row }) => row),
+  ]
   const newest = Math.max(0, ...body.facts.map(({ at }) => at))
   if (newest) body.sources.push({ part: 'facts', source: 'knowledge', at: newest })
   else body.missing.push({ part: 'facts', reason: 'not_measured' })
@@ -298,6 +311,16 @@ export async function createBrief(
   })
   return readBrief(db, actor, workspace, id)
 }
+export function removeBriefTopic(db: Database, actor: Principal, site: WorkspaceId, id: BriefId) {
+  return trashService(db).putFound(actor, site, 'content.brief', async (tx, s) => {
+    const { items } = await content.briefs(tx, s, { limit: 5000, offset: 0 })
+    const selected = items.find((item) => item.briefId === id)
+    if (!selected) throw new Fault('not_found')
+    const topic = normalize(selected.keyword)
+    return items.filter((item) => normalize(item.keyword) === topic).map((item) => item.briefId)
+  })
+}
+
 export function listBriefs(db: Database, actor: Principal, workspace: WorkspaceId, input: BriefsQuery) {
   const query = BriefsQuery.parse(input)
   return moduleQuery('content', db, actor, workspace, ContentBriefs, async (tx, s) => ({

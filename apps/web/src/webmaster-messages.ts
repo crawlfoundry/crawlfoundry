@@ -152,8 +152,8 @@ export const webmasterMessages = {
     'Reports changes to Bing, Yandex, Seznam, Naver and Yep. Google does not take part.',
   ],
   inAbout: [
-    'Lege die Datei in das Hauptverzeichnis deiner Website. Sie zeigt den Suchmaschinen, dass die Meldungen von dir kommen.',
-    'Put the file into the main folder of your website. It shows the search engines that the reports come from you.',
+    'Lege die Datei in das Hauptverzeichnis von {domain}. Sie zeigt den Suchmaschinen, dass die Meldungen von dir kommen.',
+    'Put the file into the main folder of {domain}. It shows the search engines that the reports come from you.',
   ],
   inConnect: ['IndexNow verbinden', 'Connect IndexNow'],
   inCheck: ['Prüfen', 'Check'],
@@ -187,52 +187,22 @@ export const webmasterMessages = {
     'Suchanfragen, Seiten, Index und Links deiner Website bei Bing.',
     'Search queries, pages, index and links of your website at Bing.',
   ],
-  biSetup: ['Auf dieser Installation noch nicht eingerichtet.', 'Not set up on this installation yet.'],
-  biAbout: [
-    'Du meldest dich mit dem Microsoft-Konto an, in dem {domain} bei Bing bestätigt ist. Gelesen wird nur, geändert nichts.',
-    'You sign in with the Microsoft account in which {domain} is verified at Bing. It is only read, nothing is changed.',
-  ],
-  biSignIn: ['Bei Bing anmelden', 'Sign in at Bing'],
   biConnect: ['Bing verbinden', 'Connect Bing'],
   biAgain: ['Neu anmelden', 'Sign in again'],
   biFetched: ['Stand {date}', 'As of {date}'],
-  biAccess: [
-    'Die Anmeldung bei Bing gilt nicht mehr. Melde dich neu an, dann kommen wieder täglich neue Werte.',
-    'The sign-in at Bing is no longer valid. Sign in again, then new values arrive daily again.',
-  ],
   biRefused: [
     'Bing hat den Zugang dieser Installation abgelehnt. Das kann nur der Betreiber beheben. Vorhandene Werte bleiben.',
     'Bing refused the access of this installation. Only the operator can fix that. Existing values stay.',
-  ],
-  biQuota: [
-    'Bing nimmt gerade keine weiteren Abrufe an. Der nächste Versuch folgt von selbst am nächsten Tag.',
-    'Bing takes no further requests right now. The next attempt follows by itself the next day.',
   ],
   biUnavailable: [
     'Bing hat nicht geantwortet. Vorhandene Werte bleiben, der nächste Versuch folgt von selbst am nächsten Tag.',
     'Bing did not answer. Existing values stay, and the next attempt follows by itself the next day.',
   ],
-  biCancelled: ['Du hast die Anmeldung bei Bing abgebrochen.', 'You cancelled the sign-in at Bing.'],
-  biFailed: [
-    'Die Anmeldung bei Bing hat nicht geklappt. Starte sie noch einmal.',
-    'The sign-in at Bing did not work. Start it again.',
-  ],
-  biMissing: [
-    'In diesem Konto ist die Website bei Bing nicht bestätigt. Bestätige sie dort oder nimm ein anderes Konto.',
-    'This account has not verified the website at Bing. Verify it there or use another account.',
-  ],
+  biFailed: ['Starte die Anmeldung bei Bing erneut.', 'Try signing in to Bing again.'],
   prvCrux: ['Chrome-Ladezeiten', 'Chrome loading times'],
-  prvCruxHint: [
-    'Ein kostenloser Google-Schlüssel für die Chrome UX Report API. Er wird in der Google Cloud Console angelegt.',
-    'A free Google key for the Chrome UX Report API. It is created in the Google Cloud console.',
-  ],
   prvBing: ['Bing Webmaster Tools', 'Bing Webmaster Tools'],
-  prvBingHint: [
-    'Ein kostenloser OAuth-Client aus den Bing Webmaster Tools. Ob er stimmt, zeigt die erste Anmeldung.',
-    'A free OAuth client from Bing Webmaster Tools. The first sign-in shows whether it is correct.',
-  ],
-  prvClientId: ['Client-ID', 'Client ID'],
-  prvClientSecret: ['Client-Schlüssel', 'Client secret'],
+  prvGoogle: ['Google-Anmeldung', 'Google sign-in'],
   adUseSpeed: ['Echte Ladezeiten', 'Real loading times'],
   adUseBing: ['Suchzahlen von Bing', 'Search figures from Bing'],
+  adUseGoogle: ['Search Console und Analytics', 'Search Console and Analytics'],
 } as const

@@ -1,12 +1,14 @@
 import { and, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { AuditSummary, RunRetention } from '@crawlfoundry/contracts/audit'
 import { AuditId, UrlId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { AgentArea } from '@crawlfoundry/contracts/agent/common'
 import { recent, recentCtes, withRecent } from './keyword-library.ts'
 import { BriefId, ContentBriefBody, ContentFeatures } from '@crawlfoundry/contracts/agent/content'
 import { Observations, Rule, StructuredType, TechnicalFacts } from '@crawlfoundry/contracts/evidence'
-import { Market, Phrase } from '@crawlfoundry/contracts/keywords'
+import { KeywordId, Market, Phrase } from '@crawlfoundry/contracts/keywords'
 import type { Tx } from './connection.ts'
+import { runIndex } from './audit.ts'
 import type { Scope } from './access.ts'
 import { contentDecisions as d, workspaces as w } from './schema.ts'
 
@@ -50,6 +52,26 @@ export async function basis(tx: Tx, s: Scope) {
   const result = await tx.execute(sql`SELECT data.content_basis(${s.site}) AS id`)
   return AuditId.nullable().parse(result.rows[0]?.id)
 }
+const ContentRun = z.strictObject({
+  summary: AuditSummary.pick({
+    auditId: true,
+    checkedAt: true,
+    pagesChecked: true,
+    coverage: true,
+    source: true,
+  }),
+  ruleVersion: z.int().nullable(),
+  retention: RunRetention,
+})
+export async function inventoryRun(tx: Tx, s: Scope) {
+  if (s.binding.startsWith('run:')) {
+    const { rows } = await tx.execute(sql`SELECT data.agent_content_run(${s.site}) AS value`)
+    const run = ContentRun.nullable().parse(rows[0]?.value)
+    return run ? { ...run, available: run.retention !== 'none' } : undefined
+  }
+  const id = await basis(tx, s)
+  return id ? (await runIndex(tx, s, id))[0] : undefined
+}
 const { language, lix, claims, cited } = ContentFeatures.shape
 const Reading = z
   .strictObject({
@@ -81,13 +103,25 @@ export async function scores(tx: Tx, s: Scope, audit: AuditId, page?: UrlId) {
 }
 
 const url = z.string().nullable()
-const Target = z.object({ phrase: Phrase, target: url, landing: url, figures: z.unknown() })
+const Target = z.object({
+  keywordId: KeywordId,
+  market: Market,
+  phrase: Phrase,
+  target: url,
+  landing: url,
+  figures: z.unknown(),
+})
 export type Target = z.infer<typeof Target>
 export async function targets(tx: Tx, s: Scope) {
   const result = await tx.execute(sql`${withRecent(recentCtes(s, {}))}
-    SELECT k.phrase,k.target_page AS target,(p.latest).url AS landing,
+    SELECT k.id AS "keywordId",jsonb_build_object('market',k.market,'language',k.language,
+      'device',k.device,'location',nullif(k.location,''),'engine',k.engine) AS market,
+      k.phrase,k.target_page AS target,(p.latest).url AS landing,
       CASE WHEN m.other_scale THEN jsonb_set(m.value,'{difficulty}','null') ELSE m.value END AS figures
-    FROM data.keyword k ${recent(s, {})} WHERE k.workspace_id=${s.site} ORDER BY k.id`)
+    FROM data.keyword k ${recent(s, {})}
+    JOIN app.workspace w ON w.id=k.workspace_id WHERE k.workspace_id=${s.site}
+    ORDER BY (k.market=w.market AND k.language=w.language) DESC,
+      (k.location='') DESC,(k.device='desktop') DESC,k.id`)
   return z.array(Target).parse(result.rows)
 }
 
@@ -152,10 +186,20 @@ const Briefs = z.strictObject({
 export async function briefs(
   tx: Tx,
   s: Scope,
-  { keyword = '', limit, offset }: { keyword?: string | undefined; limit: number; offset: number },
+  {
+    keyword = '',
+    limit,
+    offset,
+    latest = false,
+  }: {
+    keyword?: string | undefined
+    limit: number
+    offset: number
+    latest?: boolean | undefined
+  },
 ) {
   const result = await tx.execute(
-    sql`SELECT data.list_briefs(${s.site},nullif(${keyword},''),${limit}::integer,${offset}::integer) AS value`,
+    sql`SELECT data.list_briefs(${s.site},nullif(${keyword},''),${limit}::integer,${offset}::integer,${latest}) AS value`,
   )
   return Briefs.parse(result.rows[0]?.value)
 }

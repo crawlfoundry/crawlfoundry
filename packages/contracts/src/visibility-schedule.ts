@@ -86,6 +86,7 @@ export const VisibilityGap = z
   .enum([
     'limit',
     'provider_limit',
+    'price_changed',
     'balance',
     'busy',
     'access',
@@ -177,6 +178,7 @@ export const VisibilityOverview = z.strictObject({
       provider: VisibilityProvider,
       days: z.int().positive(),
       remaining: z.int().positive(),
+      reason: z.enum(['price_changed', 'prices_unavailable']).optional(),
       nextAt: instant.nullable(),
     }),
   ),

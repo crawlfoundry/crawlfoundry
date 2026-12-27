@@ -16,14 +16,14 @@ const component = `
   import {PlaceField} from './place-field.tsx'
   const root=createRoot(document.getElementById('root'))
   let key=0
-  function App({locale='de',theme='light'}) {
+  function App({locale='de',theme='light',operator=false}) {
     const [place,setPlace]=useState(null)
     document.documentElement.lang=locale
     document.documentElement.dataset.theme=theme
     const ask=(url,init)=>fetch(url,init).then(r=>r.json())
     const client={places:(q)=>ask('/places?'+new URLSearchParams(q)),
       requestPlaces:(market)=>ask('/places',{method:'POST',body:market})}
-    const page={locale,t:translator(locale),client,generation:1,
+    const page={locale,t:translator(locale),client,generation:1,data:{directory:{operator}},
       site:{workspaceId:'${site}',accessRevision:'a',domain:'example.org',canStart:true}}
     return <PageContext.Provider value={page}><main><h1>Test</h1>
       <PlaceField market="DE" service="volume" value={place} change={setPlace}/>
@@ -146,6 +146,17 @@ await test('a place is found by keyboard and every reason for a missing list is 
     await page.getByRole('button', { name: 'Erneut versuchen' }).click()
     await page.getByText('Ortsliste wird geladen').waitFor()
     assert.equal(requests, 2)
+
+    // Refused by the supplier: only who runs the installation can settle it there.
+    const access = page.getByRole('link', { name: 'Zugang beim Anbieter prüfen' })
+    volume = list({ state: 'failed', reason: 'account', usable: false, retryAt: null })
+    await show()
+    await page.getByRole('button', { name: 'Erneut versuchen' }).waitFor()
+    assert.equal(await access.count(), 0)
+    await show({ operator: true })
+    assert.equal(await access.getAttribute('href'), 'https://app.dataforseo.com/api-access')
+    assert.equal(await access.getAttribute('title'), 'DataForSEO')
+    await accessibility(page)
 
     service = 'stopped'
     volume = list({ state: 'requested', usable: false })

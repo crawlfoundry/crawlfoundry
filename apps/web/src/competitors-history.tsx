@@ -1,3 +1,4 @@
+import { defaultHistoryMonths } from '@crawlfoundry/contracts/market-reports'
 import { Button, Segments } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
@@ -8,7 +9,7 @@ import { FetchButton, changeOf, dayList, seriesOf, useSpan, type Shared } from '
 // The history of the pool as one chart: a line per domain, the own website on
 // top. Visibility comes from the own measurement per day, traffic, keywords and
 // paid traffic from the monthly market history, referring domains from the link
-// history. Months: the last twelve, more when the period is longer.
+// history. Show the full default window or the longer selected period.
 
 export type HistoryMetric = 'visibility' | MonthMetric
 const metrics: HistoryMetric[] = ['visibility', 'traffic', 'keywords', 'paid', 'domains']
@@ -26,7 +27,8 @@ export function historyData(shared: Shared, sides: Side[], metric: HistoryMetric
     }
   }
   const series = sides.map((side) => monthSeries(shared.figures.get(side.host), metric))
-  const keep = Math.max(12, Math.ceil(shared.months))
+  const module = metric === 'domains' ? 'linkHistory' : 'history'
+  const keep = Math.max(defaultHistoryMonths[module], Math.ceil(shared.months))
   const months = [...new Set(series.flatMap((s) => [...s.keys()]))].sort().slice(-keep)
   return {
     points: months,
@@ -148,18 +150,20 @@ export function History({ shared }: { shared: Shared }) {
                   <Mark side={l.side} />
                   <bdi title={l.side.host}>{l.side.own ? t('caYou') : shortHost(l.side.host)}</bdi>
                   <b>{last === undefined ? '–' : format(last)}</b>
-                  {change !== undefined && last !== undefined && (
-                    <Delta
-                      value={change}
-                      text={
-                        metric === 'visibility'
+                  <Delta
+                    value={change}
+                    text={
+                      change === undefined || last === undefined
+                        ? '–'
+                        : metric === 'visibility'
                           ? fmt.signed(change, 1)
-                          : fmt.signed(
-                              last - change ? Math.round((change / (last - change)) * 100) : 0,
-                            ) + ' %'
-                      }
-                    />
-                  )}
+                          : last === change
+                            ? last
+                              ? t('caGrowthNew')
+                              : '–'
+                            : fmt.signed(Math.round((change / (last - change)) * 100)) + ' %'
+                    }
+                  />
                 </span>
               )
             })}

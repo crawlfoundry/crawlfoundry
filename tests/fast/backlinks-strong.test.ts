@@ -5,6 +5,7 @@ import { backlinkReport, filterDomains } from '@crawlfoundry/contracts/backlink-
 import { BacklinkTableQuery } from '@crawlfoundry/contracts/backlinks'
 import { windowEnding } from '@crawlfoundry/contracts/monitoring'
 import { dayMs, readView, type Read } from '../../packages/core/src/backlinks-analysis.ts'
+import { redirectFinder } from '../../packages/core/src/page-matches.ts'
 import { readTable } from '../../packages/core/src/backlinks.ts'
 
 const workspaceId = WorkspaceId.parse('10000000-0000-4000-8000-000000000001')
@@ -141,4 +142,145 @@ await test('the free check lists strong domains from 60 and rates them as before
     ['a.example', 'b.example'],
   )
   assert.deepEqual([report.strength.strong, report.strength.rating], [4, 'medium'])
+})
+
+const singleList = (size: number): Read['data']['links'][number] => ({
+  domain,
+  market,
+  date: now,
+  origin: 'snapshot',
+  source: 'sample',
+  kind: 'marketLinks',
+  partial: false,
+  gone: [],
+  held: size,
+  links: Array.from({ length: size }, (_, i) => ({
+    from: 'https://other.example/' + i,
+    to: 'https://garten.example/missing',
+    status: 404,
+    first: null,
+    lost: null,
+    anchor: null,
+    follow: null,
+  })),
+})
+
+await test('a folder alone, a different site and tied paths do not identify a redirect', () => {
+  const site = 'https://garten.example'
+  const find = redirectFinder([site + '/shop/rosen', site + '/blog/rosen', site + '/pflege'])
+  assert.equal(find(site + '/rosen'), undefined)
+  assert.equal(find(site + '/shop/tulpen'), undefined)
+  assert.equal(find('https://fremd.example/alt/pflege'), undefined)
+  assert.equal(find(site + '/alt/pflege'), site + '/pflege')
+  assert.equal(find(site + '/pflege'), undefined)
+  const unique = redirectFinder([site + '/airride-nachruesten/'])
+  assert.equal(unique(site + '/airride/'), site + '/airride-nachruesten/')
+})
+
+await test('redirects keep the host, short folders and regional language', () => {
+  const site = 'https://garten.example'
+  for (const folder of ['de', 'de-at', 'x', '42']) {
+    const target = site + '/' + folder + '/rosen'
+    const find = redirectFinder([target])
+    assert.equal(find(site + '/' + folder + '/rosen-alt'), target)
+    for (const other of ['en', 'de-ch', 'at-de', 'y', '24', 'archiv'])
+      assert.equal(find(site + '/' + other + '/rosen-alt'), undefined)
+    assert.equal(find(site + '/rosen-alt'), undefined)
+    assert.equal(find('https://www.garten.example/' + folder + '/rosen-alt'), undefined)
+    assert.equal(find('https://shop.garten.example/' + folder + '/rosen-alt'), undefined)
+  }
+})
+
+await test('reported broken links without a status count in both the step and the page filter', () => {
+  const url = 'https://garten.example/alt'
+  const rows = [
+    { url, links: 2, broken: 2 },
+    { url: url + '-leer', links: 0, status: 404 },
+    { url: url + '-neu', links: 3, status: 200 },
+  ]
+  const from = data({ linkPages: [saved(now, { type: 'linkPages', rows })] })
+  const pages = readTable({
+    ...read(now, from),
+    workspaceId,
+    query: BacklinkTableQuery.parse({ domain, span: 30, table: 'pages', filter: 'broken' }),
+  })
+  assert.ok(pages.table === 'pages')
+  assert.deepEqual(
+    pages.rows.map((row) => row.url),
+    [url],
+  )
+  assert.deepEqual(
+    view(now, from).steps.find((step) => step.id === 'broken'),
+    {
+      id: 'broken',
+      count: pages.total,
+      detail: 2,
+    },
+  )
+})
+
+await test('without a page report the broken step and the list group active links by target', () => {
+  const from = { ...empty, links: [singleList(2)] }
+  const pages = readTable({
+    ...read(now, from),
+    workspaceId,
+    query: BacklinkTableQuery.parse({ domain, span: 30, table: 'pages', filter: 'broken' }),
+  })
+  assert.ok(pages.table === 'pages')
+  assert.equal(pages.rows[0]?.broken, 2)
+  const domains = readTable({
+    ...read(now, { ...data({ referrers: [referrers(now, { other: 600 })] }), links: [singleList(3)] }),
+    workspaceId,
+    query: BacklinkTableQuery.parse({ domain, span: 30, table: 'domains' }),
+  })
+  assert.ok(domains.table === 'domains')
+  assert.equal(domains.rows[0]?.broken, 3)
+  assert.deepEqual(view(now, from).steps, [{ id: 'broken', count: 1, detail: 2 }])
+  assert.deepEqual(
+    pages.rows.map((row) => [row.status, row.links]),
+    [[404, 2]],
+  )
+})
+
+await test('a change series ends the day before purchase, even in a newer daily chart', () => {
+  const changes = (date: string) =>
+    view(
+      now,
+      data({
+        linkChanges: [{ ...saved(date, { type: 'linkChanges' as const, rows: [] }), total: 90 }],
+      }),
+    )
+  assert.equal(changes(earlier).changes, null)
+  const partial = changes(day(now, -5))
+  assert.equal(partial.changes?.until, day(now, -6))
+  assert.equal(partial.course?.points.at(-1)?.newLinks, null)
+  assert.equal(partial.course?.points.at(-6)?.newLinks, 0)
+})
+
+await test('a domain with unknown follow state has no nofollow count in a folder', () => {
+  const result = readTable({
+    ...read(now, { ...empty, links: [singleList(1)] }),
+    workspaceId,
+    query: BacklinkTableQuery.parse({
+      domain,
+      span: 30,
+      table: 'domains',
+      target: { scope: 'page', path: '/missing' },
+    }),
+  })
+  assert.ok(result.table === 'domains')
+  assert.equal(result.rows[0]?.nofollow, null)
+})
+
+await test('an absent supplier rank does not enter the weakest band', () => {
+  const list = singleList(1)
+  list.links[0]!.authority = { name: 'rank', value: 0, max: 1000 }
+  const result = readTable({
+    ...read(now, { ...empty, links: [list] }),
+    workspaceId,
+    query: BacklinkTableQuery.parse({ domain, span: 30, table: 'links' }),
+  })
+  assert.ok(result.table === 'links')
+  assert.equal(result.rows[0]?.authority, null)
+  assert.equal(result.groups?.bands[0], 0)
 })

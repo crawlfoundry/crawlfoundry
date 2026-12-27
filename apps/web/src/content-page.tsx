@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { UrlId } from '@crawlfoundry/contracts/access'
+import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
 import { ScorePart, type Opportunity, type StepAction } from '@crawlfoundry/contracts/agent/content'
 import { ActionMenu, Button, Icon, Loading, Notice, PageHeader, urlPath } from '@crawlfoundry/ui'
 import { useContentActions, useContentRights } from './content-actions.ts'
@@ -35,7 +35,7 @@ export function ContentPage({ pageId, back }: { pageId: UrlId; back: () => void 
   const actions = useContentActions()
   const scoreQuery = usePageScore(pageId)
   const list = useOpportunities({ scope: 'all', pageId, limit: 1 })
-  const insight = usePageInsight(pageId)
+  const insight = usePageInsight(pageId, scoreQuery.data?.auditId)
   const source = useSearchSource()
   const score = scoreQuery.data
   const row = list.data?.items[0]
@@ -105,7 +105,7 @@ export function ContentPage({ pageId, back }: { pageId: UrlId; back: () => void 
                           id: 'plan',
                           label: t('coPlan'),
                           icon: 'plus' as const,
-                          act: () => actions.plan([{ pageId }]),
+                          act: () => actions.plan(pageId),
                         },
                       ]
                     : []),
@@ -125,7 +125,7 @@ export function ContentPage({ pageId, back }: { pageId: UrlId; back: () => void 
                     icon: 'audit',
                     act: () =>
                       openSite(site, '/audit', {
-                        ...{ ansicht: 'urls', report: site.latest?.auditId, url: pageId },
+                        ...{ ansicht: 'urls', report: score.auditId, url: pageId },
                         auditDetail: 'findings',
                       }),
                   },
@@ -179,9 +179,8 @@ export function ContentPage({ pageId, back }: { pageId: UrlId; back: () => void 
 }
 
 // What the last audits kept about this page. Without them only the proofs of the score are left.
-function usePageInsight(pageId: UrlId): Insight | undefined {
-  const { client, site } = usePage()
-  const auditId = site.latest?.auditId
+function usePageInsight(pageId: UrlId, auditId: AuditId | undefined): Insight | undefined {
+  const { client } = usePage()
   const query = useSiteQuery(
     ['content-insight', auditId, pageId],
     async (signal) => {

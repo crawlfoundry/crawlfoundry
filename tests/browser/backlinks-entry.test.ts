@@ -107,10 +107,19 @@ await test('backlinks: empty start, own sources, Search Console import, earlier 
     .getByRole('button', { name: 'Datei aus der Search Console importieren' })
     .click()
   await dialog.getByText('Top verweisende Websites').waitFor()
+  await dialog
+    .locator('.bl3-drop input')
+    .first()
+    .setInputFiles({
+      name: 'large.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.alloc(4_000_001),
+    })
+  await dialog.getByText(/Größer als 4 MB – large.csv/).waitFor()
   // One file per slot, each recognised by its columns.
   for (const [part, text] of [
     ['-Top-verweisende-Websites-', sites],
-    ['-Neueste-Links-', latest],
+    ['-Neueste-Links-', latest + 'bad address,12.12.2026\n'],
     ['-Top-verlinkte-Seiten-', pagesFile],
   ] as const) {
     const count = await dialog.locator('.bl3-file').count()
@@ -124,6 +133,8 @@ await test('backlinks: empty start, own sources, Search Console import, earlier 
       })
     await dialog.locator('.bl3-file').nth(count).waitFor()
   }
+  await dialog.getByText(/2 übernommen · 1 ausgelassen/).waitFor()
+  await dialog.getByText(/4 übernommen · 0 ausgelassen/).waitFor()
   await dialog.getByText('passt').waitFor()
   await dialog.getByText(/\+\d+ neue Domains/).waitFor()
   await dialog.getByText('Neue Domain').first().waitFor()
@@ -144,7 +155,7 @@ await test('backlinks: empty start, own sources, Search Console import, earlier 
     fresh.rows.map((r) => [r.domain, r.origins, r.authority, r.linksFrom]),
     [['neu-zwei.example', ['search'], null, 'search']],
   )
-  // A repeated import of the same day replaces the state.
+  // A second file replaces only its own part of the day.
   const again = SearchLinkReceipt.parse(
     await (
       await api('search-import', {
@@ -157,6 +168,20 @@ await test('backlinks: empty start, own sources, Search Console import, earlier 
     ).json(),
   )
   assert.equal(again.added, 0)
+  assert.equal(again.domains, 2)
+  const onlyPages = SearchLinkReceipt.parse(
+    await (
+      await api('search-import', {
+        date: today,
+        preview: false,
+        sites: [],
+        links: [],
+        pages: [{ url: 'https://' + own.domain + '/new', links: 1, domains: 1 }],
+      })
+    ).json(),
+  )
+  assert.equal(onlyPages.domains, known.length + 3)
+  assert.equal(onlyPages.links, 2)
 
   // The list knows the source of every domain. The bar of a source filters it.
   await page.getByRole('navigation', { name: 'Backlinks' }).getByText('Links', { exact: true }).click()

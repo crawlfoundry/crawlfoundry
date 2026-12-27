@@ -1,10 +1,12 @@
+import { researchDevice } from '@crawlfoundry/contracts/keyword-discovery'
+import { rankingSeries } from './keyword-library.ts'
 import { searchPosition } from './search-position.ts'
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
-import { KeywordLocal } from '@crawlfoundry/contracts/keywords'
+import { KeywordLocal, type LinkStrength, MetricDetails } from '@crawlfoundry/contracts/keywords'
 import { ofRun } from './discovery-tasks.ts'
 import { researched } from './supplier-ideas.ts'
 import { candidateState, localRow } from './keyword-local.ts'
@@ -192,9 +194,18 @@ export async function upsertCandidates(
   let inserted = 0
   let changed = false
   const sources = sql`ARRAY(SELECT DISTINCT v FROM unnest(c.sources||i.sources) v ORDER BY v)`
-  const provenance = sql`(SELECT coalesce(jsonb_agg(e ORDER BY e),'[]'::jsonb)
-    FROM (SELECT e FROM jsonb_array_elements(c.provenance||i.provenance) WITH ORDINALITY AS p(e,n)
-      GROUP BY e ORDER BY min(n) LIMIT 12) l)`
+  // Reserve space for every origin before fitting optional competitor pages into 8 KiB.
+  const origins = (
+    input: SQL,
+  ) => sql`(SELECT coalesce(jsonb_agg(DISTINCT value ORDER BY value),'[]'::jsonb)
+    FROM (SELECT CASE WHEN sum(octet_length(base::text)+2) OVER ()
+        + sum(octet_length(e::text)-octet_length(base::text)) OVER (ORDER BY first_seen) <= 8192
+      THEN e ELSE base END AS value
+      FROM (SELECT e,min(n) AS first_seen,
+        CASE WHEN e->>'source'='competitor' THEN e-'page'-'position' ELSE e END AS base
+        FROM jsonb_array_elements(${input}) WITH ORDINALITY AS p(e,n)
+        GROUP BY e ORDER BY min(n) LIMIT 12) limited) bounded)`
+  const provenance = origins(sql`c.provenance||i.provenance`)
   for (let i = 0; i < rows.length; i += 500) {
     const batch = rows.slice(i, i + 500)
     const result = await tx.execute(sql`WITH input AS (
@@ -210,7 +221,7 @@ export async function upsertCandidates(
     INSERT INTO data.discovery_candidate(run_id,workspace_id,key,phrase,words,question,sources,provenance,created_at)
     SELECT ${run},${site},key,phrase,words,question,
       ARRAY(SELECT DISTINCT v FROM unnest(sources) v ORDER BY v),
-      (SELECT coalesce(jsonb_agg(DISTINCT e ORDER BY e),'[]'::jsonb) FROM jsonb_array_elements(provenance) e),
+      ${origins(sql`provenance`)},
       ${now} FROM fresh ON CONFLICT DO NOTHING RETURNING 1)
     SELECT count(*)::int AS inserted,EXISTS(SELECT FROM merged) AS merged FROM added`)
     inserted += z.int().parse(result.rows[0]?.inserted)
@@ -219,7 +230,26 @@ export async function upsertCandidates(
   return { inserted, changed: changed || inserted > 0 }
 }
 
-const metricColumns = sql`m.volume,m.difficulty,m.competition,m.cpc_minor,m.cpc_currency,m.intent,m.trend,m.measured_at,m.supplier`
+// A later part of the same order may have delivered the stronger spelling.
+export async function alignSpellings(
+  tx: Tx,
+  site: string,
+  run: RunRow,
+  rows: CandidateInput[],
+  order: string,
+  startedAt: number,
+) {
+  const spellings = rows.map(({ key, phrase }) => ({ key, phrase }))
+  await tx.execute(sql`UPDATE data.discovery_candidate c SET phrase=m.phrase
+    FROM jsonb_to_recordset(${JSON.stringify(spellings)}::jsonb) AS i(key text,phrase text)
+    JOIN data.discovery_metric m ON m.workspace_id=${site} AND m.market=${run.market} AND m.language=${run.language}
+      AND m.key=i.key AND m.phrase=i.phrase
+    WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND c.key=i.key AND c.phrase<>m.phrase
+      AND c.created_at>=${startedAt} AND c.provenance @> ${JSON.stringify([{ order }])}::jsonb`)
+}
+
+const metricColumns = sql`m.volume,m.difficulty,m.competition,m.cpc_minor,m.cpc_currency,m.intent,m.trend,
+  m.measured_at,m.fetched_at,m.supplier,m.serp_links,m.additional_intents`
 // A lookup by the full key for every candidate. A fresh run has no planner
 // statistics yet, and a plain join then scans all metrics of the market per
 // candidate. LIMIT 1 keeps the lookup from being flattened into that join.
@@ -271,7 +301,10 @@ const CandidateRow = z.object({
   intent: z.string().nullable(),
   trend: z.array(z.object({ month: z.string(), volume: z.number() })).nullable(),
   measured_at: z.coerce.number().nullable(),
+  fetched_at: z.coerce.number().nullable(),
   supplier: DataSupplier.nullish(),
+  serp_links: MetricDetails.serpLinks.nullable().catch(null),
+  additional_intents: MetricDetails.additionalIntents.nullable().catch(null),
   opportunity: z.coerce.number().int().nullable(),
   local: KeywordLocal.optional(),
 })
@@ -281,10 +314,11 @@ const candidateColumns = sql`c.key,c.phrase,c.words,c.question,c.sources,c.prove
 
 type Range = { min?: number | undefined; max?: number | undefined } | undefined
 export type CandidateFilter = {
-  tab: 'all' | 'questions' | 'fanout' | 'new' | 'easy' | 'volume'
+  tab: 'all' | 'questions' | 'fanout' | 'new' | 'easy' | 'volume' | 'chances'
   sort: keyof typeof sorts
   desc: boolean
   volume?: Range
+  trend?: Range
   difficulty?: Range
   cpc?: Range
   words?: Range
@@ -317,9 +351,26 @@ function within(column: SQL, range: Range) {
     range.max === undefined ? sql`` : sql` AND ${column}<=${range.max}`
   })`
 }
+// Match trendChange before paging, including Math.round for negative halves.
+function trendJoin(q: CandidateFilter) {
+  if (!q.trend && q.sort !== 'trend') return sql``
+  const series = q.place === undefined ? sql`m.trend` : sql`lv.trend`
+  return sql` LEFT JOIN LATERAL (
+    SELECT floor((last_volume-first_volume)/nullif(first_volume,0)*100+0.5) AS change
+    FROM (SELECT (${series} -> -1->>'volume')::float8 AS last_volume,
+      (array_agg((point->>'volume')::float8 ORDER BY point->>'month',n) FILTER (
+        WHERE (point->>'month')::date IN ((${series} -> -1->>'month')::date-interval '12 months',
+          (${series} -> -1->>'month')::date-interval '11 months')))[1] AS first_volume
+      FROM jsonb_array_elements(${series}) WITH ORDINALITY AS points(point,n)) compared
+  ) yoy ON true`
+}
+function trendColumn(q: CandidateFilter) {
+  return q.sort === 'trend' ? sql`,yoy.change AS trend_change` : sql``
+}
 function filters(q: CandidateFilter) {
   const parts: SQL[] = [
     within(sql`m.volume`, q.volume),
+    within(sql`yoy.change`, q.trend),
     within(sql`m.difficulty`, q.difficulty),
     within(sql`m.cpc_minor`, q.cpc),
     within(sql`c.words`, q.words),
@@ -349,8 +400,13 @@ const tabs = {
   new: sql`NOT f.saved`,
   easy: sql`(f.difficulty IS NOT NULL AND f.difficulty<30)`,
   volume: sql`(f.volume IS NOT NULL AND f.volume>=100)`,
+  // As the table shows the place: rounded.
+  chances: sql`(f.position IS NOT NULL AND round(f.position) BETWEEN 4 AND 20)`,
 }
+const ownClicks = sql`(SELECT max((e->>'clicks')::numeric) FROM jsonb_array_elements(c.provenance) e
+  WHERE e->>'source'='search_console') AS own_clicks`
 const sorts = {
+  trend: sql`f.trend_change`,
   volume: sql`f.volume`,
   difficulty: sql`f.difficulty`,
   cpc: sql`f.cpc_minor`,
@@ -358,6 +414,7 @@ const sorts = {
   words: sql`f.words`,
   opportunity: sql`f.opportunity`,
   position: sql`f.position`,
+  clicks: sql`f.own_clicks`,
   created: sql`f.created_at`,
   local: sql`f.lv_volume`,
   localCpc: sql`f.lv_cpc`,
@@ -368,8 +425,8 @@ function order(q: CandidateFilter) {
   return sql`(${column}) IS NULL,${column} ${q.desc ? sql`DESC` : sql`ASC`},f.key COLLATE "C"`
 }
 function filtered(site: string, run: RunRow, q: CandidateFilter) {
-  return sql`SELECT ${candidateColumns}${localColumns(q)}${localRow(q, candidateState)}
-    FROM data.discovery_item c ${metricJoin(run)}${localJoin(run, q)}
+  return sql`SELECT ${candidateColumns},${ownClicks}${trendColumn(q)}${localColumns(q)}${localRow(q, candidateState)}
+    FROM data.discovery_item c ${metricJoin(run)}${localJoin(run, q)}${trendJoin(q)}
     WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND ${filters(q)}`
 }
 
@@ -383,6 +440,7 @@ const Facets = z.object({
     new: z.coerce.number().int(),
     easy: z.coerce.number().int(),
     volume: z.coerce.number().int(),
+    chances: z.coerce.number().int(),
   }),
   sources: z.record(z.string(), z.coerce.number().int()),
   intents: z.record(z.string(), z.coerce.number().int()),
@@ -404,9 +462,9 @@ export async function candidatePage(
   // full rows are read for the keys of the page alone.
   const result = await tx.execute(sql`WITH f AS MATERIALIZED (SELECT c.key,c.phrase,c.words,c.question,
       c.sources,c.saved,c.terms,c.created_at,c.position,m.volume,m.difficulty,m.cpc_minor,m.intent,
-      ${opportunitySql} AS opportunity,
+      ${opportunitySql} AS opportunity,${ownClicks}${trendColumn(q)},
       ARRAY(SELECT DISTINCT e->>'order' FROM jsonb_array_elements(c.provenance) e WHERE e ? 'order') AS orders${localColumns(q)}
-      FROM data.discovery_item c ${metricJoin(run)}${localJoin(run, q)}
+      FROM data.discovery_item c ${metricJoin(run)}${localJoin(run, q)}${trendJoin(q)}
       WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND ${filters(q)}),
     p AS (SELECT f.key,row_number() OVER (ORDER BY ${order(q)}) AS ord FROM f WHERE ${tabs[q.tab]}
       ORDER BY ord LIMIT ${q.pageSize} OFFSET ${offset})
@@ -422,7 +480,8 @@ export async function candidatePage(
       } AS local,
       (SELECT jsonb_build_object('all',count(*),'questions',count(*) FILTER (WHERE ${tabs.questions}),
         'fanout',count(*) FILTER (WHERE ${tabs.fanout}),'new',count(*) FILTER (WHERE ${tabs.new}),
-        'easy',count(*) FILTER (WHERE ${tabs.easy}),'volume',count(*) FILTER (WHERE ${tabs.volume})) FROM f) AS tabs,
+        'easy',count(*) FILTER (WHERE ${tabs.easy}),'volume',count(*) FILTER (WHERE ${tabs.volume}),
+        'chances',count(*) FILTER (WHERE ${tabs.chances})) FROM f) AS tabs,
       (SELECT coalesce(jsonb_object_agg(x.source,x.n),'{}'::jsonb) FROM
         (SELECT s AS source,count(*) AS n FROM f,unnest(f.sources) s GROUP BY s) x) AS sources,
       (SELECT coalesce(jsonb_object_agg(x.intent,x.n),'{}'::jsonb) FROM
@@ -486,15 +545,23 @@ export async function relatedCandidates(
 // Stored rankings of the saved keyword with this phrase in the run's market,
 // newest first. Search Console has no stored series per query here.
 export async function positionHistory(tx: Tx, site: string, run: RunRow, normalized: string) {
-  const result = await tx.execute(sql`SELECT p.observed_at,p.position
-    FROM data.keyword k CROSS JOIN LATERAL data.keyword_positions(${site},ARRAY[k.id],NULL,NULL,30) p
+  const selected = sql`SELECT k.id FROM data.keyword k
     WHERE k.workspace_id=${site} AND k.normalized=${normalized} AND k.market=${run.market}
-      AND k.language=${run.language} AND k.location='' AND p.position IS NOT NULL
-    ORDER BY p.observed_at DESC LIMIT 30`)
+      AND k.language=${run.language} AND k.location='' AND k.engine='google'
+      AND k.device=${researchDevice}`
+  const result = await tx.execute(sql`SELECT p.observed_at,p.position
+    FROM (${rankingSeries(site, undefined, undefined, selected)}) p WHERE p.position IS NOT NULL
+    ORDER BY p.observed_at DESC,(p.source='provider') DESC LIMIT 30`)
   return z
     .array(z.object({ observed_at: z.coerce.number(), position: z.coerce.number() }))
     .parse(result.rows)
 }
+// Count every occupied slot, including candidates hidden from this caller.
+export async function discoverySize(tx: Tx, run: string) {
+  const { rows } = await tx.execute(sql`SELECT data.discovery_size(${run}) AS used`)
+  return z.int().parse(rows[0]?.used)
+}
+
 // Keys and phrases of a run, for quotes and with the hidden ones for the enrichment.
 const Basic = z.object({ key: z.string(), phrase: z.string() })
 export async function candidateKeys(tx: Tx, site: string, run: string, hidden = false) {
@@ -679,8 +746,10 @@ export type MetricInput = {
   competition: number | null
   cpc: { minor: number; currency: string } | null
   intent: string | null
+  serpLinks?: LinkStrength
   trend: { month: string; volume: number }[]
   measuredAt: number
+  fetchedAt?: number
 }
 // A program does not see every stored figure, so it only adds missing ones (onlyMissing).
 export async function upsertMetrics(
@@ -714,45 +783,43 @@ export async function upsertMetrics(
       cpc_currency: r.cpc?.currency ?? null,
     }))
     const result = await tx.execute(sql`INSERT INTO data.discovery_metric AS m
-      (workspace_id,market,language,key,phrase,volume,difficulty,competition,cpc_minor,cpc_currency,intent,trend,measured_at)
+      (workspace_id,market,language,key,phrase,volume,difficulty,competition,cpc_minor,cpc_currency,intent,
+        trend,measured_at,fetched_at,serp_links)
       SELECT ${site},${market},${language},key,phrase,volume,difficulty,competition,cpc_minor,cpc_currency,intent,
-        coalesce(trend,'[]'::jsonb),"measuredAt"
+        coalesce(trend,'[]'::jsonb),"measuredAt",coalesce("fetchedAt","measuredAt"),"serpLinks"
       FROM jsonb_to_recordset(${JSON.stringify(batch)}::jsonb) AS x(key text,phrase text,volume bigint,
-        difficulty smallint,competition smallint,cpc_minor int,cpc_currency text,intent text,trend jsonb,"measuredAt" bigint)
+        difficulty smallint,competition smallint,cpc_minor int,cpc_currency text,intent text,trend jsonb,
+        "measuredAt" bigint,"fetchedAt" bigint,"serpLinks" jsonb)
       ON CONFLICT (workspace_id,market,language,key) ${
         onlyMissing
           ? sql`DO NOTHING`
-          : sql`DO UPDATE SET phrase=excluded.phrase,volume=excluded.volume,
-        difficulty=excluded.difficulty,competition=excluded.competition,cpc_minor=excluded.cpc_minor,
-        cpc_currency=excluded.cpc_currency,intent=excluded.intent,trend=excluded.trend,measured_at=excluded.measured_at
-      WHERE (m.measured_at,coalesce(m.volume,-1))<=(excluded.measured_at,coalesce(excluded.volume,-1))
-        AND (m.phrase,m.volume,m.difficulty,m.competition,m.cpc_minor,m.cpc_currency,m.intent,m.trend,m.measured_at)
-          IS DISTINCT FROM (excluded.phrase,excluded.volume,excluded.difficulty,excluded.competition,
-            excluded.cpc_minor,excluded.cpc_currency,excluded.intent,excluded.trend,excluded.measured_at)`
+          : sql`DO UPDATE SET fetched_at=greatest(m.fetched_at,m.measured_at,excluded.fetched_at),
+        (phrase,volume,difficulty,competition,cpc_minor,cpc_currency,intent,trend,measured_at,serp_links)=(
+          SELECT (v.r).phrase,(v.r).volume,(v.r).difficulty,(v.r).competition,(v.r).cpc_minor,
+            (v.r).cpc_currency,(v.r).intent,(v.r).trend,(v.r).measured_at,coalesce((v.r).serp_links,m.serp_links)
+          FROM (SELECT CASE WHEN (m.measured_at,coalesce(m.volume,-1))>(excluded.measured_at,coalesce(excluded.volume,-1))
+            THEN m ELSE excluded END AS r) v)
+      WHERE coalesce(m.fetched_at,m.measured_at)<excluded.fetched_at
+         OR ((m.measured_at,coalesce(m.volume,-1))<=(excluded.measured_at,coalesce(excluded.volume,-1))
+           AND (m.phrase,m.volume,m.difficulty,m.competition,m.cpc_minor,m.cpc_currency,m.intent,m.trend,m.measured_at,m.serp_links)
+             IS DISTINCT FROM (excluded.phrase,excluded.volume,excluded.difficulty,excluded.competition,
+               excluded.cpc_minor,excluded.cpc_currency,excluded.intent,excluded.trend,excluded.measured_at,
+               coalesce(excluded.serp_links,m.serp_links)))`
       }`)
     changed ||= (result.rowCount ?? 0) > 0
   }
   return changed
 }
-export async function measuredSince(
-  tx: Tx,
-  site: string,
-  market: string,
-  language: string,
-  keys: readonly string[],
-  since: number,
-) {
-  if (!keys.length) return new Set<string>()
-  const result = await tx.execute(sql`SELECT key FROM data.discovery_metric WHERE workspace_id=${site}
-    AND market=${market} AND language=${language} AND measured_at>=${since} AND key=ANY(${sql.param([...keys])}::text[])
-    UNION SELECT key FROM data.supplier_idea WHERE workspace_id=${site} AND volume IS NOT NULL
-    AND market=${market} AND language=${language} AND measured_at>=${since} AND key=ANY(${sql.param([...keys])}::text[])`)
-  return new Set(
-    z
-      .array(z.object({ key: z.string() }))
-      .parse(result.rows)
-      .map((r) => r.key),
-  )
+export async function metricTimes(tx: Tx, site: string, run: RunRow, keys: string[]) {
+  if (!keys.length) return new Map<string, number>()
+  const wanted = sql`workspace_id=${site} AND market=${run.market} AND language=${run.language}
+    AND key=ANY(${sql.param(keys)}::text[])`
+  const { rows } = await tx.execute(sql`SELECT key,max(fetched_at) AS at FROM (
+      SELECT key,coalesce(fetched_at,measured_at) AS fetched_at FROM data.discovery_metric WHERE ${wanted}
+      UNION ALL SELECT key,measured_at FROM data.supplier_idea WHERE ${wanted} AND volume IS NOT NULL
+    ) measurements GROUP BY key`)
+  const times = z.array(z.object({ key: z.string(), at: z.coerce.number() })).parse(rows)
+  return new Map(times.map((r) => [r.key, r.at]))
 }
 // Search volumes of folded phrases in the market of a run.
 export async function volumes(tx: Tx, site: string, run: RunRow, keys: readonly string[]) {

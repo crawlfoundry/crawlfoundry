@@ -11,8 +11,10 @@ import {
   type WantedProfiles,
 } from './business-profile-load.tsx'
 import { Comparison, NextSteps, RatingCard, Topics } from './business-profile-cards.tsx'
+import { ProfileWindow, type ComparedStep } from './business-profile-window.tsx'
 import type { Chosen, Saved } from './business-profiles-data.ts'
 import { Reviews } from './business-reviews.tsx'
+import { RequestError } from './api-response.ts'
 import { usePage, type Search } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
 import { dayText, useEvaluations, useReload } from './evaluations-api.ts'
@@ -27,7 +29,7 @@ type Window = { kind: 'load'; wanted: WantedProfiles } | { kind: 'rivals' } | { 
 
 // The own listing on Google Maps beside the neighbours, what to do next for it and its reviews.
 export function BusinessProfiles() {
-  const { t, locale, site, search, go, path } = usePage()
+  const { t, site, search, go, path } = usePage()
   const api = useEvaluations()
   const reload = useReload()
   const tabs = useAreaTabs()
@@ -90,17 +92,46 @@ export function BusinessProfiles() {
         }
         actions={<MapsPlan />}
       />
-      {query.isError ? (
+      {asked.business && query.error instanceof RequestError && query.error.code === 'not_found' ? (
+        <EmptyState
+          state="start"
+          backdrop={
+            <GhostTable label={t('lpCompare')} columns={[t('lpProperty'), t('lpBusiness')]} rows={8} />
+          }
+          title={t('lpGone')}
+          action={
+            <Button
+              onClick={() =>
+                change({
+                  lpBusiness: undefined,
+                  lpAgainst: undefined,
+                  lpShow: undefined,
+                  lpText: undefined,
+                })
+              }
+            >
+              {t('lpBack')}
+            </Button>
+          }
+        />
+      ) : query.isError ? (
         <LoadProblem query={query} />
       ) : !data ? (
         <Loading label={t('loading')} />
       ) : !chosen || chosen.measuredAt === null || !chosen.known ? (
-        <Nothing
-          chosen={chosen}
-          running={running}
-          pick={() => setOpen({ kind: 'add' })}
-          load={() => load()}
-        />
+        <>
+          <Nothing
+            chosen={chosen}
+            running={running}
+            pick={() => setOpen({ kind: 'add' })}
+            load={() => load()}
+          />
+          {chosen?.reviews && (
+            <div className="lp-bottom">
+              <Reviews chosen={chosen} change={change} load={undefined} />
+            </div>
+          )}
+        </>
       ) : (
         <Board
           data={data}
@@ -114,15 +145,7 @@ export function BusinessProfiles() {
           }
         />
       )}
-      {data?.measuredAt && chosen?.known && (
-        <p className="sub lp-as-of">
-          {t('lpAsOf', {
-            date: dayText(chosen.measuredAt ?? data.measuredAt, locale),
-            votes: t('lpCount', { count: chosen.votes ?? 0 }),
-            stored: chosen.reviews?.stored ?? 0,
-          })}
-        </p>
-      )}
+      {chosen?.known && <ProfileDates chosen={chosen} />}
       <OrderLines watch={watch} />
       {open?.kind === 'add' && (
         <AddBusiness
@@ -171,6 +194,25 @@ export function BusinessProfiles() {
   )
 }
 
+function ProfileDates({ chosen }: { chosen: Chosen }) {
+  const { t, locale } = usePage()
+  const { measuredAt, votes, votesAt, ratingAt, reviews } = chosen
+  if (measuredAt === null) return null
+  return (
+    <p className="sub lp-as-of">
+      {t('lpAsOf', {
+        date: dayText(measuredAt, locale),
+        votes: votes === null ? '–' : t('lpCount', { count: votes }),
+        stored: reviews?.stored ?? 0,
+      })}
+      {ratingAt &&
+        ratingAt !== measuredAt &&
+        ' ' + t('lpRatingDate', { date: dayText(ratingAt, locale) })}
+      {votesAt && votesAt !== measuredAt && ' ' + t('lpVotesDate', { date: dayText(votesAt, locale) })}
+    </p>
+  )
+}
+
 const shownIds = (data: ProfileBoard | undefined) =>
   data?.chosen
     ? [
@@ -197,6 +239,7 @@ function Board({
 }) {
   const { search } = usePage()
   const reviews = useRef<HTMLDivElement>(null)
+  const [step, compare] = useState<ComparedStep>()
   // What was asked for stands further down.
   const show = (patch: Partial<Search>) => {
     change(patch)
@@ -206,13 +249,19 @@ function Board({
     <>
       <div className="lp-top">
         <RatingCard chosen={chosen} />
-        <Comparison chosen={chosen} against={data.against} choose={choose} />
+        <Comparison
+          chosen={chosen}
+          against={data.against}
+          attributes={data.comparedAttributes}
+          choose={choose}
+        />
       </div>
       <div className="lp-middle">
         <NextSteps
           chosen={chosen}
           steps={data.steps}
           show={(which) => show({ lpShow: which === 'open' ? undefined : which, lpText: undefined })}
+          compare={compare}
         />
         <Topics
           chosen={chosen}
@@ -230,6 +279,7 @@ function Board({
       <div ref={reviews} className="lp-bottom">
         <Reviews chosen={chosen} change={change} load={load} />
       </div>
+      {step && <ProfileWindow {...{ step, data, chosen }} close={() => compare(undefined)} />}
     </>
   )
 }

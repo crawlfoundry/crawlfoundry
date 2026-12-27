@@ -12,9 +12,13 @@ export const researched = (
   site: string | SQL,
   { market, language }: { market: string | SQL; language: string | SQL },
   key: SQL,
-) => sql`SELECT * FROM (SELECT volume,difficulty,competition,cpc_minor,cpc_currency,intent,trend,measured_at,NULL::text AS supplier
+) => sql`SELECT volume,difficulty,competition,cpc_minor,cpc_currency,intent,trend,measured_at,supplier,
+      serp_links,additional_intents,max(received) OVER () AS fetched_at
+    FROM (SELECT volume,difficulty,competition,cpc_minor,cpc_currency,intent,trend,measured_at,NULL::text AS supplier,
+        serp_links,NULL::text[] AS additional_intents,coalesce(fetched_at,measured_at) AS received
       FROM data.discovery_metric WHERE workspace_id=${site} AND market=${market} AND language=${language} AND key=${key}
-    UNION ALL SELECT volume,difficulty,competition,NULL,NULL,intent,trend,measured_at,supplier
+    UNION ALL SELECT volume,difficulty,competition,NULL::int,NULL::text,intent,trend,measured_at,supplier,
+        NULL::jsonb,additional_intents,CASE WHEN volume IS NOT NULL THEN measured_at END
       FROM data.supplier_idea WHERE workspace_id=${site} AND market=${market} AND language=${language} AND key=${key}) either
     ORDER BY volume IS NULL,CASE WHEN supplier IS NOT NULL THEN supplier IS DISTINCT FROM (SELECT app.leading_supplier(${site},'keywordMetrics'))
       ELSE false END,supplier NULLS LAST LIMIT 1`

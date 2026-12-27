@@ -114,7 +114,6 @@ export const changeReportMessages = {
     'Google erlaubt {limit} Prüfungen je Tag, sie sind für heute verbraucht.',
     'Google allows {limit} checks per day, none are left today.',
   ],
-  cwConnect: ['Search Console verbinden', 'Connect Search Console'],
   cwTask: ['Aufgabe öffnen', 'Open the task'],
   cwNoMatch: ['Hier ist nichts mehr offen.', 'Nothing is open here.'],
   cwEmpty: ['Noch keine Änderung live', 'No change is live yet'],

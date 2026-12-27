@@ -14,7 +14,7 @@ export const searchBesideMessages = {
   sbSide_all: ['Alle', 'All'],
   sbSide_bing: ['Bei Bing weiter vorn', 'Ahead at Bing'],
   sbSide_google: ['Bei Google weiter vorn', 'Ahead at Google'],
-  sbSide_only: ['Nur bei Bing', 'Bing only'],
+  sbSide_only: ['Von Google nicht genannt', 'Not reported by Google'],
   sbAt: ['{column} bei {engine}', '{column} at {engine}'],
   sbPlace: ['Platz {value}', 'Place {value}'],
   sbScale: ['Platz 1 bis 20', 'Place 1 to 20'],
@@ -34,9 +34,10 @@ export const searchBesideMessages = {
   ],
   sbNoCourse: ['Dazu ist kein Verlauf gespeichert.', 'No course is stored for this.'],
   sbFootGoogle: ['Google: {range}.', 'Google: {range}.'],
-  sbFootBing: [
-    'Bing: {range}, Suchanfragen und Seiten in ganzen Wochen.',
-    'Bing: {range}, queries and pages in whole weeks.',
+  sbFootBing: ['Der Bing-Verlauf zeigt {range}.', 'The Bing chart covers {range}.'],
+  sbFootWeeks: [
+    'Bing liefert Suchanfragen und Seiten für ganze Wochen vom {from} bis einschließlich {to}.',
+    'Bing reports queries and pages in whole weeks from {from} through {to}.',
   ],
   sbFootNever: ['Die Zahlen beider werden nie addiert.', 'The figures of both are never added up.'],
 } as const

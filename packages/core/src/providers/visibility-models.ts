@@ -1,3 +1,5 @@
+import type { providerSettings } from '@crawlfoundry/database'
+import { usedRequestUsd } from '../agent-model-catalog.ts'
 import { z } from 'zod'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { VisibilityOffer, type VisibilityProvider } from '@crawlfoundry/contracts/visibility'
@@ -26,7 +28,22 @@ export type ProviderModelSpec = {
 // Standard text endpoints only. https://openrouter.ai/openai/gpt-5.2
 // max_price limits USD per million tokens, not the total number of input
 // tokens. Include the whole context even for short queries with Exa results.
+export type StoredTariff = providerSettings.MeasurementTariff
+export type WithTariffs = { tariffs?: Record<string, StoredTariff> }
+export const tariffAge = 14 * 86400000
+export function currentTariff(stored: StoredTariff | undefined, now = Date.now()) {
+  return stored && now - stored.fetchedAt <= tariffAge ? stored : undefined
+}
+export function typicalPrice(t: StoredTariff) {
+  return decimal(
+    units(t.searchUsd) + units(usedRequestUsd(t.price, { inputTokens: 1000, outputTokens: 500 })),
+  )
+}
+
 type RouterTariff = {
+  host?: string
+  release?: string
+  searchUsd?: string
   context: number
   prompt: number
   completion: number
@@ -36,6 +53,7 @@ type RouterTariff = {
   // Long-context tiers and cache writes can exceed the list price.
   worstInput?: string
   worstOutput?: string
+  reasoningUsd?: string
   // The model searches by itself, once per request, at this fee. No Exa plugin.
   nativeSearchUsd?: string
 }
@@ -116,7 +134,25 @@ const routerTariffs = new Map<string, RouterTariff>([
   ],
 ])
 
-export function openRouterTariff(model: string): Readonly<RouterTariff> | undefined {
+export function openRouterTariff(model: string, t?: StoredTariff): Readonly<RouterTariff> | undefined {
+  if (t) {
+    if (t.price.model !== model) return undefined
+    return {
+      context: t.context,
+      prompt: Number(t.price.inputUsdPer1M),
+      completion: Number(t.price.outputUsdPer1M),
+      endpoint: t.endpoint,
+      host: t.host,
+      release: t.price.release,
+      snapshot: '',
+      estimatedUsd: typicalPrice(t),
+      worstInput: t.worstInput,
+      worstOutput: t.worstOutput,
+      ...(t.reasoningUsd && { reasoningUsd: t.reasoningUsd }),
+      searchUsd: t.searchUsd,
+      ...(model === 'perplexity/sonar' && { nativeSearchUsd: t.searchUsd }),
+    }
+  }
   return routerTariffs.get(model)
 }
 export const openRouterSearchUsd = (model: string) =>
@@ -133,13 +169,18 @@ export function openRouterMaximumUsd(
   model: string,
   outputTokens: number,
   webSearch: boolean,
+  stored?: StoredTariff,
 ): string | null {
-  const tariff = openRouterTariff(model)
+  const tariff = openRouterTariff(model, stored)
   if (!tariff || !Number.isInteger(outputTokens) || outputTokens < 128 || outputTokens > 2048)
     return null
   const input = BigInt(tariff.context) * units(tariff.worstInput ?? String(tariff.prompt))
   const output = BigInt(outputTokens) * units(tariff.worstOutput ?? String(tariff.completion))
-  return decimal((input + output) / 1_000_000n + (webSearch ? units(openRouterSearchUsd(model)) : 0n))
+  return decimal(
+    (input + output + 999_999n) / 1_000_000n +
+      units(tariff.reasoningUsd ?? '0') +
+      (webSearch || tariff.nativeSearchUsd ? units(tariff.searchUsd ?? openRouterSearchUsd(model)) : 0n),
+  )
 }
 
 export const VISIBILITY_MODEL_DEFAULTS = {
@@ -303,20 +344,51 @@ const MODEL_TOKEN_RATES: Record<
     cachedInputUsdPer1M: '0.01',
     outputUsdPer1M: '0.40',
   },
-  'gemini-3.8-flash': { inputUsdPer1M: '0.75', cachedInputUsdPer1M: '0.075', outputUsdPer1M: '3.75' },
+  'gemini-3.8-flash': {
+    inputUsdPer1M: '0.75',
+    cachedInputUsdPer1M: '0.075',
+    outputUsdPer1M: '3.75',
+  },
   'perplexity/hydra-1-flash': {
     inputUsdPer1M: '0.15',
     cachedInputUsdPer1M: '0.03',
     outputUsdPer1M: '0.50',
   },
-  'perplexity/sonar': { inputUsdPer1M: '0.25', cachedInputUsdPer1M: '0.0625', outputUsdPer1M: '2.50' },
-  'claude-sonnet-5-6': { inputUsdPer1M: '2.00', cachedInputUsdPer1M: '0.10', outputUsdPer1M: '10.00' },
-  'claude-sonnet-5-5': { inputUsdPer1M: '2.00', cachedInputUsdPer1M: '0.10', outputUsdPer1M: '10.00' },
-  'claude-haiku-5-5': { inputUsdPer1M: '0.10', cachedInputUsdPer1M: '0.01', outputUsdPer1M: '0.50' },
-  'claude-opus-5-6': { inputUsdPer1M: '4.00', cachedInputUsdPer1M: '0.20', outputUsdPer1M: '20.00' },
-  'claude-opus-5-5': { inputUsdPer1M: '4.00', cachedInputUsdPer1M: '0.20', outputUsdPer1M: '20.00' },
+  'perplexity/sonar': {
+    inputUsdPer1M: '0.25',
+    cachedInputUsdPer1M: '0.0625',
+    outputUsdPer1M: '2.50',
+  },
+  'claude-sonnet-5-6': {
+    inputUsdPer1M: '2.00',
+    cachedInputUsdPer1M: '0.10',
+    outputUsdPer1M: '10.00',
+  },
+  'claude-sonnet-5-5': {
+    inputUsdPer1M: '2.00',
+    cachedInputUsdPer1M: '0.10',
+    outputUsdPer1M: '10.00',
+  },
+  'claude-haiku-5-5': {
+    inputUsdPer1M: '0.10',
+    cachedInputUsdPer1M: '0.01',
+    outputUsdPer1M: '0.50',
+  },
+  'claude-opus-5-6': {
+    inputUsdPer1M: '4.00',
+    cachedInputUsdPer1M: '0.20',
+    outputUsdPer1M: '20.00',
+  },
+  'claude-opus-5-5': {
+    inputUsdPer1M: '4.00',
+    cachedInputUsdPer1M: '0.20',
+    outputUsdPer1M: '20.00',
+  },
 }
 
+export const visibilityModelIds = () => [
+  ...new Set([...Object.keys(MODEL_TOKEN_RATES), ...routerTariffs.keys()]),
+]
 export const hasTokenRates = (model: string) => Object.hasOwn(MODEL_TOKEN_RATES, model)
 
 export const ModelId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_./:-]{0,99}$/)
@@ -324,8 +396,9 @@ export const DEFAULT_EUR_PER_USD = '0.92'
 
 const MILLION = 1_000_000n
 
-function searchFeeUsd(provider: VisibilityProvider, model: string) {
-  if (provider === 'gemini' && model !== 'gemini-2.5-flash-lite') return '0.014'
+export const boundedGemini = (model: string) => /^gemini-2\.5-flash(?:-lite)?(?:-\d+)?$/.test(model)
+export function searchFeeUsd(provider: VisibilityProvider, model: string) {
+  if (provider === 'gemini' && !boundedGemini(model.replace(/^google\//, ''))) return '0.014'
   return provider === 'openrouter'
     ? openRouterSearchUsd(model)
     : VISIBILITY_MODEL_DEFAULTS[provider].unitFeeUsd
@@ -341,7 +414,17 @@ export function computeUsageUsd(
     outputTokens?: number
     searchCalls?: number
   },
+  tariff?: StoredTariff,
 ): string {
+  if (tariff) {
+    const usd = usedRequestUsd(tariff.price, {
+      inputTokens: counts.inputTokens ?? 0,
+      outputTokens: counts.outputTokens ?? 0,
+      cacheReadTokens: counts.cachedInputTokens,
+      cacheWriteTokens: counts.cacheWriteTokens,
+    })
+    return decimal(units(usd) + BigInt(counts.searchCalls ?? 0) * units(tariff.searchUsd))
+  }
   const spec = VISIBILITY_MODEL_DEFAULTS[provider]
   const rates = MODEL_TOKEN_RATES[model] ?? spec
   const uncachedInput = Math.max(0, (counts.inputTokens ?? 0) - (counts.cachedInputTokens ?? 0))
@@ -366,7 +449,25 @@ export function computeUsageUsd(
 // https://developers.openai.com/api/docs/guides/prompt-caching
 export const openAiInputLimit = (webSearch: boolean) => (webSearch ? 128 * 1024 : 0) + 8192
 
-export function openAiMaximumUsd(model: string, outputTokens: number, webSearch: boolean) {
+export function storedMaximum(t: StoredTariff, input: number, output: number, searches: number) {
+  return decimal(
+    (BigInt(input) * units(t.worstInput) + BigInt(output) * units(t.worstOutput) + MILLION - 1n) /
+      MILLION +
+      BigInt(searches) * units(t.searchUsd),
+  )
+}
+export function openAiMaximumUsd(
+  model: string,
+  outputTokens: number,
+  webSearch: boolean,
+  tariff?: StoredTariff,
+) {
+  if (tariff) {
+    const maximum = storedMaximum(tariff, openAiInputLimit(webSearch), outputTokens, webSearch ? 1 : 0)
+    return units(maximum) > units(VISIBILITY_MODEL_DEFAULTS.openai.maximumUsd)
+      ? maximum
+      : VISIBILITY_MODEL_DEFAULTS.openai.maximumUsd
+  }
   if (!['gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'].includes(model)) return null
   const inputTokens = openAiInputLimit(webSearch)
   const worst = computeUsageUsd('openai', model, {
@@ -434,6 +535,7 @@ export function buildProviderOffer(params: {
   eurPerUsd?: string | null
   priceVersion?: number | null
   validUntil?: number | null | undefined
+  searchUsd?: string | undefined
   profileInput: unknown
   // The installation operator's own key. Same rule as a direct DataForSEO account.
   payer?: 'operator'
@@ -512,7 +614,9 @@ export function buildProviderOffer(params: {
     estimatedUsd,
     maximumUsd,
     eurPerUsd,
-    unitFeeUsd: webSearch ? searchFeeUsd(params.account ?? params.provider, model) : null,
+    unitFeeUsd: webSearch
+      ? (params.searchUsd ?? searchFeeUsd(params.account ?? params.provider, model))
+      : null,
     priceVersion: pv,
     ...(params.validUntil != null && { validUntil: params.validUntil }),
     outputTokens,

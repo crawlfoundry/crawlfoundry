@@ -11,6 +11,7 @@ import { ProviderResult } from '@crawlfoundry/contracts/provider-settings'
 import { local, type Local } from '../../tools/local.ts'
 import { expectProblem, login, readHeaders } from '../client.ts'
 import { priceReply } from '../dataforseo-rates.ts'
+import { modelProbe } from '../visibility-model.ts'
 
 async function person(t: Local, profile: string) {
   const root = t.origin + '/api/v1'
@@ -50,6 +51,8 @@ await test('header balance', async (suite) => {
   let left = 48.139
   await using t = await local({
     worker: false,
+    // Saving checks the login for free, apart from the balance counted below.
+    providers: { externalSend: modelProbe },
     discovery: {
       send: {
         dataforseo: ({ method, url }) => {

@@ -107,6 +107,36 @@ await test('Sales: purchase limit of the operator, limits and settlement', async
       ])
     ).supplyCents
 
+  await suite.test(
+    'the database checks both sides of the Connect text price before reserving',
+    async () => {
+      const offer = {
+        supplier: 'openrouter',
+        externalUsd: '1',
+        eurPerUsd: '0.9',
+        priceVersion: 2,
+        maximumCents: 126,
+      }
+      const order = (price: number, supply: number, maximumCents = price) =>
+        app(undefined, 'billing.connect_sale_open($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)', [
+          a.gid,
+          a.installation,
+          a.key,
+          randomUUID(),
+          hash('text'),
+          'text',
+          'openrouter',
+          hash('account'),
+          { ...offer, maximumCents },
+          price,
+          supply,
+        ])
+      for (const result of [await order(125, 90), await order(126, 89), await order(126, 90, 125)])
+        assert.deepEqual(result, { state: 'refused', reason: 'price' })
+      assert.deepEqual(await order(126, 90), { state: 'refused', reason: 'closed' })
+      assert.deepEqual(await wallet(), start)
+    },
+  )
   await suite.test('nothing is sold without a recorded amount', async () => {
     assert.equal(await left(a), 0)
     assert.deepEqual(await warn(), [{ percent: 0, used_cents: 0, limit_cents: 0 }])
@@ -314,5 +344,74 @@ await test('Sales: purchase limit of the operator, limits and settlement', async
       refused,
     )
     await admin.query('ROLLBACK')
+  })
+  await suite.test(
+    'closing a sale ignores damaged answers and keeps the original counters',
+    async () => {
+      await limit(1000000)
+      await admin.query(
+        `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,evidence_hash,starts_at,created_at)
+      VALUES($1,'connect','openrouter',$2,ARRAY['agent'],ARRAY['wallet','connect','app','export'],'agent-test',$3,1,billing.now_ms())`,
+        [epoch, hash('account'), hash('proof')],
+      )
+      const op = randomUUID()
+      const caller = [a.gid, a.installation, a.key, op]
+      const offer = {
+        supplier: 'openrouter',
+        externalUsd: '0.1',
+        eurPerUsd: '1',
+        priceVersion: 2,
+        maximumCents: 14,
+        agentHash: hash('agent'),
+      }
+      const sale = await app<{ saleId: string }>(
+        undefined,
+        'billing.connect_sale_open($1,$2,$3,$4,$5,$6,$7,$8,$9,14,10)',
+        [...caller, hash('order'), 'agent', 'openrouter', hash('account'), offer],
+      )
+      assert.ok(sale.saleId)
+      await app(undefined, "billing.connect_part_open($1,$2,$3,$4,1,$5,'agent/turn','{}',0.1)", [
+        ...caller,
+        hash('turn'),
+      ])
+      const keep = (n: number) =>
+        app(undefined, "billing.connect_agent_part_close($1,1,0.01,'[]',$2,$3,5)", [
+          sale.saleId,
+          JSON.stringify({ text: 'Done' }),
+          n,
+        ])
+      assert.equal(await keep(30), true)
+      assert.equal(await keep(90), false)
+      await app(undefined, 'billing.connect_part_read($1,$2,$3,$4,1)', caller)
+      await admin.query('UPDATE billing.connect_part SET answer=$2 WHERE sale_id=$1 AND n=1', [
+        sale.saleId,
+        JSON.stringify({ text: 'bad\0' }),
+      ])
+      assert.equal(
+        await app(undefined, "billing.connect_sale_close($1,'completed',2,1,0.01,false,'{}')", [
+          sale.saleId,
+        ]),
+        true,
+      )
+      const result = await app<{ agent: object }>(
+        undefined,
+        'billing.connect_sale_state($1,$2,$3,$4)',
+        caller,
+      )
+      assert.partialDeepStrictEqual(result.agent, { inputTokens: 30, outputTokens: 5, chargedCents: 2 })
+    },
+  )
+  await suite.test('unsettled sales rotate past a full batch of failures', async () => {
+    await admin.query(
+      `INSERT INTO billing.connect_sale(id,grant_id,operation_id,fingerprint,maximum,exposure,sent_at,touched_at,state,product,supplier,account_hash,offer)
+      SELECT gen_random_uuid(),$1,gen_random_uuid(),$2,14,10,n,n,'sent','organic','dataforseo',$2,'{}'
+      FROM generate_series(1,51) n`,
+      [a.gid, hash('expired')],
+    )
+    const due = async () =>
+      (await app<{ saleId: string }[]>(undefined, 'billing.connect_sales_due()')).map((s) => s.saleId)
+    const first = await due()
+    assert.equal(first.length, 50)
+    assert.equal(new Set([...first, ...(await due())]).size, 51)
   })
 })

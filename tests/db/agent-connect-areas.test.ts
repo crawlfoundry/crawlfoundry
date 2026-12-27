@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { PreviewedSchedule } from '@crawlfoundry/contracts/agent/automation'
 import { Purchase, PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { base, closed, connectShop, refused } from '../connect-shop.ts'
+import { clock } from '../keyword-supplier.ts'
 
 const cents = ({ items }: PurchasePreview) =>
   100 *
@@ -15,7 +16,8 @@ const cents = ({ items }: PurchasePreview) =>
 
 await test('a program buys figures for a research through Connect', async (suite) => {
   await using stack = new AsyncDisposableStack()
-  const t = await connectShop(stack, ['api', 'mcp'])
+  const metricDate = clock(-45 * 86_400_000)
+  const t = await connectShop(stack, ['api', 'mcp'], metricDate)
   const { linked } = t
   const program = await t.program('mcp')
   const started = await t.server.call(program, 'research_start', {
@@ -46,7 +48,17 @@ await test('a program buys figures for a research through Connect', async (suite
       assert.ok(after.balance < before.balance && after.balance >= before.balance - offer.maximumCents)
       assert.equal(after.reserved, 0)
       assert.equal((await linked.sale(runs[0] ?? assert.fail())).state, 'completed')
-      assert.equal(t.data(PurchasePreview, await ask(wish)).state, 'nothing_to_buy')
+      const again = t.data(PurchasePreview, await ask(wish))
+      assert.equal(again.state, 'nothing_to_buy')
+      assert.deepEqual([again.previewId, again.maximumCents, again.items], [null, 0, []])
+      if (wish.data === 'metrics') {
+        const measured = new Date(metricDate).toISOString()
+        assert.deepEqual(again.reused, {
+          count: offer.items[0]?.quantity,
+          oldestAt: measured,
+          newestAt: measured,
+        })
+      }
     })
   await suite.test('the program reads them as long as the agreement lasts', async () => {
     const read = async () => {

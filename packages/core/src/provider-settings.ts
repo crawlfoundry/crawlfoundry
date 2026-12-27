@@ -1,55 +1,84 @@
-import { hkdfSync } from 'node:crypto'
 import { z } from 'zod'
 import {
   AiProviderKind,
   AiSettings,
-  AutocompleteSettings,
-  BingSettings,
-  DataForSeoSettings,
   ProgramConsentInput,
   ProviderKind,
   ProviderSettingsInput,
+  RendererInactive,
   RemoveProviderSettings,
-  SeRankingSettings,
   TestProviderSettings,
   consentWording,
   type ProviderResult,
   type ProviderSettings,
   type ProviderTest,
-  type ProviderTestOutcome,
   type ServiceMode,
+  type SignInProvider,
 } from '@crawlfoundry/contracts/provider-settings'
 import {
   connectInstallation,
+  installation,
   providerSettings as store,
+  suggestions,
   type Database,
   type Principal,
 } from '@crawlfoundry/database'
 import { marketProviders } from '@crawlfoundry/database/market-wait'
-import { Fault, ProviderError } from './fault.ts'
+import { Fault } from './fault.ts'
+import { requireSuggestions, suggestionTransport } from './suggestions.ts'
+import type { GoogleConfig } from '@crawlfoundry/contracts/google'
+import { callbackFor, checkClient, revisionFor, validCallback } from './sign-in.ts'
 import { digest } from './digest.ts'
-import { openSealed, seal } from './sources.ts'
-import { AutocompleteConfig, autocomplete } from './providers/autocomplete.ts'
+import type { AutocompleteConfig } from './providers/autocomplete.ts'
 import { isLinkLogin, LinkSecret } from './connect-relay/account.ts'
-import { installationAccount, nativeConfig } from './providers/dataforseo-config.ts'
+import { installationAccount, keywordRates, nativeConfig } from './providers/dataforseo-config.ts'
 import type { AppAccount } from './providers/visibility-app.ts'
 export type { AppAccount }
-import { apiRoot } from './providers/dataforseo-products.ts'
 import { MarketSupplier, supplierScope } from './providers/market-supplier.ts'
 import { checkAccount } from './providers/check-account.ts'
-import { seRankingBalance, seRankingHttp } from './providers/seranking.ts'
-import { chromeHistory } from './providers/chrome-ux.ts'
-import { keywordRates } from './providers/dataforseo-config.ts'
-import { ProviderResponse, providerHttp, type Transport } from './providers/provider-http.ts'
+import { operator, setupService } from './provider-setup.ts'
+import { checkNewKey, checkProvider, probeProvider, validKey } from './provider-check.ts'
+export { probeProvider }
+import {
+  candidateProfile,
+  installationKeys,
+  nil,
+  openLinkKey,
+  openProfile,
+  prepareSetting,
+  sealsSame,
+  type DataForSeoProfile,
+  type InstallationProfile,
+  type ProviderScope,
+} from './provider-profile.ts'
+export {
+  agentKey,
+  agentKeyMode,
+  openLinkKey,
+  openProfile,
+  providerKey,
+  sealLinkKey,
+  sealRankingKey,
+} from './provider-profile.ts'
+export type {
+  AiProfile,
+  DataForSeoProfile,
+  InstallationProfile,
+  ProviderScope,
+  SeRankingProfile,
+} from './provider-profile.ts'
+import type { Transport } from './providers/provider-http.ts'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { rateScope } from './keyword-quote.ts'
 import { logError, logEvent } from './log.ts'
 import { marketServiceState } from './market-service.ts'
-import type {
-  InstallationVisibility,
-  LinkedAnswers,
-  VisibilityMeter,
-} from './providers/visibility-providers.ts'
+import type { InstallationVisibility, VisibilityMeter } from './providers/visibility-providers.ts'
+import {
+  checkSelection,
+  modelList,
+  modelTransport,
+  refreshModels,
+} from './providers/provider-model-lists.ts'
 import { DEFAULT_EUR_PER_USD, VISIBILITY_MODEL_DEFAULTS } from './providers/visibility-models.ts'
 
 // The standard model and rate for a new AI provider setting.
@@ -58,178 +87,7 @@ export const standardModels = Object.fromEntries(
 ) as Record<AiProviderKind, string>
 export const standardEurPerUsd = DEFAULT_EUR_PER_USD
 
-// A separate key for installation provider secrets, derived like the mail key.
-export function providerKey(connectionKey: Buffer) {
-  return Buffer.from(hkdfSync('sha256', connectionKey, '', 'crawl-foundry/providers/v1', 32))
-}
-// An opt-in sibling of the provider key. The market worker cannot derive it.
-export function agentKeyMode() {
-  return z.enum(['shared', 'isolated']).parse(process.env.CF_AGENT_KEY_MODE ?? 'shared')
-}
-export function agentKey(connectionKey: Buffer) {
-  return agentKeyMode() === 'isolated'
-    ? Buffer.from(hkdfSync('sha256', connectionKey, '', 'crawl-foundry/agent-openrouter/v1', 32))
-    : providerKey(connectionKey)
-}
-type ProfileKeys = Buffer | { providerKey?: Buffer; agentKey: Buffer }
-function installationKeys(connectionKey: Buffer): ProfileKeys {
-  const key = providerKey(connectionKey)
-  return agentKeyMode() === 'isolated' ? { providerKey: key, agentKey: agentKey(connectionKey) } : key
-}
-// The sealed secret is bound to its kind and account. Moving it to another
-// kind, login or gateway address fails authentication when it is opened.
-function credential(keys: ProfileKeys, kind: ProviderKind, settings: Record<string, unknown>) {
-  const isolated = !Buffer.isBuffer(keys) && kind === 'openrouter'
-  const key = Buffer.isBuffer(keys) ? keys : isolated ? keys.agentKey : keys.providerKey
-  if (!key) throw new Error('Missing provider key')
-  // A mistaken mount of the shared key cannot reopen a legacy row in isolated mode.
-  const context = isolated ? 'crawl-foundry/agent-secret/v1' : 'crawl-foundry/provider-secret/v1'
-  const identity =
-    kind === 'dataforseo'
-      ? settings.login
-      : kind === 'autocomplete'
-        ? settings.address
-        : kind === 'bing'
-          ? settings.clientId
-          : kind
-  return { key, aad: Buffer.from(JSON.stringify([context, kind, identity ?? null])) }
-}
 export { rankingPreview, rankingProbe } from './ranking-sale.ts'
-export function sealRankingKey(key: Buffer, apiKey: string) {
-  return seal(key, apiKey, credential(key, 'seranking', {}).aad)
-}
-
-// The key of a Connect link. It is created before the link has an ID.
-const linkKeyContext = Buffer.from(JSON.stringify(['crawl-foundry/connect-key/v1']))
-export const sealLinkKey = (key: Buffer, secret: string) => seal(key, secret, linkKeyContext)
-export const openLinkKey = (key: Buffer, sealed: string) =>
-  z.string().parse(openSealed(key, sealed, linkKeyContext))
-const LinkTerms = z.strictObject({
-  installation: z.uuid(),
-  epoch: z.uuid(),
-  priceVersion: z.int().positive(),
-})
-function hint(secret: string) {
-  return secret.length >= 16 ? secret.slice(-4) : null
-}
-
-export type DataForSeoProfile = {
-  settings: DataForSeoSettings
-  password: string
-  // False in processes without the installation key. They price and admit,
-  // but never send a request.
-  opened: boolean
-  grantId: string
-  priceVersion: number
-  validUntil: number
-  version: number
-}
-export type SeRankingProfile = Pick<
-  DataForSeoProfile,
-  'grantId' | 'priceVersion' | 'validUntil' | 'version'
-> & { settings: SeRankingSettings; apiKey: string }
-export type AiProfile = {
-  settings: AiSettings
-  apiKey: string
-  grantId: string
-  version: number
-  agentReady?: boolean
-}
-export type InstallationProfile = {
-  dataforseo?: DataForSeoProfile
-  seranking?: SeRankingProfile
-  autocomplete?: AutocompleteConfig
-  ai: Partial<Record<AiProviderKind, AiProfile>>
-  // Free services: the Chrome UX Report and Bing Webmaster Tools.
-  chrome?: { key: string }
-  bing?: { clientId: string; clientSecret: string }
-  // Where AI answers come from. Missing outside the web server.
-  answers?: { own: boolean; link?: LinkedAnswers }
-}
-export type ProviderScope = { org: string; site: string; customer: string }
-
-const Secret = z.string().min(1).max(4096)
-// Satisfies the profile schema where the password is not available. It never
-// leaves this module because such a profile yields no supplier.
-const withheld = '*'
-// Without the key no secret is opened. Only the DataForSEO prices and a
-// suggestion source that has no secret are read.
-export function openProfile(
-  rows: store.RuntimeRow[],
-  keys?: ProfileKeys,
-  kinds: readonly ProviderKind[] = ProviderKind.options,
-): InstallationProfile {
-  const profile: InstallationProfile = { ai: {} }
-  for (const row of rows) {
-    if (!kinds.includes(row.kind)) continue
-    if (!keys && row.kind !== 'dataforseo' && (row.kind !== 'autocomplete' || row.sealed)) continue
-    // A row that cannot be opened, for example after a key change, stays off.
-    try {
-      let secret = null
-      // While SEO data comes from Crawl Foundry the row holds the terms of the
-      // link. The password then carries what a signed call needs.
-      const { link, ...settings } = row.settings
-      if (row.sealed && keys && link !== undefined) {
-        const terms = LinkTerms.parse(link)
-        const shared = Buffer.isBuffer(keys) ? keys : keys.providerKey
-        if (!shared) throw new Error('Missing provider key')
-        const key = openLinkKey(shared, row.sealed)
-        secret = JSON.stringify(LinkSecret.parse({ link: row.grantId, ...terms, key }))
-      } else if (row.sealed && keys) {
-        const { key, aad } = credential(keys, row.kind, row.settings)
-        secret = Secret.parse(openSealed(key, row.sealed, aad))
-      }
-      if (
-        row.kind === 'dataforseo' &&
-        (secret || (!keys && row.sealed)) &&
-        row.priceVersion &&
-        row.validUntil
-      )
-        profile.dataforseo = {
-          settings: DataForSeoSettings.parse(settings),
-          password: secret ?? withheld,
-          opened: secret !== null,
-          grantId: row.grantId,
-          priceVersion: row.priceVersion,
-          validUntil: row.validUntil,
-          version: row.version,
-        }
-      else if (row.kind === 'autocomplete') {
-        const settings = AutocompleteSettings.parse(row.settings)
-        profile.autocomplete = AutocompleteConfig.parse(
-          settings.mode === 'direct'
-            ? { direct: 'google-web' }
-            : { address: settings.address, token: secret },
-        )
-      } else if (row.kind === 'seranking') {
-        if (secret && row.priceVersion && row.validUntil)
-          profile.seranking = {
-            settings: SeRankingSettings.parse(row.settings),
-            apiKey: secret,
-            grantId: row.grantId,
-            priceVersion: row.priceVersion,
-            validUntil: row.validUntil,
-            version: row.version,
-          }
-      } else if (row.kind === 'crux') {
-        if (secret) profile.chrome = { key: secret }
-      } else if (row.kind === 'bing') {
-        if (secret) profile.bing = { ...BingSettings.parse(row.settings), clientSecret: secret }
-      } else if (row.kind !== 'dataforseo' && secret)
-        profile.ai[row.kind] = {
-          ...(row.kind === 'openrouter' && { agentReady: row.agentReady === true }),
-          settings: AiSettings.parse(row.settings),
-          apiKey: secret,
-          grantId: row.grantId,
-          version: row.version,
-        }
-    } catch {
-      // The operator saves the setting again. The cause may quote the secret.
-      logEvent('warn', 'provider_setting.unreadable', { kind: row.kind })
-    }
-  }
-  return profile
-}
 
 // Opens the key of the link for AI answers. An unreadable key only switches them off.
 function openAnswers(
@@ -305,108 +163,6 @@ export function workspaceSupplier(profile: DataForSeoProfile, s: ProviderScope):
   })
 }
 
-// Free, read-only checks. None of them starts a billable request.
-const accountReply = z.object({ status_code: z.int(), tasks_error: z.int().optional() })
-export async function probeProvider(
-  kind: ProviderKind,
-  profile: InstallationProfile,
-  given?: Transport,
-): Promise<ProviderTestOutcome> {
-  const send = given ?? providerHttp()
-  try {
-    if (kind === 'dataforseo') {
-      const account = profile.dataforseo
-      if (!account) return 'invalid'
-      const authorization =
-        'Basic ' + Buffer.from(account.settings.login + ':' + account.password).toString('base64')
-      const raw = await send({
-        method: 'GET',
-        url: apiRoot + 'appendix/user_data',
-        headers: { authorization },
-      })
-      const reply = accountReply.parse(JSON.parse(raw))
-      return reply.status_code === 20000 ? 'ok' : reply.status_code === 40100 ? 'auth' : 'unavailable'
-    }
-    if (kind === 'seranking') {
-      if (!profile.seranking) return 'invalid'
-      const { active } = await seRankingBalance(given ?? seRankingHttp(), profile.seranking.apiKey)
-      return active ? 'ok' : 'unavailable'
-    }
-    if (kind === 'autocomplete') {
-      const config = profile.autocomplete
-      if (!config) return 'invalid'
-      await autocomplete(config, send).suggest({
-        ...('direct' in config ? { direct: config.direct } : {}),
-        phrase: 'crawl foundry',
-        language: 'en',
-        market: 'US',
-        vertical: 'web',
-      })
-      return 'ok'
-    }
-    if (kind === 'crux') {
-      if (!profile.chrome) return 'invalid'
-      // A website Chrome always knows. The question is free like every other.
-      await chromeHistory(send, profile.chrome.key, { origin: 'https://web.dev' }, 'all')
-      return 'ok'
-    }
-    // Microsoft describes no way to test a client. The first sign-in proves it.
-    if (kind === 'bing') return 'invalid'
-    const ai = profile.ai[kind]
-    if (!ai) return 'invalid'
-    const request = {
-      openai: {
-        url: 'https://api.openai.com/v1/models',
-        headers: { authorization: 'Bearer ' + ai.apiKey },
-      },
-      gemini: {
-        url: 'https://generativelanguage.googleapis.com/v1beta/models',
-        headers: { 'x-goog-api-key': ai.apiKey },
-      },
-      anthropic: {
-        url: 'https://api.anthropic.com/v1/models',
-        headers: { 'x-api-key': ai.apiKey, 'anthropic-version': '2023-06-01' },
-      },
-      // No free listing. An empty request is refused after authentication and never billed.
-      perplexity: {
-        url: 'https://api.perplexity.ai/v1/agent',
-        headers: { authorization: 'Bearer ' + ai.apiKey, 'content-type': 'application/json' },
-        body: '{}',
-      },
-      // Reads the key's own limit and usage. https://openrouter.ai/docs/api/reference/limits
-      openrouter: {
-        url: 'https://openrouter.ai/api/v1/key',
-        headers: { authorization: 'Bearer ' + ai.apiKey },
-      },
-    }[kind]
-    let raw: string
-    try {
-      raw = await send({ method: 'body' in request ? 'POST' : 'GET', ...request })
-    } catch (error) {
-      if (
-        kind === 'perplexity' &&
-        error instanceof ProviderResponse &&
-        [400, 422].includes(error.status)
-      )
-        return 'ok'
-      throw error
-    }
-    z.object({}).passthrough().parse(JSON.parse(raw))
-    return 'ok'
-  } catch (error) {
-    if (error instanceof ProviderError)
-      return error.issue === 'access' || (kind === 'crux' && error.issue === 'setup')
-        ? 'auth'
-        : 'unavailable'
-    return 'unavailable'
-  }
-}
-
-function operator(actor: Principal) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
-  return actor
-}
-
 export type ProviderHub = ReturnType<typeof providerHub>
 // Holds the opened installation profile in the processes that own the key.
 // Settings saved here apply immediately. Other processes poll for changes.
@@ -424,6 +180,10 @@ export function providerHub(
     marketSupplier?: MarketSupplier | undefined
     keywordRates?: RateCard | undefined
     autocomplete?: boolean
+    origin?: string
+    external?: boolean
+    google?: GoogleConfig | undefined
+    localGoogle?: { callback: string } | undefined
     // The hosted account of the Cloud, paid from the balance of each customer.
     hosted?: { scope: string; supplier: (s: ProviderScope) => MarketSupplier } | undefined
   } = {},
@@ -463,6 +223,8 @@ export function providerHub(
         row.version,
         row.sealed,
         row.agentReady,
+        row.tariffs,
+        row.tariffAt,
       ]),
       answers,
     ])
@@ -471,6 +233,14 @@ export function providerHub(
       const models = rows.filter((row) => row.kind === 'openrouter')
       profile = { ...openProfile(rows), ai: openProfile(models, key).ai }
     } else profile = openProfile(rows, key, worker && marketProviders)
+    if (
+      !worker &&
+      key &&
+      fallback.external !== false &&
+      fallback.google &&
+      !rows.some((row) => row.kind === 'google')
+    )
+      profile.google = fallback.google
     ownSuggestions = rows.some((row) => row.kind === 'autocomplete')
     const shared = Buffer.isBuffer(key) ? key : key && 'providerKey' in key ? key.providerKey : undefined
     if (answers && shared) profile.answers = openAnswers(answers, shared)
@@ -542,12 +312,23 @@ export function providerHub(
     refresh,
     loadSites,
     profile: () => profile,
+    fileClient: () => (fallback.external === false ? undefined : fallback.google?.clientId),
+    callback: (kind: SignInProvider) =>
+      callbackFor(kind, fallback.origin ?? 'http://localhost', fallback.localGoogle),
+    external: fallback.external !== false,
     former: () => former,
     subscribe(listen: (next: InstallationProfile) => void) {
       listeners.add(listen)
       return () => listeners.delete(listen)
     },
     installation: () => !!profile.dataforseo,
+    suggestionsConfigured: () => !!profile.autocomplete || (!ownSuggestions && !!fallback.autocomplete),
+    async suggestionsRunning(actor: Principal) {
+      // Live typing uses the dedicated queue. A source entered only in the app
+      // serves research on the market worker, or in process on a local setup.
+      if (fallback.autocomplete) return db.read(actor, installation.suggestionsRunning)
+      return !db.marketService || db.read(actor, installation.marketRunning)
+    },
     // No real account: every price is an example and comes off the balance.
     onlyExamples: () => {
       const { marketSupplier: market, keywordRates: card } = fallback
@@ -696,42 +477,16 @@ export function providerHub(
     fallback(): ProviderKind[] {
       return [
         ...(fallback.marketSupplier || fallback.keywordRates ? (['dataforseo'] as const) : []),
+        ...(fallback.google && fallback.external !== false ? (['google'] as const) : []),
         ...(fallback.autocomplete ? (['autocomplete'] as const) : []),
       ]
     },
   }
 }
-const nil = '00000000-0000-4000-8000-000000000000'
-
-// Validates one setting and seals its secret. The operator view and the
-// installation import store exactly this.
-function prepareSetting(keys: ProfileKeys, raw: unknown) {
-  const input = ProviderSettingsInput.parse(raw)
-  if (
-    input.kind === 'autocomplete' &&
-    input.settings.mode === 'gateway' &&
-    !AutocompleteConfig.safeParse({
-      address: input.settings.address,
-      token: input.secret ?? 'x'.repeat(32),
-    }).success
-  )
-    return undefined
-  const settings = input.settings as Record<string, unknown>
-  const { key, aad } = credential(keys, input.kind, settings)
-  const secret =
-    input.kind === 'autocomplete' && input.settings.mode === 'direct' ? undefined : input.secret
-  return {
-    kind: input.kind,
-    version: input.version,
-    settings: input.settings,
-    sealed: secret === undefined ? null : seal(key, secret, aad),
-    hint: secret === undefined ? null : hint(secret),
-  }
-}
 
 export type ProviderImportOutcome = {
   kind: ProviderKind
-  issue: 'ok' | 'exists' | 'conflict' | 'secret_required' | 'invalid'
+  issue: 'ok' | 'exists' | 'conflict' | 'secret_required' | 'invalid' | 'check_failed'
 }
 // Stores settings from the installation command line through the migration
 // role. An existing setting stays unless replace is set. Running processes
@@ -743,6 +498,7 @@ export async function importProviderSettings(
   entries: readonly (Omit<ProviderSettingsInput, 'version' | 'secret'> & { secret: string })[],
   replace: boolean,
   expectedMode: ServiceMode = 'selfhost',
+  send?: Transport,
 ): Promise<ProviderImportOutcome[]> {
   const { importProviders } = await import('@crawlfoundry/database/operator')
   const key = installationKeys(connectionKey)
@@ -752,7 +508,9 @@ export async function importProviderSettings(
     return entries.flatMap((entry) => {
       if (mode !== 'selfhost' && (entry.kind === 'dataforseo' || entry.kind === 'seranking'))
         throw new Fault('forbidden')
-      const version = current.get(entry.kind) ?? 0
+      if (entry.kind === 'google') throw new Fault('forbidden')
+      const known = current.get(entry.kind)
+      const version = known?.version ?? 0
       if (version > 0 && !replace) {
         skipped.push({ kind: entry.kind, issue: 'exists' })
         return []
@@ -763,12 +521,29 @@ export async function importProviderSettings(
         skipped.push({ kind: entry.kind, issue: 'invalid' })
         return []
       }
-      return [{ ...prepared, sealed: prepared.sealed }]
+      // The stored key again: its limits count without asking, like a save in the operator view.
+      const kept = known?.sealed && sealsSame(key, prepared, known.sealed) ? known.sealed : undefined
+      return [
+        {
+          ...prepared,
+          sealed: kept ?? prepared.sealed,
+          ...(version > 0 &&
+            !kept && {
+              check: async () => {
+                const found = await checkProvider(entry.kind, candidateProfile(key, prepared), send)
+                return validKey(found) ? found : null
+              },
+            }),
+        },
+      ]
     })
   })
-  const issue = z.enum(['ok', 'conflict', 'secret_required'])
+  const issue = z.enum(['ok', 'conflict', 'secret_required', 'check_failed'])
   return [
-    ...stored.map((item) => ({ kind: ProviderKind.parse(item.kind), issue: issue.parse(item.issue) })),
+    ...stored.map((item) => ({
+      kind: ProviderKind.parse(item.kind),
+      issue: issue.parse(item.issue),
+    })),
     ...skipped,
   ]
 }
@@ -778,6 +553,7 @@ export function providerSettingsService(
   connectionKey: Buffer,
   hub: ProviderHub,
   send?: Transport,
+  signInSend = send,
 ) {
   const key = installationKeys(connectionKey)
   const direct = (db.serviceMode ?? 'selfhost') === 'selfhost'
@@ -789,17 +565,31 @@ export function providerSettingsService(
     actor: Principal,
     { items, programs, second }: Awaited<ReturnType<typeof store.settings>>,
   ): Promise<ProviderSettings> {
+    for (const item of items) {
+      if (item.kind !== 'google' && item.kind !== 'bing') continue
+      const { clientId, testing } = item.settings
+      item.settings = item.kind === 'google' ? { clientId, testing } : { clientId }
+      item.hint = null
+    }
     const fallback = hub.fallback()
+    const renderer =
+      process.env.CF_RENDER_ENABLED === '1'
+        ? (await db.read(actor, installation.rendererRunning))
+          ? 'ready'
+          : 'stopped'
+        : RendererInactive.safeParse(process.env.CF_JAVASCRIPT_STATE).data
     if (direct) {
       const market = await db.read(actor, (tx) => marketServiceState(db, tx))
       return {
         ...{ items, fallback, ...(market && { market }) },
+        ...(renderer && { renderer }),
         ...(programs !== null && { programs }),
         ...(second !== null && { secondPrograms: second }),
       }
     }
     return {
       directMarket: false,
+      ...(renderer && { renderer }),
       items: items.filter((i) => i.kind !== 'dataforseo'),
       fallback: fallback.filter((k) => k !== 'dataforseo'),
     }
@@ -807,19 +597,146 @@ export function providerSettingsService(
   async function view(actor: Principal): Promise<ProviderSettings> {
     return visible(actor, await store.settings(db, operator(actor)))
   }
+  async function suggestionSetting(actor: Principal, active?: boolean) {
+    const who = operator(actor)
+    const enabled =
+      active === undefined
+        ? await db.read(who, (tx) => suggestions.operatorSwitch(tx, null))
+        : await db.write(who, (tx) => suggestions.operatorSwitch(tx, active))
+    await hub.refresh()
+    const configured = hub.suggestionsConfigured()
+    const stopped = enabled && configured && !(await hub.suggestionsRunning(who))
+    return { enabled, configured, ...(stopped && { stopped: true as const }) }
+  }
+  async function models(actor: Principal, kind: AiProviderKind, manual = false) {
+    const who = operator(actor)
+    if (manual) {
+      await store.settings(db, who)
+      const access = openProfile(await store.runtime(db), key, [kind]).ai[kind]
+      if (!access) throw new Fault('not_configured')
+      await refreshModels(db, who, kind, access, send)
+      await hub.refresh()
+    }
+    return modelList(db, who, kind)
+  }
+  async function dueModels() {
+    const { ai } = hub.profile()
+    const shared = modelTransport(send)
+    for (const kind of AiProviderKind.options) {
+      const access = ai[kind]
+      if (!access) continue
+      // One broken list must not hold back the others.
+      await refreshModels(db, undefined, kind, access, shared).catch((error: unknown) =>
+        logError('provider_settings.models_failed', error),
+      )
+    }
+    await hub.refresh()
+  }
+  async function checkTransport(kind: ProviderKind, profile: InstallationProfile) {
+    if (kind !== 'autocomplete' || !profile.autocomplete) return send
+    requireSuggestions(await db.entry(suggestions.state))
+    return suggestionTransport(db.entry, profile.autocomplete, send)
+  }
+  // Checks the chosen models and a new key. What is known of a kept key stays as it is.
+  async function verify(who: Principal, prepared: store.Stored): Promise<store.Verified | 'conflict'> {
+    const { kind, version, sealed, settings } = prepared
+    const ai = AiProviderKind.safeParse(kind)
+    const snapshot = ai.success ? await store.models(db, who, ai.data) : null
+    const current = snapshot
+      ? snapshot.current
+      : (await store.settings(db, who)).items.find((item) => item.kind === kind)
+    if ((current?.version ?? 0) !== version) return 'conflict'
+    const offered = snapshot?.list?.fetchedAt ? snapshot.list.models : undefined
+    const choose = (models: Parameters<typeof checkSelection>[3], checkingKey: boolean) => {
+      if (!ai.success) return
+      const saved = current ? AiSettings.parse(current.settings).models : []
+      checkSelection(ai.data, AiSettings.parse(settings).models, saved, models, checkingKey)
+    }
+    choose(offered, Boolean(sealed))
+    if (!sealed) return {}
+    // Opened with the same binding as a stored credential.
+    const profile = candidateProfile(key, prepared)
+    const { check, list } = await checkNewKey(kind, profile, await checkTransport(kind, profile))
+    if (list) choose(list.models ?? offered, false)
+    return { check, ...(list && { list }) }
+  }
+  // Asks the provider about the stored key, for free. Only the version it was asked for keeps the answer.
+  async function recheck(who: Principal, kind: ProviderKind, version: number) {
+    const rows = (await store.runtime(db)).filter((row) => row.kind === kind && row.version === version)
+    // The terms of a Connect link are no access of a supplier.
+    if (rows[0]?.settings.link !== undefined) throw new Fault('conflict')
+    const profile = openProfile(rows, key)
+    const { outcome, result } = await checkProvider(kind, profile, await checkTransport(kind, profile))
+    const grant = rows[0]?.grantId
+    return { outcome, ...(await store.recordTest(db, who, kind, version, outcome, result, grant)) }
+  }
   async function save(actor: Principal, raw: unknown): Promise<ProviderResult> {
     permit(raw)
-    const prepared = prepareSetting(key, raw)
+    const input = ProviderSettingsInput.parse(raw)
+    const who = operator(actor)
+    const { kind, version, secret } = input
+    const oauth = kind === 'google' || kind === 'bing'
+    if (oauth) {
+      const { items } = await store.settings(db, who)
+      if ((items.find((item) => item.kind === kind)?.version ?? 0) !== version)
+        return { ok: false, issue: 'conflict' }
+      if (kind === 'google' && !hub.external) throw new Fault('not_configured')
+      const callback = hub.callback(kind)
+      if (!validCallback(callback)) return { ok: false, issue: 'invalid' }
+      if (secret !== undefined) {
+        await hub.refresh()
+        const revision = revisionFor(connectionKey, kind, callback, hub.profile()[kind])
+        // An unreadable setting can still be replaced with a verified pair.
+        if (version && !revision.grantId) {
+          const row = (await store.runtime(db)).find((item) => item.kind === kind)
+          if (row) Object.assign(revision, { grantId: row.grantId, version: row.version })
+        }
+        if ((revision.version ?? 0) !== version) return { ok: false, issue: 'conflict' }
+        const reason = await checkClient(kind, callback, input.settings.clientId, secret, signInSend)
+        if (reason) {
+          const recorded = await db.write(who, (tx) =>
+            store.observeSignIn(tx, revision, 'client', reason),
+          )
+          return { ok: false, issue: recorded ? reason : 'conflict' }
+        }
+      }
+    }
+    const prepared = prepareSetting(key, input)
     if (!prepared) return { ok: false, issue: 'invalid' }
-    const { issue, settings: stored } = await store.save(db, operator(actor), prepared)
+    const fileClient = prepared.kind === 'google' ? hub.fileClient() : undefined
+    const verified = oauth ? {} : await verify(who, prepared)
+    if (verified === 'conflict') return { ok: false, issue: 'conflict' }
+    const { issue, settings: stored } = await store.save(
+      db,
+      who,
+      { ...prepared, ...(fileClient && { fileClient }) },
+      verified,
+    )
     if (issue !== 'ok') return { ok: false, issue }
     await hub.refresh()
-    return { ok: true, settings: await visible(actor, stored) }
+    // A limit counts from here on, whatever the provider answers. Without a proven key it is asked now.
+    const item = stored.items.find((entry) => entry.kind === kind)
+    if (!item || prepared.sealed || oauth || item.testOutcome === 'ok')
+      return { ok: true, settings: await visible(actor, stored) }
+    if (kind === 'autocomplete') {
+      const state = await db.entry(suggestions.state)
+      if (!state.enabled || state.retryAfter) return { ok: true, settings: await visible(actor, stored) }
+    }
+    const { settings } = await recheck(who, kind, item.version)
+    await hub.refresh()
+    return { ok: true, settings: await visible(actor, settings) }
   }
   async function remove(actor: Principal, raw: unknown): Promise<ProviderResult> {
     permit(raw)
     const input = RemoveProviderSettings.parse(raw)
-    const { issue, settings } = await store.remove(db, operator(actor), input.kind, input.version)
+    const { issue, settings } = await store.remove(
+      db,
+      operator(actor),
+      input.kind,
+      input.version,
+      input.kind === 'google' ? hub.fileClient() : undefined,
+      input.impact,
+    )
     if (issue !== 'ok') return { ok: false, issue }
     await hub.refresh()
     return { ok: true, settings: await visible(actor, settings) }
@@ -843,14 +760,24 @@ export function providerSettingsService(
     const { items } = await store.settings(db, who)
     if (!items.some((item) => item.kind === input.kind && item.version === input.version))
       throw new Fault('conflict')
-    const rows = (await store.runtime(db)).filter(
-      (row) => row.kind === input.kind && row.version === input.version,
-    )
-    const outcome = await probeProvider(input.kind, openProfile(rows, key), send)
-    const { settings } = await store.recordTest(db, who, input.kind, input.version, outcome)
+    if (input.kind === 'google' || input.kind === 'bing') throw new Fault('invalid_request')
+    const { outcome, settings, recorded } = await recheck(who, input.kind, input.version)
+    if (!recorded) throw new Fault('conflict')
+    // A failed check closes the account at once, not only with the next page.
+    await hub.refresh()
     return { outcome, settings: await visible(actor, settings) }
   }
-  return { view, save, remove, allowPrograms, test }
+  return {
+    view,
+    suggestions: suggestionSetting,
+    save,
+    remove,
+    allowPrograms,
+    test,
+    models,
+    dueModels,
+    ...setupService(db, connectionKey, hub, direct, permit),
+  }
 }
 
 // The AI providers of the installation for prompt runs, the Prompt Explorer
@@ -869,7 +796,8 @@ export function installationVisibility(
     // The chosen source answers for these makers. An outage never changes it.
     if (answers?.own === false && kind !== 'openai' && kind !== 'gemini') continue
     result[kind] = {
-      binding: store.priceBinding(entry),
+      binding: { ...store.priceBinding(entry), tariffAt: entry.tariffAt ?? 0 },
+      ...(entry.tariffs && { tariffs: entry.tariffs }),
       apiKey: entry.apiKey,
       ...(entry.settings.models[0] && { model: entry.settings.models[0] }),
       ...(entry.settings.webSearch !== undefined && { webSearch: entry.settings.webSearch }),
@@ -890,6 +818,7 @@ export function installationVisibility(
 
 export function installationMeter(db: Database): VisibilityMeter {
   return {
+    priced: (binding) => store.priced(db, binding),
     available: store.available,
     current: (kind, ref, maximumCents, binding) => store.current(db, kind, ref, maximumCents, binding),
     settlesWithResult: true,

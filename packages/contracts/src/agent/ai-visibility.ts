@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AiEngine } from '../ai-tools.ts'
+import { AiEngine, StoredAnswer } from '../ai-tools.ts'
 import { DocumentId } from '../document-id.ts'
 import { plainText, shortText } from '../documents.ts'
 import { AiCheck, CheckNumber, CheckPlace, CheckState } from '../domain-checks.ts'
@@ -786,7 +786,13 @@ export const CheckResult = z.strictObject({
       ownPages: z.array(z.strictObject({ url: text, answers: count })),
       // Questions with the most searches whose answers leave the domain out.
       gaps: z.array(
-        z.strictObject({ question: text, volume: count.nullable(), sources: z.array(text) }),
+        z.strictObject({
+          question: text,
+          volume: count.nullable(),
+          sources: z.array(text),
+          months: StoredAnswer.shape.months.optional(),
+          monthKeys: StoredAnswer.shape.monthKeys,
+        }),
       ),
     })
     .nullable(),

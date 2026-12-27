@@ -2,9 +2,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Database } from '@crawlfoundry/database'
-import { finishPurchases, purchasing, untilStop } from '@crawlfoundry/core/purchase-stop'
+import { finishPurchases, purchasing, untilStop, waitForCleanup } from '@crawlfoundry/core/purchase-stop'
 
 const service = () => ({}) as Database
+
+await test('a stalled cleanup is bounded and an early failure is reported', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pending = Promise.withResolvers<void>()
+  const closing = waitForCleanup(pending.promise)
+  t.mock.timers.tick(5000)
+  await closing
+  await assert.rejects(waitForCleanup(Promise.reject(new Error('Closing failed'))), /Closing failed/)
+})
 
 await test('a stopping service waits until a sent purchase is stored', async () => {
   const db = service()

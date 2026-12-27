@@ -24,7 +24,7 @@ For the own website the list of domains shows each referring domain once, keyed 
 - Counts of different sources are never added. The row names the source of its link count and of both dates.
 - `lost` comes only from `links`. A later sighting in another source makes the row a `conflict`, in the list of domains `unclear`.
 - Search engines, social networks, mail and assistants bring visits but are no backlinks and stay out of `visits`.
-- Search Console has no interface for link lists. Each import is one dated state of the own website. A second import on the same day replaces the first.
+- Search Console has no interface for link lists. Each import is one dated state of the own website. A second import for the same day replaces only the file types supplied. Restore a deleted import before adding files for that day.
 
 ## Figures
 

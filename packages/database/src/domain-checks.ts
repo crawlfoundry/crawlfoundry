@@ -6,6 +6,7 @@ import {
   CheckEntry,
   CheckList,
   CheckPage,
+  CheckOffer,
   CheckQuote,
   CheckStock,
   type CheckKind,
@@ -25,6 +26,8 @@ export type Subject = {
   market: string
   scope: { modules: { module: string }[] } & Record<string, unknown>
   simulated: boolean
+  fresh?: boolean
+  extends?: number
   // The website a question belongs to, or the one links are asked for. The server fills it.
   site?: string
   // Whose check it becomes, chosen by a person who starts it without a website.
@@ -55,6 +58,14 @@ export async function running(tx: Tx, team: string, subject: Pick<Subject, 'doma
         sql`SELECT data.running_checks(${team},${JSON.stringify(subject)}::jsonb) AS value`,
       ),
     )
+}
+// Full subjects ask for the visible check number. Agent lookups above keep their order IDs.
+export async function active(tx: Tx, team: string, subject: Subject) {
+  const found = await value(
+    tx,
+    sql`SELECT data.running_checks(${team},${JSON.stringify(subject)}::jsonb)->0 AS value`,
+  )
+  return found === null ? null : CheckOffer.options[0].or(CheckAccepted.options[1]).parse(found)
 }
 // The offer of purchaseOffer, frozen together with what it buys.
 export type CheckTerms = {
@@ -161,10 +172,39 @@ export async function list(
     items: items.map((item) => ({ ...item, cost: costs[item.number] ?? null })),
   })
 }
+// A continuous series needs just the first month. Gaps keep their explicit dates.
+const firstMonth = z.string().regex(/^[2-9]\d{3}-(0[1-9]|1[0-2])$/)
+function monthAt(first: string, offset: number) {
+  const index = Number(first.slice(5)) - 1 + offset
+  const year = Number(first.slice(0, 4)) + Math.floor(index / 12)
+  return String(year) + '-' + String((index % 12) + 1).padStart(2, '0')
+}
+function compactMonths(key: string, value: unknown) {
+  if (key !== 'monthKeys' || !Array.isArray(value)) return value
+  const first = firstMonth.safeParse(value[0]).data
+  return first && value.every((month, i) => month === monthAt(first, i)) ? first : value
+}
+const dated = z.looseObject({
+  rows: z.array(
+    z.looseObject({ months: z.array(z.number()).max(24), monthKeys: z.unknown().optional() }),
+  ),
+})
+
 export async function readPage(tx: Tx, team: string, number: number, module: string, page: number) {
-  return CheckPage.nullable().parse(
+  const found = CheckPage.nullable().parse(
     await value(tx, sql`SELECT data.read_check_page(${team},${number},${module},${page}) AS value`),
   )
+  if (module === 'storedAnswers' && found?.body) {
+    const stored = dated.safeParse(found.body.stored).data
+    if (stored) {
+      for (const row of stored.rows) {
+        const first = firstMonth.safeParse(row.monthKeys).data
+        if (first) row.monthKeys = row.months.map((_, i) => monthAt(first, i))
+      }
+      found.body.stored = stored
+    }
+  }
+  return found
 }
 // Whether every saved page of one part may leave in a file. Null: not visible.
 export async function released(tx: Tx, team: string, number: number, module: string) {
@@ -214,6 +254,7 @@ const Order = z.strictObject({
       rows: z.int(),
       total: z.int().nullable(),
       cursor: z.string().nullable(),
+      strength: z.boolean().default(false),
     }),
   ),
 })
@@ -266,7 +307,7 @@ export async function receive(
     .parse(
       await value(
         tx,
-        sql`SELECT jobs.receive_check(${call},${usd}::numeric,${task},${page && JSON.stringify(page)}::jsonb) AS value`,
+        sql`SELECT jobs.receive_check(${call},${usd}::numeric,${task},${page && JSON.stringify(page, page.body.kind === 'storedAnswers' ? compactMonths : undefined)}::jsonb) AS value`,
       ),
     )
 }

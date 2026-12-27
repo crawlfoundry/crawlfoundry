@@ -1,4 +1,4 @@
-// A sent batch is paid. It is collected whatever happened to its plan since,
+// A sent batch is collected whatever happened to its plan since,
 // and nothing new is sent on another day or without the approval.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -340,16 +340,16 @@ await test('a group without a single result costs nothing however its run ends',
     { found: 0, stop: [t.pause], plan: 'paused', state: 'failed', cost: 0, balance: 1000 },
     { found: 1, stop: [t.pause], plan: 'paused', state: 'partial', cost: 1, balance: 999 },
     { found: 0, stop: [midnight], plan: 'active', state: 'failed', cost: 0, balance: 999 },
-    // A deleted measurement was delivered, whatever it showed. The third batch never goes
-    // out, because a run that read all its points without a result is free in any case.
-    { found: 0, stop: [t.pause, erase], plan: 'paused', state: 'partial', cost: 2, balance: 997 },
+    // Deleting the grid cannot turn missing points into billable results.
+    { found: 0, stop: [t.pause, erase], plan: 'paused', state: 'partial', cost: 0, balance: 999 },
+    { found: Infinity, stop: [t.pause, erase], plan: 'paused', state: 'partial', cost: 2, balance: 997 },
   ] as const
   let posts = 0
   for (const [i, { found, stop, plan, state, cost, balance }] of cases.entries()) {
     t.supplier.found = found
     await t.setClock(tomorrow + 12 * hour)
-    const [sent, maximum] = i === 3 ? [2, 3] : [1, 2]
-    const id = await activate(t.service, t.owner, t.a, i === 3 ? threeBatches : config)
+    const [sent, maximum] = stop.length === 2 ? [2, 3] : [1, 2]
+    const id = await activate(t.service, t.owner, t.a, stop.length === 2 ? threeBatches : config)
     posts += sent
     await t.tick(sent)
     assert.deepEqual(await t.wallet(), { balance: i ? cases[i - 1]!.balance : 1000, reserved: maximum })

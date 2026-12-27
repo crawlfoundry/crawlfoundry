@@ -9,6 +9,7 @@ import {
   type Duplicate,
   hasHead,
   hasMeasures,
+  firstCurrency,
   headCurrency,
   importRows,
   isTable,
@@ -66,7 +67,11 @@ export function useKeywordTable(initial: string[], topic?: string) {
   }, [suggested, choice.mapping])
   const names = head ? (rows[0]?.cells ?? []) : []
   const price = mapping.cpc ?? mapping.cpc_minor
-  const currency = choice.currency ?? headCurrency(names[price ?? -1]) ?? 'EUR'
+  const currency =
+    choice.currency ??
+    headCurrency(names[price ?? -1]) ??
+    firstCurrency(head ? rows.slice(1) : rows, price) ??
+    'EUR'
   const needsDate = hasMeasures(mapping) && mapping.date === undefined
   const ready = mapping.keyword !== undefined && (!needsDate || !!date)
   const read = useMemo(() => {

@@ -5,17 +5,25 @@ import type {
   RelayRequest,
 } from '@crawlfoundry/contracts/connect'
 import { ConnectAgentReply } from '@crawlfoundry/contracts/connect'
-import type { AgentModelCatalog } from '@crawlfoundry/contracts/agent-model-catalog'
-import { connect, type Database } from '@crawlfoundry/database'
+import { orderable, type AgentModelCatalog } from '@crawlfoundry/contracts/agent-model-catalog'
+import { agentModels, connect, type Database } from '@crawlfoundry/database'
 import { loopLimits } from './agent-loop.ts'
 import { playbook, playbookVersion } from './agent-roles.ts'
 import { toolSpecs, toolsFor, type EvidenceReader } from './agent-tools.ts'
-import { maximumRequestUsd, orderedPrice, priceProof } from './agent-model-catalog.ts'
+import { modelTariff, offeringRules, publishCatalog } from './platform-catalog.ts'
+import {
+  maximumRequestUsd,
+  modelState,
+  orderedPrice,
+  priceProof,
+  typicalRunMilliCents,
+} from './agent-model-catalog.ts'
 import { decimal, units } from './amount.ts'
 import { digest } from './digest.ts'
 import { Fault } from './fault.ts'
 import {
   estimateTokens,
+  platformPrice,
   platformProvider,
   runCents,
   usageUsd,
@@ -30,15 +38,28 @@ import {
 // tool list itself, so a pairing never becomes a general model API.
 
 export const agentCall = (call: ConnectCall): call is ConnectAgentCall =>
-  call.action.startsWith('agent-')
+  call.action !== 'agent-models' && call.action.startsWith('agent-')
 
 const evidence = (kinds: ConnectAgentProfile['evidence']): EvidenceReader =>
   Object.fromEntries(kinds.map((kind) => [kind, () => Promise.reject(new Error('Not at the relay'))]))
 
+export function agentRequest(call: Extract<ConnectAgentCall, { action: 'agent-turn' }>) {
+  const { profile } = call
+  const tools = toolSpecs(
+    toolsFor(profile.role, {
+      evidence: evidence(profile.evidence),
+      knowledge: profile.knowledge,
+      company: profile.company,
+      direct: true,
+    }),
+  )
+  const messages: ChatMessage[] = [{ role: 'system', content: playbook(profile) }, ...call.messages]
+  return { model: profile.model, messages, tools }
+}
+
 export type AgentRelay = (db: Database, request: RelayRequest, keyHash: string) => Promise<unknown>
 
-// `list` holds the models and prices this relay sells, including those of the
-// previous list. Without one only the built-in models are sold.
+// Simulations can supply a list instead of the operator's daily catalog.
 export function agentRelay(
   models: ModelGateway,
   list?: () => Promise<AgentModelCatalog | null>,
@@ -47,15 +68,81 @@ export function agentRelay(
   // SQL refuses independently through billing.connect_agents_released().
   if (!models.simulated) throw new Error('Agent runs through Connect are not released')
 
-  // The run keeps the price it was ordered at: its hash is part of the profile,
-  // which no later round can change. Any other price ends the order unpaid.
-  async function catalogue({ model: name, priceHash: hash, ...profile }: ConnectAgentProfile) {
-    if (profile.playbookVersion !== playbookVersion) throw new Fault('forbidden')
-    const sold = await list?.()
-    const kept = sold ? orderedPrice(sold, { model: name, hash }, Date.now()) : null
-    const model = models.open({ provider: platformProvider, model: name, price: kept?.price })
-    if (!model || priceProof(model.price).hash !== hash) throw new Fault('forbidden')
-    return model
+  // One list for the offer and for every check, with the rules of the operator.
+  async function currentSale(db: Database) {
+    if (list) {
+      const catalog = await list()
+      if (!catalog) return null
+      const eurPerUsd = models.eurPerUsd?.()
+      if (!eurPerUsd) throw new Fault('unavailable')
+      return { catalog, eurPerUsd, rules: offeringRules }
+    }
+    if (db.serviceMode === 'cloud' || db.serviceMode === 'connect-cloud')
+      return db.entry(agentModels.relayCatalog)
+    return null
+  }
+  type Sale = NonNullable<Awaited<ReturnType<typeof currentSale>>>
+  const publish = ({ catalog, eurPerUsd, rules }: Sale) =>
+    catalog.models.length ? publishCatalog(catalog, eurPerUsd, 'connect', rules) : null
+  // Whether an order without a tariff may still name this model.
+  function closed({ catalog, eurPerUsd, rules }: Sale, name: string, listed: boolean) {
+    if (catalog.models.some((m) => m.model === name)) return !listed
+    if (!catalog.retired.some((m) => m.model === name))
+      return rules.blocked.includes(name) || catalog.held.some((m) => m.model === name)
+    return !orderable(modelState(catalog, name, { rules, eurPerUsd, channel: 'connect' }))
+  }
+
+  function salePrice(sale: Sale, { model, priceHash, tariff }: ConnectAgentProfile, rate?: string) {
+    if (!rate) {
+      const current = publish(sale)
+      const price = current?.models.find((m) => m.model === model)?.price
+      if (!price || priceProof(price).hash !== priceHash) throw new Fault('forbidden')
+      // Older buyers still send the digest of the complete offer.
+      if (tariff !== modelTariff('connect', sale.eurPerUsd, priceHash) && tariff !== current?.tariff)
+        throw new Fault('forbidden')
+      return price
+    }
+    // agentBegin checks the exact profile accepted at open, including its tariff.
+    const kept = orderedPrice(sale.catalog, { model, hash: priceHash }, Date.now())
+    const { blocked, allowStorage, maximumRunCents } = sale.rules
+    if (
+      !kept?.price.route ||
+      blocked.includes(model) ||
+      (!allowStorage && kept.price.route.storage !== 'none') ||
+      (maximumRunCents !== null &&
+        typicalRunMilliCents(kept.price, rate, 'connect') > maximumRunCents * 1000)
+    )
+      throw new Fault('forbidden')
+    return kept.price
+  }
+
+  async function catalogue(db: Database, profile: ConnectAgentProfile, rate?: string) {
+    const { model: name, priceHash: hash, tariff, playbookVersion: version } = profile
+    if (version !== playbookVersion) throw new Fault('forbidden')
+    const sale = await currentSale(db)
+    let price
+    if (tariff) {
+      if (!sale) throw new Fault('forbidden')
+      price = salePrice(sale, profile, rate)
+    } else {
+      const listed = sale && publish(sale)?.models.some((m) => m.model === name)
+      if (priceProofOfFallback(name) !== hash || (sale && closed(sale, name, !!listed)))
+        throw new Fault('forbidden')
+      if (sale) price = orderedPrice(sale.catalog, { model: name, hash }, Date.now())?.price
+    }
+    const model = models.open({ provider: platformProvider, model: name, price })
+    if (
+      !model ||
+      priceProof(model.price).hash !== hash ||
+      (!rate && sale && model.eurPerUsd !== sale.eurPerUsd)
+    )
+      throw new Fault('forbidden')
+    return { ...model, eurPerUsd: rate ?? model.eurPerUsd }
+  }
+
+  function priceProofOfFallback(name: string) {
+    const price = platformPrice(name)
+    return price && priceProof(price).hash
   }
 
   // The largest answer that the rest of the order covers.
@@ -81,22 +168,16 @@ export function agentRelay(
     order: Parameters<typeof connect.agentControl>[1],
     call: Extract<ConnectAgentCall, { action: 'agent-turn' }>,
   ) {
-    const model = await catalogue(call.profile)
     const { round, profile } = call
     const view = async () =>
       ConnectAgentReply.parse(await db.entry((tx) => connect.agentControl(tx, order, round)))
-    const before = await view()
+    const { reply, eurPerUsd } = await db.entry((tx) => connect.agentTurnView(tx, order, round))
+    const before = ConnectAgentReply.parse(reply)
     // A repeated round only reads its first answer.
     if (before.kind !== 'agent-open' || before.turn) return before
-    const tools = toolSpecs(
-      toolsFor(profile.role, {
-        evidence: evidence(profile.evidence),
-        knowledge: profile.knowledge,
-        company: profile.company,
-        direct: true,
-      }),
-    )
-    const messages: ChatMessage[] = [{ role: 'system', content: playbook(profile) }, ...call.messages]
+    if (!eurPerUsd) throw new Fault('forbidden')
+    const model = await catalogue(db, profile, eurPerUsd)
+    const { tools, messages } = agentRequest(call)
     const limit = ceiling(
       model,
       JSON.stringify(messages).length + JSON.stringify(tools).length,
@@ -141,6 +222,10 @@ export function agentRelay(
 
   return async (db, request, keyHash) => {
     const { call } = request
+    if (call.action === 'agent-models') {
+      const sale = await currentSale(db)
+      return { kind: 'agent-models', catalog: sale && publish(sale) }
+    }
     if (!agentCall(call)) throw new Fault('forbidden')
     const order = { request, keyHash, operation: call.operation }
     if (call.action === 'agent-turn') return turn(db, order, call)
@@ -148,7 +233,7 @@ export function agentRelay(
       return db.entry((tx) => connect.agentControl(tx, order, call.round))
     if (call.action === 'agent-close')
       return db.entry((tx) => connect.agentControl(tx, order, null, true))
-    const { eurPerUsd } = await catalogue(call.profile)
+    const { eurPerUsd } = await catalogue(db, call.profile)
     if (call.priceVersion !== 1) throw new Fault('forbidden')
     const hash = { body: digest(JSON.stringify(call)), profile: digest(JSON.stringify(call.profile)) }
     return db.entry((tx) =>

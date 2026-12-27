@@ -10,6 +10,11 @@ export {
 } from '@crawlfoundry/contracts/monitoring'
 
 type Series = ReportData['current']
+export function deliveredWindow(series: Series) {
+  const window = measuredWindow(series)
+  return series.availableTo ? { ...window, to: series.availableTo } : window
+}
+
 // A day after the last delivered one: open, to be named as such, never zero.
 export function undelivered({ availableTo }: Series, date: string) {
   return !!availableTo && date > availableTo

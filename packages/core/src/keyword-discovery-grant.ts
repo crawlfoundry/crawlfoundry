@@ -3,12 +3,14 @@ import { z } from 'zod'
 import { runLimits } from '@crawlfoundry/contracts/keyword-discovery'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import type { keywordDiscovery as store } from '@crawlfoundry/database'
+import { Fault } from './fault.ts'
 import { workspaceSupplier, type DataForSeoProfile } from './provider-settings.ts'
 import { installationAccount } from './providers/dataforseo-config.ts'
 import { maximumUsd, type PaidRequest } from './providers/dataforseo-discovery.ts'
 import { MarketRequest } from './providers/dataforseo-orders.ts'
 import type { MarketSupplier } from './providers/market-supplier.ts'
 import type { RunnerDeps } from './keyword-discovery-runner.ts'
+import { fold } from './keyword-discovery-text.ts'
 
 export function discoveryBinding(p: DataForSeoProfile) {
   return {
@@ -57,6 +59,28 @@ const supplierPlan = z.object({
   requests: z.array(request).min(1),
   keys: z.array(z.string()).optional(),
 })
+
+const Keys = z.array(keyword).min(1).max(runLimits.metricsPerOrder)
+export function metricKeys(plan: store.TaskRow['plan']) {
+  const parsed = Keys.safeParse(plan.keys)
+  if (!parsed.success) throw new Fault('conflict')
+  return parsed.data
+}
+
+// A batch of ideas can overlap another order on just one keyword.
+export function expansionNames(plan: store.TaskRow['plan']) {
+  const parsed = supplierPlan.safeParse(plan)
+  if (!parsed.success) throw new Fault('conflict')
+  const name = (product: string, subject: string) =>
+    JSON.stringify([plan.market, plan.language, product, subject])
+  return parsed.data.requests.flatMap((r) => {
+    if (r.product === 'relatedKeywords' || r.product === 'keywordSuggestions')
+      return [name(r.product, fold(r.keyword))]
+    if (r.product === 'keywordIdeas') return r.keywords.map((keyword) => name(r.product, fold(keyword)))
+    if (r.product === 'domainSnapshot' || r.product === 'gap') return [name(r.product, r.domain)]
+    return []
+  })
+}
 
 export function discoverySupplier(
   deps: Pick<RunnerDeps, 'profile' | 'former' | 'supplier'>,

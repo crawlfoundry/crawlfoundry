@@ -357,7 +357,9 @@ async function runOrder(
     if (!purchaseWindow(now)) return end('expired')
     if (!isDeepStrictEqual(plan.rates, provider.rates)) return end('tariff')
     const measured = new Map(
-      q.items.flatMap((item) => (item.measuredAt === null ? [] : [[item.id, item.measuredAt] as const])),
+      q.items.flatMap(({ id, measuredAt, fetchedAt }) =>
+        measuredAt === null ? [] : [[id, { at: measuredAt, fetchedAt }] as const],
+      ),
     )
     // The claim checks what changed since. This reconstructs the frozen quote from the live
     // identity of the keywords and their tracking flag.
@@ -377,8 +379,12 @@ async function runOrder(
       // Without the possible second measurement, which reserves its own amount.
       const maximum = orderedUsd(plan)
       const checked = await bounded(signal, () =>
-        account.prepare(q.kind, maximum, authorize, () =>
-          Promise.resolve(!signal.aborted && purchaseWindow(Date.now())),
+        account.prepare(
+          q.kind,
+          maximum,
+          authorize,
+          () => Promise.resolve(!signal.aborted && purchaseWindow(Date.now())),
+          AbortSignal.any([signal, purchase.stop]),
         ),
       ).catch(() => 'busy' as const)
       // Our own time or speed limit says nothing about the supplier.

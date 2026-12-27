@@ -4,6 +4,49 @@ export { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
 export { DataTable, Table, type Column } from './data-table.tsx'
 export { Dialog } from './dialog.tsx'
 export { StepDialog, StepTrail, type DialogStep } from './step-dialog.tsx'
+export {
+  GuideCopy,
+  GuideDialog,
+  GuideEntry,
+  GuideFacts,
+  GuideField,
+  GuideFields,
+  GuideMake,
+  GuideOpen,
+  GuideQuiet,
+  GuideRecap,
+  GuideResult,
+  GuideTodo,
+  type GuideButton,
+  type GuideFact,
+  type GuideRow,
+  type GuideState,
+  type GuideTone,
+  type GuideTrailStep,
+} from './guide-dialog.tsx'
+export {
+  GuideAmount,
+  GuideAmounts,
+  GuideLine,
+  GuideList,
+  GuideNote,
+  GuidePick,
+  GuideTools,
+} from './guide-list.tsx'
+export {
+  LinkPicture,
+  Sketch,
+  SketchBox,
+  SketchCard,
+  SketchPerson,
+  SketchEnd,
+  SketchGroup,
+  SketchHead,
+  SketchMade,
+  SketchOptions,
+  SketchPush,
+  SketchTicks,
+} from './guide-sketch.tsx'
 export { SharedWordsProvider, type SharedWords } from './words.ts'
 export { Layers } from './layers.tsx'
 export { Switch } from './switch.tsx'
@@ -521,17 +564,21 @@ export function Radio({
   name,
   checked,
   change,
+  hiddenLabel = false,
 }: {
   label: string
   note?: string | undefined
   name: string
   checked: boolean
   change: () => void
+  hiddenLabel?: boolean
 }) {
   return (
     <label className="check-control">
       <input type="radio" name={name} checked={checked} onChange={change} />
-      {note ? (
+      {hiddenLabel ? (
+        <span className="sr">{label}</span>
+      ) : note ? (
         <span>
           {label}
           <span className="sub">{note}</span>
@@ -597,7 +644,7 @@ export function ChoiceCard({
 }: {
   name: string
   title: string
-  description: string
+  description: ReactNode
   icon?: SymbolName
   checked: boolean
   disabled?: boolean
@@ -807,7 +854,6 @@ export {
   EmptyState,
   GhostChart,
   GhostGrid,
-  GhostKanban,
   GhostKpis,
   GhostList,
   GhostMap,

@@ -49,11 +49,11 @@ await test('an uncertain model call fences the current lease and keeps the full 
       paused,
       pending: 0,
       reserved: '100',
-      recovery: 'agent',
+      recovery: 'wallet',
     })
-    assert.ok('recovery' in state && state.recovery === 'agent')
+    assert.ok('recovery' in state && state.recovery === 'wallet')
     const { recovery } = state
-    assert.throws(() => requireRecoveryReady(recovery), /agent/)
+    assert.throws(() => requireRecoveryReady(recovery), /wallet/)
   }
   await check(t.epoch, false)
   const epoch = await restore(t.urls.migrate, policy)

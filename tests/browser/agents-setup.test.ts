@@ -11,6 +11,31 @@ import { openDatabase } from '@crawlfoundry/database'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { product } from './product.ts'
 
+const modelsLoading = 'Die Liste der KI-Modelle wird noch geladen'
+const option = (model: string, name: string, tier: string, cost: number) => ({
+  model,
+  name,
+  maker: 'Probe',
+  tier,
+  state: 'offered',
+  successor: null as string | null,
+  storage: { kind: 'none' } as { kind: string; days?: number },
+  typicalRunMilliCents: cost,
+  place: { kind: 'seat', countries: ['DE'], complete: true },
+})
+const modelList = (organizationId: string) => ({
+  organizationId,
+  canManage: true,
+  revision: 0,
+  selection: { policy: 'auto' } as SetModelSelection['selection'],
+  checkedAt: null,
+  options: [
+    option('openai/gross', 'Probe Groß', 'strong', 9000),
+    option('openai/mittel', 'Probe Mittel', 'balanced', 3000),
+    option('openai/klein', 'Probe Klein', 'cheap', 400),
+  ],
+})
+
 await test('a team is set up in three steps, survives a failure and starts within its limit', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click, visible, dialog, screens } = p
@@ -35,12 +60,16 @@ await test('a team is set up in three steps, survives a failure and starts withi
 
   // Step 1 asks one question. Without an AI it says so and still lets the team be saved.
   await visible('Wo arbeitet dein Team?')
-  await visible('Für dein Team ist noch keine KI eingerichtet')
+  const masked = 'Der KI-Zugang dieser Installation ist gerade nicht bereit'
+  await visible(masked)
+  assert.equal(await main.getByText('Es ist noch kein KI-Zugang hinterlegt').count(), 0)
+  await main.getByText(/Das behebt der Betreiber dieser Installation/).waitFor()
   await main.getByText('Dein Computer', { exact: true }).click()
   await visible('Dein Computer lässt sich hier noch nicht verbinden')
   await screens('agents-setup-computer')
   await main.getByText('Crawl Foundry', { exact: true }).first().click()
-  await visible('Für dein Team ist noch keine KI eingerichtet')
+  await visible(masked)
+  assert.equal(await main.getByText('Es ist noch kein KI-Zugang hinterlegt').count(), 0)
   await screens('agents-setup-place')
   assert.equal((await team()).agents.length, 0)
 
@@ -78,6 +107,7 @@ await test('a team is set up in three steps, survives a failure and starts withi
   await visible('Deine Einrichtung wartet auf dich')
   await screens('agents-setup-continue')
   // Once the server reports a ready place the last step starts the team.
+  let reason: string | null = null
   await page.route('**/agents/readiness', async (route) =>
     route.fulfill({
       response: await route.fetch(),
@@ -85,6 +115,7 @@ await test('a team is set up in three steps, survives a failure and starts withi
       contentType: 'application/json',
       json: {
         organizationId: org,
+        reason,
         source: { kind: 'own_key', options: [{ kind: 'own_key', ready: true, blockedBy: [] }] },
         place: { kind: 'crawlfoundry', blockedBy: [] },
       },
@@ -94,6 +125,14 @@ await test('a team is set up in three steps, survives a failure and starts withi
   await click('Einrichtung fortsetzen')
   await step('Bestätigen').click()
   await visible('Passt alles so?')
+  // Without the list of models nothing can start, but the team can be saved.
+  await main.getByRole('button', { name: 'Team speichern', exact: true }).waitFor()
+  assert.equal(await main.getByText(modelsLoading, { exact: true }).count(), 2)
+  const list = '/organizations/' + org + '/agent-models'
+  await answer(page, list, () => modelList(org))
+  await page.reload()
+  await step('Bestätigen').click()
+  await main.getByRole('button', { name: 'Team starten', exact: true }).waitFor()
   assert.equal(await main.locator('.as-problem').count(), 0)
   await main.getByRole('definition').getByText('Höchstens 30,00 € im Monat').waitFor()
 
@@ -139,10 +178,13 @@ await test('a team is set up in three steps, survives a failure and starts withi
     saved.find((agent) => agent.type === 'content_maker')?.instructions,
     'Wir duzen unsere Kunden.',
   )
-  assert.equal(saved.find((agent) => agent.type === 'strategist')?.model.policy, 'fixed')
+  assert.equal(saved.find((agent) => agent.type === 'strategist')?.model.policy, 'auto')
 
   await visible('Noch keine Vorschläge')
   await screens('agents-setup-done')
+  reason = 'catalog_missing'
+  await page.reload()
+  await visible(modelsLoading)
   await page.goto(site.origin + '/#/wissen?site=' + a + '&status=note')
   await main.getByRole('button', { name: 'angebot', exact: true }).waitFor()
   assert.equal(await page.getByText('angebot', { exact: true }).count(), 1)
@@ -178,9 +220,9 @@ async function wideAgents({ page }: Awaited<ReturnType<typeof product>>) {
     .locator('td.col-next')
     .first()
     .evaluate((cell) => {
-      const line = cell.querySelector('strong')!
+      const line = cell.querySelector('strong,.sub')!
       const before = line.textContent
-      line.textContent = 'Pausiert · Budget aufgebraucht'
+      line.textContent = 'Technik-Macher hat das Monatsbudget aufgebraucht'
       const result = [getComputedStyle(cell).overflowWrap, cell.scrollWidth - cell.clientWidth]
       line.textContent = before
       return result
@@ -219,7 +261,7 @@ async function narrowAgents({ page, dialog }: Awaited<ReturnType<typeof product>
   await row.getByRole('button', { name: 'Linkaufbau pausieren' }).click()
   const resume = row.getByRole('button', { name: 'Linkaufbau fortsetzen' })
   await resume.waitFor()
-  await cell('next').getByText('Pausiert', { exact: true }).waitFor()
+  await cell('next').getByText('Linkaufbau ist pausiert', { exact: true }).waitFor()
   await resume.click()
   await row.getByRole('button', { name: 'Linkaufbau pausieren' }).waitFor()
   await row.getByRole('button', { name: 'Linkaufbau entfernen' }).click()
@@ -229,8 +271,7 @@ async function narrowAgents({ page, dialog }: Awaited<ReturnType<typeof product>
   await page.setViewportSize({ width: 1440, height: 940 })
 }
 
-// The server has no route for models and computers yet. Both answers follow their
-// contract here, everything else is the real server.
+// Simulate the changing model and computer state behind the real route.
 async function answer(page: Page, path: string, reply: (method: string, body: unknown) => unknown) {
   await page.route('**' + path, async (route) => {
     const request = route.request()
@@ -244,28 +285,47 @@ async function answer(page: Page, path: string, reply: (method: string, body: un
   })
 }
 
-const option = (model: string, name: string, tier: string, cost: number) => ({
-  model,
-  name,
-  maker: 'Probe',
-  tier,
-  state: 'offered',
-  successor: null as string | null,
-  storage: { kind: 'none' } as { kind: string; days?: number },
-  typicalRunMilliCents: cost,
-  place: { kind: 'seat', countries: ['DE'], complete: true },
-})
-const modelList = (organizationId: string) => ({
-  organizationId,
-  canManage: true,
-  revision: 0,
-  selection: { policy: 'auto' } as SetModelSelection['selection'],
-  checkedAt: null,
-  options: [
-    option('probe/gross', 'Probe Groß', 'strong', 9000),
-    option('probe/mittel', 'Probe Mittel', 'balanced', 3000),
-    option('probe/klein', 'Probe Klein', 'cheap', 400),
-  ],
+await test('one readiness notice explains the limit, service outage and missing list', async () => {
+  await using p = await product()
+  const { site, page, visible } = p
+  const { org, a } = site.fixture
+  const main = page.getByRole('main')
+  const confirm = main.locator('.ac-steps-bar').getByRole('button', { name: 'Bestätigen' })
+  let key = ['key_missing']
+  let service = ['service_silent']
+  await answer(page, '/agents/readiness', () => ({
+    organizationId: org,
+    source: { kind: 'own_key', options: [{ kind: 'own_key', blockedBy: key }] },
+    place: { kind: 'crawlfoundry', blockedBy: service },
+  }))
+  await page.goto(site.origin + '/#/action?site=' + a + '&action=einrichtung')
+  await visible('Es ist noch kein KI-Zugang hinterlegt')
+  key = ['key_limit']
+  await page.reload()
+  await visible('Die Monatsgrenze für den KI-Zugang ist erreicht')
+  assert.equal(await main.getByText('Der Agentendienst meldet sich nicht').count(), 0)
+  // An account that exists is never called missing.
+  await confirm.click()
+  assert.equal(await main.getByText('Die Monatsgrenze für den KI-Zugang ist erreicht').count(), 2)
+  key = ['key_untested']
+  await page.reload()
+  await visible('Die Prüfung des KI-Zugangs steht noch aus')
+  key = ['operator_only']
+  await page.reload()
+  await visible('Nur der Betreiber dieser Installation startet Agenten')
+  assert.equal(await main.getByText(/keine KI eingerichtet/).count(), 0)
+  key = []
+  await page.reload()
+  await visible('Der Agentendienst meldet sich nicht')
+  // Only the operator can settle it, so nobody else gets a button. It clears by itself.
+  await main.getByText(/Das behebt der Betreiber dieser Installation/).waitFor()
+  assert.equal(await main.locator('.as-problem').getByRole('button').count(), 0)
+  service = []
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await visible(modelsLoading)
+  await main.getByText(/höchstens eine Stunde/).waitFor()
+  assert.equal(await main.getByText(/Opus|Sonnet|Nicht verbunden/).count(), 0)
+  p.clean()
 })
 
 await test('models per agent and the own computer fit into the same three steps', async () => {
@@ -322,13 +382,17 @@ await test('models per agent and the own computer fit into the same three steps'
   assert.deepEqual(sent.model, { policy: 'auto' })
   await page.waitForURL(/\/actions$/)
   assert.deepEqual(saved, [
-    { selection: { policy: 'chosen', models: ['probe/gross', 'probe/klein'] }, revision: 0, agents: [] },
+    {
+      selection: { policy: 'chosen', models: ['openai/gross', 'openai/klein'] },
+      revision: 0,
+      agents: [],
+    },
   ])
 
   // The strategist stays on automatic, also on the server and in the tab.
   await page.goto(site.origin + '/#/action?site=' + a + '&action=agenten')
-  assert.equal(await main.getByLabel('Modell für Stratege').inputValue(), 'auto')
-  assert.equal(await main.getByLabel('Modell für Prüfer').inputValue(), 'probe/klein')
+  await main.getByRole('button', { name: 'Modell von Stratege: Auto', exact: true }).waitFor()
+  await main.getByRole('button', { name: 'Modell von Prüfer: Probe Klein', exact: true }).waitFor()
   await screens('agents-tab-models')
 
   // Taking a model away moves its agents with the selection in one command.
@@ -387,13 +451,15 @@ await test('models per agent and the own computer fit into the same three steps'
   await stopped.getByRole('button', { name: 'Neu anmelden' }).waitFor()
 
   // A failed run says why and what to do, each reason in its own words.
-  const reasons = ['signed_out', 'limit', 'outdated', 'blocked', 'preview', 'lost', 'error']
-  await answer(page, '/workspaces/' + a + '/runs', () =>
+  const reasons = ['signed_out', 'limit', 'outdated', 'blocked', 'preview', 'silent', 'error'].map(
+    (reason) => 'device_' + reason,
+  )
+  await answer(page, '/workspaces/' + a + '/runs?**', () =>
     RunsView.parse({
       workspaceId: a,
       costs: false,
       week: [],
-      runs: ['connect_denied', ...reasons.map((reason) => 'device_' + reason)].map((failure) => ({
+      runs: [undefined, ...reasons].map((reason) => ({
         runId: randomUUID(),
         agentId: randomUUID(),
         packageId: null,
@@ -406,7 +472,8 @@ await test('models per agent and the own computer fit into the same three steps'
         chargedCents: null,
         tokensIn: null,
         tokensOut: null,
-        failure,
+        failure: reason ?? 'unknown_code',
+        ...(reason && { reason }),
         createdAt: Date.now(),
         startedAt: null,
         finishedAt: Date.now(),
@@ -414,9 +481,9 @@ await test('models per agent and the own computer fit into the same three steps'
     }),
   )
   await page.goto(site.origin + '/#/action?site=' + a + '&action=laeufe')
-  await main.getByText('Beim KI-Anbieter abgemeldet. Melde dich auf dem Computer neu an.').waitFor()
+  await main.getByText(/^Du bist bei .+ nicht mehr angemeldet$/).waitFor()
   const why = await main.locator('.ac-agent-runs .cell-label .sub').allTextContents()
-  assert.equal(new Set(why).size, reasons.length)
+  assert.equal(new Set(why).size, reasons.length + 1)
   await screens('action-runs-computer')
   p.clean()
 })
@@ -464,6 +531,7 @@ await test('a new team reads the website first and plans after the company profi
   // A model that stores input is never picked on its own.
   await page.goto(site.origin + '/#/action?site=' + a + '&action=einrichtung')
   await main.getByText('Modelle selbst wählen', { exact: true }).click()
+  await main.getByText(/Probe.*30 Tage gespeichert/).waitFor()
   await main.getByRole('checkbox', { name: 'Probe Speicher' }).check()
   await main.getByRole('button', { name: 'Weiter', exact: true }).click()
   await main.getByText(/brauchen ein festes Modell/).waitFor()
@@ -508,6 +576,11 @@ await test('a new team reads the website first and plans after the company profi
   await dialog.getByRole('button', { name: 'Abbrechen' }).click()
   await page.waitForURL(/\/actions$/)
   assert.equal(starts, 0)
+  assert.deepEqual(models.selection, {
+    policy: 'chosen',
+    models: ['probe/speicher'],
+    stored: ['probe/speicher'],
+  })
   await visible('Dein Stratege kennt deine Firma noch nicht')
   await screens('agents-plan-reading')
 

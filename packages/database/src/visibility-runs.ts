@@ -213,9 +213,32 @@ export async function reconcile(
 }
 
 // ---- One run for many questions (jobs.visibility_batch) ----
-export async function overview(tx: Tx, s: Scope, account: string | null = null) {
+const internalOverview = VisibilityOverview.extend({
+  plans: z.array(
+    VisibilityOverview.shape.plans.element.extend({
+      profile: z.string(),
+      model: z.string(),
+    }),
+  ),
+})
+
+export async function overview(
+  tx: Tx,
+  s: Scope,
+  account: string | null = null,
+  offers?: readonly VisibilityOffer[],
+): Promise<VisibilityOverview> {
   const r = await tx.execute(sql`SELECT jobs.visibility_overview(${s.site},${account}) AS value`)
-  return VisibilityOverview.parse(r.rows[0]?.value)
+  const { plans, ...page } = internalOverview.parse(r.rows[0]?.value)
+  return {
+    ...page,
+    plans: plans.map(({ profile, model, ...plan }) => {
+      if (!offers || !model.includes('/')) return plan
+      const current = offers.filter((o) => o.provider === plan.provider)
+      if (current.some((o) => o.model === model && o.profile === profile)) return plan
+      return { ...plan, reason: current.length ? 'price_changed' : 'prices_unavailable' }
+    }),
+  }
 }
 
 export async function detail(tx: Tx, s: Scope, run: string) {
@@ -289,7 +312,13 @@ export async function takeAsk(
   offers: readonly (Pick<
     VisibilityOffer,
     'provider' | 'model' | 'profile' | 'priceVersion' | 'eurPerUsd' | 'maximumUsd'
-  > & { payer: VisibilityTerms['payer']; maximumMicros: number; account?: string })[],
+  > & {
+    payer: VisibilityTerms['payer']
+    maximumMicros: number
+    account?: string
+    scheduleProfile?: string
+    tariffAt?: number | undefined
+  })[],
 ) {
   const r = await tx.execute(
     sql`SELECT jobs.take_visibility_ask(${supplier},${run},${JSON.stringify(offers)}::jsonb) AS ticket`,

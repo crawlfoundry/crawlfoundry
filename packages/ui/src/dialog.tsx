@@ -3,27 +3,58 @@ import { useEntries } from './dialog-entries.ts'
 import { Button } from './primitives.tsx'
 import { useSharedWords, type SharedWords } from './words.ts'
 
-// The one window of the product. As long as something is entered, a click beside it does
-// nothing, Escape and the cross ask before the entries are gone. Buttons of the window
-// that call `close` themselves, such as "Cancel", mean it.
-export function Dialog({
-  dismissible = false,
-  settled = false,
-  title,
-  close,
-  closeLabel,
-  children,
-  actions,
-}: {
-  title: string
+type Closing = {
   close: () => void
   closeLabel: string
   dismissible?: boolean
   // Closing loses nothing: the window only shows something or has saved every entry.
   settled?: boolean
+}
+
+// The one window of the product. As long as something is entered, a click beside it does
+// nothing, Escape and the cross ask before the entries are gone. Buttons of the window
+// that call `close` themselves, such as "Cancel", mean it.
+export function Dialog({
+  title,
+  children,
+  actions,
+  ...closing
+}: Closing & {
+  title: string
   children: ReactNode
   // Small buttons beside the close button, such as a refresh.
   actions?: ReactNode
+}) {
+  return (
+    <DialogFrame {...closing}>
+      {(leave, id) => (
+        <>
+          <div className="dialog-heading">
+            <h2 id={id}>{title}</h2>
+            {actions}
+            <Button variant="ghost" icon="close" aria-label={closing.closeLabel} onClick={leave} />
+          </div>
+          <div className="dialog-content">{children}</div>
+        </>
+      )}
+    </DialogFrame>
+  )
+}
+
+// The window itself with its ways out. What it shows names it with the given ID.
+export function DialogFrame({
+  dismissible = false,
+  settled = false,
+  entered,
+  close,
+  closeLabel,
+  className,
+  children,
+}: Closing & {
+  // Known by the window itself, when its fields do not tell.
+  entered?: boolean
+  className?: string
+  children: (leave: () => void, id: string) => ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
@@ -41,12 +72,14 @@ export function Dialog({
     }
   }, [dismissible])
   const entries = useEntries(ref, settled)
+  const any = () => entered ?? (!settled && entries.any())
+  const touched = () => entered ?? (!settled && entries.touched())
   const leave = () => {
-    if (words && !settled && entries.any()) ask(true)
+    if (words && any()) ask(true)
     else close()
   }
   const beside = (e: MouseEvent<HTMLDialogElement>) => {
-    if (!dismissible || e.target !== e.currentTarget || (!settled && entries.touched())) return
+    if (!dismissible || e.target !== e.currentTarget || touched()) return
     const rect = e.currentTarget.getBoundingClientRect()
     if (
       e.clientX < rect.left ||
@@ -59,6 +92,7 @@ export function Dialog({
   return (
     <dialog
       aria-labelledby={id}
+      className={className}
       ref={ref}
       onClick={beside}
       onKeyDown={(e) => {
@@ -79,12 +113,7 @@ export function Dialog({
         leave()
       }}
     >
-      <div className="dialog-heading">
-        <h2 id={id}>{title}</h2>
-        {actions}
-        <Button variant="ghost" icon="close" aria-label={closeLabel} onClick={leave} />
-      </div>
-      <div className="dialog-content">{children}</div>
+      {children(leave, id)}
       {asking && words && (
         <Discard
           words={words.discard}

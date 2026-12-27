@@ -1,10 +1,10 @@
 import type { PackageId } from '@crawlfoundry/contracts/access'
-import { Button, EmptyState, GhostKanban } from '@crawlfoundry/ui'
+import { Button, EmptyState, GhostTable } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { useAgents } from './action-api.ts'
 import { useReadFailure } from './action-failure.tsx'
 import { useSetupDraft } from './agents-draft.ts'
-import { blockText, useBlock } from './agents-place.tsx'
+import { useAgentState, useStateView } from './agent-state.tsx'
 import { SearchHint } from './agents-setup-parts.tsx'
 import { useSetupKey } from './agents-setup.tsx'
 import { useCompany } from './company-profile-api.ts'
@@ -17,32 +17,40 @@ export function PlanHint({ empty, start }: { empty: boolean; start: (packageId: 
   const { site } = usePage()
   const team = useAgents().data?.view?.agents.some((agent) => agent.state !== 'removed')
   const company = useCompany().data?.company
-  const { block, checking } = useBlock()
-  const reads = company && !company.profile && !block && site.latest
+  const { state, checking } = useAgentState()
+  const reads = company && !company.profile && !state && site.latest
   const first = !checking && !!(company?.proposal || reads)
   return (
     <>
       <CompanyHint hidden={!first} start={start} />
-      {!checking && !first && team && !empty && <SearchHint />}
+      {!checking && !first && team && !empty && !state && <SearchHint />}
     </>
   )
 }
 
 // The plan before the first task: set up the team, continue the setup, or what
 // the saved team is waiting for.
-export function PlanStart({ columns }: { columns: string[] }) {
+export const PlanGhost = () => {
+  const { t } = usePage()
+  return (
+    <GhostTable label={t('acPlan')} columns={[t('acTask'), t('acRequestedBy'), t('status')]} rows={7} />
+  )
+}
+
+export function PlanStart() {
   const { t, site, openSite } = usePage()
   const query = useAgents()
   const view = query.data?.view
   const team = view?.agents.some((agent) => agent.state !== 'removed')
-  const { block, checking } = useBlock()
+  const { state, checking } = useAgentState()
+  const blocked = useStateView(state, { primary: true })
   const company = useCompany().data?.company
   const started = useSetupDraft(useSetupKey())
   const locked = useLocked(!!view && !view.canManage && !team, 'settings', {
     organizationId: site.organizationId,
   })
   const failure = useReadFailure(query.error, () => query.refetch().catch(() => undefined))
-  const frame = { backdrop: <GhostKanban columns={columns} /> }
+  const frame = { backdrop: <PlanGhost /> }
   const setUp = () => openSite(site, '/action', { action: 'einrichtung' })
   if (query.isPending || checking) return <EmptyState {...frame} state="running" title={t('loading')} />
   if (query.isError)
@@ -72,9 +80,10 @@ export function PlanStart({ columns }: { columns: string[] }) {
     ) : (
       <EmptyState {...frame} state="locked" title={t('agNoTeam')} ask={locked.ask} />
     )
-  const audit = site.canStart && (
+  // Whatever keeps the team back comes first. A site audit works without agents.
+  const audit = site.canStart && !site.archived && (
     <Button
-      variant={company?.proposal ? 'plain' : 'primary'}
+      variant={company?.proposal || blocked?.action ? 'plain' : 'primary'}
       icon="audit"
       onClick={() => openSite(site, '/audit')}
     >
@@ -85,13 +94,18 @@ export function PlanStart({ columns }: { columns: string[] }) {
     <EmptyState
       {...frame}
       state="empty"
-      title={t(block ? 'agQuietBlocked' : 'agQuiet')}
+      title={blocked?.title ?? t('agQuiet')}
       note={
-        block
-          ? t(blockText[block][0]) + '.' + (site.latest ? '' : ' ' + t('agAuditAlready'))
+        blocked
+          ? blocked.note + (site.latest || !audit ? '' : ' ' + t('agAuditAlready'))
           : t(site.latest ? 'agQuietHint' : 'agQuietAudit')
       }
-      action={audit}
+      action={
+        <>
+          {blocked?.action}
+          {audit}
+        </>
+      }
     />
   )
 }

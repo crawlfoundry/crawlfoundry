@@ -59,6 +59,18 @@ await test('deleted keywords disappear, return with everything and come back whe
   const trash = trashService(t.app)
   const ids = await add(t, ['kaffee', 'mühle', 'tasse'], { list: 'Shop', tags: ['neu'], tracked: true })
   await volume(t, ids[0]!, 500)
+  assert.equal(
+    await code(() =>
+      modifyKeywords(t.app, owner, a, {
+        kind: 'bulk',
+        input: {
+          selection: { kind: 'filter', filter: {}, expectedCount: 2 },
+          change: { type: 'delete', confirmed: true },
+        },
+      }),
+    ),
+    'conflict',
+  )
   const before = await rows(t)
   assert.deepEqual([before.total, before.tracked], [3, 3])
   const selection = { kind: 'ids' as const, ids: ids.slice(0, 2) }
@@ -82,6 +94,25 @@ await test('deleted keywords disappear, return with everything and come back whe
   await denied('other', () => trash.restore(other, a, { ids: [entry.id] }))
   await denied('b', () => trash.restore(owner, b, { ids: [entry.id] }))
   await denied('editor', () => trash.restore(editor, a, { ids: [entry.id] }))
+  const refused = await add(t, [], {
+    skipRefused: true,
+    entries: [
+      {
+        phrase: 'kaffee',
+        topic: null,
+        metrics: {
+          kind: 'metrics',
+          source: 'manual',
+          costCents: 0,
+          observedAt: Date.now() + 86400000,
+          value: { volume: 20, difficulty: null, competition: null, cpc: null, intent: null, trend: [] },
+        },
+      },
+    ],
+  })
+  assert.deepEqual(refused, [])
+  assert.equal((await rows(t)).total, 1)
+  assert.equal((await trash.list(owner, a)).items[0]?.label, '2 Keywords')
   // Adding a phrase again brings its history back instead of starting a second one.
   const again = await importKeywords(t.app, owner, a, {
     ...market,

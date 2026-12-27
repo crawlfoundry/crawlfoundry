@@ -1,17 +1,21 @@
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { dashboard, digest } from '@crawlfoundry/core'
+import { dashboard, digest, guidedSetup } from '@crawlfoundry/core'
+import { connectService } from '@crawlfoundry/core/connect-installation'
 import { agentsView } from '@crawlfoundry/core/agents'
+import { startPass } from '@crawlfoundry/core/agent-starts'
 import { providerHub, providerSettingsService } from '@crawlfoundry/core/provider-settings'
 import { claimTask, pullTask, reportProgress, proposeTask, releaseTask } from '@crawlfoundry/core/tasks'
 import { agents } from '@crawlfoundry/database'
+import { startStore } from '../../apps/worker/src/agent/store.ts'
 import { platformGateway, platformModels } from '../../packages/core/src/providers/agent-models.ts'
 import { setup } from '../setup.ts'
 import { externalAgentLab } from './external-agent-fixture.ts'
-import { agent, org } from './action-agent-fixture.ts'
+import { agent, installAgentCatalog, org } from './action-agent-fixture.ts'
 
-await test('only tested, enabled operator models are offered and opened with the current account', async () => {
+await test('a ready account offers every catalog model independently of visibility settings', async () => {
   await using t = await setup()
   const { owner, org: team } = t.fixture
   const access = (await dashboard(t.app, owner)).directory?.organizations.find(
@@ -22,29 +26,73 @@ await test('only tested, enabled operator models are offered and opened with the
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   const key = randomBytes(32)
   const hub = providerHub(t.app, key)
+  const sources = (keys: string[] = []) => {
+    const access = { keys, cloud: 'https://cloud.example', post: () => assert.fail('Unexpected relay') }
+    const connect = connectService(t.app, key, 'https://seo.example', hub.refresh, { access })
+    return guidedSetup(t.app, hub, connect).sources(owner)
+  }
+  const unavailable = await sources()
+  assert.equal(unavailable.available, false)
+  assert.deepEqual(unavailable.offers, {
+    seo: false,
+    answers: false,
+    texts: false,
+    agents: false,
+    mail: false,
+  })
+  assert.deepEqual([unavailable.offersModels, unavailable.offersSuppliers], [[], []])
+  const before = await sources(['simulation'])
+  assert.equal(before.available, true)
+  assert.equal(before.connected, false)
+  assert.deepEqual(before.offers, { ...unavailable.offers, seo: true, answers: true })
+  assert.deepEqual(before.offersModels, ['openai', 'anthropic', 'perplexity', 'openrouter'])
+  assert.deepEqual(before.offersSuppliers, ['dataforseo'])
+  assert.equal(before.uses.texts, 'missing')
   const view = () => agentsView(t.app, actor, team, hub)
   const models = async () => (await view()).models.filter((m) => m.available).map((m) => m.model)
   const gateway = platformGateway(hub.profile, () => assert.fail('Unexpected inference'))
   const model = platformModels[1].model
-  const selection = { provider: 'crawlfoundry' as const, model }
   let healthy = true
-  const service = providerSettingsService(t.app, key, hub, () =>
-    healthy ? Promise.resolve('{}') : Promise.reject(new Error('Offline')),
+  const service = providerSettingsService(t.app, key, hub, (request) =>
+    healthy ? modelProbe(request) : Promise.reject(new Error('Offline')),
   )
-  const save = (version: number, monthlyLimitCents = 500) =>
+  const save = (version: number, monthlyLimitCents = 500, fresh = true) =>
     service.save(owner, {
       kind: 'openrouter',
       version,
-      secret: 'local-synthetic-key',
-      settings: { models: [model], eurPerUsd: '1', monthlyLimitCents },
+      ...(fresh && { secret: 'local-synthetic-key' }),
+      settings: { models: ['openai/gpt-5.2'], eurPerUsd: '1', monthlyLimitCents },
     })
   const check = (version: number) => service.test(owner, { kind: 'openrouter', version })
   assert.deepEqual(await models(), [])
   assert.equal((await save(0)).ok, true)
+  assert.equal(hub.profile().ai.openrouter?.agentReady, true)
+  assert.deepEqual((await view()).models, [])
+  // A legacy account without a check still stays closed.
+  await t.admin.query(
+    "UPDATE app.provider_setting SET tested_at=NULL,test_outcome=NULL WHERE kind='openrouter'",
+  )
+  await hub.refresh()
+  assert.equal(hub.profile().ai.openrouter?.agentReady, false)
+  assert.equal((await sources()).uses.texts, 'missing')
   assert.deepEqual(await models(), [])
-  assert.equal(gateway.open(selection), null)
   assert.equal((await check(1)).outcome, 'ok')
-  assert.deepEqual(await models(), [model])
+  assert.deepEqual((await view()).models, [])
+  const catalog = await installAgentCatalog(t.app)
+  assert.equal((await sources()).uses.texts, 'own')
+  const expected = catalog.models.map((m) => m.model).sort()
+  const selection = {
+    provider: 'crawlfoundry' as const,
+    model,
+    price: catalog.models.find((m) => m.model === model)!.price,
+  }
+  assert.deepEqual((await models()).sort(), expected)
+  assert.ok(expected.includes('anthropic/claude-opus-5.6'))
+  assert.ok(!expected.includes('anthropic/claude-opus-5.5'))
+  // Without the own setup nobody could consent to storage, so it is not on offer.
+  const hosted = await agentsView({ ...t.app, serviceMode: 'cloud' }, actor, team, hub)
+  assert.ok(hosted.models.some((m) => m.model === model))
+  assert.ok(!hosted.models.some((m) => m.model === 'anthropic/claude-opus-5.6'))
   assert.equal(gateway.open({ ...selection, model: platformModels[0].model }), null)
   assert.equal(gateway.open({ ...selection, provider: 'anthropic' }), null)
   const live = gateway.open(selection)
@@ -62,19 +110,76 @@ await test('only tested, enabled operator models are offered and opened with the
   })
   healthy = false
   assert.equal((await check(1)).outcome, 'unavailable')
+  assert.equal(gateway.open(selection), null)
   assert.deepEqual(await models(), [])
   assert.deepEqual(await send(model), { ok: false, confirmedUnbilled: true })
   healthy = true
   assert.equal((await save(1, 0)).ok, true)
   assert.equal((await check(2)).outcome, 'ok')
+  assert.equal((await sources()).uses.texts, 'missing')
   assert.deepEqual(await models(), [])
   assert.equal((await save(2)).ok, true)
-  assert.deepEqual(await models(), [])
+  assert.deepEqual((await models()).sort(), expected)
   assert.equal((await check(3)).outcome, 'ok')
-  assert.deepEqual(await models(), [model])
+  assert.deepEqual((await models()).sort(), expected)
+  // A new limit keeps the checked key, so the agents go on without another check.
+  assert.equal((await save(3, 9000, false)).ok, true)
+  assert.deepEqual((await models()).sort(), expected)
   assert.deepEqual(await send(model), { ok: false, confirmedUnbilled: true })
   await org(t, owner, (tx) => agents.setEnvironment(tx, team, 'own_server', 0))
   assert.deepEqual(await models(), [])
+})
+
+await test('an automatic strategist takes an unassigned brief on the connected computer', async () => {
+  await using t = await setup()
+  await using stack = new AsyncDisposableStack()
+  const { owner, org: team, a } = t.fixture
+  const lab = await externalAgentLab(t, stack, 1, randomUUID(), 'local/old')
+  const lead = { ...lab.lead, revision: 1, model: { policy: 'auto' as const } }
+  await org(t, owner, (tx) => agents.configureAgent(tx, team, lead))
+  await installAgentCatalog(t.app)
+  await lab.environment('own_computer', 0)
+  const grant = await lab.issue('automatic')
+  const actor = {
+    kind: 'mcp' as const,
+    client: grant.client,
+    resource: grant.resource,
+    digest: digest(grant.token),
+  }
+  const id = await lab.work()
+  const pull = (model: string) =>
+    pullTask(t.app, actor, a, {
+      workspaceId: a,
+      environment: 'own_computer',
+      agentId: lead.agentId,
+      domain: lab.domain,
+      model,
+      requestId: randomUUID(),
+    })
+  const { stamp, revision } = await t.app.read(owner, (tx) => agents.scheduleView(tx, team))
+  const active = await t.app.write(owner, (tx) =>
+    agents.setSchedule(tx, team, { active: true, revision, stamp }),
+  )
+  assert.equal(active, 'changed')
+  assert.equal((await pull('local/strategist')).status, 'empty')
+  const worker = await t.worker()
+  stack.defer(() => worker.close())
+  const starts = await startPass({ store: startStore(worker), own: true, clock: Date.now })
+  assert.ok(starts.includes('waiting'))
+  assert.equal((await pull('anthropic/claude-opus-5.6')).status, 'empty')
+  const { task } = await pull('local/strategist')
+  assert.ok(task)
+  assert.equal(task.packageId, id)
+  const lease = { runId: task.runId, generation: task.generation }
+  await reportProgress(t.app, actor, a, { ...lease, kind: 'tool', tool: 'local.inference' })
+  const proposal = await proposeTask(t.app, actor, a, {
+    ...lease,
+    packageId: id,
+    requestId: randomUUID(),
+    summary: 'Title',
+    instruction: { steps: ['Edit'], pages: [] },
+  })
+  assert.equal(proposal.status, 'ready')
 })
 
 await test('manual claims, automatic pickup, reports and proposals respect the exact external assignment', async () => {

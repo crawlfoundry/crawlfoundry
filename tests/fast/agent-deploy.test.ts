@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import {
+import { syncBuiltinESMExports } from 'node:module'
+import fs, {
   copyFileSync,
   cpSync,
   existsSync,
@@ -10,6 +11,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -23,9 +25,51 @@ import { makeKey, seal, unlock } from '../../deploy/archive.ts'
 import { sameServices } from '../../deploy/check-update.ts'
 import type * as Config from '../../deploy/config.ts'
 import type * as Control from '../../deploy/control.ts'
+import { atomicFile } from '../../deploy/files.ts'
 import { derivedProviderKey } from '../../deploy/mail.ts'
 import { sellerDocuments, sellerTerms } from '../agent-contract.ts'
 import { installerPackage, runInstaller } from './run-installer.ts'
+
+await test('a newly installed agent role covers the SQL calls of the isolated service', () => {
+  const role = readFileSync('deploy/agent-role.sql', 'utf8')
+  const grants = new Set([...role.matchAll(/\b(\w+\.\w+)\(/g)].map((match) => match[1]))
+  const sharedOnly = new Set([
+    'app.own_agent_catalog',
+    'data.backfill_briefs',
+    'jobs.expire_agent_starts',
+    'jobs.agent_notices',
+  ])
+  const required = new Set([
+    'pgboss.job_now',
+    'app.ready',
+    'app.service_mode',
+    'app.provider_runtime',
+    'app.settle_provider_usage',
+    'jobs.agent_beat',
+  ])
+  for (const [file, calls] of [
+    ['agent-worker', /\b((?:jobs|data|app)\.\w+)(?=\(|`)/g],
+    ['agent-models', /\b(jobs\.(?:agent_\w+|save_agent_models|keep_run_price))\(/g],
+    ['company', /\b(data\.(?:run_\w+|propose_company))\(/g],
+    ['computers', /\b(jobs\.computer_\w+)\(/g],
+    ['repository-read', /\b(jobs\.\w+)\(/g],
+  ] as const) {
+    const source = readFileSync('packages/database/src/' + file + '.ts', 'utf8')
+    const names = [...source.matchAll(calls)].map((match) => match[1]!)
+    assert.ok(names.length, file)
+    for (const name of names) if (!sharedOnly.has(name)) required.add(name)
+  }
+  assert.deepEqual(
+    [...required].filter((name) => !grants.has(name)),
+    [],
+  )
+  assert.deepEqual(
+    [...sharedOnly].filter((name) => grants.has(name)),
+    [],
+  )
+  assert.ok(role.includes('jobs.end_agent_start(uuid,text,text,bigint)'))
+  assert.ok(role.includes('jobs.note_agent_reason(uuid,uuid,bigint,text,bigint,text)'))
+})
 
 function temporary(t: TestContext) {
   const stage = resolve('.agent-work/staging')
@@ -121,6 +165,7 @@ function controller(t: TestContext) {
       const call = args.join(' ')
       const trace = join(import.meta.dirname, 'commands')
       appendFileSync(trace, call+'\\n')
+      if (args.includes('template1')) return {status:0, stdout:'ready'}
       if (args.includes('psql')) {
         const role = options.input.split('\\n').find(s => s.startsWith('CREATE ROLE cf_agent'))
         if (role) appendFileSync(trace, role+'\\n')
@@ -240,6 +285,12 @@ await test('check-recovery reads one source status and never treats missing evid
   const sale = await probe({ recovery: 'connect', connect: { pending: 1 } }, 2)
   assert.equal(sale.reason, 'connect')
   assert.match(String(sale.next), /check-invoice --grant/u)
+  assert.match(String(sale.next), /reconcile-connect/u)
+  const active = await probe({ recovery: 'connect_sent', connect: { pending: 1 } }, 2)
+  assert.equal(active.status, 'blocked')
+  assert.equal(active.reason, 'connect_sent')
+  assert.match(String(active.next), /Wait for Connect sales/u)
+  assert.doesNotMatch(String(active.next), /reconcile-connect/u)
   for (const patch of [
     { recovery: undefined },
     { recovery: 'sensitive' },
@@ -504,7 +555,8 @@ await test('the installed CLI reads a statement without confirmation and require
 })
 
 await test('isolated key mode persists without starting the agent, even on failure or update rollback', async (t) => {
-  const { home, file, instance, templates, previous, secrets, signing, run, bootstrap } = controller(t)
+  const { root, home, file, instance, templates, previous, secrets, signing, run, bootstrap } =
+    controller(t)
   const start = ['agent-start', '--confirm']
   assert.doesNotMatch(await bootstrap(), /cf_agent/)
   assert.doesNotMatch(await run(['start']), /agent/)
@@ -524,7 +576,21 @@ await test('isolated key mode persists without starting the agent, even on failu
   assert.match(yaml, /restart: 'no'/)
   assert.match(yaml, /CF_TASK: agent/)
   assert.match(yaml, /secrets: \[agent, agent-key\]/)
-  assert.doesNotMatch(yaml, /signing|providers-key|ports:|volumes:|privileged:|\bworker\b/)
+  assert.match(yaml, / {2}app:\s+volumes: \[agent-catalog:\/run\/cf-catalog\]/)
+  assert.match(
+    yaml,
+    / {2}agent:\s+profiles: \[agent\][\s\S]*?volumes: \[agent-catalog:\/run\/cf-catalog:ro\]/,
+  )
+  assert.deepEqual(
+    yaml.split(/\r?\n/).filter((line) => line.includes('volumes:')),
+    [
+      '    volumes: [agent-catalog:/run/cf-catalog]',
+      '    volumes: [agent-catalog:/run/cf-catalog:ro]',
+      'volumes:',
+    ],
+  )
+  assert.match(yaml, /\nvolumes:\s+agent-catalog:\s*\nnetworks:/)
+  assert.doesNotMatch(yaml, /signing|providers-key|ports:|privileged:|\bworker\b/)
   const key = readFileSync(join(secrets, 'agent-key'), 'utf8').trim()
   const mode = process.env.CF_AGENT_KEY_MODE
   try {
@@ -569,6 +635,8 @@ await test('isolated key mode persists without starting the agent, even on failu
   writeFileSync(update, JSON.stringify({ ...state, after: instance }))
   assert.doesNotMatch(await run(resume, 1), / up /)
   writeFileSync(update, JSON.stringify(state))
+  assert.doesNotMatch(await run(resume, 1), /--profile agent stop/)
+  await makeKey(join(root, 'recovery', instance.id + '.key'))
   const rollback = await run(resume, 1)
   assert.match(rollback, /--profile agent stop --timeout 45 agent/)
   assert.match(rollback, /-f agent.yaml up -d --wait --wait-timeout 420\n/)
@@ -603,4 +671,57 @@ await test('backups preserve isolated mode and accept older manifests without a 
     await using backup = await unlock(path, key, root)
     assert.equal(backup.info.agentKeyMode, agentKeyMode)
   }
+})
+
+await test('atomic replacement preserves the requested read-only mode', (t) => {
+  const path = join(temporary(t), 'profile')
+  atomicFile(path, 'old', 0o444)
+  atomicFile(path, 'new', 0o444)
+  assert.equal(readFileSync(path, 'utf8'), 'new')
+  assert.equal(statSync(path).mode & 0o222, 0)
+  atomicFile(path, 'writable')
+  assert.ok(statSync(path).mode & 0o200)
+})
+
+await test('a failed replacement retains the original contents and read-only mode', (t) => {
+  const folder = temporary(t)
+  const path = join(folder, 'profile')
+  atomicFile(path, 'old', 0o444)
+  const rename = t.mock.method(fs, 'renameSync', () => {
+    if (process.platform === 'win32') assert.ok(statSync(path).mode & 0o200)
+    throw new Error('Replacement failed')
+  })
+  try {
+    syncBuiltinESMExports()
+    assert.throws(() => atomicFile(path, 'changed'), /Replacement failed/)
+  } finally {
+    rename.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal(readFileSync(path, 'utf8'), 'old')
+  assert.equal(statSync(path).mode & 0o222, 0)
+  assert.deepEqual(fs.readdirSync(folder), ['profile'])
+})
+
+await test('failure to launch backups is a warning and a missing second disk still starts local backups', async (t) => {
+  const { root, home, secrets, invoke } = controller(t)
+  const release = join(root, 'images/release.json')
+  writeFileSync(release, readFileSync(release, 'utf8').replace('one.sql', 'automatic_backups.sql'))
+  const missing = await invoke(['start'])
+  assert.match(missing.stderr, /Automatic backups unavailable/)
+  writeFileSync(join(secrets, 'backup-key'), randomBytes(32).toString('hex'))
+  writeFileSync(
+    join(home, 'backups.json'),
+    JSON.stringify({ disabled: false, directory: join(root, 'absent') }),
+  )
+  const fallback = await invoke(['start'])
+  assert.match(fallback.stderr, /Second location unavailable/)
+  assert.match(fallback.trace, /--profile backup up -d --no-deps --force-recreate backup/)
+  assert.doesNotMatch(fallback.trace, /backup-copy.yaml/)
+  const absent = await invoke(['status'], undefined, 2)
+  assert.match(absent.trace, /--profile backup ps -a/)
+  assert.match(absent.stdout, /"backup": "absent"/)
+  writeFileSync(join(home, 'backups.json'), JSON.stringify({ disabled: true }))
+  const disabled = await invoke(['status'])
+  assert.match(disabled.stdout, /"backup": "disabled"/)
 })

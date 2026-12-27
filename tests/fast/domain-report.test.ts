@@ -172,3 +172,9 @@ await test('a pool filter asks only for named rivals and binds the delivery to t
     'other.example',
   ])
 })
+
+await test('the top pages request puts highest traffic first', () => {
+  assert.deepEqual(domainReportParams('pages', domain, 100, day).body.order_by, [
+    'metrics.organic.etv,desc',
+  ])
+})

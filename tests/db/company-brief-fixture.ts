@@ -1,3 +1,4 @@
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -33,10 +34,7 @@ export const useful = { enough: true, offer: offerLine, audience: audienceLine }
 type System = { app: Database; worker: Database; admin: Client; owner: Principal }
 // The operator's own model account, a model list and a played supplier.
 export async function briefSystem({ app, worker, admin, owner }: System, automatic = true) {
-  const probes = buildCatalog(data, [], null, 1)!.untested.map(({ release }) => {
-    return { release, passed: true as const, costUsd: '0.001', testedAt: 5 }
-  })
-  const { catalog } = buildCatalog(data, probes, null, Date.now())!
+  const { catalog } = buildCatalog(data, [], null, Date.now())!
   assert.equal(await worker.process((tx) => agentModels.save(tx, catalog, null)), true)
   await admin.query('UPDATE app.installation SET operator_id=$1', [
     owner.kind === 'session' ? owner.subject : null,
@@ -47,12 +45,12 @@ export async function briefSystem({ app, worker, admin, owner }: System, automat
   )
   const key = randomBytes(32)
   const hub = providerHub(app, key)
-  const service = providerSettingsService(app, key, hub, () => Promise.resolve('{}'))
+  const service = providerSettingsService(app, key, hub, modelProbe)
   const saved = await service.save(owner, {
     kind: 'openrouter',
     version: 0,
     secret: 'local-synthetic-key',
-    settings: { models: ['older/model'], eurPerUsd: '1', monthlyLimitCents: 10_000 },
+    settings: { models: ['openai/gpt-5.2'], eurPerUsd: '1', monthlyLimitCents: 10_000 },
   })
   assert.ok(saved.ok)
   assert.equal((await service.test(owner, { kind: 'openrouter', version: 1 })).outcome, 'ok')

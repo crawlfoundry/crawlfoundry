@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DataSupplier } from './supplier-names.ts'
 import { OrganizationId, WorkspaceId } from './access.ts'
 import { AiEngine, aiEngines, BrandFact } from './ai-tools.ts'
 import { Market } from './keyword-filters.ts'
@@ -167,6 +168,7 @@ export const CheckEntry = z.strictObject({
   market: z.string(),
   state: CheckState,
   reason: z.string().nullable(),
+  supplier: DataSupplier.optional(),
   // What was asked beside the domain: topic, brand, questions, engines.
   asked: z.record(z.string(), z.unknown()),
   wanted: z.array(z.strictObject({ module: z.string(), rows: z.int().positive().optional() })),
@@ -178,9 +180,24 @@ export const CheckEntry = z.strictObject({
   figures: z.array(z.record(z.string(), z.unknown())),
   modules: z.record(z.string(), part).nullable(),
   // Null once the receipt left. An own supplier account shows its own purchase here.
-  cost: z.strictObject({ spentCents: count, maximumCents: count.nullable() }).nullable(),
+  cost: z
+    .strictObject({
+      spentCents: count,
+      maximumCents: count.nullable(),
+      missingUncharged: z.literal(true).optional(),
+    })
+    .nullable(),
 })
 export type CheckEntry = z.infer<typeof CheckEntry>
+export const oldestCheckDay = (modules: NonNullable<CheckEntry['modules']>) =>
+  Object.values(modules)
+    .map((part) => part.day)
+    .toSorted()[0]
+export function extensionDeadline(modules: CheckEntry['modules']) {
+  const oldest = oldestCheckDay(modules ?? {})
+  return oldest ? Date.parse(oldest) + 7 * 86400000 : Number.NEGATIVE_INFINITY
+}
+
 export const CheckList = z.strictObject({
   organizationId: OrganizationId,
   total: count,
@@ -215,14 +232,22 @@ export const CheckQuote = z.strictObject({
 export type CheckQuote = z.infer<typeof CheckQuote>
 export const CheckAccepted = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('ok'), number: z.int().positive().nullable() }),
-  z.strictObject({ state: z.enum(['conflict', 'balance', 'limit']) }),
+  z.strictObject({
+    state: z.literal('conflict'),
+    reason: z.enum(['already_running', 'already_bought']).optional(),
+  }),
+  z.strictObject({ state: z.enum(['balance', 'limit']) }),
   z.strictObject({ state: z.literal('blocked'), reason: z.string() }),
 ])
 export type CheckAccepted = z.infer<typeof CheckAccepted>
 
 // Prices in cents, unrounded, as this organization pays them: a base per request and one
 // price per row. Rounding happens once, on the sum.
-const price = z.strictObject({ base: z.number().nonnegative(), row: z.number().nonnegative() })
+const price = z.strictObject({
+  base: z.number().nonnegative(),
+  row: z.number().nonnegative(),
+  pageSize: z.int().positive().max(checkPageSize).optional(),
+})
 export const CheckTerms = z.strictObject({
   organizationId: OrganizationId,
   // Why nobody can check here right now. offline: no supplier account is connected.
@@ -239,9 +264,18 @@ export const CheckTerms = z.strictObject({
 export type CheckTerms = z.infer<typeof CheckTerms>
 export const roundUp = (cents: number) => Math.ceil(cents - 1e-6)
 export type CheckPrices = CheckTerms['prices']
-export function partCents(prices: CheckPrices, id: string, rows = 1) {
+// A continuation token needs another full page of links, even for the final rows.
+export function checkRows(id: string, rows: number, size: number, next: boolean) {
+  return (id === 'links' || id === 'lostLinks') && (next || rows > size)
+    ? Math.ceil(rows / size) * size
+    : rows
+}
+
+export function partCents(prices: CheckPrices, id: string, rows = 1, next = false) {
   const found = prices[id]
-  return found ? found.base * Math.ceil(rows / checkPageSize) + found.row * rows : 0
+  if (!found) return 0
+  const size = found.pageSize ?? checkPageSize
+  return found.base * Math.ceil(rows / size) + found.row * checkRows(id, rows, size, next)
 }
 
 const line = z.strictObject({
@@ -252,7 +286,12 @@ const line = z.strictObject({
 })
 export const CheckOffer = z.discriminatedUnion('state', [
   // A current check of the same subject already exists and opens for free.
-  z.strictObject({ state: z.literal('current'), number: CheckNumber, day }),
+  z.strictObject({
+    state: z.literal('current'),
+    number: CheckNumber,
+    day,
+    running: z.literal(true).optional(),
+  }),
   z.strictObject({
     state: z.literal('offer'),
     quote: CheckQuote,

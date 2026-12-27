@@ -1,14 +1,13 @@
 import { useMemo, useRef, useState } from 'react'
-import { Button, PageHeader, PageTools, Segments, Select, type HeaderTabs } from '@crawlfoundry/ui'
+import { Button, EmptyState, PageHeader, PageTools, Select, type HeaderTabs } from '@crawlfoundry/ui'
 import type { PackageId } from '@crawlfoundry/contracts/access'
-import { Lane } from '@crawlfoundry/contracts/agents'
-import type { ActionPackage, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
+import type { Lane } from '@crawlfoundry/contracts/agents'
+import type { ActionPackage } from '@crawlfoundry/contracts/evidence'
 import {
   deadline,
   taskLane,
   taskSource,
   type AnyTask,
-  type FreeTask,
   type TaskSource,
 } from '@crawlfoundry/contracts/task-work'
 import { usePackages } from './use-packages.ts'
@@ -16,31 +15,27 @@ import { managesSite } from './automation-api.ts'
 import { jobCount, usePage, type Search } from './context.ts'
 import { useDeadlines } from './evidence.tsx'
 import { ResultPanel } from './feature-state.tsx'
-import { liveRank, nextTask, undeferred, visibleWork, withAgentWork, workPlan } from './action-data.ts'
+import { nextTask, undeferred, visibleWork, withAgentWork, workPlan } from './action-data.ts'
 import { useAgents, useTaskBoard } from './action-api.ts'
-import { LiveDialog, LiveEmpty } from './action-live.tsx'
+import { useReadFailure } from './action-failure.tsx'
+import { LiveDialog } from './action-live.tsx'
 import { Impact } from './action-impact.tsx'
 import { ChangeReports } from './change-reports.tsx'
-import { Runs, useOpenRun } from './action-runs.tsx'
+import { itemSource, lanes, Plan, type Other, type Shown } from './action-plan.tsx'
+import { Runs } from './action-runs.tsx'
 import { AgentsView } from './agents-view.tsx'
 import { AgentSetup } from './agents-setup.tsx'
-import { PlanHint, PlanStart } from './agents-start.tsx'
+import { PlanGhost, PlanHint, PlanStart } from './agents-start.tsx'
 import { useCompany } from './company-profile-api.ts'
+import { CreateTask } from './create-task.tsx'
 import { CreateDataWork, sourceLabel, useDataWork } from './create-work.tsx'
-import { cardState, DataTaskCard, RunCard, TaskCard, taskLine, taskTitle } from './task-card.tsx'
-import { usePublications, type Publication } from './repository-api.ts'
-import { StartNow } from './task-dialogs.tsx'
+import { cardState, taskLine, taskTitle } from './task-card.tsx'
+import { useFreeTask } from './free-task.ts'
+import { usePublications } from './repository-api.ts'
+import { StartNow } from './task-start.tsx'
 import { RepositoryReturn } from './repository-connect.tsx'
 import { TaskPage } from './task-page.tsx'
 
-const lanes = Lane.options
-const columns = {
-  review: ['acReview', 'acEmptyReview'],
-  planned: ['acPlanned', 'acEmptyPlanned'],
-  working: ['acWorking', 'acEmptyWorking'],
-  live: ['ghColumn', 'ghColumnEmpty'],
-  done: ['completed', 'acEmptyDone'],
-} as const
 type View = NonNullable<Search['action']>
 type Tab = Exclude<View, 'einrichtung'>
 
@@ -64,9 +59,6 @@ export function useActionTabs(review?: number): HeaderTabs<Tab> {
   }
 }
 
-type Groups = ReturnType<typeof workPlan>
-// Tasks from stored data and tasks somebody wrote down keep no crawl to follow.
-type Other = DataWorkPackage | FreeTask
 const sources = [
   'audit',
   'search',
@@ -83,120 +75,33 @@ const filterLabel = {
   ...sourceLabel,
   free: 'acSourceFree',
 } as const
-const itemSource = (item: Groups[Lane][number]) => (item.task ? taskSource(item.task) : 'audit')
 
-function Board({
-  groups,
-  data,
-  filter,
-  selected,
-  pick,
-  board,
-  changes,
-  review,
-}: {
-  groups: Groups
-  data: Other[]
-  filter: TaskSource | 'all'
-  selected: Lane
-  pick: (lane: Lane) => void
-  board: React.RefObject<HTMLDivElement | null>
-  changes: Map<string, Publication> | undefined
-  review: (task: AnyTask) => void
-}) {
-  const { t } = usePage()
-  const openRun = useOpenRun()
-  const shown = (lane: Lane) =>
-    groups[lane].filter((item) => filter === 'all' || itemSource(item) === filter)
-  const stored = (lane: Lane) =>
-    data.filter((task) => taskLane(task) === lane && (filter === 'all' || taskSource(task) === filter))
-  const count = (lane: Lane) => shown(lane).length + stored(lane).length
-  const cards = (lane: Lane) => {
-    const all = [
-      ...shown(lane).map(({ task, run }) => ({
-        key: task ? task.packageId : run.operationId,
-        card: task ? (
-          <TaskCard
-            task={task}
-            run={run}
-            change={changes?.get(task.packageId)}
-            review={() => review(task)}
-          />
-        ) : (
-          <RunCard run={run} open={() => openRun(run)} />
-        ),
-      })),
-      ...stored(lane).map((task) => {
-        const live = { change: changes?.get(task.packageId), review: () => review(task) }
-        return {
-          key: task.packageId,
-          card:
-            'kind' in task ? <DataTaskCard task={task} {...live} /> : <TaskCard task={task} {...live} />,
-        }
-      }),
-    ]
-    if (lane !== 'live') return all
-    return all.sort((a, b) => liveRank(changes?.get(a.key)) - liveRank(changes?.get(b.key)))
+// The plan is empty only once every part of it said so.
+function planQuery(board: ReturnType<typeof useTaskBoard>, stored: ReturnType<typeof useDataWork>) {
+  const refetch = () =>
+    Promise.all([board, stored].filter((part) => part.isError).map((part) => part.refetch()))
+  return {
+    isPending: board.isPending || stored.isPending,
+    isError: board.isError || stored.isError,
+    error: board.error ?? stored.error,
+    refetch,
   }
-  return (
-    <div className="stack ac-plan" ref={board}>
-      <Segments
-        label={t('acLane')}
-        value={selected}
-        change={pick}
-        options={lanes.map((lane) => ({
-          value: lane,
-          label: t(columns[lane][0]) + ' ' + String(count(lane)),
-        }))}
-      />
-      <div className="ac-board">
-        {lanes.map((lane) => (
-          <section
-            key={lane}
-            aria-labelledby={'ac-' + lane}
-            data-active={lane === selected}
-            data-lane={lane}
-            tabIndex={-1}
-          >
-            <header>
-              <h2 id={'ac-' + lane}>{t(columns[lane][0])}</h2>
-              <span className="sub">{count(lane)}</span>
-            </header>
-            {count(lane) ? (
-              <ul className="feature-plain">
-                {cards(lane).map(({ key, card }) => (
-                  <li key={key}>{card}</li>
-                ))}
-              </ul>
-            ) : lane === 'live' ? (
-              <LiveEmpty />
-            ) : (
-              <p className="ac-lane-empty sub">{t(columns[lane][1])}</p>
-            )}
-          </section>
-        ))}
-      </div>
-    </div>
-  )
 }
 
 function WorkspaceActions({ items }: { items: ActionPackage[] }) {
   const { data: dashboard, t, locale, site, search, openSite, go } = usePage()
   const active = search.action ?? 'plan'
   const deadlines = useMemo(() => items.map(deadline), [items])
-  const work = useTaskBoard().data
+  const board = useTaskBoard()
+  const stored = useDataWork()
+  const work = board.data
   const agentWork = work?.work
   const tasks = withAgentWork(visibleWork(items, useDeadlines(deadlines)), agentWork)
   const groups = workPlan(
     tasks,
     site.operations.filter((run) => run.workspaceId === site.workspaceId),
   )
-  const data = undeferred<Other>([
-    ...withAgentWork(useDataWork().data ?? [], agentWork),
-    ...(work?.free ?? []),
-  ])
-  const count = (lane: Lane) =>
-    groups[lane].length + data.filter((task) => taskLane(task) === lane).length
+  const data = undeferred<Other>([...withAgentWork(stored.data ?? [], agentWork), ...(work?.free ?? [])])
   const changes = usePublications().data ?? undefined
   const approvals = [...groups.live.flatMap(({ task }) => task ?? []), ...data].filter(
     (task) => task.agentWork?.lane === 'live' && changes?.get(task.packageId)?.canApprove,
@@ -216,22 +121,26 @@ function WorkspaceActions({ items }: { items: ActionPackage[] }) {
       lanes.some((lane) => groups[lane].some((item) => itemSource(item) === name)),
   )
   const filter = present.some((name) => name === source) ? source : 'all'
-  const [picked, pick] = useState<Lane>()
-  const board = useRef<HTMLDivElement>(null)
-  const selected = picked ?? lanes.find((lane) => count(lane) > 0) ?? 'review'
-  const empty = !tasks.length && !data.length && !site.operations.length
+  const [shown, pick] = useState<Shown>('all')
+  const box = useRef<HTMLDivElement>(null)
+  const query = planQuery(board, stored)
+  const none = !tasks.length && !data.length && !site.operations.length
+  const empty = none && !query.isPending && !query.isError
   const tabs = useActionTabs(review)
   const company = useCompany().data?.company
   // A waiting company profile holds the main action of the plan.
   const asks = !!company?.proposal && company.canManage
   const [starting, start] = useState<PackageId>()
+  // The agent it was opened from, null for none.
+  const [writing, write] = useState<string | null>()
+  const { offered } = useFreeTask()
   const agents = useAgents().data?.view?.agents ?? []
   if (active === 'einrichtung') return <AgentSetup />
   function focusLane(lane: Lane) {
     pick(lane)
     if (active !== 'plan') openSite(site, '/action', { action: 'plan' })
     requestAnimationFrame(() =>
-      board.current?.querySelector<HTMLElement>('[data-lane="' + lane + '"]')?.focus(),
+      box.current?.querySelector<HTMLElement>('[data-lane="' + lane + '"]')?.focus(),
     )
   }
   function openReview() {
@@ -258,7 +167,12 @@ function WorkspaceActions({ items }: { items: ActionPackage[] }) {
         actions={
           <>
             {jobs}
-            {!empty && <CreateDataWork />}
+            <CreateDataWork />
+            {offered && (
+              <Button icon="plus" onClick={() => write(null)}>
+                {t('naNew')}
+              </Button>
+            )}
             {review > 0 && managesSite(dashboard, site) && (
               // Primary only on the plan: another tab may hold its own main action.
               <Button
@@ -288,18 +202,21 @@ function WorkspaceActions({ items }: { items: ActionPackage[] }) {
       {active === 'plan' && <PlanHint empty={empty} start={start} />}
       {active === 'plan' ? (
         empty ? (
-          <PlanStart columns={lanes.map((lane) => t(columns[lane][0]))} />
+          <PlanStart />
+        ) : none ? (
+          <PlanWaits query={query} />
         ) : (
           <>
-            <Board
+            <Plan
               groups={groups}
               data={data}
               filter={filter}
-              board={board}
-              selected={selected}
+              shown={shown}
               pick={pick}
+              box={box}
               changes={changes}
               review={show}
+              query={query}
             />
             {site.operations.length < jobCount(site, () => true) && (
               <p className="sub ac-foot">
@@ -316,9 +233,10 @@ function WorkspaceActions({ items }: { items: ActionPackage[] }) {
       ) : active === 'meldungen' ? (
         <ChangeReports tasks={[...tasks, ...data]} />
       ) : active === 'laeufe' ? (
-        <Runs tasks={tasks} />
+        <Runs tasks={tasks} all={[...tasks, ...data]} />
       ) : (
         <AgentsView
+          write={offered ? write : undefined}
           next={(agent) => {
             const task = nextTask([...tasks, ...data], agents, site.workspaceId, agent.agentId)
             return task && { packageId: task.packageId, title: taskLine(t, task) }
@@ -328,8 +246,26 @@ function WorkspaceActions({ items }: { items: ActionPackage[] }) {
       {reviewed && (
         <LiveDialog task={reviewed} title={taskTitle(t, reviewed).title} close={() => show(undefined)} />
       )}
+      {writing !== undefined && (
+        <CreateTask agent={writing ?? undefined} close={() => write(undefined)} />
+      )}
       {starting && <StartNow packageId={starting} title={t('fpTitle')} close={() => start(undefined)} />}
     </div>
+  )
+}
+
+// Nothing is known of the plan yet, or it could not be read. That is no empty plan.
+function PlanWaits({
+  query,
+}: {
+  query: { isError: boolean; error: unknown; refetch: () => Promise<unknown> }
+}) {
+  const { t } = usePage()
+  const failure = useReadFailure(query.error, () => query.refetch().catch(() => undefined))
+  return query.isError ? (
+    <EmptyState state="failed" backdrop={<PlanGhost />} {...failure} />
+  ) : (
+    <EmptyState state="running" backdrop={<PlanGhost />} title={t('loading')} />
   )
 }
 
@@ -348,7 +284,7 @@ export function ActionCenter() {
   const { search } = usePage()
   return (
     <>
-      {search.task !== undefined ? <TaskPage /> : <ActionList />}
+      {search.task !== undefined && search.action !== 'plan' ? <TaskPage /> : <ActionList />}
       <RepositoryReturn />
     </>
   )

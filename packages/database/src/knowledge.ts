@@ -28,16 +28,50 @@ const Row = z.object({
 export type Row = z.infer<typeof Row>
 const rows = z.array(Row)
 
-// The confirmed profile and reviewed, currently valid notes about the client, newest
-// first. Notes about competitors and the industry never count as own facts.
-export async function facts(tx: Tx, s: Scope, limit = 100) {
+// Only confirmed client knowledge. Prioritise rules and matches before the row limit.
+export async function facts(
+  tx: Tx,
+  s: Scope,
+  limit = 100,
+  keyword?: string,
+  mode: 'check' | 'brief' = 'check',
+) {
+  const relevant = match(keyword)
+  const priority = sql`CASE ${d.body}->>'category' WHEN 'rule' THEN 0 WHEN 'tone' THEN 1 ELSE 2 END`
+  const order = [
+    ...(keyword === undefined ? [] : [priority]),
+    ...(relevant ? [desc(relevant.where), desc(relevant.rank)] : []),
+    desc(d.updatedAt),
+    d.id,
+  ]
+  // Alternate guidance and matching notes before either limit can exclude a whole group.
+  const rank = sql.join(order, sql`, `)
+  const selection =
+    mode === 'brief' && relevant
+      ? [
+          desc(sql`(${priority}<2 OR ${relevant.where})`),
+          sql`row_number() OVER (PARTITION BY ${d.kind},(${priority}<2) ORDER BY ${rank})`,
+          priority,
+        ]
+      : order
   const found = await tx
     .select(columns)
     .from(d)
     .where(and(knowledge(s), ready, eq(chamber, 'client')))
-    .orderBy(sql`${d.kind}<>'profile'`, desc(d.updatedAt), d.id)
+    .orderBy(sql`${d.kind}<>'profile'`, ...selection)
     .limit(limit)
-  return rows.parse(found)
+  const sorted = rows.parse(found)
+  if (keyword === undefined) return sorted
+  let remaining = 90_000
+  return sorted.filter(({ body }) => {
+    const size =
+      body.kind === 'note'
+        ? body.content.length
+        : body.brand.length + body.offer.length + body.audience.length + (body.tone?.length ?? 0)
+    if (size > remaining) return false
+    remaining -= size
+    return true
+  })
 }
 export function unreviewed(tx: Tx, s: Scope) {
   return tx.$count(d, and(knowledge(s), knowledgeFilter({ state: 'open' })))

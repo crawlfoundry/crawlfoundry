@@ -5,6 +5,9 @@ import {
   aiModules,
   CheckEntry,
   checkModules,
+  extensionDeadline,
+  oldestCheckDay,
+  partCents,
   type CheckPrices,
 } from '../../packages/contracts/src/domain-checks.ts'
 import {
@@ -12,8 +15,12 @@ import {
   emptyDraft,
   estimate,
   linkPartCents,
+  longerLists,
+  missingEngines,
+  retryRequest,
   partLabel,
   placeFor,
+  previousOffer,
   progressOf,
   readFacts,
   requestOf,
@@ -87,7 +94,7 @@ await test('a check names a client only when somebody chose one', () => {
     draft({ lead: 'Wer baut Gärten?', brand: 'Gartenwerk', customer }),
     'de',
     own,
-    site,
+    { workspaceId: site, domain: own[0]!.domain },
   )
   assert.ok(asked && !('customer' in asked))
   assert.equal(
@@ -107,6 +114,11 @@ await test('one field names the brand and its website', () => {
   assert.equal(found.check.brand, 'Gartenwerk')
   assert.equal(found.check.domain, 'gartenwerk.example')
   assert.match(found.check.questions.advice, /Laufräder, Kinderräder/)
+  const saved = entry({ kind: 'brand', domain: found.check.domain, asked: { facts: found.check.facts } })
+  const same = draft({ lead: 'gartenwerk.example' })
+  assert.equal(previousOffer(same, [saved]), 'Laufräder, Kinderräder')
+  assert.equal(previousOffer({ ...same, customer: 'another' }, [saved]), '')
+  assert.equal(previousOffer({ ...same, lead: 'other.example' }, [saved]), '')
   assert.deepEqual(readFacts('Sitz: Köln\nohne Angabe'), [{ label: 'Sitz', value: 'Köln' }])
   const plain = requestOf('brand', draft({ lead: 'Dr. Oetker' }), 'de', own)
   assert.ok(plain?.check.kind === 'brand')
@@ -157,4 +169,66 @@ await test('a check fills the form again and tells how far it is', () => {
   const old = { linkTotals: { day, rows: 1, total: 1, pages: 1, next: false } }
   assert.equal(valueOf(entry({ modules: old, figures: [{ rank: 312, links: 4 }] })), '31')
   assert.deepEqual(valueOf(entry({ state: 'failed' })), ['ckFailed'])
+})
+
+await test('a partial prompt offers only engines without a delivered page', () => {
+  const question = 'Wer baut Gärten?'
+  const check = entry({
+    kind: 'prompt',
+    state: 'partial',
+    market: 'DE|de',
+    asked: { question, brand: null, engines: ['gemini', 'chatgpt'] },
+    figures: [{ engine: 'gemini', answered: false }],
+  })
+  const missing = missingEngines(check, {
+    kind: 'prompt',
+    data: {
+      question,
+      brand: null,
+      domain: check.domain,
+      answers: [{ engine: 'gemini', answer: null, sources: [], names: [], searches: [] }],
+    },
+  })
+  const request = retryRequest(check, missing)
+  assert.ok(request?.check.kind === 'prompt')
+  assert.deepEqual(request.check.engines, ['chatgpt'])
+  assert.deepEqual(draftOf(check).engines, request.check.engines)
+  assert.equal(retryRequest(check, []), undefined)
+})
+
+await test('a prompt keeps the selected website with a different or empty brand', () => {
+  const site = {
+    workspaceId: WorkspaceId.parse('a0000000-0000-4000-8000-000000000001'),
+    domain: 'www.gartenwerk.example',
+  }
+  const ask = (brand: string) =>
+    requestOf('prompt', draft({ lead: 'Wer liefert?', brand }), 'de', own, site)
+  for (const brand of ['', 'Blumenladen']) {
+    const request = ask(brand)
+    assert.ok(request?.check.kind === 'prompt')
+    assert.equal(request.site, site.workspaceId)
+    assert.equal(request.check.domain, 'gartenwerk.example')
+    assert.equal(request.check.brand, brand || null)
+  }
+  assert.equal(ask('fremd.example'), undefined)
+})
+
+await test('more only extends selected lists that can still grow', () => {
+  const prices = { links: { base: 1, row: 0.01, pageSize: 500 } }
+  assert.equal(partCents(prices, 'links', 10, true), 6)
+  assert.equal(partCents(prices, 'links', 510), 12)
+  const part = { day: '2026-12-01', pages: 1, rows: 1000, total: 2500, next: false }
+  assert.deepEqual(longerLists(entry({ modules: { links: part } })), ['links'])
+  assert.deepEqual(longerLists(entry({ modules: { referrers: part } })), ['referrers'])
+  assert.deepEqual(
+    longerLists(entry({ modules: { referrers: part, links: { ...part, total: 1000 } } })),
+    ['referrers'],
+  )
+})
+
+await test('the oldest delivery dates the whole check and expires after seven UTC days', () => {
+  const links = { day: '2027-01-03', pages: 1, rows: 1000, total: 2500, next: false }
+  const modules = { links, linkHistory: { ...links, day: '2026-12-31' } }
+  assert.equal(oldestCheckDay(modules), '2026-12-31')
+  assert.equal(extensionDeadline(modules), Date.parse('2027-01-07'))
 })

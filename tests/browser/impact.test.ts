@@ -199,7 +199,7 @@ await test('interim values, results and gaps of implemented tasks stay apart', a
   // The change by agent is a percentage, never a number of clicks.
   await click('Je Agent')
   await visible('Klicks +25 %')
-  const connect = page.getByRole('main').getByRole('button', { name: 'Search Console verbinden' })
+  const connect = page.getByRole('main').getByRole('button', { name: 'Mit Google verbinden' })
   const reopen = async () => {
     await page.reload()
     await click('Vorher / nachher')

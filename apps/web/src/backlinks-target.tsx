@@ -4,6 +4,7 @@ import type { Market } from '@crawlfoundry/contracts/keywords'
 import { targetText, type MarketTarget } from '@crawlfoundry/contracts/market-target'
 import { Button, Dialog, EmptyState, GhostTable } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import type { Locale, Translate } from './messages.ts'
 import { useCommand } from './feature-state.tsx'
 import { emptyDocs } from '@crawlfoundry/contracts/domain-view'
@@ -136,7 +137,15 @@ export function NoRows({
               ? nothing
               : t(aim?.withheld ? 'tgClosed' : 'dvNoData')
       }
-      note={failed ? text(aim!) : aim?.withheld ? t('tgWithheld') : undefined}
+      note={
+        failed && aim ? (
+          <>
+            {text(aim)} <MarketLink issue={aim.status} />
+          </>
+        ) : aim?.withheld ? (
+          t('tgWithheld')
+        ) : undefined
+      }
       action={
         <>
           {aim?.line && (

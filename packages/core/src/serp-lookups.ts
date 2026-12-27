@@ -105,8 +105,10 @@ export type LookupHit = {
   title: string | null
   own: boolean
 }
+// Older lookups can retain the page metadata without any hits.
+const StoredResults = Results.or(z.strictObject({ ...Results.shape, results: z.tuple([]) }))
 export function resultHits(domain: string, value: unknown) {
-  const { results, questions = [], related = [] } = Results.parse(value)
+  const { results, unknown, searched, questions = [], related = [] } = StoredResults.parse(value)
   const hits = results.flatMap(({ organic, url, title, cut }): LookupHit[] =>
     organic === null
       ? []
@@ -120,18 +122,34 @@ export function resultHits(domain: string, value: unknown) {
           },
         ],
   )
-  return { hits, questions, related }
+  return { hits, questions, related, unknown, searched }
 }
-const nothing = { hits: [] as LookupHit[], questions: [] as string[], related: [] as string[] }
-export async function lookupHits(tx: Tx, s: Scope, id: string) {
+const nothing = {
+  unknown: undefined,
+  searched: undefined,
+  hits: [] as LookupHit[],
+  questions: [] as string[],
+  related: [] as string[],
+}
+async function storedLookup(tx: Tx, s: Scope, id: string) {
   const found = await store.get(tx, s, id)
   if (!found) throw new Fault('not_found')
   const { value, compacted, ...rest } = found
-  return { ...lookupRow(rest), compacted, ...(value === null ? nothing : resultHits(s.domain, value)) }
+  const page = value === null ? nothing : resultHits(s.domain, value)
+  return { row: { ...lookupRow(rest), compacted }, page }
+}
+export async function lookupHits(tx: Tx, s: Scope, id: string) {
+  const { row, page } = await storedLookup(tx, s, id)
+  return { ...row, ...page }
 }
 export function serpLookup(db: Database, actor: Principal, site: WorkspaceId, id: string) {
-  const Found = own<Lookup & typeof nothing & { compacted: boolean }>()
-  return moduleQuery('keywords', db, actor, site, Found, (tx, s) => lookupHits(tx, s, id))
+  const Found = own<
+    Lookup & Pick<typeof nothing, 'hits' | 'questions' | 'related'> & { compacted: boolean }
+  >()
+  return moduleQuery('keywords', db, actor, site, Found, async (tx, s) => {
+    const { row, page } = await storedLookup(tx, s, id)
+    return { ...row, hits: page.hits, questions: page.questions, related: page.related }
+  })
 }
 // Every page of a filter with all its results, for a file.
 export function lookupPages(
@@ -172,9 +190,10 @@ export async function lookupDays(
           months.set(at, { at, depth, position, url, hits, archive: true })
       return []
     }
-    const { hits } = resultHits(s.domain, value)
+    const page = StoredResults.parse(value)
+    const { hits } = resultHits(s.domain, page)
     const best = hits.find((hit) => hit.own)
-    const { depth } = Results.parse(value)
+    const { depth } = page
     const own = { position: best?.position ?? null, url: best?.url ?? null }
     const first = hits
       .filter(({ position }) => position <= 10)

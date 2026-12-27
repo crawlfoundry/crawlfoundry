@@ -79,7 +79,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   // The name says what the figure counts: tracked keywords outside the measured depth.
   assert.match(
     (await histories.nth(5).locator('.rk-history-name').getAttribute('title')) ?? '',
-    /nicht in den gemessenen Top 100/,
+    /\d+ nicht in den gemessenen Top 100 · 0 bei kürzerer Messung nicht gefunden/,
   )
   const firstPlot = histories.first().locator('input[type=range]')
   const plotBox = (await firstPlot.boundingBox())!
@@ -95,6 +95,12 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await dist.locator('rect.rk-dist-bar').first().waitFor()
   assert.ok((await dist.locator('path.rk-flow').count()) > 20, 'flows between the columns')
   await dist.getByText(/· 1[234] Säulen verdichtet/).waitFor()
+  const overviewUrl = page.url()
+  await dist.locator('rect.rk-dist-bar.heat-top3').first().dispatchEvent('click')
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  )
+  assert.equal(page.url(), overviewUrl)
   await dist.locator('rect.rk-dist-bar.heat-top3').last().hover()
   await dist
     .getByRole('tooltip')
@@ -493,6 +499,10 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   // Features as chips with their names, the own ones highlighted.
   await serpTable.locator('.rk-feature-chip.own').getByText('KI-Übersicht').first().waitFor()
   // Changes name their feature, green when new, red when gone.
+  await main
+    .locator('.table-quick')
+    .getByRole('button', { name: /^Geändert\s*\d+/ })
+    .waitFor()
   const changeChip = main.locator('.rk-serp-changes .rk-feature-chip.added').first()
   assert.match((await changeChip.textContent()) ?? '', /^\+\S/)
   assert.equal(await main.locator('.rk-serp-changes .rk-change-mark').count(), 0)
@@ -516,7 +526,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   ranks.fake.bare = true
   await page.goto(base + '?view=suchergebnisse')
   await main.getByText('Merkmale ab der nächsten Messung').waitFor()
-  await main.getByRole('button', { name: /^Neu messen\s*37,20\s€$/ }).waitFor()
+  await main.getByRole('button', { name: /^Neu messen · 1\.240 Keywords\s*37,20\s€$/ }).waitFor()
   await serpTable.locator('tbody tr').nth(4).waitFor()
   assert.equal(await main.getByText('nicht gespeichert').count(), 0)
   assert.equal(await main.locator('.rk-cards').count(), 0)
@@ -530,6 +540,26 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await main.getByRole('button', { name: /^Neu messen/ }).click()
   await dialog.getByText('1.240 Keywords jetzt messen').waitFor()
   await page.keyboard.press('Escape')
+  await page.goto(base + '?view=suchergebnisse&q=schneiden')
+  await main.getByRole('button', { name: /^Neu messen · 155 Keywords\s*4,65\s€$/ }).click()
+  await dialog.getByText('155 Keywords jetzt messen').waitFor()
+  await dialog.getByRole('button', { name: 'Für höchstens 4,65 € messen' }).waitFor()
+  const priced = await sent(
+    ranks.fake.requests,
+    'measure/price',
+    (b) => b.selection?.query?.filter?.search === 'schneiden',
+  )
+  const quoted = await sent(
+    ranks.fake.requests,
+    'measure/quotes',
+    (b) => b.selection?.query?.filter?.search === 'schneiden',
+  )
+  assert.deepEqual(quoted.selection, priced.selection)
+  await page.keyboard.press('Escape')
+  await page.goto(base + '?view=suchergebnisse&q=nothingmatches')
+  await main.getByText('Kein Treffer', { exact: true }).waitFor()
+  await main.getByRole('button', { name: 'Filter zurücksetzen' }).waitFor()
+  assert.equal(await main.getByRole('button', { name: /^Neu messen/ }).count(), 0)
   ranks.fake.bare = false
 
   // Measurements: the history button of the head opens the runs in a dialog, the tab is
@@ -600,9 +630,11 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await periodSelect.focus()
   await periodSelect.selectOption('6m')
   await page.waitForURL(() => url().searchParams.get('range') === '6m')
-  await pages.getByRole('button', { name: 'Seite 2', exact: true }).focus()
+  const secondPage = pages.getByRole('button', { name: 'Seite 2', exact: true })
+  await secondPage.focus()
   await page.keyboard.press('Enter')
   await page.waitForURL(() => url().searchParams.get('page') === '2')
+  await secondPage.and(page.locator('[aria-current="page"]')).waitFor()
   await table.locator('button.rk-phrase').first().focus()
   await page.keyboard.press('Enter')
   await dialog.waitFor()
@@ -751,6 +783,12 @@ await test('rankings: 10,000 keywords, measuring states and empty states', async
     await theme(page, true)
     await shot(page, 'k67-' + (view || 'overview') + '-dark')
     await theme(page, false)
+    if (view !== 'keywords') continue
+    await page.setViewportSize({ width: 375, height: 900 })
+    await main.getByRole('columnheader', { name: 'Sichtbarer Platz' }).waitFor()
+    await verifyLayout(page, 'visible place 375')
+    await shot(page, 'k67-keywords-375-light')
+    await page.setViewportSize({ width: 1480, height: 960 })
   }
 
   // Measuring: the button of the head opens the running measurement, which says when
@@ -857,6 +895,13 @@ await test('rankings: 10,000 keywords, measuring states and empty states', async
 
   // Empty: one way in, no period or device controls without keywords.
   terms.fake.enabled = true
+  ranks.fake.mobileOnly = true
+  await page.goto(base)
+  await page.waitForURL(() => new URL(page.url()).searchParams.get('device') === 'mobile')
+  await main.getByRole('button', { name: 'Desktop', exact: true }).click()
+  await main.getByRole('button', { name: 'Zu Mobil wechseln' }).click()
+  await main.getByRole('button', { name: 'Mobil', pressed: true }).waitFor()
+  ranks.fake.mobileOnly = false
   ranks.fake.total = 0
   await page.goto(base)
   await main.getByText('Noch kein Keyword wird beobachtet').waitFor()
@@ -872,5 +917,32 @@ await test('rankings: 10,000 keywords, measuring states and empty states', async
   await page.setViewportSize({ width: 375, height: 900 })
   await verifyLayout(page, 'empty 375')
   await accessibility(page)
+  p.clean()
+})
+
+await test('failed histories and lists offer a retry in each affected card', async () => {
+  const { p: opened, base, main } = await open()
+  await using p = opened
+  const { page } = p
+  const intercept = /\/rankings\/(timeline|movers|competitors\/timeline|groups|keywords)$/
+  await page.route(intercept, (route) => route.abort())
+  await page.goto(base)
+  for (const card of ['histories', 'dist', 'movers', 'rivals', 'top-keywords', 'top-pages']) {
+    await main
+      .locator('.rk-' + card)
+      .getByRole('alert')
+      .getByRole('button')
+      .waitFor()
+  }
+  await page.unroute(intercept)
+  await main.locator('.rk-dist').getByRole('alert').getByRole('button').click()
+  await main.locator('.rk-dist-bar').first().waitFor()
+  await main.locator('.rk-movers').getByRole('alert').getByRole('button').click()
+  await main.locator('.rk-movers .rk-list').waitFor()
+  await page.route('**/rankings/serp', (route) => route.abort())
+  await page.route('**/keywords/orders', (route) => route.abort())
+  await page.goto(base + '?view=suchergebnisse')
+  await main.locator('.rk-serp-changes').getByRole('alert').getByRole('button').waitFor()
+  await main.locator('.page-head').getByRole('alert').getByRole('button').waitFor()
   p.clean()
 })

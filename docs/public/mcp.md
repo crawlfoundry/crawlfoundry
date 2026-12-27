@@ -145,6 +145,7 @@ If a connection has several websites, name the domain or ID in `site`. With one 
 ## Read the answers
 
 - `null` means that a value is unknown. `missing` names the reason. It is never the same as 0.
+- If `missing` lists `no_right` for `pages` or `items.redirectTo`, the connection needs read access to Site Audit to suggest task pages or redirects.
 - `not_measured`: nobody has measured or bought it yet. `not_shared`: the data exists but may not leave the app through this way. See it in the app. On your own installation the administrator [allows it for the own account](providers.md#connected-programs).
 - `asOf` is the age of the newest value, `source` says where it comes from, `link` opens the page in Crawl Foundry.
 - With a second data provider connected, `origin` names who measured the answer, `dataforseo` or `seranking`. A keyword that differs says so itself. `scale` names whose scale a difficulty or link strength uses. Never compare those across two scales.

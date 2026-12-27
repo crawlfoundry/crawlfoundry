@@ -10,6 +10,7 @@ import { backlinkService } from '@crawlfoundry/core/backlinks'
 import { organizations, type Principal } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
 import { assertCloud, becomeCloud, openCloud } from './cloud-fixture.ts'
+import { buy } from './market-lists-fixture.ts'
 import { market, marketReceipt, marketSupplier } from './market-channel-fixture.ts'
 
 const domain = 'fremd.example'
@@ -35,7 +36,7 @@ await test('a stored list without a release is named before it is bought again',
       partial: false,
       source: 'Synthetic list',
       delivery: 'purchase',
-      report: { type: 'referrers', rows: [{ domain: secret, links: 4711 }] },
+      report: { type: 'referrers', rows: [{ domain: secret, links: 4711, broken: 317 }] },
     })
     await t.admin.query('ALTER TABLE data.document DISABLE TRIGGER market_report_guard')
     await t.admin.query(
@@ -67,6 +68,12 @@ await test('a stored list without a release is named before it is bought again',
     (await backlinkService(app).table(owner, a, { domain, span: 30, table: 'domains', size: 100 })).date
 
   const account = await bought(a, domain)
+  const broken = async () => {
+    const table = await backlinkService(app).table(owner, a, { domain, span: 30, table: 'domains' })
+    assert.ok(table.table === 'domains')
+    return table.rows[0]?.broken
+  }
+  assert.equal(await broken(), undefined)
 
   // The list counts as not fetched and is on sale again. The answer says that it exists.
   assert.equal(await date(), null)
@@ -86,10 +93,38 @@ await test('a stored list without a release is named before it is bought again',
 
   // A released list is free again and needs no hint. A revoked release brings it back.
   const revoke = await agreement(account)
+  assert.equal(await broken(), 317)
   assert.equal(await date(), day())
   assert.deepEqual(await withheld(a), [])
   await revoke()
   assert.deepEqual(await withheld(a), ['referrers'])
+  assert.equal(await broken(), undefined)
+
+  // Page counts and redirect candidates cannot be read from a withheld list either.
+  const own = 'garten.example'
+  const pages = await buy(
+    t,
+    a,
+    'linkReport',
+    0,
+    {
+      domain: own,
+      delivery: 'purchase',
+      total: 1,
+      report: {
+        type: 'linkPages',
+        rows: [{ url: 'https://garten.example/alt', links: 7, broken: 7, status: 404 }],
+      },
+    },
+    { simulated: false },
+  )
+  const targets = async () =>
+    (await backlinkService(app).table(owner, a, { domain: own, span: 30, table: 'pages' })).rows
+  assert.deepEqual(await targets(), [])
+  const closePages = await agreement(pages.account)
+  assert.partialDeepStrictEqual((await targets())[0], { broken: 7, status: 404 })
+  await closePages()
+  assert.deepEqual(await targets(), [])
 
   // Another domain, website, customer or organization learns nothing.
   const sibling = randomUUID() as WorkspaceId

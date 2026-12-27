@@ -126,11 +126,16 @@ export function configOf(draft: PlanDraft, surface: LocalSurface): AreaGridConfi
   )
 }
 
+function addMonths(base: Date, months: number) {
+  const next = new Date(base)
+  next.setUTCMonth(base.getUTCMonth() + months + 1, 0)
+  next.setUTCDate(Math.min(base.getUTCDate(), next.getUTCDate()))
+  return next.getTime()
+}
+
 const after = (at: number, repeat: Repeat) => {
   if (repeat !== 'monthly') return at + (repeat === 'daily' ? 1 : 7) * day
-  const next = new Date(at)
-  next.setUTCMonth(next.getUTCMonth() + 1)
-  return next.getTime()
+  return addMonths(new Date(at), 1)
 }
 // A changed schedule keeps its next date. One that starts anew follows the last measurement.
 export function firstDate(
@@ -142,6 +147,13 @@ export function firstDate(
   if (!schedule || repeat === 'once') return null
   const { nextAt, cadence } = schedule
   if (nextAt !== null && nextAt > now && schedule.state === 'active' && cadence === repeat) return nextAt
+  if (
+    repeat === 'monthly' &&
+    repeatOf(schedule) === repeat &&
+    schedule.firstAt !== null &&
+    !over(schedule)
+  )
+    return resumeDate(schedule, now)
   const next = measuredAt === null ? 0 : after(measuredAt, repeat)
   return next > now ? next : null
 }
@@ -178,10 +190,6 @@ export function resumeDate({ cadence, firstAt }: AreaSchedule, now: number) {
   const today = new Date(now)
   const months =
     (today.getUTCFullYear() - base.getUTCFullYear()) * 12 + today.getUTCMonth() - base.getUTCMonth()
-  const at = (offset: number) => {
-    const date = new Date(base)
-    date.setUTCMonth(base.getUTCMonth() + offset)
-    return date.getTime()
-  }
-  return at(months) > now ? at(months) : at(months + 1)
+  const next = addMonths(base, months)
+  return first > now ? first : next > now ? next : addMonths(base, months + 1)
 }

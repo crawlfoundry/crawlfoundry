@@ -601,8 +601,23 @@ export const SerpOverview = z.strictObject({
   unknown: count,
   ownAiCitations: count,
   ownSnippets: count,
-  // Feature appeared or disappeared between consecutive measurements.
+  // All selected keywords, including those still awaiting their first measurement.
+  keywords: count,
+  // Keywords with changes and individual feature changes between measurements.
+  changed: count,
   changes: count,
+  added: count,
+  latest: z
+    .array(
+      z.strictObject({
+        id: KeywordId,
+        phrase: Phrase,
+        day,
+        type: SerpType,
+        change: z.enum(['added', 'removed']),
+      }),
+    )
+    .max(8),
   features: z
     .array(
       z.strictObject({

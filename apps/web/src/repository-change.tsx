@@ -8,7 +8,7 @@ import type {
 } from '@crawlfoundry/contracts/repository'
 import { Button, Dialog, Icon, Notice, type SymbolName } from '@crawlfoundry/ui'
 import { useTaskDetail } from './action-api.ts'
-import { displayName } from './agents-dialogs.tsx'
+import { displayName } from './agents-labels.ts'
 import { euro, when } from './agents-labels.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { usePage } from './context.ts'

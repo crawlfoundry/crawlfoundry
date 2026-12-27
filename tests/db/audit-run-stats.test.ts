@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { AuditStatsQuery, runHealth } from '@crawlfoundry/contracts/audit-stats'
+import { AuditStatsQuery, healthHistory, runHealth } from '@crawlfoundry/contracts/audit-stats'
 import { getAuditStats, getOperation, organizationAudits, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { listScopes } from '@crawlfoundry/database'
@@ -29,6 +29,7 @@ await test('stored run figures keep statistics and comparisons after page detail
         status: path === '/d' && runs.length === 0 ? 404 : 200,
         html:
           '<html lang="en">' +
+          (path === '/b' ? '<!--' + 'x'.repeat(50000) + '-->' : '') +
           (missing.includes(path) ? '' : '<title>T ' + path + '</title>') +
           '<h1>T</h1><nav><a href="/b">B</a><a href="/c">C</a><a href="/d">D</a></nav>',
       }),
@@ -62,8 +63,23 @@ await test('stored run figures keep statistics and comparisons after page detail
   )
   const oldest = await ask({ part: 'run', auditId: first })
   assert.ok(oldest.part === 'run' && oldest.run.stats)
+  assert.deepEqual(
+    series.runs.map((r) => r.number),
+    [4, 3, 2, 1],
+  )
+  assert.equal(oldest.run.number, 1)
+  const grants = await t.admin.query(`SELECT
+    has_column_privilege('cf_app','data.audit','number','SELECT') AS read_number,
+    has_column_privilege('cf_app','data.audit','operation_id','SELECT') AS read_operation,
+    has_column_privilege('cf_app','data.audit','number','UPDATE') AS write_number`)
+  assert.deepEqual(grants.rows, [{ read_number: true, read_operation: false, write_number: false }])
+  assert.deepEqual(
+    healthHistory(series.runs.slice(0, 2)).map((r) => r.runNumber),
+    [3, 4],
+  )
   assert.equal(oldest.run.stats.rules.title_missing, 1)
   assert.equal(oldest.run.stats.http.clientError, 1)
+  assert.equal(oldest.run.stats.size?.under100, 1)
   assert.ok(oldest.run.stats.errors >= 1)
   assert.equal(oldest.run.stats.depth?.zero, 1)
   assert.equal(oldest.run.stats.depth?.one, 3)
@@ -72,6 +88,14 @@ await test('stored run figures keep statistics and comparisons after page detail
   const compare = await ask({ part: 'compare', before: second, after: third })
   assert.ok(compare.part === 'compare')
   assert.deepEqual(compare.pages?.title_missing, { new: 1, fixed: 0, unchanged: 1 })
+  await t.admin.query('UPDATE data.audit SET rule_version=2 WHERE id=$1', [second])
+  const earlier = await ask({ part: 'compare', before: second, after: third })
+  assert.ok(earlier.part === 'compare' && earlier.common && compare.common)
+  assert.ok(earlier.common.after.findings < compare.common.after.findings)
+  await t.admin.query('UPDATE data.audit SET rule_version=$2 WHERE id=$1', [
+    second,
+    compare.before.ruleVersion,
+  ])
   const paths = async (state: string) => {
     const result = await ask({
       part: 'changes',

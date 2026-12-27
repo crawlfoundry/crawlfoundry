@@ -3,8 +3,12 @@ import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import type { Problem } from '@crawlfoundry/contracts/access'
 import {
+  AutomaticBackup,
+  BackupRequested,
   Capabilities,
   Setup,
+  SetupCode,
+  SetupChecked,
   OperatorStatus,
   OperatorDiagnostics,
   Credentials,
@@ -12,7 +16,16 @@ import {
   DemoInput,
   type DemoProfile,
 } from '@crawlfoundry/contracts/session'
-import { Fault, needsSetup, setupOwner, operatorStatus, welcomeOffer } from '@crawlfoundry/core'
+import {
+  Fault,
+  automaticBackup,
+  requestBackup,
+  needsSetup,
+  checkSetupCode,
+  setupOwner,
+  operatorStatus,
+  welcomeOffer,
+} from '@crawlfoundry/core'
 import {
   FactorChange,
   FactorLogin,
@@ -22,6 +35,7 @@ import {
 } from '@crawlfoundry/contracts/factor'
 import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
 import { hashPassword, type Sessions } from '../auth.ts'
+import { requestLanguage } from '../language.ts'
 import { factorAsked } from '../factor.ts'
 import type { Services } from '../services.ts'
 import type { SignupOptions } from './signup.ts'
@@ -67,6 +81,12 @@ export function sessionRoutes(
           200,
         ),
       )
+      .get('/operator/backup', async (c) =>
+        respond(c, AutomaticBackup, await automaticBackup(services.db, await session(c.req.raw)), 200),
+      )
+      .post('/operator/backup', async (c) =>
+        respond(c, BackupRequested, await requestBackup(services.db, await session(c.req.raw)), 202),
+      )
       .get('/operator', async (c) => {
         const diagnostics = c.req.header('X-Crawl-Diagnostics') === '1'
         const preview = diagnostics && c.req.header('X-Crawl-Update-Preview') === '1'
@@ -79,12 +99,26 @@ export function sessionRoutes(
         return respond(c, OperatorStatus, OperatorStatus.strip().parse(status), 200)
       })
       .post(
+        '/setup/check',
+        validator('json', (raw) => input(SetupCode, raw)),
+        async (c) => {
+          if (demo) throw new Fault('not_found')
+          if (new URL(c.req.url).search) throw new Fault('invalid_request')
+          if (c.req.raw.headers.has('Authorization') || c.req.raw.headers.has('X-Crawl-Session'))
+            throw new Fault('forbidden')
+          await signup.limit('setup_ip', visitor(c))
+          await checkSetupCode(services.db, c.req.valid('json').code)
+          return respond(c, SetupChecked, { valid: true }, 200)
+        },
+      )
+      .post(
         '/setup',
         validator('json', (raw) => input(Setup, raw)),
         async (c) => {
           if (demo) throw new Fault('not_found')
           const body = c.req.valid('json')
-          await setupOwner(services.db, body, hashPassword)
+          await signup.limit('setup_ip', visitor(c))
+          await setupOwner(services.db, body, hashPassword, requestLanguage(c.req.raw))
           const cookies = await auth.login(
             { email: body.email, password: body.password },
             c.req.raw.headers,

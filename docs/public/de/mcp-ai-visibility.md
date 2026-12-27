@@ -2,6 +2,8 @@
 
 Ein [verbundenes Programm](mcp.md) liest, wie KI-Assistenten über deine Marke sprechen, welche Seiten sie verlinken und wo nur Wettbewerber genannt werden. Es pflegt Fragen, Themen und Markennamen. Lesen und Ändern sind kostenlos. Es kann die Assistenten auch jetzt fragen, nach einer Vorschau mit dem Preis.
 
+Wähle bei `ai_checks_get` die Ansicht `check`. Bei der Prüfung von Erwähnungen gehört unter `mentions.gaps` jeder Wert in `months` zum Monat an derselben Stelle in `monthKeys` (JJJJ-MM). Bei `null` ist der Monat unbekannt. Fehlende Monate lässt du als Lücke stehen. Ältere Prüfungen haben keine Monatsangaben.
+
 ## So fragst du
 
 - „Wie sichtbar sind wir in ChatGPT, Gemini und Perplexity im Vergleich zu unseren Wettbewerbern?“

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ExportFormat } from '../exports.ts'
 import { DifficultyBand, figuresLimit, RunSide } from '../research.ts'
+import { MetricDetails } from '../keywords.ts'
 import { Month } from '../schedules.ts'
 import {
   CandidateSort,
@@ -210,6 +211,8 @@ export const ResearchFilter = describedBy(
     starts: Phrase.optional().describe('Begins with this text.'),
     volumeMin: least(10000000000),
     volumeMax: least(10000000000),
+    trendMin: z.int().min(-100).optional().describe('Minimum year-over-year change in percent.'),
+    trendMax: z.int().min(-100).optional().describe('Maximum year-over-year change in percent.'),
     difficultyMin: least(100),
     difficultyMax: least(100),
     cpcMin: least(100000000),
@@ -246,7 +249,7 @@ export const ResearchKeywordsInput = z.strictObject({
 const row = {
   phrase: text,
   volume: number,
-  // Percent between the first and the last month of the last twelve.
+  // Latest month against the same month a year earlier, or the month after it in twelve-month series.
   change: number,
   difficulty: number,
   cpc: Price,
@@ -257,6 +260,7 @@ const row = {
 }
 export const ResearchItem = z.strictObject({
   ...row,
+  ...MetricDetails,
   topic: text.nullable(),
   question: text.nullable(),
   sources: z.array(DiscoverySource),
@@ -292,6 +296,8 @@ export const ResearchDetail = z.strictObject({
       seed: text.nullable(),
       prompt: text.nullable(),
       domain: text.nullable(),
+      position: z.int().min(1).max(1000).optional(),
+      page: text.optional(),
     }),
   ),
   positions: z.array(z.strictObject({ measuredAt: Instant, position: z.number() })),
@@ -456,7 +462,7 @@ export const MetricsInput = z.strictObject({
   market,
   language,
   phrases: z.array(NewPhrase).min(1).max(figuresLimit).refine(distinct),
-  trend: z.boolean().optional().describe('Adds the search volume of the last twelve months.'),
+  trend: z.boolean().optional().describe('Adds the stored monthly search volumes.'),
 })
 export const MetricRows = z.strictObject({
   // Only phrases with stored figures, in the order asked.
@@ -469,6 +475,7 @@ export const MetricRows = z.strictObject({
       cpc: Price,
       competition: number,
       intent: Intent.nullable(),
+      ...MetricDetails,
       measuredAt: Instant,
       trend: z.array(z.strictObject({ month: Day, volume: total })).optional(),
     }),

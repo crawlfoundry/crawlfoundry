@@ -294,9 +294,13 @@ export function CourseCard({
           ),
         foot: (
           <span className="sub">
-            {changes?.since && !foreign
-              ? t('b2Since', { date: shortDay(changes.since, locale) })
-              : t(foreign ? 'dsoLinksIn' : 'b2DomainsIn', { days: spanDays(view) })}
+            {changes?.until && !foreign
+              ? shortDay(changes.since ?? view.period.from, locale) +
+                ' – ' +
+                shortDay(changes.until, locale)
+              : changes?.since && !foreign
+                ? t('b2Since', { date: shortDay(changes.since, locale) })
+                : t(foreign ? 'dsoLinksIn' : 'b2DomainsIn', { days: spanDays(view) })}
           </span>
         ),
         ready: alone || !!course?.points.some((p) => p.newDomains !== null),

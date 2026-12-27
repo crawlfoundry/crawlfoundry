@@ -6,6 +6,7 @@ import { registerSite } from '@crawlfoundry/core'
 import type { Transport } from '@crawlfoundry/core/providers'
 import { googleFixture } from '../google.ts'
 import { readPages } from './content-site.ts'
+import { googled } from './guide.ts'
 import { product } from './product.ts'
 
 await test('compare Google landing pages and plan the loss of the other URL using its exact pair', async () => {
@@ -37,7 +38,7 @@ await test('compare Google landing pages and plan the loss of the other URL usin
     })
   }
   await using p = await product({ ...providers, externalSend }, () => 'fixture-gsc')
-  const { site, page, click, accept, dialog, visible } = p
+  const { site, page, click, visible } = p
   const { a, org, owner } = site.fixture
   const { workspaceId } = await registerSite(site.db, owner, a, {
     ...{ domain, organizationId: org, confirmed: true },
@@ -46,10 +47,7 @@ await test('compare Google landing pages and plan the loss of the other URL usin
   const files = ['/', '/garten/', '/kontakt/'].map((path) => ({ path, html }))
   await readPages(site, workspaceId, files)
   await page.goto(site.origin + '/#/uebersicht?tab=google&site=' + workspaceId)
-  await click('Search Console verbinden')
-  await accept('Mit Google anmelden')
-  await accept('Verbinden')
-  await dialog.waitFor({ state: 'hidden' })
+  await googled(page)
   await visible('rosen pflegen')
   await page.goto(site.origin + '/#/content?site=' + workspaceId)
   const row = page.getByRole('table', { name: 'Chancen', exact: true }).getByRole('row')

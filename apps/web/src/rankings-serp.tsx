@@ -3,7 +3,14 @@ import { Button, DataTable, EmptyState, GhostTable, Icon, Loading, type Column }
 import type { SerpKeywords, SerpOverview, SerpType } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import { exportQuery, listPageSize, tableQuery, type Fit, type Rankings } from './rankings-data.ts'
+import {
+  exportQuery,
+  listPageSize,
+  resetFilters,
+  tableQuery,
+  type Fit,
+  type Rankings,
+} from './rankings-data.ts'
 import { useSerp, useSerpKeywords } from './rankings-depth.ts'
 import { Bar } from './rankings-heatmap.tsx'
 import { serpIcon, serpLabel, serpShort } from './rankings-serp-types.ts'
@@ -21,17 +28,19 @@ const owned: [Item['owners'][number]['feature'], SerpType, Label][] = [
   ['local', 'local_pack', 'rkSerpLocal'],
 ]
 
-// Search results (F1, kept lean): which features the result pages show and
-// how often the own site is in them, who appears, what changed, and the
-// keywords with the feature columns only. Measurements from before element
-// types were stored show one calm state with the next measurement instead.
+// A feature filter can match older results even without stored element types.
+function selectionState(data: SerpOverview | undefined, type: SerpType | undefined, changed: boolean) {
+  if (!data) return undefined
+  const count = type ? data.features.find((item) => item.type === type)?.keywords : data.changed
+  if (!data.keywords || ((type || changed) && !count)) return 'empty'
+  return !type && !changed && !data.analyzed ? 'unmeasured' : undefined
+}
+
 export function RankingSerp({ r, measure, fit }: { r: Rankings; measure: Measure; fit: Fit }) {
   const { t, locale, search, go, path } = usePage()
   const query = { ...tableQuery(r, search), pageSize: search.rkSize ?? fit.rows ?? listPageSize }
-  // Every keyword of the head's selection, as the head measures it.
-  const everything = exportQuery(tableQuery(r, {}))
+  const selection = exportQuery(query)
   const overview = useSerp(r, query)
-  const changes = useSerpKeywords(r, { ...query, page: 1 }, { changed: true, pageSize: 25 })
   const list = useSerpKeywords(r, query, {
     type: search.rkFeature,
     changed: search.rkChanged === '1',
@@ -44,24 +53,27 @@ export function RankingSerp({ r, measure, fit }: { r: Rankings; measure: Measure
       rkChanged: changed ? '1' : undefined,
       page: undefined,
     })
-  const data = overview.data
+  const data = overview.isError ? undefined : overview.data
   const features = data?.features.toSorted((a, b) => b.share - a.share).slice(0, 13) ?? []
   const byType = new Map(data?.features.map((f) => [f.type, f]) ?? [])
   // No measurement of the selection carries element types yet.
-  const bare = !!data && data.analyzed === 0
+  const state = selectionState(
+    overview.isPlaceholderData ? undefined : data,
+    search.rkFeature,
+    search.rkChanged === '1',
+  )
+  const bare = state === 'unmeasured'
+  const empty = state === 'empty'
   const price = useMeasurePrice(
     r,
-    bare ? { selection: { query: everything } } : undefined,
+    bare ? { selection: { query: selection } } : undefined,
     measure.allowed,
   )
   return (
     <>
-      {overview.isError ? (
-        <LoadProblem query={overview} />
-      ) : bare ? (
-        // The whole tab has no result page yet: the same empty state as every area.
+      {data && state ? (
         <EmptyState
-          state={measure.allowed ? 'start' : 'empty'}
+          state={!empty && measure.allowed ? 'start' : 'empty'}
           backdrop={
             <GhostTable
               label={t('rkTabSerp')}
@@ -69,18 +81,32 @@ export function RankingSerp({ r, measure, fit }: { r: Rankings; measure: Measure
               rows={10}
             />
           }
-          title={t('rkSerpLater')}
-          note={t('rkSerpLaterText')}
+          title={t(empty ? 'doMiss' : 'rkSerpLater')}
+          note={empty ? undefined : t('rkSerpLaterText')}
           action={
-            measure.allowed && (
+            empty ? (
               <Button
-                icon={measure.busy || measure.progress ? 'loading' : 'refresh'}
-                disabled={measure.busy || !!measure.progress}
-                onClick={() => measure.start.query(everything, measure.approve(price))}
+                onClick={() =>
+                  go(path, {
+                    ...resetFilters(search),
+                    rkFeature: undefined,
+                    rkChanged: undefined,
+                  })
+                }
               >
-                {t('rkSerpMeasure')}
-                {price !== undefined && <b className="rk-num">{priceText(price, locale, t)}</b>}
+                {t('kdReset')}
               </Button>
+            ) : (
+              measure.allowed && (
+                <Button
+                  icon={measure.busy || measure.progress ? 'loading' : 'refresh'}
+                  disabled={measure.busy || !!measure.progress}
+                  onClick={() => measure.start.query(selection, measure.approve(price))}
+                >
+                  {t('rkSerpMeasure', { count: data.keywords })}
+                  {price !== undefined && <b className="rk-num">{priceText(price, locale, t)}</b>}
+                </Button>
+              )
             )
           }
         />
@@ -98,7 +124,9 @@ export function RankingSerp({ r, measure, fit }: { r: Rankings; measure: Measure
                 </span>
               )}
             </header>
-            {!data ? (
+            {overview.isError ? (
+              <LoadProblem query={overview} />
+            ) : !data ? (
               <Loading label={t('loading')} />
             ) : features.length ? (
               <ul className="rk-landscape-list">
@@ -131,7 +159,9 @@ export function RankingSerp({ r, measure, fit }: { r: Rankings; measure: Measure
               <h2>{t('rkSerpOwners')}</h2>
               <span className="sub">{t('rkSerpOwnersSub')}</span>
             </header>
-            {!data ? (
+            {overview.isError ? (
+              <LoadProblem query={overview} />
+            ) : !data ? (
               <Loading label={t('loading')} />
             ) : (
               <ul className="rk-owner-list">
@@ -141,7 +171,7 @@ export function RankingSerp({ r, measure, fit }: { r: Rankings; measure: Measure
               </ul>
             )}
           </section>
-          <Changes data={changes.data} />
+          <Changes query={overview} />
         </div>
       )}
       <section className="panel rk-table-panel" ref={fit.ref}>
@@ -166,7 +196,7 @@ export function RankingSerp({ r, measure, fit }: { r: Rankings; measure: Measure
               <Chip
                 on={search.rkChanged === '1'}
                 label={t('rkSerpChanged')}
-                count={data?.changes}
+                count={data?.changed}
                 pick={() => pick(undefined, true)}
               />
               {search.rkFeature && !owned.some(([, type]) => type === search.rkFeature) && (
@@ -277,28 +307,27 @@ function Owners({
 
 // The newest feature changes of the selection, newest first: the keyword,
 // the feature by name in green (new) or red (gone), the day.
-function Changes({ data }: { data: SerpKeywords | undefined }) {
+function Changes({ query }: { query: ReturnType<typeof useSerp> }) {
+  const data = query.isError ? undefined : query.data
   const { t, locale } = usePage()
-  const all = (data?.items ?? [])
-    .flatMap((item) => item.changes.map((c) => ({ ...c, phrase: item.phrase, id: item.id })))
-    .toSorted((a, b) => b.day.localeCompare(a.day))
-  const added = all.filter((c) => c.change === 'added').length
   return (
     <section className="panel rk-card rk-serp-changes">
       <header className="panel-title">
         <h2>{t('rkSerpChanges')}</h2>
         {data && (
           <span className="sub">
-            {t('rkSerpAddedCount', { count: added })} ·{' '}
-            {t('rkSerpRemovedCount', { count: all.length - added })}
+            {t('rkSerpAddedCount', { count: data.added })} ·{' '}
+            {t('rkSerpRemovedCount', { count: data.changes - data.added })}
           </span>
         )}
       </header>
-      {!data ? (
+      {query.isError ? (
+        <LoadProblem query={query} />
+      ) : !data ? (
         <Loading label={t('loading')} />
-      ) : all.length ? (
+      ) : data.latest.length ? (
         <ul className="rk-change-list">
-          {all.slice(0, 8).map((c, i) => (
+          {data.latest.map((c, i) => (
             <li key={c.id + c.type + c.day + i}>
               <bdi className="rk-truncate">{c.phrase}</bdi>
               <FeatureChip type={c.type} change={c.change} />

@@ -34,7 +34,7 @@ const DEFAULT_ORIGIN = apiOrigin
 const NestedAiComponent = z.object({
   text: z.string().nullish(),
   markdown: z.string().nullish(),
-  references: z.array(z.object({ url: z.string().nullish() })).nullish(),
+  references: z.array(z.object({ url: z.string().nullish(), domain: z.string().nullish() })).nullish(),
 })
 
 type AiPart = z.infer<typeof NestedAiComponent> & {
@@ -314,8 +314,8 @@ function combine(component: AiPart, parts: string[]) {
   return result.join('\n\n')
 }
 
-function aiText(part: AiPart, citations: string[]): string {
-  for (const ref of part.references ?? []) if (ref.url) citations.push(ref.url)
+function aiText(part: AiPart, citations: unknown[]): string {
+  for (const ref of part.references ?? []) if (ref.url) citations.push(ref)
   const nested = [...(part.items ?? []), ...(part.components ?? [])]
   const parts: string[] = []
   for (const child of nested) {
@@ -329,7 +329,7 @@ function aiText(part: AiPart, citations: string[]): string {
 function readSerpItems(task: z.infer<typeof TaskSchema>) {
   const items = task.result?.[0]?.items ?? []
   const textChunks: string[] = []
-  const rawCitations: string[] = []
+  const rawCitations: unknown[] = []
   const rawSources: string[] = []
   const rawQueries: string[] = []
 

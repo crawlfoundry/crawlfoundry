@@ -83,6 +83,13 @@ export const ListingFacts = z.strictObject({
 })
 export type ListingFacts = z.infer<typeof ListingFacts>
 
+export const ProfileDetails = z.strictObject({
+  hours: ListingFacts.shape.hours.nullable().optional(),
+  weeklyHours: z.number().positive().max(168).nullable().optional(),
+  attributes: ListingFacts.shape.attributes.nullable().optional(),
+})
+export const ComparedAttributes = z.array(ListingFacts.shape.attributes.element).optional()
+
 export const ProfileInput = z.strictObject({ businessId: LocalBusinessId })
 // What is worth completing in a listing.
 export const ListingGap = z.enum([
@@ -104,6 +111,8 @@ export const stepKinds = [
   'no_description',
   'no_website',
   'no_phone',
+  'saturday',
+  'attributes',
   'categories',
   'photos',
   'open_reviews',
@@ -119,7 +128,7 @@ export const ListingStep = z.strictObject({
   compared: count,
   // Their average.
   average: count.nullable(),
-  // Categories they use and this one does not, the most common first.
+  // Categories or attributes they use and this one does not, the most common first.
   examples: z.array(text).max(3),
 })
 export type ListingStep = z.infer<typeof ListingStep>
@@ -143,6 +152,7 @@ export const ProfilesExport = z.strictObject({
   format: ExportFormat.optional().describe('csv if left out.'),
 })
 export const ProfileRows = z.strictObject({
+  comparedAttributes: ComparedAttributes,
   items: z.array(
     z.strictObject({
       businessId: Id,
@@ -159,6 +169,7 @@ export const ProfileRows = z.strictObject({
       // Of the main category and all others.
       categories: z.array(text),
       openDays: z.array(weekday),
+      ...ProfileDetails.shape,
       gaps: z.array(ListingGap),
     }),
   ),

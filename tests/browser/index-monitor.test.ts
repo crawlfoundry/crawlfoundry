@@ -15,6 +15,7 @@ async function open(phase: Phase, start = '') {
   handles.defer(() => browser.close())
   const context = await browser.newContext({
     viewport: { width: 1440, height: 940 },
+    locale: 'de-DE',
     serviceWorkers: 'block',
     reducedMotion: 'reduce',
   })

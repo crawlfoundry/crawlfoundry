@@ -166,7 +166,7 @@ function useResultOffer(
           description={current ? t('srpAllCurrentHint') : t('srpRunning')}
         />
       )
-    const rest = euro(quote.availableCents ?? 0, locale)
+    const rest = quote.availableCents === null ? '–' : euro(quote.availableCents, locale)
     return (
       <>
         <OfferPreview {...{ wish, town, quote, offer }} />
@@ -216,7 +216,7 @@ function useResultOffer(
     }
   }
   return {
-    known: !!query.data?.offer,
+    known: !!query.data?.offer || query.isError || (query.isFetching && query.errorUpdatedAt > 0),
     busy: command.pending,
     // The window keeps its size while the price is on its way.
     step: {
@@ -395,7 +395,7 @@ const reasons = {
   not_exposed: 'srpReasonDown',
 } as const
 // Follows the purchases of this view and says in one sentence what came of each.
-export function useOrders(told: (text: string) => void) {
+export function useOrders(told: (text: string, order?: ResultOrder) => void) {
   const { t, locale, site, generation } = usePage()
   const api = useResultPages()
   const changed = useStoredChanged()
@@ -421,14 +421,18 @@ export function useOrders(told: (text: string) => void) {
       state === 'unresolved'
         ? t('srpUnclear')
         : done === 0
-          ? [t('srpFailed'), issue && t(reasons[issue])].filter(Boolean).join(' ')
+          ? t('srpFailed')
           : done < count
             ? t('srpPartly', { done, count })
             : t('srpDelivered', { count })
+    const why = news.reason
+      ? t(news.reason === 'balance' ? 'dvReasonBalance' : 'dvReasonAccount')
+      : state !== 'unresolved' && done === 0 && issue && t(reasons[issue])
     told(
-      [result, chargedCents !== null && t('srpCharged', { price: euro(chargedCents, locale) })]
+      [result, why, chargedCents !== null && t('srpCharged', { price: euro(chargedCents, locale) })]
         .filter(Boolean)
         .join(' '),
+      news,
     )
     changed().catch(() => undefined)
   }, [news?.id])

@@ -1,5 +1,5 @@
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import type { capabilities } from '@crawlfoundry/server/capabilities'
+import type { capabilities } from '@crawlfoundry/core/capabilities'
 import type { Database, Principal } from '@crawlfoundry/database'
 import type { Program } from '../agent.ts'
 import type { exampleRates } from '../keyword-orders.ts'

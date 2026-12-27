@@ -1,6 +1,6 @@
 // Connects an installation with the paying organization at Crawl Foundry and
 // keeps the link alive. Purchases themselves run through the relay account.
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   ConnectAction,
@@ -8,7 +8,14 @@ import {
   type ConnectView,
 } from '@crawlfoundry/contracts/connect-installation'
 import type { LinkStatus, LinkUses } from '@crawlfoundry/contracts/connect-link'
-import { connectInstallation as store, type Database, type Principal } from '@crawlfoundry/database'
+import {
+  connectInstallation as store,
+  mail,
+  type Database,
+  type Principal,
+} from '@crawlfoundry/database'
+import { linkedAgents } from './agent-connect.ts'
+import { collectText } from './connect-texts.ts'
 import { sellsConnect } from './connect-cloud.ts'
 import { linkClient, pairing, RelayUnavailable, type Post } from './connect-relay/client.ts'
 import { relayEndpoint, relayPost } from './connect-relay/endpoint.ts'
@@ -23,7 +30,12 @@ const viewMs = 30_000
 const silentMs = 15 * 60_000
 const renewMs = 30 * 86_400_000
 
-export type RelayAccess = { post: Post; keys: readonly string[]; cloud: string }
+export type RelayAccess = {
+  post: Post
+  keys: readonly string[]
+  cloud: string
+  wait?: (ms: number) => Promise<void>
+}
 export function relayAccess(): RelayAccess {
   const { origin, keys, cloud } = relayEndpoint()
   return { post: relayPost(origin), keys, cloud }
@@ -34,7 +46,53 @@ function linkOf(key: Buffer, access: RelayAccess, runtime: store.Runtime) {
     access.post,
     access.keys.map((publicKey) => ({ publicKey })),
     { ...runtime, key: identity(openLinkKey(key, runtime.sealed)) },
+    access.wait && { wait: access.wait },
   )
+}
+
+// The worker already has the derived provider key. A retired link may collect its own receipts.
+export async function agentLink(db: Database, key: Buffer, grant?: string, access = relayAccess()) {
+  if (db.serviceMode !== 'selfhost' || !access.keys.length) return undefined
+  const runtime = await store.runtime(db, grant ?? null)
+  if (!runtime || (grant ? runtime.link !== grant : runtime.ended || runtime.leaving)) return undefined
+  try {
+    return linkedAgents(runtime.link, linkOf(key, access, runtime))
+  } catch {
+    return undefined
+  }
+}
+
+// The SMTP worker can request this one operation, never read the link key.
+export function connectMailDispatch(db: Database, key: Buffer, given?: RelayAccess) {
+  const access = given ?? relayAccess()
+  if (!access.keys.length) return undefined
+  return async () => {
+    const job = await mail.nextNotice(db)
+    if (!job) return
+    const { link, attempt, notice } = job
+    const runtime = await store.runtime(db, link)
+    const finish = (result: Parameters<typeof mail.finish>[3]) =>
+      mail.finish(db, notice.event, attempt, result)
+    if (runtime?.ended) {
+      await finish('setup')
+      return
+    }
+    if (
+      !runtime ||
+      runtime.state !== 'active' ||
+      !runtime.statusAt ||
+      Date.now() - runtime.statusAt > silentMs
+    )
+      return mail.deferNotice(db, notice.event, attempt, false)
+    const reply = await linkOf(key, access, runtime)
+      .mail(notice)
+      .catch(() => null)
+    if (!reply || reply.state === 'pending') await finish('unavailable')
+    else if (reply.state === 'sent') await finish('sent')
+    else if (reply.reason === 'limit_reached' || reply.reason === 'mail_unavailable')
+      await mail.deferNotice(db, notice.event, attempt, reply.reason === 'limit_reached')
+    else await finish('rejected')
+  }
 }
 
 // Only what the relay signed counts. A right with another signature is dropped,
@@ -61,7 +119,12 @@ async function refresh(db: Database, key: Buffer, access: RelayAccess, runtime: 
   const status = await relay.status(runtime.confirmed)
   // A relay without this product still supplies the rest of the catalogue.
   const ranking = status.state === 'active' ? await relay.ranking().catch(() => null) : null
-  await store.storeStatus(db, link, checked(access, link, { ...status, ...(ranking && { ranking }) }))
+  const offered = status.state === 'active' && (await relay.mailReady().catch(() => null))
+  const local = {
+    ...checked(access, link, { ...status, ...(ranking && { ranking }) }),
+    mail: offered,
+  }
+  await store.storeStatus(db, link, local)
   if (status.state === 'ended') return
   // A relay from before does not know this call. Programs then see what the last
   // statement allows, without any statement nothing. The link itself goes on.
@@ -100,7 +163,16 @@ export function linkUpkeep(db: Database, key: Buffer, given?: RelayAccess) {
         await refresh(db, key, access, runtime)
       await renew(access, runtime, now)
     }
-    for (const { id, link } of await store.due(db)) await settle(access, id, link)
+    let unavailable: RelayUnavailable | undefined
+    for (const { id, link, text } of await store.due(db)) {
+      try {
+        await settle(access, id, link, text)
+      } catch (error) {
+        if (error instanceof RelayUnavailable) unavailable = error
+        else logError('connect.settle_failed', error, { operationId: id })
+      }
+    }
+    if (unavailable) throw unavailable
   }
 
   async function renew(access: RelayAccess, runtime: store.Runtime, now: number) {
@@ -120,22 +192,27 @@ export function linkUpkeep(db: Database, key: Buffer, given?: RelayAccess) {
     if (state === 'renewed') await store.rotated(db, runtime.link, next.keyHash)
     else logEvent('warn', 'connect.key_not_renewed', { code: state })
   }
-  async function settle(access: RelayAccess, id: string, link: string) {
-    try {
-      const runtime = await store.runtime(db, link)
-      if (!runtime) return
-      const reply = await linkOf(key, access, runtime).close(id)
-      if (reply.state === 'pending') return
-      // An order Crawl Foundry never heard of has cost nothing.
-      if (reply.state === 'refused') {
-        if (reply.reason === 'unknown') await store.settle(db, id, null, 0, 'failed')
-        return
-      }
-      await store.settle(db, id, reply.saleId, reply.chargedCents, reply.state)
-    } catch (error) {
-      if (error instanceof RelayUnavailable) throw error
-      logError('connect.settle_failed', error, { operationId: id })
+  async function settle(
+    access: RelayAccess,
+    id: string,
+    link: string,
+    text?: 'brief' | 'review' | 'saved',
+  ) {
+    const runtime = await store.runtime(db, link)
+    if (!runtime) return
+    const client = linkOf(key, access, runtime)
+    if (text) {
+      await collectText(db, client, id, text)
+      return
     }
+    const reply = await client.close(id)
+    if (reply.state === 'pending') return
+    // An order Crawl Foundry never heard of has cost nothing.
+    if (reply.state === 'refused') {
+      if (reply.reason === 'unknown') await store.settle(db, id, null, 0, 'failed')
+      return
+    }
+    await store.settle(db, id, reply.saleId, reply.chargedCents, reply.state)
   }
 }
 
@@ -181,14 +258,21 @@ export function connectService(
     clearTimeout(timer)
   }
 
-  async function read(actor: Principal): Promise<ConnectView> {
+  async function status(actor: Principal) {
     const { mode, overview } = await store.overview(db, operator(actor))
-    const attempt = await store.attempt(db, actor)
-    const waiting = attempt && attempt.expiresAt > Date.now()
     return {
       ...overview,
       available: mode === 'selfhost' && access().keys.length > 0,
       reachable: !overview.link?.contactAt || overview.at - overview.link.contactAt < silentMs,
+    }
+  }
+
+  async function read(actor: Principal): Promise<ConnectView> {
+    const overview = await status(actor)
+    const attempt = await store.attempt(db, actor)
+    const waiting = attempt && attempt.expiresAt > Date.now()
+    return {
+      ...overview,
       attempt: waiting ? { url: attempt.url, expiresAt: attempt.expiresAt } : null,
     }
   }
@@ -353,7 +437,38 @@ export function connectService(
   }
   return {
     view,
+    status,
     act,
+    textProof: (terms: readonly unknown[]) =>
+      createHmac('sha256', key)
+        .update(JSON.stringify(['cf/text/v1', ...terms]))
+        .digest('hex'),
+    async textClient(grantId: string, collect = false) {
+      const relay = access()
+      if (!relay.keys.length) return null
+      const runtime = await store.runtime(db, grantId)
+      if (
+        !runtime ||
+        (!collect && (runtime.ended || runtime.leaving || runtime.state !== 'active')) ||
+        runtime.link !== grantId
+      )
+        return null
+      return linkOf(key, relay, runtime)
+    },
+    async agentModels(grantId: string) {
+      const runtime = await store.runtime(db, grantId)
+      if (
+        !runtime ||
+        runtime.ended ||
+        runtime.leaving ||
+        runtime.state !== 'active' ||
+        runtime.link !== grantId
+      )
+        throw new Fault('forbidden')
+      const catalog = await linkOf(key, access(), runtime).agentModels()
+      if (!catalog) throw new Fault('unavailable')
+      return catalog
+    },
     orders: async (actor: Principal, before: number | null, count = 100) =>
       store.orders(db, operator(actor), before, count),
   }

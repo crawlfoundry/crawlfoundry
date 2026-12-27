@@ -12,6 +12,7 @@ import {
   importKeywords,
   keyword,
   keywordScatter,
+  keywordSpread,
   keywordSerpMoves,
   keywordStages,
   saveKeywordStages,
@@ -89,6 +90,7 @@ await test('keyword catalog: looks, figures, smart fields, tags, matrix and move
           trend: [
             { month: '2026-10-01', volume: 100 },
             { month: '2026-11-01', volume: 100 + 10 * i },
+            ...(i === 7 ? [{ month: '2026-12-01', volume: 340 }] : []),
           ],
         },
       },
@@ -602,4 +604,73 @@ await test('research and profile figures are national and never reach a keyword 
     [munich],
   )
   assert.equal((await keyword(t.app, reader, a, munich)).entry.metrics, null)
+})
+
+await test('click prices restrict currencies only on request and sort by currency', async () => {
+  await using t = await setup()
+  const { a, editor } = t.fixture
+  await importKeywords(t.app, editor, a, {
+    ...market,
+    source: 'manual',
+    list: null,
+    tracked: false,
+    maximumCents: 0,
+    entries: (['EUR', 'USD', 'GBP'] as const).map((currency, i) => ({
+      phrase: currency,
+      topic: null,
+      metrics: {
+        kind: 'metrics',
+        source: 'manual',
+        costCents: 0,
+        observedAt: at(today - 1),
+        value: {
+          volume: 1,
+          difficulty: null,
+          competition: null,
+          intent: null,
+          trend: [
+            { month: i === 2 ? '2024-10-01' : '2026-10-01', volume: 10 + i },
+            { month: i === 2 ? '2024-11-01' : '2026-11-01', volume: 20 + i },
+          ],
+          cpc: { currency, minor: 300 - i * 100 },
+        },
+      },
+    })),
+  })
+  const order = { order: 'cpc', page: 1, desc: false } as const
+  const sorted = await library(t.app, editor, a, order)
+  assert.deepEqual(
+    sorted.items.map((row) => row.phrase),
+    ['EUR', 'GBP', 'USD'],
+  )
+  assert.equal(sorted.summary?.cpcCurrency, undefined)
+  assert.deepEqual(sorted.demand, [
+    { month: '2026-10-01', volume: 21, counted: 2 },
+    { month: '2026-11-01', volume: 41, counted: 2 },
+  ])
+  const prices = async (filter: { cpcMin?: number; cpcMax?: number }) =>
+    (await library(t.app, editor, a, { ...order, ...filter })).items.map((row) => row.phrase)
+  assert.deepEqual(await prices({ cpcMin: 200 }), ['EUR', 'USD'])
+  assert.deepEqual(await prices({ cpcMax: 200 }), ['GBP', 'USD'])
+  assert.deepEqual(await prices({ cpcMin: 200, cpcMax: 200 }), ['USD'])
+  const bars = await keywordSpread(t.app, editor, a, { field: 'cpc', filter: {} })
+  assert.equal(
+    bars.counts.reduce((sum, n) => sum + n, 0),
+    3,
+  )
+  const usd = await library(t.app, editor, a, { ...order, cpcCurrency: 'USD', cpcMin: 1 })
+  assert.equal(usd.summary?.cpcCurrency, 'USD')
+  assert.deepEqual(
+    usd.items.map((row) => row.phrase),
+    ['USD'],
+  )
+  for (const currency of [undefined, 'USD'] as const) {
+    const preview = await previewKeywordList(t.app, editor, a, {
+      rules: { match: 'all', conditions: [{ field: 'cpc', operator: 'gte', value: 1, currency }] },
+    })
+    assert.deepEqual(
+      preview.items.map((row) => row.phrase).sort(),
+      currency ? ['USD'] : ['EUR', 'GBP', 'USD'],
+    )
+  }
 })

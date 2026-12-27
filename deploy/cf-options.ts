@@ -12,6 +12,8 @@ const helpText =
   '    Defaults: --home .local/crawlfoundry --origin ' +
   localOrigin +
   ' --mode caddy\n' +
+  '    Setup checks automatic backups. You can continue while the first backup is pending.\n' +
+  '    Agent and backup notices use the operator account language, or both languages if unset.\n' +
   '  node cf.mjs start|stop|status|code --home DIR\n' +
   '  node cf.mjs recovery-key --home DIR --directory DIR   (copies the key needed to restore backups)\n' +
   '  node cf.mjs remove --home DIR --confirm   (deletes services and database, keeps the recovery key)\n' +
@@ -38,14 +40,14 @@ const helpText =
   '  node cf.mjs agent-receipts --home DIR --email OPERATOR --organization ID --workspace ID [--receipt FILE --confirm]\n' +
   '  node cf.mjs reconcile-agent --home DIR --email OPERATOR --organization ID --workspace ID --receipt FILE --confirm < match.json\n' +
   '  node cf.mjs maps --home DIR < map-profile.json\n' +
-  '  node cf.mjs crawler --home DIR (--contact EMAIL | --disable)\n' +
-  '    Let members crawl the public website of their workspace. Visited sites see the contact address.\n' +
+  '  node cf.mjs crawler --home DIR (--enable | --contact EMAIL | --disable)\n' +
+  '    Enable website crawls without a contact or publish the supplied address to visited sites.\n' +
   '  node cf.mjs github --home DIR [--disable]\n' +
   '    Let people connect websites to GitHub projects. Set up the GitHub app in the browser afterwards.\n' +
-  '  node cf.mjs renderer --home DIR (--image sha256:<64 hex digits> | --disable)\n' +
-  '    Enable a locally built renderer on a running installation. No download. Check with status.\n' +
+  '  node cf.mjs renderer --home DIR (--enable | --image sha256:<64 hex digits> | --disable)\n' +
+  '    Check this host for the pinned release image or use a local ID. Disable persists across updates.\n' +
   '  node cf.mjs autocomplete --home DIR (--direct google-web | --disable)\n' +
-  '    Only change suggestions. Each confirmed request sends terms to Google.\n' +
+  '    Only change suggestions. Direct lookups send search terms to Google as you type.\n' +
   '  node cf.mjs providers --home DIR [--confirm] < private-provider-config.json\n' +
   '    For Cloud, import private cloud-secrets with {"cloudMetrics":true} and --confirm.\n' +
   '  node cf.mjs providers --home DIR --disable\n' +
@@ -55,6 +57,8 @@ const helpText =
   '  node cf.mjs tracking --home DIR [--offline | --disable]\n' +
   '    Configure internal website analytics. See templates/tracking.md.\n' +
   '  node cf.mjs site --home DIR --origin http://site.example --directory PUBLIC_HTML --email OWNER --organization ID\n' +
+  '  node cf.mjs site --home DIR --disable\n' +
+  '    Remove the isolated preview before using crawler --enable. Keep the HTML files.\n' +
   '  node cf.mjs approve-https-lab --home DIR --email OWNER --organization ID --workspace ID --origin https://site.example --slot N --minutes N --confirm\n' +
   '    Approve the exact isolated test site for up to 1440 minutes and print the browser profile. No public traffic.\n' +
   '  node cf.mjs revoke-https-lab --home DIR --email OWNER --organization ID --workspace ID --grant ID\n' +
@@ -85,6 +89,8 @@ const helpText =
   '  node cf.mjs apply-channel --home DIR --source DIR_OR_HTTPS --archive FILE [--key FILE] [--offline]\n' +
   '    Choose --sequence N --confirm after preview, or --automatic with an explicit policy and UTC window.\n' +
   '  node cf.mjs update --home DIR --archive FILE [--key FILE] [--offline]\n' +
+  '  node cf.mjs backup-auto --home DIR [--disable | --directory HOST_DIR]\n' +
+  '  node cf.mjs backup-export --home DIR --directory HOST_DIR\n' +
   '  node cf.mjs backup --home DIR --archive FILE [--key FILE]\n' +
   '  node cf.mjs check-recovery --home DIR         (read source blockers only, no archive check)\n' +
   '  node cf.mjs wal-start --home DIR --vault NEW_DIR --confirm [--key FILE] (Linux, encrypted external volume)\n' +
@@ -141,6 +147,7 @@ export function argumentsForCommand() {
       offline: flag,
       cloud: flag,
       connect: string,
+      enable: flag,
       disable: flag,
       image: string,
       direct: string,
@@ -236,17 +243,30 @@ export function validateOptions(action: string, v: Options, positionals: string[
   validateOperatorOptions(action, v)
   if (positionals.length !== 1) throw new Error('Use one command at a time')
   validateHostOptions(action, v)
+  if (
+    action === 'backup-auto' &&
+    Object.keys(v).some((k) => !['home', 'disable', 'directory'].includes(k))
+  )
+    throw new Error('Choose a second backup directory or --disable')
+  if (
+    action === 'backup-export' &&
+    (!v.directory || Object.keys(v).some((k) => !['home', 'directory'].includes(k)))
+  )
+    throw new Error('Choose --directory for the archives')
   if (v.image !== undefined && action !== 'renderer') throw new Error('Use --image with renderer only')
   const renderer = action === 'renderer' ? rendererSelection(v) : undefined
-  if (v.contact !== undefined && action !== 'crawler') throw new Error('Use --contact with crawler only')
+  if ((v.enable || v.contact !== undefined) && action !== 'crawler' && action !== 'renderer')
+    throw new Error('Use --enable with crawler or renderer and --contact with crawler only')
   if (
     action === 'crawler' &&
-    (Object.keys(v).some((k) => !['contact', 'home', 'disable'].includes(k)) ||
-      !!v.disable === (v.contact !== undefined))
+    (Object.keys(v).some((k) => !['enable', 'contact', 'home', 'disable'].includes(k)) ||
+      [v.enable, v.contact, v.disable].filter((value) => value !== undefined).length !== 1)
   )
-    throw new Error('Choose exactly one of --contact EMAIL or --disable')
+    throw new Error('Choose exactly one of --enable, --contact EMAIL or --disable')
   if (action === 'github' && Object.keys(v).some((k) => !['home', 'disable'].includes(k)))
     throw new Error('Use github with --home DIR and optionally --disable only')
+  if (action === 'site' && v.disable && Object.keys(v).some((k) => !['home', 'disable'].includes(k)))
+    throw new Error('Use site --disable with --home DIR only')
   if (v.direct !== undefined && action !== 'autocomplete')
     throw new Error('Use --direct with autocomplete only')
   if (

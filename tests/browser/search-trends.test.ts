@@ -82,6 +82,17 @@ await test('search trends: table, schedule, details, purchase and layout', async
   const pg = new Client({ connectionString: site.urls.migrate })
   await pg.connect()
   try {
+    const id = await storeTrend(pg, site.fixture.a, 'einzelmonat', () => 55)
+    await pg.query(
+      "UPDATE data.search_trend SET months=$2,season='unknown',index='{}',strong='{}',year_change=NULL WHERE id=$1",
+      [id, JSON.stringify([{ month: '2025-03', volume: 55 }])],
+    )
+    await page.reload()
+    await main.getByText('55 (1 Monat)').waitFor()
+    await main.getByRole('button', { name: 'einzelmonat', exact: true }).click()
+    await dialog.getByText('März 2025 · 55 Suchen').waitFor()
+    await page.keyboard.press('Escape')
+    await pg.query('DELETE FROM data.search_trend WHERE id=$1', [id])
     for (const [phrase, volume] of phrases) await storeTrend(pg, site.fixture.a, phrase, volume)
   } finally {
     await pg.end()
@@ -122,7 +133,12 @@ await test('search trends: table, schedule, details, purchase and layout', async
   assert.deepEqual(await places(page, still), before)
 
   // Sorting in the head and the quick filter are part of the address.
-  await main.getByRole('button', { name: /Suchen im Monat/ }).click()
+  await main
+    .getByRole('button', {
+      name: 'Durchschnitt der gemessenen Monate in den letzten zwölf Monaten',
+      exact: true,
+    })
+    .click()
   await page.waitForURL((url) => url.search.includes('average'))
   await assert.doesNotReject(main.locator('.tr-phrase').first().getByText('hochbeet').waitFor())
   const bar = '.tr-table .tr-ask, .tr-table .bl2-bar, .tr-table .segments, .tr-table thead'
@@ -161,13 +177,23 @@ await test('search trends: table, schedule, details, purchase and layout', async
   await page.getByRole('button', { name: 'Rückgängig' }).click()
   await rows.nth(phrases.length - 1).waitFor()
 
-  // The window has its size before the price arrives, and nothing is ordered without the click.
+  // The table already reads settings for keyword adoption. Fail both reads until the dialog shows why.
+  const settings = '**/workspaces/*/settings'
+  await page.route(settings, (route) => route.abort())
+  await page.reload()
   const deliver = shop.hold()
   await main
     .getByRole('searchbox', { name: /Phrasen/ })
     .fill('gewächshaus, tomaten pflanzen, Gewächshaus')
   await main.getByRole('button', { name: 'Laden', exact: true }).click()
+  const problem = dialog.getByRole('alert')
+  await problem.getByText('Der Server antwortet nicht.').waitFor()
+  await page.unroute(settings)
+  await problem.getByRole('button', { name: 'Erneut versuchen' }).click()
   await dialog.getByLabel('Land').waitFor()
+  await dialog.getByLabel('Sprache').waitFor()
+
+  // The window has its size before the price arrives, and nothing is ordered without the click.
   const waiting = await places(page, 'dialog[open], dialog[open] .actions')
   await shot('kauf-laedt-1440-hell')
   deliver()

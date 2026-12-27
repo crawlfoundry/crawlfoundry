@@ -31,16 +31,37 @@ If someone disputes a payment at the bank, the organization cannot spend anythin
 
 Under **Admin** → **Payments** you set up Polar and Stripe, each separately for test and live. Keys are stored encrypted and never shown again.
 
-|                         | Polar                         | Stripe                          |
-| ----------------------- | ----------------------------- | ------------------------------- |
-| Seller                  | Polar                         | you                             |
-| Tax                     | set by Polar                  | from your details as the seller |
-| Invoice to the customer | written by Polar              | written by this installation    |
-| Needed to switch it on  | a key and the ID of a product | a key and your seller details   |
+|                         | Polar                        | Stripe                          |
+| ----------------------- | ---------------------------- | ------------------------------- |
+| Seller                  | Polar                        | you                             |
+| Tax                     | set by Polar                 | from your details as the seller |
+| Invoice to the customer | written by Polar             | written by this installation    |
+| Needed to switch it on  | a key and a one-time product | a key and your seller details   |
+
+If message setup fails, the product stays saved. An account already taking payments can keep selling if only message permissions are missing. Grant the missing permission and repeat setup.
+
+**Set up** opens a window that leads you through small pages with three instructions at most and a picture of the place at the provider.
+
+1. For Stripe you first enter who sells. Then open the page for the key, set the permissions it names and paste the key. Crawl Foundry checks it right away and names missing permissions at the field.
+2. **Create now** sets up the rest in your account: the product at Polar and, with a public HTTPS address, the payment messages. If one part fails, the other stays saved. Fix the permission or wait for the provider to respond. The next attempt first checks what already exists.
+3. For live payments you note who clarified the tax. **Switch on** opens top-ups.
+
+You can stop at any time, and next time the window opens at the first open step. **View** later shows what applies and when it was checked. There you change each step by itself, check again, switch off or remove the access.
+
+The free check only reads from the provider. It identifies missing read permissions. Write permissions can only be confirmed during use. If the provider refuses a purchase because of the key or a missing permission, the account shows **Check failed**. Then check the write permissions and whether your account at the provider may accept payments. Switching on checks access again, including your seller details for Stripe and tax clearance for live payments. A new key keeps an active account on. A failed replacement leaves the previous key in place. The key of another organization or another account is refused. Remove the access first if you really want to move.
+
+After removing the access, a new key for the same organization or account reopens the existing record. Its history, open purchases, refunds and disputes stay together. Switch the account on again when ready. The key step can be complete while write access is still unconfirmed. The first successful checkout or refund with this key clears that note.
 
 ### Polar
 
-Create a one-time product at Polar. Its price does not matter, the app sets it for each purchase. The key belongs to the organization and needs these permissions: `organizations:read`, `products:read`, `checkouts:read`, `checkouts:write`, `orders:read`, `refunds:read`, `refunds:write` and `disputes:read`.
+Create an organization key in [Polar](https://polar.sh/dashboard) or its [test environment](https://sandbox.polar.sh/dashboard). Full automatic setup uses eleven permissions.
+
+- Keep the eight existing permissions for checking and selling. These are `organizations:read`, `products:read`, `checkouts:read`, `checkouts:write`, `orders:read`, `refunds:read`, `refunds:write` and `disputes:read`.
+- Add `products:write` to create a product and `webhooks:read` and `webhooks:write` to set up messages. Without a public HTTPS address, omit the last two.
+
+If no product is saved or the saved product was archived or deleted, setup looks for the one-time product marked for this account. If needed, it creates **Credit** (**Guthaben** in German) with a €10 catalog price. If your Polar organization uses another default currency, setup adds a fixed price in that currency too. For each purchase through Crawl Foundry, the app sends only the selected amount in euros.
+
+**With a product of your own** the original eight permissions are enough. Send its ID as `product` to `POST /api/v1/operator/payments/account`, as the window does not ask for it.
 
 With the source at hand you can also pipe in existing Polar credentials, so that they never appear on the screen or in the command history. The input holds `POLAR_ACCESS_TOKEN` and, if you have one, `POLAR_WEBHOOK_SECRET` as `KEY=VALUE` lines:
 
@@ -48,11 +69,11 @@ With the source at hand you can also pipe in existing Polar credentials, so that
 corepack pnpm payments:import < polar.env
 ```
 
-Without `--production` this writes to the local development database. With it the command needs `CF_DB_HOST`, `CF_EPOCH` and `CF_SECRET_DIR`. Add `--sandbox` for a test token and `--replace` to exchange stored credentials. The command only reads from Polar, stores the credentials encrypted and leaves the provider switched off. It names missing permissions. Then switch Polar on under **Payments** and delete the file.
+Without `--production` this writes to the local development database. With it the command needs `CF_DB_HOST`, `CF_EPOCH` and `CF_SECRET_DIR`. Add `--sandbox` for a test token and `--replace` to exchange stored credentials. The command only reads from Polar, stores the credentials encrypted and leaves a new account switched off. Replacing a key keeps an active account on. It names missing permissions. Then switch Polar on under **Payments** and delete the file.
 
 ### Stripe
 
-Use a secret key. A test key only fits test. A restricted key must be able to write checkout sessions and refunds, and to read payments, charges, disputes, balances and its own account.
+Use a [secret key from Stripe](https://dashboard.stripe.com/apikeys). A test key only fits test. A restricted key must be able to write checkout sessions and refunds, and to read payments, charges, disputes, balances and its own account. For automatic messages, grant write access to webhook endpoints (`webhook_endpoints:write`), which includes reading them. Omit it with a destination of your own or without a public HTTPS address. Stripe needs no separate product.
 
 ### Seller details
 
@@ -66,7 +87,11 @@ For your own sales through Stripe or bank transfer, enter who sells under **Paym
 
 ### Messages from the provider
 
-An address for messages is not required. Payments are also booked when the customer returns, and compared with the provider once a day. If the installation can be reached at a public https address, the window shows an address for messages after saving. Payments are then booked at once even if the customer closes the window.
+Messages let you book payments even if the customer closes the window. Without a public HTTPS address, setup skips messages. The app also books payments on return and checks them daily.
+
+If Crawl Foundry already has a signing secret, setup leaves the destination and secret alone. If Polar later disables that destination, switch it back on in Polar.
+
+**A destination of your own** is created at the provider with the events below. Its address is `hookPrefix` followed by the `hook` of the account, both from `GET /api/v1/operator/payments`. Send its secret as `hookSecret` to `POST /api/v1/operator/payments/account`. Changing the secret clears the earlier confirmation. After a restore, paste the key again and repeat setup.
 
 | Provider | Events                                                                                                                                                                                   |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -81,7 +106,8 @@ A test purchase runs through everything, but adds no usable balance. Live can on
 
 - Book a verified transfer with **Book a bank transfer**. This needs your seller details and the invoice details of the organization. The same bank reference never books twice. You do not have to be a member of the organization.
 - Decide on refunds under **Payments**. Every decision is listed with person, time and reason in the activity of the organization.
-- If the provider does not accept an approved refund for about an hour, it returns to you for a decision. The amount stays on hold. If Stripe clearly refuses, it returns at once. Approving again first looks for a refund that already exists. For your own sales through Stripe you can also transfer the money yourself and book it with the bank reference.
+- If Polar or Stripe rejects the key or denies access before issuing a refund, the request and account show the reason. Replace the key or grant the missing permission. You can approve the same request again immediately unless an earlier attempt still has an unknown outcome.
+- If the provider does not accept an approved refund for about an hour, it returns to you for a decision. The amount stays on hold. If Stripe clearly refuses, it returns at once. If you have already refunded everything at Polar yourself, the next attempt books it. Approving again first looks for a refund that already exists. For your own sales through Stripe you can also transfer the money yourself and book it with the bank reference.
 - If Stripe gives no clear answer, for example after a lost connection or a server error, the refund may already be on its way. You cannot decide then, and the window names the reason and the time from which you can decide without an answer. The request goes on with the same key for up to 23 hours. After that the app only reads and books a refund it finds on its own. If it finds none twice, at least 24 hours after the last order and an hour apart, it is your turn again. Before you approve again or transfer the money yourself, you open the payment at Stripe and confirm that it shows no refund. Person and time are recorded.
 - If the bank sends a refund back later, the customer gets the amount back as balance.
 - While a dispute is open, the organization cannot spend anything.

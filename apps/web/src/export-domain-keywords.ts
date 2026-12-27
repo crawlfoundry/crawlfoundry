@@ -58,6 +58,7 @@ export function domainKeywordArea({
   part,
   saved,
   known,
+  supplied,
   documents,
   target,
 }: {
@@ -74,6 +75,7 @@ export function domainKeywordArea({
   saved: DomainKeywordRow[]
   known?: number | undefined
   // The documents behind these rows, each checked by the server.
+  supplied?: { market: Market['market']; observedAt: number } | undefined
   documents: (rows: DomainKeywordRow[]) => KeywordDocument[]
   // One folder or page of the domain, and how much of the saved list it holds.
   target?: { value: MarketTarget; saved: string; fetched: boolean } | undefined
@@ -347,7 +349,9 @@ export function domainKeywordArea({
       values,
       t('exdMarketData'),
       dayRange(
-        documents(rows).map((item) => item.date),
+        supplied
+          ? [new Date(supplied.observedAt).toISOString().slice(0, 10)]
+          : documents(rows).map((item) => item.date),
         locale,
       ),
     )
@@ -361,6 +365,7 @@ export function domainKeywordArea({
     columns,
     // A list fetched for the target is a document of its own kind.
     checks: (rows) => {
+      if (supplied) return [{ kind: 'suppliedKeywords', domain, ...supplied }]
       const ids = documents(rows).map((item) => item.id)
       return [
         target?.fetched

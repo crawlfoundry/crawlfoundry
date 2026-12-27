@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import type { Page } from 'playwright'
-import { MutationResult } from '@crawlfoundry/contracts/keywords'
+import { ListPreviewQuery, MutationResult } from '@crawlfoundry/contracts/keywords'
 import { featureClient, ok } from '../features.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
@@ -223,6 +223,10 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   await rows.first().waitFor()
   await main.locator('.kt-spark').first().waitFor()
   await main.locator('.kt-kd').first().waitFor()
+  await main
+    .locator('.kt-sum')
+    .getByRole('img', { name: 'Nachfrage im Jahresverlauf · 8 Keywords verglichen' })
+    .waitFor()
   await rail.getByRole('button', { name: /Ratgeber\s*4/ }).waitFor()
   await shoot(page, '03-twelve')
 
@@ -326,6 +330,7 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   await filter.click()
   await dialog.getByRole('button', { name: 'Filter zurücksetzen' }).click()
   await condition('CPC').click()
+  await dialog.getByRole('button', { name: 'ab 1 €', exact: true }).waitFor()
   await dialog.getByRole('spinbutton', { name: 'von' }).fill('0.5')
   await dialog.getByRole('spinbutton', { name: 'bis' }).fill('1.5')
   await condition('Potenzial').click()
@@ -343,7 +348,8 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   assert.equal(await dialog.getByRole('spinbutton', { name: 'von' }).inputValue(), '1000')
   // CPC 0.40, 0.69, 0.98, 1.27 … and 27.6 percent of 12,110, 8,120 and 5,430 searches.
   await dialog.getByRole('button', { name: '3 Keywords anzeigen' }).click()
-  await main.locator('.table-tag').getByText('CPC 0,5–1,5 €').waitFor()
+  await main.locator('.table-tag').getByText('CPC 0,5–1,5 €', { exact: true }).waitFor()
+  assert.equal(new URL(page.url()).searchParams.has('currency'), false)
   await main.getByRole('button', { name: 'Alle Filter entfernen' }).click()
   await main.locator('.table-tag').first().waitFor({ state: 'detached' })
 
@@ -352,6 +358,16 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   await dialog.getByRole('table', { name: 'Erste Treffer' }).waitFor()
   await dialog.getByRole('textbox', { name: 'Name' }).fill('Leichte Ziele')
   await shoot(page, '05-smart-list', [1480, 375], true)
+  const preview = page.waitForRequest('**/list-preview')
+  await dialog.getByRole('combobox', { name: 'Feld', exact: true }).first().selectOption('cpc')
+  const { rules } = ListPreviewQuery.parse((await preview).postDataJSON())
+  assert.deepEqual(rules.conditions[0], { field: 'cpc', operator: 'gte', value: 100 })
+  const currency = dialog.getByRole('combobox', { name: 'Währung' })
+  assert.equal(await currency.inputValue(), '')
+  await currency.selectOption('USD')
+  assert.equal(await currency.inputValue(), 'USD')
+  await currency.selectOption({ label: 'Alle' })
+  assert.equal(await currency.inputValue(), '')
   await click('Abbrechen')
 
   // Matrix and board.
@@ -365,6 +381,12 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
     .getByRole('button', { name: /Schnelle Chancen/ })
     .first()
     .waitFor()
+  const quadrant = main.locator('.km-quad:enabled').first()
+  await quadrant.click()
+  await page.waitForLoadState('networkidle')
+  assert.equal(await quadrant.getAttribute('aria-pressed'), 'true')
+  await quadrant.click()
+  assert.equal(await quadrant.getAttribute('aria-pressed'), 'false')
   await shoot(page, '06-matrix')
   await page
     .getByRole('tab', { name: 'Board' })
@@ -441,6 +463,10 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
       .locator(view === 'Matrix' ? '.km-plot svg' : '.kb-card')
       .first()
       .waitFor()
+    if (view === 'Matrix') {
+      await main.locator('.km-table .pager').waitFor()
+      assert.equal(await main.locator('.km-table .pager select').count(), 0)
+    }
     // Every board column has loaded, the backlog with its 1,228 keywords too.
     if (view === 'Board') await main.locator('.kb-column').first().locator('.kb-card').first().waitFor()
     for (const [width, height] of [

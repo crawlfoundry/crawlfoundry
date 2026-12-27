@@ -196,6 +196,43 @@ await test('monthly histories buy missing months and purchases never pay twice',
       config,
     )
     assert.equal(quote.rows, 1)
+
+    const request = {
+      selection: selection('domainSnapshot', 'fresh-rank.example'),
+      refresh: true,
+      report: { type: 'history' as const },
+    }
+    await assert.rejects(quoteMarket(t.app, t.fixture.other, a, request, config), { code: 'not_found' })
+    const full = await quoteMarket(t.app, owner, a, request, config)
+    assert.deepEqual([full.rows, full.pricing?.externalUsd, full.maximumCents], [18, '0.1416', 14])
+    assert.equal(
+      await code(() =>
+        buyMarket(
+          t.app,
+          owner,
+          a,
+          {
+            id: full.id,
+            priceVersion: full.priceVersion,
+            maximumCents: 13,
+            externalUsd: '0.1344',
+            confirmed: true,
+          },
+          config,
+        ),
+      ),
+      'conflict',
+    )
+    const months = Array.from({ length: 18 }, (_, i): [number, number] => [18 - i, i + 1])
+    await save(t, a, 'domainReport', today, domainHistory('fresh-rank.example', months))
+    const stored = await profile.modules(owner, a, {
+      domains: ['fresh-rank.example'],
+      group: 'keywords',
+      market,
+    })
+    const series = stored.documents.find((d) => (d.body.report as { type: string }).type === 'history')
+    assert.deepEqual(series?.body.report, domainHistory('fresh-rank.example', months).report)
+    assert.equal((await quoteMarket(t.app, owner, a, request, config)).rows, 1)
   })
 
   await suite.test('an open order of another website blocks the second purchase', async () => {

@@ -1,23 +1,19 @@
 // Without the consent of the administrator no program reads or buys data on a self-hosted
 // installation. Whoever connects one reads it there, and the administrator allows it in place.
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { Locator, Page } from 'playwright'
+import type { Page } from 'playwright'
 import { Client } from 'pg'
 import { exampleRates } from '../keyword-orders.ts'
 import { fits, looks, program, still } from './agents.ts'
+import { guided } from './guide.ts'
 import { product } from './product.ts'
 
 const local = 'http://127.0.0.1:43123/return'
 const allow = 'Verbundene Programme dürfen gekaufte Daten lesen und einkaufen'
 const confirm = 'Damit bestätigst du, dass dein Vertrag mit DataForSEO das erlaubt.'
 const missing = 'Programme dürfen hier noch keine Daten kaufen oder gekaufte Daten lesen.'
-const inView = (box: Locator) =>
-  box.evaluate((element) => {
-    const { top, bottom } = element.getBoundingClientRect()
-    const frame = element.closest('dialog')!.getBoundingClientRect()
-    return top >= frame.top && bottom <= frame.bottom
-  })
 const may = (page: Page, name: string) =>
   page
     .getByRole('group', { name: /^Was darf/ })
@@ -27,7 +23,11 @@ const may = (page: Page, name: string) =>
 await test('the administrator allows it where somebody connects a program', async (suite) => {
   await using resources = new AsyncDisposableStack()
   const rates = exampleRates({ channel: 'selfhost' })
-  const p = resources.use(await product({ keywordRates: rates }, undefined, undefined, { open: false }))
+  const p = resources.use(
+    await product({ keywordRates: rates, externalSend: modelProbe }, undefined, undefined, {
+      open: false,
+    }),
+  )
   const { site, context, page: app } = p
   const { owner, editor, org } = site.fixture
   const admin = new Client({ connectionString: site.urls.migrate })
@@ -90,25 +90,31 @@ await test('the administrator allows it where somebody connects a program', asyn
     const room = await still(page, ['.va-two', '.va-allow', '.va-sum', '.va-go'])
     await line.getByRole('button', { name: 'Freigeben' }).focus()
     await page.keyboard.press('Enter')
-    const window = page.getByRole('dialog', { name: 'DataForSEO' })
-    const box = window.getByRole('checkbox', { name: new RegExp('^' + allow) })
-    await box.waitFor()
-    // The keyboard stands on the box, and it starts empty.
-    assert.ok(await box.evaluate((element) => element === document.activeElement))
-    assert.ok(await inView(box), 'the box is in the visible part of the window')
+    // Without an account the way starts there. The question about programs is one of its pages.
+    const guide = guided(page, 'dataforseo')
+    await guide.title('Zugang bei DataForSEO holen')
+    await guide.next()
+    await guide.paste('login', 'betrieb@garten.example')
+    await guide.paste('key', 'nur-fuer-den-test')
+    await guide.says('Passt.')
+    await guide.next()
+    await guide.title('Was darf Daten holen?')
+    await guide.next()
+    await guide.title('Dürfen Programme mitlesen?')
+    const box = guide.window.getByRole('checkbox', { name: new RegExp('^' + allow) })
     assert.equal(await box.isChecked(), false)
-    await window.getByText(confirm, { exact: true }).waitFor()
-    await window.getByLabel('API-Login').fill('betrieb@garten.example')
-    await window.getByLabel('API-Passwort').fill('nur-fuer-den-test')
+    await guide.window.getByText(confirm, { exact: true }).waitFor()
     await box.focus()
-    const shape = await still(page, ['dialog[open]', '.prv-programs'])
+    const shape = await still(page, ['dialog[open]', '.guide-consent'])
     await page.keyboard.press('Space')
     assert.equal(await box.isChecked(), true)
     await shape.check('the box is ticked')
-    await window.getByRole('button', { name: 'Speichern' }).focus()
-    await page.keyboard.press('Enter')
-    await window.getByText('Gespeichert. Die Änderung gilt sofort.').waitFor()
     await looks(page, 'consent-window', 'dialog[open]')
+    await guide.window.getByRole('button', { name: 'Weiter', exact: true }).focus()
+    await page.keyboard.press('Enter')
+    await guide.title('Wie viel höchstens?')
+    await guide.press('Einschalten')
+    await guide.title('DataForSEO liefert Daten')
     await page.keyboard.press('Escape')
     // The page of the program is still there, unanswered and in its place.
     await line.getByText('Programme dürfen hier Daten kaufen und gekaufte Daten lesen.').waitFor()
@@ -124,31 +130,35 @@ await test('the administrator allows it where somebody connects a program', asyn
   await suite.test('it can be withdrawn and given without the access', async () => {
     await app.goto(site.origin + '/admin/providers')
     const main = app.getByRole('main')
-    const row = main.getByRole('row').filter({ hasText: 'DataForSEO' })
-    const window = app.getByRole('dialog', { name: 'DataForSEO' })
-    const box = window.getByRole('checkbox', { name: new RegExp('^' + allow) })
-    const save = window.getByRole('button', { name: 'Speichern' })
-    await row.getByRole('button', { name: /^Bearbeiten/ }).click()
-    assert.equal(await box.isChecked(), true)
-    assert.ok(await save.isDisabled())
+    const guide = guided(app, 'dataforseo')
+    const box = guide.window.getByRole('checkbox', { name: new RegExp('^' + allow) })
+    const programs = async (tick: boolean) => {
+      await guide.press('Programme: Ändern')
+      assert.equal(await box.isChecked(), !tick)
+      await box.press('Space')
+      await guide.press('Fertig')
+      await guide.window
+        .getByText(tick ? 'Dürfen lesen und einkaufen' : 'Dürfen nicht mitlesen')
+        .waitFor()
+    }
+    await p.click('Ansehen: DataForSEO')
     const requests: string[] = []
     app.on('request', (request) => {
       if (request.method() === 'POST') requests.push(new URL(request.url()).pathname)
     })
-    await box.press('Space')
-    await save.click()
-    await window.getByText('Gespeichert. Die Änderung gilt sofort.').waitFor()
+    await programs(false)
     assert.equal((await consents())[0]?.revoked_by, owner.subject)
-    await box.press('Space')
-    await save.click()
-    await window.getByText('Gespeichert. Die Änderung gilt sofort.').waitFor()
+    await programs(true)
     assert.deepEqual(requests, Array(2).fill('/api/v1/operator/providers/programs'))
     assert.equal((await consents()).length, 2)
-    // Another account is another contract, so the box is empty again.
-    await window.getByLabel('API-Login').fill('neu@garten.example')
-    assert.equal(await box.isChecked(), false)
-    await window.getByLabel('API-Login').fill('betrieb@garten.example')
-    assert.equal(await box.isChecked(), true)
+    // Another account is another contract, so the answer is asked again.
+    await guide.press('Zugang: Ändern')
+    await guide.next()
+    await guide.paste('login', 'neu@garten.example')
+    await guide.paste('key', 'nur-fuer-den-test')
+    await guide.says('Programme brauchen deine Erlaubnis noch einmal.')
+    await guide.press('Fertig')
+    await guide.window.getByText('Dürfen nicht mitlesen').waitFor()
     await app.keyboard.press('Escape')
     // The log of the installation names the person.
     await app.goto(site.origin + '/admin')
@@ -159,22 +169,16 @@ await test('the administrator allows it where somebody connects a program', asyn
   await suite.test('the same for a key, in English', async () => {
     await app.goto(site.origin + '/admin/providers')
     await app.getByRole('button', { name: 'Sprache wechseln · EN' }).click()
-    const window = app.getByRole('dialog', { name: 'DataForSEO' })
-    const box = window.getByRole('checkbox', {
+    const guide = guided(app, 'dataforseo-en')
+    const box = guide.window.getByRole('checkbox', {
       name: /^Connected programs may read purchased data and buy more/,
     })
-    const main = app.getByRole('main')
-    await main
-      .getByRole('row')
-      .filter({ hasText: 'DataForSEO' })
-      .getByRole('button', { name: /^Edit/ })
-      .click()
-    await window
+    await app.getByRole('button', { name: 'View: DataForSEO' }).click()
+    await guide.press('Programs: Change')
+    await guide.window
       .getByText('This confirms that your contract with DataForSEO allows it.', { exact: true })
       .waitFor()
-    await box.press('Space')
-    await window.getByRole('button', { name: 'Save' }).click()
-    await window.getByText('Saved. The change applies immediately.').waitFor()
+    assert.equal(await box.isChecked(), false)
     await looks(app, 'consent-window-en', 'dialog[open]')
     await app.keyboard.press('Escape')
 
@@ -188,19 +192,18 @@ await test('the administrator allows it where somebody connects a program', asyn
     await looks(app, 'consent-key-en', 'dialog[open]')
     const room = await still(app, ['dialog[open]', '.va-allow', '.step-form > .actions'])
     await line.getByRole('button', { name: 'Allow' }).click()
-    assert.ok(await box.evaluate((element) => element === document.activeElement))
+    // The window opens right at the question.
+    await guide.title('May programs read along?')
     await box.press('Space')
-    await window.getByRole('button', { name: 'Save' }).click()
-    await window.getByText('Saved. The change applies immediately.').waitFor()
+    await guide.press('Done')
+    await guide.window.getByText('May read and buy').waitFor()
     await app.keyboard.press('Escape')
     await line.getByText('Programs may buy data and read purchased data here.').waitFor()
     await room.check('allowed beside the key')
     await looks(app, 'consent-key-done', 'dialog[open]')
     await line.getByRole('button', { name: 'Change' }).click()
-    await box.waitFor()
-    // Opened again, the window starts at the box just the same.
-    assert.ok(await box.evaluate((element) => element === document.activeElement))
-    assert.ok(await inView(box), 'the box is in the visible part of the window')
+    await guide.title('May programs read along?')
+    assert.equal(await box.isChecked(), true)
     await looks(app, 'consent-window-dark', 'dialog[open]')
     await app.keyboard.press('Escape')
     assert.equal(

@@ -1,3 +1,4 @@
+import type { Language } from '@crawlfoundry/contracts/session'
 import { randomBytes } from 'node:crypto'
 import type { OrganizationId } from '@crawlfoundry/contracts/access'
 import {
@@ -18,7 +19,7 @@ import { operatorUsers as records, type Database, type Principal } from '@crawlf
 import { digest } from './access.ts'
 import { Fault } from './fault.ts'
 import { enqueueMail } from './mail.ts'
-import { inviteText, link, resetText } from './person-mail.ts'
+import { link, personMail } from './person-mail.ts'
 
 function session(actor: Principal) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
@@ -55,6 +56,7 @@ export function operatorUserService(db: Database, origin: string) {
       actor: Principal,
       id: string,
       command: OperatorUserCommand,
+      language: Language = 'en',
     ): Promise<OperatorUserResult> {
       const { revision, change } = OperatorUserCommand.parse(command)
       return db.write(session(actor), async (tx, queue) => {
@@ -73,15 +75,18 @@ export function operatorUserService(db: Database, origin: string) {
           const queued = await enqueueMail(tx, queue, {
             key: 'password-reset:' + ticket,
             to: contact.email,
-            subject: 'Crawl Foundry: Neues Passwort / new password',
-            text: resetText(link(origin, '/reset', token)),
+            ...(await personMail(tx, contact.email, 'reset', link(origin, '/reset', token), language)),
           })
           if (!queued) throw new Fault('mail_unavailable')
         }
         return { user: permitted(await records.user(tx, id)) }
       })
     },
-    async invite(actor: Principal, body: OperatorInvite): Promise<OperatorInvited> {
+    async invite(
+      actor: Principal,
+      body: OperatorInvite,
+      language: Language = 'en',
+    ): Promise<OperatorInvited> {
       const input = OperatorInvite.parse(body)
       const token = randomBytes(32).toString('base64url')
       const ticket = digest(token)
@@ -90,8 +95,14 @@ export function operatorUserService(db: Database, origin: string) {
         const queued = await enqueueMail(tx, queue, {
           key: 'invitation:' + ticket,
           to: input.email,
-          subject: 'Crawl Foundry: Einladung / invitation',
-          text: inviteText(organization, link(origin, '/invite', token)),
+          ...(await personMail(
+            tx,
+            input.email,
+            'invite',
+            link(origin, '/invite', token),
+            language,
+            organization,
+          )),
         })
         if (!queued) throw new Fault('mail_unavailable')
         return { expiresAt }

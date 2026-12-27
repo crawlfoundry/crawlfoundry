@@ -11,61 +11,16 @@ import {
 } from '@crawlfoundry/ui'
 import type { Ranked, Rankings, RealTime, TrafficReport } from '@crawlfoundry/contracts/monitoring'
 import { usePage } from './context.ts'
-import type { Label, Locale, Translate } from './messages.ts'
-import { dimensions, formatDay, metrics } from './analytics-labels.ts'
+import type { Locale } from './messages.ts'
+import { useExpired } from './evidence.tsx'
+import { dimensions, groupName, metrics } from './analytics-labels.ts'
 import { Difference } from './monitor-report-trends.tsx'
 import type { useVisitorLive } from './visitor-live.ts'
 
 type Group = keyof Rankings
 type Metric = TrafficReport['groupMetric']
 
-// The channels of the own counter and the default ones of Google Analytics.
-const channelNames = new Map<string, Label>([
-  ['organicsearch', 'vsOrganic'],
-  ['referral', 'vsReferral'],
-  ['paidads', 'vsAds'],
-  ['organicsocial', 'vsSocial'],
-  ['paidsocial', 'vsPaidSocial'],
-  ['direct', 'vsDirect'],
-  ['paidsearch', 'vsPaidSearch'],
-  ['email', 'vsEmail'],
-  ['display', 'vsDisplay'],
-  ['crossnetwork', 'vsCrossNetwork'],
-  ['affiliates', 'vsAffiliates'],
-  ['organicshopping', 'vsShopping'],
-  ['paidshopping', 'vsPaidShopping'],
-  ['organicvideo', 'vsVideo'],
-  ['paidvideo', 'vsPaidVideo'],
-  ['paidother', 'vsPaidOther'],
-  ['mobilepushnotifications', 'vsPush'],
-  ['unassigned', 'vsUnassigned'],
-])
-
-export function groupName(group: Group, raw: string, locale: Locale, t: Translate) {
-  if (group === 'country' && /^[a-z]{2}$/i.test(raw))
-    return (
-      new Intl.DisplayNames(locale, { type: 'region', fallback: 'none' }).of(raw.toUpperCase()) ?? raw
-    )
-  if (group === 'language' && /^[a-z]{2,3}(-[a-z]{2})?$/i.test(raw))
-    return new Intl.DisplayNames(locale, { type: 'language', fallback: 'none' }).of(raw) ?? raw
-  if (group === 'device') {
-    switch (raw.toLowerCase()) {
-      case 'desktop':
-        return 'Desktop'
-      case 'laptop':
-        return 'Laptop'
-      case 'mobile':
-        return t('vsMobile')
-      case 'tablet':
-        return 'Tablet'
-    }
-  }
-  if (group === 'channel' || group === 'referrer') {
-    const label = channelNames.get(raw.toLowerCase().replaceAll(/[\s-]/g, ''))
-    if (label) return t(label)
-  }
-  return raw
-}
+export { groupName } from './analytics-labels.ts'
 
 export const percent = (value: number | null, locale: Locale) =>
   value == null
@@ -87,11 +42,13 @@ function ShareCard({
   options,
   data,
   metric,
+  total,
 }: {
   title: string
   options: Group[]
   data: Rankings
   metric: Metric
+  total: number | null
 }) {
   const { t, locale } = usePage()
   const [selected, select] = useState<Group>()
@@ -101,8 +58,13 @@ function ShareCard({
   const label = (value: Group) => t(dimensions[value])
   const all = (data[group] ?? []).toSorted((a, b) => b.value - a.value)
   const sum = all.reduce((n, row) => n + row.value, 0)
-  const top = all.slice(0, shown)
-  const rest = all.slice(shown)
+  const supplied = (rows: Ranked[]) =>
+    rows.every((row) => row.share !== null) ? rows.reduce((sum, row) => sum + (row.share ?? 0), 0) : null
+  const covered = supplied(all)
+  const gap = all.length && covered !== null && covered <= 99 ? 100 - covered : 0
+  const limit = gap ? shown - 1 : shown
+  const top = all.slice(0, limit)
+  const rest = all.slice(limit)
   const others: Ranked | undefined = rest.length
     ? {
         name: t('mvOthers', { count: rest.length }),
@@ -110,20 +72,22 @@ function ShareCard({
         before: rest.every((row) => row.before !== null)
           ? rest.reduce((n, row) => n + (row.before ?? 0), 0)
           : null,
-        share: null,
+        share: supplied(rest),
       }
     : undefined
   const rows = others ? [...top, others] : top
-  const part = (row: Ranked) => (sum ? (100 * row.value) / sum : 0)
+  const part = (row: Ranked, base = sum) => row.share ?? (base ? (100 * row.value) / base : null)
+  const missing = total !== null && total > sum ? total - sum : null
+  const shares = rows.map((row) => part(row) ?? 0)
   // A short list leaves room: the card's next view starts below it.
   const next = available.find((key) => key !== group && data[key]?.length)
-  const room = lines - rows.length - 1
+  const room = lines - rows.length - 1 - (gap ? 1 : 0)
   const more =
     next && rows.length && room > 0
       ? (data[next] ?? []).toSorted((a, b) => b.value - a.value).slice(0, room)
       : []
   const moreSum = next ? (data[next] ?? []).reduce((n, row) => n + row.value, 0) : 0
-  const line = (kind: Group, row: Ranked, share: number, tone?: number) => {
+  const line = (kind: Group, row: Ranked, share: number | null, tone?: number) => {
     const name = row === others ? row.name : groupName(kind, row.name, locale, t)
     return {
       id: row.name,
@@ -160,18 +124,30 @@ function ShareCard({
     >
       {rows.length ? (
         <>
-          <ShareStack label={label(group)} values={rows.map((row) => row.value)} />
+          <ShareStack label={label(group)} values={gap ? [...shares, gap] : shares} />
           <ShareList
             caption={label(group)}
             head={[label(group), t(metrics[metric]), t('msShare'), t('mvDelta')]}
-            rows={rows.map((row, i) => line(group, row, part(row), i + 1))}
+            rows={[
+              ...rows.map((row, i) => line(group, row, part(row), i + 1)),
+              ...(gap
+                ? [
+                    {
+                      id: 'unassigned-' + group,
+                      name: t('vsUnknown'),
+                      tone: rows.length + 1,
+                      cells: [missing?.toLocaleString(locale) ?? '–', percent(gap, locale), '–'],
+                    },
+                  ]
+                : []),
+            ]}
           />
           {next && more.length > 0 && (
             <ShareList
               showCaption
               caption={label(next)}
               head={[label(next), t(metrics[metric]), t('msShare'), t('mvDelta')]}
-              rows={more.map((row) => line(next, row, moreSum ? (100 * row.value) / moreSum : 0))}
+              rows={more.map((row) => line(next, row, part(row, moreSum)))}
             />
           )}
         </>
@@ -198,6 +174,7 @@ export function VisitorShares({ data }: { data: TrafficReport }) {
           options={options}
           data={data.groups}
           metric={data.groupMetric}
+          total={data.current.values[data.groupMetric]}
         />
       ))}
     </div>
@@ -229,15 +206,25 @@ export function VisitorStand({
 export function VisitorLive({
   live,
   reading,
-  utcDay,
+  stamp,
+  utc,
 }: {
-  utcDay?: string | undefined
+  utc: boolean
+  stamp: number | null | undefined
   live: RealTime
   reading: ReturnType<typeof useVisitorLive>
 }) {
   const { t, locale, site } = usePage()
   const value = (n: number | null) => n?.toLocaleString(locale) ?? '–'
   const fresh = reading?.status === 'ready'
+  const expired = useExpired((stamp ?? 0) + 3600000)
+  const time = stamp
+    ? new Date(stamp).toLocaleString(locale, {
+        dateStyle: 'short',
+        timeStyle: 'short',
+        ...(utc && { timeZone: 'UTC' }),
+      }) + (utc ? ' UTC' : '')
+    : null
   const most = Math.max(0, ...(live.pages?.map((p) => p.views) ?? []))
   const link = (path: string) =>
     path.startsWith('/') ? <UrlLink url={'https://' + site.domain + path} /> : <bdi>{path}</bdi>
@@ -247,23 +234,28 @@ export function VisitorLive({
         items={[
           { label: t('msLive'), value: value(live.active), icon: 'activity' },
           {
-            label:
-              utcDay && !reading?.data
-                ? t('msVisitors') + ' · ' + formatDay(utcDay, locale, false) + ' UTC'
-                : t('msToday'),
+            label: fresh ? t('msToday') : time ? t('vsAt', { time }) : t('msVisitors'),
             value: value(live.today.visitors),
             icon: 'user',
           },
           { label: t('msVisits'), value: value(live.today.visits), icon: 'globe' },
           { label: t('msViews'), value: value(live.today.views), icon: 'pages' },
-          { label: t('msLiveWindow'), value: value(live.last30), icon: 'clock' },
+          ...(!expired && time
+            ? [
+                {
+                  label: fresh ? t('msLiveWindow') : t('vsAtWindow', { time }),
+                  value: value(live.last30),
+                  icon: 'clock' as const,
+                },
+              ]
+            : []),
         ]}
       />
       {live.pages?.length ? (
         <ShareList
           showCaption
           caption={
-            t('vsRecent') +
+            (fresh || !time ? t('vsRecent') : t('vsAtWindow', { time })) +
             (live.visitors30 != null ? ' · ' + value(live.visitors30) + ' ' + t('vsPeople') : '')
           }
           wide={[0]}

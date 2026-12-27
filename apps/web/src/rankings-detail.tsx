@@ -387,7 +387,7 @@ function TopTen({
         <p className="sub">{t('rkNoResults')}</p>
       </>
     )
-  const earlier = new Map(before?.top10.map((r) => [r.host, r.position]) ?? [])
+  const earlier = before?.top10.toSorted((a, b) => a.position - b.position)
   const rows: KeywordHistory['points'][number]['top10'] = [...point.top10]
   if (point.position !== null && point.url && !rows.some((x) => x.own))
     rows.push({ position: point.position, host: site.domain, url: point.url, own: true })
@@ -397,7 +397,11 @@ function TopTen({
       {head}
       <ol className="rk-top">
         {rows.map((x) => {
-          const old = before ? (earlier.get(x.host) ?? null) : undefined
+          const old = earlier
+            ? (earlier.find((r) => r.url === x.url)?.position ??
+              earlier.find((r) => r.host === x.host)?.position ??
+              null)
+            : undefined
           return (
             <li
               key={x.position + x.url}

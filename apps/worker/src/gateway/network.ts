@@ -34,8 +34,6 @@ function linuxNetwork() {
       (addresses ?? []).filter((info) => !info.internal).map(({ address }) => ({ name, address })),
     ),
     status: readFileSync('/proc/self/status', 'utf8'),
-    routes: readFileSync('/proc/net/route', 'utf8'),
-    ipv6: readFileSync('/proc/net/ipv6_route', 'utf8'),
   }
 }
 
@@ -58,7 +56,14 @@ export function verifySiteIsolation(state = linuxNetwork()) {
 // A dedicated point-to-point namespace, with no default, LAN or IPv6 route.
 // The operator's independent packet filter must also enforce protocol, port
 // and post-translation destinations. No network administration in this service.
-export function verifyPublicIsolation(network: PublicHttpsNetwork, state = linuxNetwork()) {
+export function verifyPublicIsolation(
+  network: PublicHttpsNetwork,
+  state = {
+    ...linuxNetwork(),
+    routes: readFileSync('/proc/net/route', 'utf8'),
+    ipv6: readFileSync('/proc/net/ipv6_route', 'utf8'),
+  },
+) {
   const [nic] = state.interfaces
   if (
     state.interfaces.length !== 1 ||

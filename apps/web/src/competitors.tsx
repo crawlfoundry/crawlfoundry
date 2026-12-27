@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Button, Dialog, Loading, PageHeader, type HeaderTabs } from '@crawlfoundry/ui'
+import { Button, Dialog, Notice, Loading, PageHeader, type HeaderTabs } from '@crawlfoundry/ui'
+import { isFresh } from '@crawlfoundry/contracts/domain-profile'
 import { poolLimit } from '@crawlfoundry/contracts/competitors'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import type { Settings } from '@crawlfoundry/contracts/settings'
 import { usePage, type Search } from './context.ts'
+import { useFailureLabel } from './failure-reasons.ts'
 import { LoadProblem } from './evidence.tsx'
 import { formatDay } from './analytics-labels.ts'
 import { euro } from './order-money.tsx'
@@ -33,7 +35,8 @@ import {
 } from './competitors-data.ts'
 import { KeywordView, TopicView } from './competitors-keywords.tsx'
 import { Duel } from './competitors-duel.tsx'
-import { EmptyPool, KeywordGapTable, RankingsHint } from './competitors-gap.tsx'
+import { EmptyPool, RankingsHint } from './competitors-gap.tsx'
+import { KeywordGapTable } from './competitors-gap-table.tsx'
 import { useBuy } from './competitors-buy.tsx'
 import { AnalysisEntry, useAnalysisOpened } from './competitors-entry.tsx'
 import { type Shared, latestOf, Authority, authoritySteps, FetchButton } from './competitors-parts.tsx'
@@ -63,22 +66,17 @@ export function useAnalysisTabs(): HeaderTabs<AnalysisTab> | undefined {
   }
 }
 
-// The analysis of the pool (W4): overview, topics, keywords and the duel of two domains.
-export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
-  const { t, locale, search, go, path } = usePage()
-  const r = useAnalysisScope()
-  const analysis = useAnalysis(r)
-  const data = analysis.data
-  const sides = sidesOf(data)
-  const [pool, showPool] = useState(false)
-  const [marketOpen, openMarket] = useState(false)
-  const market: Market = {
+function selectedMarket(search: Search, settings: Settings): Market {
+  return {
     market: search.kwMarket ?? settings.market,
     language: search.kwLanguage ?? settings.language,
     device: search.kwDevice ?? 'desktop',
     engine: 'google',
     location: search.kwLocation ?? null,
   }
+}
+
+function selection(search: Search, sides: Shared['sides']) {
   const view = search.cpView
   const own = sides[0]?.host
   // The own website always stands on the left of a duel.
@@ -97,20 +95,38 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     { ...p, module: 'gap' as const },
     { ...p, module: 'linkGap' as const },
   ])
+  return { view, own, pair, domains, gapDomain, pairs, gapList }
+}
+
+// The analysis of the pool (W4): overview, topics, keywords and the duel of two domains.
+export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
+  const { t, locale, search, go, path } = usePage()
+  const [pool, showPool] = useState(false)
+  const [marketOpen, openMarket] = useState(false)
+  const market = selectedMarket(search, settings)
+  const r = useAnalysisScope(market)
+  const analysis = useAnalysis(r)
+  const data = analysis.data
+  const sides = sidesOf(data)
+  const { view, own, pair, domains, gapDomain, pairs, gapList } = selection(search, sides)
   const timeline = useCompetitorTimeline(r, 0)
   // Ordered modules until they are stored. A fetch that hangs gives the button
   // back after ten minutes; the server keeps the order, buying again joins it.
-  const [pending, setPending] = useState<{ at: number; lines: Line[] }>()
+  const scope = JSON.stringify([r.scope, market, domains])
+  const [order, setPending] = useState<{ scope: string; at: number; lines: Line[] }>()
+  const pending = order?.scope === scope ? order : undefined
   const [now, setNow] = useState(() => Date.now())
   const [detail, setDetail] = useState<string>()
-  const figures = useFigures(domains, market, r.period, !!data, own)
-  const gaps = useGaps('linkGap', gapDomain, market, r.period, !!data)
-  const keywordGaps = useGaps('gap', gapDomain, market, r.period, !!data)
-  const prices = usePrices(domains, gapList, market, r.period, !!data)
+  const failureLabel = useFailureLabel()
+  const [failed, setFailed] = useState<string>()
+  const figures = useFigures(domains, market, r.period, !!data, own, pending?.lines)
+  const rivals = pairs.map((p) => p.rival)
+  const gaps = useGaps('linkGap', rivals, gapDomain, market, r.period, !!data)
+  const keywordGaps = useGaps('gap', rivals, gapDomain, market, r.period, !!data)
   const refetch = () => {
     figures.refetch().catch(() => undefined)
-    gaps.query.refetch().catch(() => undefined)
-    keywordGaps.query.refetch().catch(() => undefined)
+    if (gaps.query.isEnabled) gaps.query.refetch().catch(() => undefined)
+    if (keywordGaps.query.isEnabled) keywordGaps.query.refetch().catch(() => undefined)
   }
   const markets = new Map(
     sides.flatMap((s) => {
@@ -124,27 +140,47 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     if (line.module === 'linkGap') return gaps.gaps.get(line.rival ?? '')?.date
     return moduleOf(figures.figures.get(line.domain), line.module)?.date
   }
-  // Until an own fetch opened the analysis, saved market data shows an entry.
+  const today = new Date().toISOString().slice(0, 10)
+  const due = (line: Line) => {
+    const day = stored(line)
+    return !day || !isFresh(line.module, line.domain === own, day, today)
+  }
+  const refresh = [
+    ...gapList,
+    ...domains.flatMap((domain) =>
+      (['totals', 'pages', 'rivals', 'history', 'linkTotals', 'linkHistory'] as const).map((module) => ({
+        domain,
+        module,
+      })),
+    ),
+  ].filter((line) => stored(line) && due(line))
   const entry = useAnalysisOpened(own, market)
+  const loading = entry.loading || figures.loading || gaps.query.isLoading || keywordGaps.query.isLoading
+  const readError = figures.problem || gaps.query.isError || keywordGaps.query.isError
+  const prices = usePrices(domains, gapList, refresh, market, r.period, !!data && !loading && !readError)
+  const offers = readError || loading ? undefined : prices.data
   const buyer = useBuy({
     before: entry.opened ? undefined : entry.mark,
     market,
     period: r.period,
-    prices: prices.data,
+    prices: offers,
     sides: sides.filter((s) => domains.includes(s.host)),
     gapDomain,
     stored,
+    due,
     done: (lines) => {
-      setPending({ at: Date.now(), lines })
-      refetch()
+      setFailed(undefined)
+      setPending({ scope, at: Date.now(), lines })
       entry.refetch()
     },
   })
-  const open = pending?.lines.filter((l) => !stored(l)) ?? []
-  const waiting = pending && open.length > 0 && now - pending.at < pendingLimit ? pending.at : 0
+  const failure = figures.failures.find((f) => pending?.lines.some((l) => l.orderId === f.id))
+  const open = pending?.lines.some(due)
+  const waiting = pending && !failure && open && now - pending.at < pendingLimit ? pending.at : 0
   // Look again every six seconds while something is on its way.
   useEffect(() => {
     if (!pending) return
+    refetch()
     const timer = window.setInterval(() => {
       setNow(Date.now())
       refetch()
@@ -152,16 +188,16 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     return () => window.clearInterval(timer)
   }, [pending])
   useEffect(() => {
+    if (failure) setFailed(t(failureLabel(failure.reason)))
     if (pending && !waiting) setPending(undefined)
-  }, [pending, waiting])
+  }, [pending, waiting, failure?.id])
   const queries = useQueryClient()
   const tabs = useAnalysisTabs()
   const tab = tabs?.selected ?? 'overview'
   const shown = sides.filter((s) => domains.includes(s.host))
   // Market data: organic competitors of the own website once, the monthly history
   // of every domain. Link data: link figures and the link history of every domain.
-  const affordable = (lines: Line[]) =>
-    lines.filter((l) => !stored(l) && priceOf(prices.data, [l]) !== undefined)
+  const affordable = (lines: Line[]) => lines.filter((l) => due(l) && priceOf(offers, [l]) !== undefined)
   const marketLines = affordable([
     ...(own && domains.includes(own) ? [{ domain: own, module: 'rivals' as const }] : []),
     ...shown.map((s) => ({ domain: s.host, module: 'history' as const })),
@@ -179,14 +215,18 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     market,
     figures: figures.figures,
     markets,
+    gapProblem: keywordGaps.query.isError && <LoadProblem query={keywordGaps.query} />,
+    linkProblem: gaps.query.isError && <LoadProblem query={gaps.query} />,
     gaps: gaps.gaps,
     keywordGaps: keywordGaps.gaps,
     gapDomain,
-    measured: (data?.sample ?? 0) > 0,
-    prices: prices.data,
+    measured: data.sample > 0,
+    prices: offers,
     buy: buyer.start,
     busy: buyer.busy || !!waiting,
     stored,
+    due,
+    renewals: affordable(refresh),
     marketLines,
     linkLines,
     timeline: timeline.data,
@@ -208,7 +248,11 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
       ]
     : []
   const halfView = !entry.opened && !!data && data.sample === 0 && entryLines.some((l) => !!stored(l))
-  const marketPrice = priceOf(prices.data, marketLines)
+  const headerLines = affordable([
+    ...marketLines,
+    ...refresh.filter((l) => !marketLines.some((m) => m.domain === l.domain && m.module === l.module)),
+  ])
+  const marketPrice = priceOf(offers, headerLines)
   function renderHeader() {
     return (
       tabs && (
@@ -223,26 +267,21 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
               <Button icon="plus" onClick={() => showPool(true)}>
                 {t('caPool', { count: poolCount, limit: poolLimit })}
               </Button>
-              {prices.data?.canBuy &&
-                (waiting || (marketLines.length > 0 && marketPrice !== undefined)) && (
-                  <Button
-                    variant="primary"
-                    icon={buyer.busy || waiting ? 'loading' : 'wallet'}
-                    disabled={buyer.busy || !!waiting}
-                    title={
-                      waiting
-                        ? t('caRunningHint')
-                        : buyer.blocked
-                          ? t('mlOverBudget')
-                          : t('caMarketHint')
-                    }
-                    onClick={() => buyer.start(marketLines)}
-                  >
-                    {waiting
-                      ? t('caRunningFor', { minutes: Math.max(1, Math.ceil((now - waiting) / 60000)) })
-                      : `${t('caFetchAll')} · ${euro(marketPrice ?? 0, locale)}`}
-                  </Button>
-                )}
+              {offers?.canBuy && (waiting || (headerLines.length > 0 && marketPrice !== undefined)) && (
+                <Button
+                  variant="primary"
+                  icon={buyer.busy || waiting ? 'loading' : 'wallet'}
+                  disabled={buyer.busy || !!waiting}
+                  title={
+                    waiting ? t('caRunningHint') : buyer.blocked ? t('mlOverBudget') : t('caMarketHint')
+                  }
+                  onClick={() => buyer.start(headerLines)}
+                >
+                  {waiting
+                    ? t('caRunningFor', { minutes: Math.max(1, Math.ceil((now - waiting) / 60000)) })
+                    : `${t('caFetchAll')} · ${euro(marketPrice!, locale)}`}
+                </Button>
+              )}
             </>
           }
         />
@@ -252,8 +291,12 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
   function renderAnalysis() {
     return analysis.isError ? (
       <LoadProblem query={analysis} />
-    ) : !shared ? (
+    ) : !shared || loading ? (
       <Loading label={t('loading')} />
+    ) : figures.problem && (view === 'duel' || tab === 'overview' || sides.length < 2) ? (
+      <section className="panel ca-table-card">
+        <LoadProblem error={figures.problem.error} retry={refetch} />
+      </section>
     ) : view === 'duel' ? (
       <Duel shared={shared} a={pair[0] ?? ''} b={pair[1] ?? ''} />
     ) : sides.length < 2 ? (
@@ -263,14 +306,14 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
           queries.invalidateQueries({ queryKey: r.scope }).catch(() => undefined)
         }}
       />
-    ) : halfView && own ? (
+    ) : halfView && own && !readError ? (
       <AnalysisEntry
         domain={own}
         market={market}
         lines={entryLines}
         stored={stored}
-        prices={prices.data}
-        canBuy={!!prices.data?.canBuy}
+        prices={offers}
+        canBuy={!!offers?.canBuy}
         busy={buyer.busy || !!waiting}
         buy={buyer.start}
         open={async () => {
@@ -298,6 +341,11 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     <div className="stack ca">
       {renderHeader()}
       {buyer.notice}
+      {failed && (
+        <Dialog title={t('caConfirmTitle')} close={() => setFailed(undefined)} closeLabel={t('close')}>
+          <Notice alert tone="red" title={failed} />
+        </Dialog>
+      )}
       {renderAnalysis()}
       {buyer.dialog}
       {shared && detail && (
@@ -372,7 +420,6 @@ function DomainDetail({ shared, host, close }: { shared: Shared; host: string; c
     module,
   }))
   const authority = authorityOf(links?.rank)
-  const domains = links?.domains ?? 0
   return (
     <Dialog title={host} close={close} closeLabel={t('close')} dismissible>
       <div className="stack ca-detail">
@@ -415,7 +462,9 @@ function DomainDetail({ shared, host, close }: { shared: Shared; host: string; c
               <Fact
                 label={t('caFollow')}
                 value={
-                  domains ? fmt.pct(((domains - (links.nofollowDomains ?? 0)) / domains) * 100) : '–'
+                  links.links && links.nofollow != null
+                    ? fmt.pct((1 - links.nofollow / links.links) * 100)
+                    : '–'
                 }
               />
               <Fact label={t('caAuthority')} value={<Authority value={authority} />} />

@@ -146,7 +146,7 @@ const installation = z.object({
   id,
   app_id: id,
   account: z.object({ login: z.string() }),
-  repository_selection: z.literal('selected'),
+  repository_selection: z.enum(['selected', 'all']),
   suspended_at: z.null(),
   permissions: permissionMap,
 })
@@ -159,6 +159,15 @@ const tokenResponse = z.object({
 })
 function checkRepo(c: GithubConnection, repo: z.infer<typeof repository> | undefined) {
   requireEvidence(repo?.id === c.repositoryId && repo.full_name === c.owner + '/' + c.repo)
+}
+
+async function* pages<T>(read: (page: number) => Promise<T[]>) {
+  for (let page = 1; page <= 50; page++) {
+    const rows = await read(page)
+    requireEvidence(rows.length <= 100)
+    yield* rows
+    if (rows.length < 100) return
+  }
 }
 
 export async function verifyInstallation(
@@ -179,24 +188,38 @@ export async function verifyInstallation(
       timingSafeEqual(expected, actual),
   )
   const user = api(options, userToken)
-  const list = checked(
-    z.object({ installations: z.array(z.object({ id, app_id: id })) }),
-    await user('/user/installations?per_page=100'),
-  )
-  requireEvidence(
-    list.installations.some((i) => i.id === c.installationId && i.app_id === options.appId),
-  )
-  const repos = checked(
-    z.object({
-      total_count: z.literal(1),
-      repositories: z
-        .array(repository.extend({ permissions: z.object({ admin: z.boolean() }).optional() }))
-        .length(1),
-    }),
-    await user('/user/installations/' + c.installationId + '/repositories?per_page=2'),
-  )
-  checkRepo(c, repos.repositories[0])
-  requireEvidence(c.access === 'read' || repos.repositories[0]?.permissions?.admin === true)
+  const installs = z.object({ installations: z.array(z.object({ id, app_id: id })) })
+  let installed = false
+  for await (const row of pages(async (page) => {
+    const reply = await user('/user/installations?per_page=100&page=' + page)
+    return checked(installs, reply).installations
+  })) {
+    if (row.id === c.installationId && row.app_id === options.appId) {
+      installed = true
+      break
+    }
+  }
+  requireEvidence(installed)
+  const listing = z.object({
+    total_count: z.int().nonnegative(),
+    repositories: z
+      .array(repository.extend({ permissions: z.object({ admin: z.boolean() }).optional() }))
+      .max(100),
+  })
+  let found: z.infer<typeof listing>['repositories'][number] | undefined
+  for await (const repo of pages(async (page) => {
+    const path = '/user/installations/' + c.installationId + '/repositories?per_page=100&page=' + page
+    const result = checked(listing, await user(path))
+    const remaining = Math.max(0, result.total_count - (page - 1) * 100)
+    requireEvidence(result.repositories.length === Math.min(100, remaining))
+    return result.repositories
+  })) {
+    if (repo.id !== c.repositoryId) continue
+    requireEvidence(!found)
+    found = repo
+  }
+  checkRepo(c, found)
+  requireEvidence(c.access === 'read' || found?.permissions?.admin === true)
   await session(options, c, 'source')
 }
 
@@ -204,13 +227,6 @@ export async function verifyInstallation(
 // answers for the person, so nobody can add an account of someone else.
 export async function listAccounts(options: GithubOptions, userToken: string) {
   const user = api(options, userToken)
-  async function* pages<T>(read: (page: number) => Promise<T[]>) {
-    for (let page = 1; page <= 50; page++) {
-      const rows = await read(page)
-      yield* rows
-      if (rows.length < 100) return
-    }
-  }
   const installations = z.object({
     installations: z.array(
       z.object({
@@ -228,6 +244,8 @@ export async function listAccounts(options: GithubOptions, userToken: string) {
         name: z.string(),
         default_branch: z.string(),
         archived: z.boolean(),
+        homepage: z.string().nullish(),
+        updated_at: z.string().nullish(),
         permissions: z.object({ admin: z.boolean() }).optional(),
       }),
     ),
@@ -249,12 +267,16 @@ export async function listAccounts(options: GithubOptions, userToken: string) {
     })) {
       if (repo.permissions?.admin !== true) continue
       manages = true
-      if (all) break
+      const url = repo.homepage && URL.canParse(repo.homepage) ? new URL(repo.homepage) : null
+      const homepageHost = url && ['https:', 'http:'].includes(url.protocol) ? url.hostname : ''
+      const updatedAt = Date.parse(repo.updated_at ?? '')
       const project = GithubProject.safeParse({
         repositoryId: repo.id,
         owner: login,
         repo: repo.name,
         baseBranch: repo.default_branch,
+        ...(homepageHost && homepageHost.length <= 253 && { homepageHost }),
+        ...(updatedAt > 0 && { updatedAt }),
       })
       if (project.success && !repo.archived && repo.full_name === login + '/' + repo.name)
         projects.push(project.data)

@@ -1,13 +1,24 @@
 import { z } from 'zod'
 import { Cents, WorkspaceId } from './access.ts'
 import { DecimalAmount } from './order-money.ts'
-import { Intent, KeywordLocal, KeywordTotals, ListName, Phrase, Statistics } from './keywords.ts'
+import {
+  Intent,
+  KeywordLocal,
+  KeywordTotals,
+  ListName,
+  MetricDetails,
+  Phrase,
+  Statistics,
+} from './keywords.ts'
 import { Description, KeywordNote, NewPhrase } from './keyword-filters.ts'
 import { PlaceCode } from './market-places.ts'
 import { Preferences, WebsiteDomain } from './settings.ts'
 import { MarketDomain } from './market-domain.ts'
 import { reasonEnum } from './errors.ts'
 import { DataSupplier, SupplierFailure } from './data-suppliers.ts'
+
+export const metricAge = 30 * 86400000
+export const researchDevice = 'desktop'
 
 // Keyword discovery: one saved research run per workspace with candidate rows,
 // free sources that start immediately and paid expansions bought one by one.
@@ -100,6 +111,7 @@ const text = (n: number) =>
 const PageAddress = z.string().min(1).max(1100)
 // Where a candidate came from. Model answers are data and never instructions.
 // seed: the seed or the selected candidate it was expanded from ("related to X").
+// Competitors may name the organic position and public page of this term.
 // order: the purchase that delivered it. Search Console rows carry their
 // clicks, impressions, average position and ranking page at collection time.
 export const Provenance = z.strictObject({
@@ -127,8 +139,10 @@ export const CandidateMetrics = z.strictObject({
   cpc: Statistics.shape.cpc,
   competition: Statistics.shape.competition,
   intent: Intent.nullable(),
+  ...MetricDetails,
   trend: Statistics.shape.trend,
   measuredAt: instant,
+  fetchedAt: instant.optional(),
   // Only named when it is the second one. Its figures never mix with those of the first.
   supplier: DataSupplier.optional(),
 })
@@ -238,12 +252,15 @@ export type RunList = z.infer<typeof RunList>
 
 export const CandidateSort = z.enum([
   'volume',
+  'trend',
   'difficulty',
   'cpc',
   'phrase',
   'words',
   'opportunity',
   'position',
+  // Clicks in the Search Console at collection time.
+  'clicks',
   'created',
   // Only with a town.
   'local',
@@ -252,12 +269,13 @@ export const CandidateSort = z.enum([
 export type CandidateSort = z.infer<typeof CandidateSort>
 // Quick filters of the one table. fanout: searches an AI model ran or named.
 // easy: difficulty below 30. volume: at least 100 searches a month.
-export const CandidateTab = z.enum(['all', 'questions', 'fanout', 'new', 'easy', 'volume'])
-const range = (max: number) =>
+// chances: the website already ranks on place 4 to 20.
+export const CandidateTab = z.enum(['all', 'questions', 'fanout', 'new', 'easy', 'volume', 'chances'])
+const range = (max: number, min = 0) =>
   z
     .strictObject({
-      min: z.number().min(0).max(max).optional(),
-      max: z.number().min(0).max(max).optional(),
+      min: z.number().min(min).max(max).optional(),
+      max: z.number().min(min).max(max).optional(),
     })
     .refine((r) => r.min === undefined || r.max === undefined || r.min <= r.max)
 const CandidateFields = z.strictObject({
@@ -267,6 +285,7 @@ const CandidateFields = z.strictObject({
   page: z.int().min(1).max(1000).default(1),
   pageSize: z.int().min(1).max(runLimits.pageSize).default(50),
   volume: range(10000000000).optional(),
+  trend: range(Number.MAX_SAFE_INTEGER, -100).optional(),
   difficulty: range(100).optional(),
   // Minor units of the CPC currency.
   cpc: range(100000000).optional(),
@@ -547,6 +566,7 @@ export const DiscoveryQuote = z.strictObject({
   // What is already present for free and what is bought.
   reused: count,
   purchased: count,
+  metrics: z.strictObject({ missing: count, outdated: count, current: count }).optional(),
   // Keywords the purchase expands (related and fanout), in order. Empty for
   // metrics and competitor purchases.
   subjects: z.array(Phrase).max(runLimits.expansion),
@@ -588,7 +608,7 @@ export const DiscoveryQuote = z.strictObject({
   budget: DiscoveryBudget,
   // unavailable: the operator has not enabled this purchase.
   // balance: the balance does not cover the maximum.
-  blocked: z.enum(['budget', 'balance', 'unavailable']).nullable(),
+  blocked: z.enum(['budget', 'balance', 'unavailable', 'pending']).nullable(),
   // The limit with the smallest rest that the maximum exceeds, else null.
   blocking: DiscoveryLimit.nullable(),
 })
@@ -655,7 +675,7 @@ export const DiscoveryOrder = z.strictObject({
   canCancel: z.boolean().optional(),
   // Requests with stored results and all requests of the order.
   progress: z.strictObject({ done: count, total: count }).optional(),
-  // Only for a purchase from the second supplier, with why it brought nothing or only a part.
+  // For a purchase from the second supplier, and for the operator whose own account refused one.
   supplier: DataSupplier.optional(),
   reason: SupplierFailure.optional(),
 })

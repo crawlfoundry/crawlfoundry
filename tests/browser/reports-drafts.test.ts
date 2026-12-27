@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { Stored } from '@crawlfoundry/contracts/documents'
-import { ReleaseState } from '@crawlfoundry/contracts/shared-reports'
+import { SaveDocument, Stored } from '@crawlfoundry/contracts/documents'
+import { neutralBrand, ReleaseState } from '@crawlfoundry/contracts/shared-reports'
 import { ConnectResult } from '@crawlfoundry/contracts/sources'
 import { featureClient, ok } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
@@ -87,6 +87,25 @@ await test('drafts stay private, retain frozen metrics during editing and only b
   await combo('Umfang').selectOption('full')
   await article.getByRole('heading', { name: 'Core Web Vitals' }).waitFor()
   await screens('reports-cards')
+  const brand = {
+    ...neutralBrand('Garden'),
+    primary: '#173456',
+    logoLight:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  }
+  await page.route(
+    '**/documents/save',
+    (route) => {
+      const request = SaveDocument.parse(route.request().postDataJSON())
+      return route.continue({
+        postData: JSON.stringify({
+          ...request,
+          body: { ...request.body, brand, theme: 'seo', depth: 'full' },
+        }),
+      })
+    },
+    { times: 1 },
+  )
   const id = await savedId(page, () => click('Entwurf speichern'))
   await action('Entwurf bearbeiten').waitFor()
   const address = key()
@@ -136,6 +155,9 @@ await test('drafts stay private, retain frozen metrics during editing and only b
   assert.equal(final.version, draft.version + 1)
   assert.equal(final.body.layout, 'ledger')
   assert.equal(final.body.draft, false)
+  assert.deepEqual(final.body.brand, brand)
+  assert.equal(final.body.theme, 'seo')
+  assert.equal(final.body.depth, 'full')
   assert.partialDeepStrictEqual(ReleaseState.parse(await ok(await owner.call('report-release/' + id))), {
     eligible: true,
     releasedAt: null,
@@ -152,6 +174,9 @@ await test('drafts stay private, retain frozen metrics during editing and only b
   assert.equal(duplicate.body.kind, 'report')
   assert.equal(duplicate.body.draft, true)
   assert.deepEqual(duplicate.body.sections, final.body.sections)
+  assert.deepEqual(duplicate.body.brand, brand)
+  assert.equal(duplicate.body.theme, 'seo')
+  assert.equal(duplicate.body.depth, 'full')
   assert.equal((await record(id)).version, final.version)
   await click('Alle Berichte')
   await visible('Fertig')

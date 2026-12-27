@@ -14,6 +14,7 @@ import { useFailureLabel } from './failure-reasons.ts'
 import { BudgetAmounts, decimal, euro, usd, usdCeiling } from './order-money.tsx'
 import { detailPagerText } from './keyword-detail-pager.ts'
 import { CancelOrder } from './order-cancel.tsx'
+import { MarketLink } from './provider-link.tsx'
 
 export const kinds = { metrics: 'koMetrics', serp: 'kwSerp', tracking: 'koTracking' } as const
 export const channels = { cloud: 'koCloud', connect: 'koConnect', selfhost: 'koOwn' } as const
@@ -125,7 +126,11 @@ export function OrderSummary({ order }: { order: KeywordOrder }) {
       {order.finishedAt !== null && (
         <p className="sub">{t('koFinished', { date: displayDate(order.finishedAt, locale) })}</p>
       )}
-      {hint && <p>{t(hint)}</p>}
+      {hint && (
+        <p>
+          {t(hint)} <MarketLink issue={order} />
+        </p>
+      )}
       {order.nextCheckAt !== null && (
         <p className="sub">{t('koNext', { date: displayDate(order.nextCheckAt, locale) })}</p>
       )}
@@ -326,7 +331,14 @@ function SupplyFacts({ order, check }: { order: SupplierOrder; check: () => void
       t('kdoNoData'),
       t('kdoNoDataText', { count: order.asked - order.delivered, days: suppliedLasts.unknown }),
     ])
-  if (order.reason) facts.push([t('kdoReason'), t(`kdoWhy_${order.reason}`)])
+  if (order.reason) {
+    facts.push([
+      t('kdoReason'),
+      <>
+        {t(`kdoWhy_${order.reason}`)} <MarketLink issue={order} />
+      </>,
+    ])
+  }
   if (!running && order.heldCents > 0) facts.push([t('kdoHeld'), euro(order.heldCents, locale)])
   if (order.finishedAt !== null) facts.push([t('koDone'), displayDate(order.finishedAt, locale)])
   return (

@@ -7,13 +7,18 @@ import {
 } from '@crawlfoundry/contracts/bing'
 import { ProviderError } from '../fault.ts'
 import { bareHost, ownAddress } from '../own-address.ts'
-import { ProviderResponse, result, type Transport } from './provider-http.ts'
+import { ProviderResponse, SignInError, result, type Transport } from './provider-http.ts'
 
 // Bing Webmaster Tools. Sign-in: https://learn.microsoft.com/en-us/bingwebmaster/oauth2
 // Methods: https://learn.microsoft.com/en-us/dotnet/api/microsoft.bing.webmaster.api.interfaces.iwebmasterapi
 export type BingApp = { clientId: string; clientSecret: string }
+export const bingToken = 'https://www.bing.com/webmasters/oauth/token'
 const bearer = z.string().regex(/^[!-~]{1,8192}$/)
-const Tokens = z.object({ access_token: bearer, refresh_token: bearer.optional() })
+const Tokens = z.object({
+  access_token: bearer,
+  refresh_token: bearer.optional(),
+  scope: z.string().optional(),
+})
 export function bingAuth({ clientId, clientSecret }: BingApp, redirect: string) {
   const start = (state: string) =>
     bingSignIn +
@@ -28,7 +33,7 @@ export function bingAuth({ clientId, clientSecret }: BingApp, redirect: string) 
       return await result(
         send,
         {
-          url: 'https://www.bing.com/webmasters/oauth/token',
+          url: bingToken,
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams(form).toString(),
         },
@@ -36,7 +41,10 @@ export function bingAuth({ clientId, clientSecret }: BingApp, redirect: string) 
       )
     } catch (error) {
       if (!(error instanceof ProviderResponse)) throw error
-      if (error.clientRefused) throw new ProviderError('setup')
+      if (error.clientRefused) throw new SignInError('invalid_client')
+      if (error.oauth === 'redirect_uri_mismatch') throw new SignInError('redirect_mismatch')
+      if (error.oauth === 'invalid_grant') throw new SignInError('grant_expired')
+      if (error.oauth === 'invalid_scope') throw new SignInError('missing_scope')
       // A used or withdrawn grant. Only a new sign-in helps.
       if (error.status === 400) throw new ProviderError('access')
       throw error
@@ -46,7 +54,9 @@ export function bingAuth({ clientId, clientSecret }: BingApp, redirect: string) 
     const grant = await exchange(send, {
       ...{ grant_type: 'authorization_code', code, redirect_uri: redirect },
     })
-    if (!grant.refresh_token) throw new ProviderError('access')
+    if (grant.scope !== undefined && grant.scope.trim() !== 'webmaster.read')
+      throw new SignInError('missing_scope')
+    if (!grant.refresh_token) throw new SignInError('missing_refresh')
     return { refresh: grant.refresh_token, access: grant.access_token }
   }
   const access = async (send: Transport, refresh: unknown) =>

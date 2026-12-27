@@ -2,7 +2,7 @@
 // address as the name. Only the recipients of reports have one, for the right to read reports.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { capabilities } from '@crawlfoundry/server/capabilities'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import { setup } from '../setup.ts'
 import { furnished } from './angriff-fixture.ts'
 

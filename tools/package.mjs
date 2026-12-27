@@ -76,6 +76,7 @@ const components = {
     'connect-relay': 'apps/server/src/connect-relay-main.ts',
     'analyze-export': 'packages/core/src/analyze-export.ts',
     operator: 'apps/server/src/operator.ts',
+    backup: 'deploy/backup-main.ts',
   },
   worker: { main: 'apps/worker/src/start.ts' },
   browser: { main: 'apps/worker/src/browser.ts', preview: 'apps/worker/src/preview.ts' },
@@ -161,7 +162,11 @@ try {
         join(dir, 'LICENSE-FONT-geist-sans'),
       )
     }
-    await copyFile('deploy/Dockerfile', join(dir, 'Dockerfile'))
+    const recipe = await readFile('deploy/Dockerfile', 'utf8')
+    await writeFile(
+      join(dir, 'Dockerfile'),
+      name === 'app' ? recipe : recipe.replace(/ARG PG[\s\S]*?# End backup tools/, 'FROM ${BASE}'),
+    )
     if (name === 'app') {
       await copyFile('packages/core/src/places.br', join(dir, 'src/places.br'))
       await appendFile(
@@ -197,6 +202,13 @@ try {
       await writeFile(join(dir, 'bridge/.keep'), '')
     }
     release.images[name] = sourceDigest(dir)
+  }
+  // Keep the optional amd64 context outside the mandatory source image set.
+  if (!previous) {
+    await import('./package-renderer.mjs')
+    const renderer = join(staging, 'renderer')
+    await cp('apps/renderer/dist', renderer, { recursive: true })
+    await writeFile(join(staging, 'renderer.sha256'), sourceDigest(renderer) + '\n')
   }
   await writeFile(join(staging, 'release.json'), JSON.stringify(release, null, 2) + '\n')
   const target = join(dist, 'images')

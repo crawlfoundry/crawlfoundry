@@ -14,6 +14,8 @@ import { visits } from './visit.ts'
 // costs more than the start of the browser, and nothing reads them over a network.
 // The styles honor reduced motion, so endless marks do not keep the renderer painting.
 const defaults: BrowserContextOptions = {
+  // Without a stored choice the browser decides which language a page opens in.
+  locale: 'de-DE',
   extraHTTPHeaders: { 'Accept-Encoding': 'identity' },
   reducedMotion: 'reduce',
 }
@@ -124,6 +126,8 @@ async function emptied(context: BrowserContext, origin: string) {
   const others = context.pages()
   const page = await context.newPage()
   const session = await context.newCDPSession(page)
+  // A route that still answers must not fail the test that has already passed.
+  await Promise.all(others.map((other) => other.unrouteAll({ behavior: 'ignoreErrors' })))
   await Promise.all(others.map((other) => other.close()))
   await session.send('Storage.clearDataForOrigin', { origin, storageTypes: 'all' })
   await context.unrouteAll({ behavior: 'ignoreErrors' })

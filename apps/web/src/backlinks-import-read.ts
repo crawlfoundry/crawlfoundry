@@ -123,9 +123,12 @@ export function readSearchFile(name: string, text: string, domain: string): Sear
   let found: SearchFile | null = null
   let skipped = 0
   const fromName = (() => {
-    const lower = name.toLowerCase()
-    if (own && lower.includes(own)) return 'match' as const
-    return /[a-z0-9-]+\.[a-z]{2,}(?=[-_ ])/u.test(lower) ? ('mismatch' as const) : ('unknown' as const)
+    const lower = name.toLowerCase().replace(/\.(csv|zip)(?= |$)/gu, '')
+    const host = /(?:^|[\s_/])(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?=[-_ ]|$)/u.exec(lower)?.[1]
+    if (!host) return 'unknown' as const
+    return host === domain.toLowerCase().replace(/^www\./u, '')
+      ? ('match' as const)
+      : ('mismatch' as const)
   })()
   if (crawled >= 0) {
     const at = column(head, /^(linking page|verweisende seite|latest links|neueste links|url|link)$/u)
@@ -203,9 +206,10 @@ export const searchFileBytes = 4_000_000
 export async function readSearchFiles(list: File[], domain: string) {
   const found: SearchFile[] = []
   const unknown: string[] = []
+  const oversized: string[] = []
   for (const file of list) {
     if (file.size > searchFileBytes) {
-      unknown.push(file.name)
+      oversized.push(file.name)
       continue
     }
     const texts = /\.zip$/iu.test(file.name)
@@ -218,5 +222,5 @@ export async function readSearchFiles(list: File[], domain: string) {
       else unknown.push(name)
     }
   }
-  return { found, unknown }
+  return { found, unknown, oversized }
 }

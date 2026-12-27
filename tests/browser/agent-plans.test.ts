@@ -57,6 +57,7 @@ await test('one approved agent recheck links the supplied export, run, task and 
   await card.locator('.ac-by').getByText('Site Audit').waitFor()
   await screens('agent-plans-open')
   await card.locator('.ac-open').click()
+  await click('Aufgabe öffnen')
   // The number of a new package loads once before the address changes.
   await page.waitForURL(/\/actions\/packages\/\d+$/)
   assert.ok(!page.url().includes(packageId))
@@ -183,6 +184,7 @@ await test('one approved agent recheck links the supplied export, run, task and 
   viewer.setDefaultTimeout(20_000)
   await viewer.goto(root)
   await viewer.locator('.task-card .ac-open').first().click()
+  await viewer.getByRole('button', { name: 'Aufgabe öffnen', exact: true }).click()
   await viewer.getByText('Handwerk im Winter', { exact: true }).waitFor()
   assert.equal(
     await viewer

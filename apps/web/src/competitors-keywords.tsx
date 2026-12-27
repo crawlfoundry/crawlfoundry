@@ -88,7 +88,9 @@ export function TopicView({ shared }: { shared: Shared }) {
             change={(next) => go(path, { ...search, ...clear, cpGroup: next }, true)}
           />
           <span className="ca-grow" />
-          <span className="ca-note">{t('caTopicNote')}</span>
+          <span className="ca-note">
+            {t(source === 'term' && data.sample > 5000 ? 'caTermLimit' : 'caTopicNote')}
+          </span>
         </header>
         {!groups.length ? (
           <p className="sub ca-pad">{t('caNoRows')}</p>

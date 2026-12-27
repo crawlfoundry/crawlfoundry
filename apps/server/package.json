@@ -5,6 +5,7 @@
   "type": "module",
   "license": "AGPL-3.0-only",
   "exports": {
+    "./agent-catalog": "./src/agent-catalog.ts",
     "./shared-reports": "./src/routes/shared-reports.ts",
     "./addresses": "./src/routes/addresses.ts",
     "./public-reports": "./src/routes/public-reports.ts",
@@ -14,6 +15,7 @@
     "./access-requests": "./src/routes/access-requests.ts",
     "./account": "./src/routes/account.ts",
     "./signup": "./src/routes/signup.ts",
+    "./guided-setup": "./src/routes/guided-setup.ts",
     "./welcome": "./src/routes/welcome.ts",
     "./closures": "./src/routes/closures.ts",
     "./trash": "./src/routes/trash.ts",
@@ -62,8 +64,7 @@
     "./agents": "./src/routes/agents.ts",
     "./tasks": "./src/routes/tasks.ts",
     "./operator-users": "./src/routes/operator-users.ts",
-    "./connections": "./src/routes/connections.ts",
-    "./capabilities": "./src/capabilities/index.ts"
+    "./connections": "./src/routes/connections.ts"
   },
   "dependencies": {
     "@crawlfoundry/contracts": "workspace:*",

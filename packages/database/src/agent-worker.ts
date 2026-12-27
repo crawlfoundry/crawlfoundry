@@ -1,9 +1,12 @@
+import { AgentStartReason } from '@crawlfoundry/contracts/reasons'
 import { ModelPriceProof } from '@crawlfoundry/contracts/agent-model-catalog'
 import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 import type { ConnectAgentReceipt } from '@crawlfoundry/contracts/connect'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { OrganizationId, PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { OrgSlug, WorkspaceSlug } from '@crawlfoundry/contracts/slugs'
+import { AgentArea } from '@crawlfoundry/contracts/agent/common'
 import {
   ActorRef,
   Agent,
@@ -33,8 +36,7 @@ import {
 import type { Tx } from './connection.ts'
 import { value } from './agent-value.ts'
 
-// Runs, wakes and planned starts of the Action Center agents. Every call goes
-// through a definer function and needs the worker role.
+// Runs, wakes and planned starts use worker-only definer functions.
 
 export async function schedule(tx: Tx) {
   const result = await tx.execute(sql`SELECT * FROM jobs.agent_schedule()`)
@@ -69,6 +71,9 @@ export async function schedule(tx: Tx) {
     }))
 }
 export const OpenWake = Wake.extend({
+  expiresAt: z.int().positive().nullable().optional(),
+  legacyModel: ModelName.optional(),
+  approved: ModelPriceProof.optional(),
   workspaceId: WorkspaceId,
   model: ModelPolicy.nullable(),
   assignment: Assignment.nullable(),
@@ -126,6 +131,35 @@ export function claimRun(tx: Tx, run: AgentRunId, at: number) {
   return value(tx, z.int().positive().nullable(), sql`jobs.claim_agent_run(${run},${at}::bigint)`)
 }
 export type Lease = { runId: AgentRunId; generation: number }
+// Only the app reads the scope, under a live read-only run identity.
+const Catalog = z.strictObject({
+  agent_id: AgentId,
+  type: AgentType,
+  org: OrganizationId,
+  site: WorkspaceId,
+  domain: z.string(),
+  organization_slug: OrgSlug,
+  site_slug: WorkspaceSlug,
+  areas: z.array(AgentArea),
+  modules: z.array(z.string()),
+})
+
+export type OwnCatalog = z.infer<typeof Catalog>
+export async function ownCatalog(tx: Tx): Promise<OwnCatalog | undefined> {
+  const result =
+    await tx.execute(sql`SELECT agent_id,type,org,site,domain,organization_slug,site_slug,areas,modules
+    FROM app.own_agent_catalog()`)
+  return Catalog.optional().parse(result.rows[0])
+}
+
+export function bindAgentProof(tx: Tx, lease: Lease, proofHash: string) {
+  if (!/^[0-9a-f]{64}$/.test(proofHash)) return Promise.resolve(false)
+  return value(
+    tx,
+    z.boolean(),
+    sql`jobs.bind_agent_proof(${lease.runId},${lease.generation}::integer,${proofHash})`,
+  )
+}
 export function pauseDeadline(tx: Tx, lease: Lease) {
   return value(
     tx,
@@ -527,11 +561,32 @@ export async function noteStart(
   tx: Tx,
   s: Pick<BeginStart, 'agentId' | 'workspaceId' | 'slot' | 'at'>,
   outcome: StartOutcome,
+  reason?: AgentStartReason,
 ) {
   await tx.execute(
-    sql`SELECT jobs.note_start(${s.agentId},${s.workspaceId},${s.slot}::bigint,${outcome},NULL,${s.at}::bigint)`,
+    sql`SELECT jobs.note_agent_reason(${s.agentId},${s.workspaceId},${s.slot}::bigint,${outcome},${s.at}::bigint,${reason ?? null}::text)`,
   )
 }
-export async function refuseStart(tx: Tx, wake: WakeId, outcome: StartOutcome, at: number) {
-  await tx.execute(sql`SELECT jobs.refuse_start(${wake},${outcome},${at}::bigint)`)
+export async function refuseStart(
+  tx: Tx,
+  wake: WakeId,
+  outcome: StartOutcome,
+  at: number,
+  reason: AgentStartReason,
+) {
+  await tx.execute(sql`SELECT jobs.end_agent_start(${wake},${outcome},${reason},${at}::bigint)`)
+}
+export async function expireStarts(tx: Tx) {
+  await tx.execute(sql`SELECT jobs.expire_agent_starts()`)
+}
+export function notices(tx: Tx) {
+  return value(
+    tx,
+    z.strictObject({
+      operator: z.string().nullable(),
+      day: z.iso.date(),
+      items: z.array(z.strictObject({ runId: AgentRunId, reason: AgentStartReason })),
+    }),
+    sql`jobs.agent_notices()`,
+  )
 }

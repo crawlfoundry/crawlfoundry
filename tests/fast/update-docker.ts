@@ -66,6 +66,7 @@ function recoveryReply(organization: string, action: string) {
 
 function compose(args: string[]) {
   if (args.includes('stop')) log('stop')
+  if (args.includes('template1')) return ok('ready')
   // A restored database confirms durable writes before it is handed over.
   if (args.at(-1)?.includes('initdb --sync-only')) return ok('on')
   const suggestions = args.at(-1) === 'suggestions'

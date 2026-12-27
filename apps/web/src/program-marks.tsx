@@ -89,6 +89,22 @@ export function ProgramMark({ id, big = false }: { id: MarkId; big?: boolean }) 
   )
 }
 
+// The makers of AI models carry the marks of their programs, all others their first letter.
+const makers: Record<string, ProgramId> = {
+  OpenAI: 'chatgpt',
+  Google: 'gemini_cli',
+  Anthropic: 'claude',
+}
+export function MakerMark({ maker }: { maker: string }) {
+  const id = Object.hasOwn(makers, maker) ? makers[maker] : undefined
+  const Mark = id && marks[id]
+  return (
+    <span className="va-mark small" aria-hidden="true">
+      {Mark ? <Mark /> : maker.charAt(0).toUpperCase()}
+    </span>
+  )
+}
+
 // The line between both programs: open, waiting or connected.
 export function Wire({
   id,

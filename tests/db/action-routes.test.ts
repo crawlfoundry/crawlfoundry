@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { PackageId, type WorkspaceId } from '@crawlfoundry/contracts/access'
-import { AgentId, AgentRunId, type ConfigureAgent, type WorkBrief } from '@crawlfoundry/contracts/agents'
+import {
+  AgentId,
+  AgentRunId,
+  AgentsView,
+  type ConfigureAgent,
+  type WorkBrief,
+} from '@crawlfoundry/contracts/agents'
 import { digest, Fault } from '@crawlfoundry/core'
 import { agents, listScopes, organizations, type Principal } from '@crawlfoundry/database'
 import { createApp } from '@crawlfoundry/server/app'
@@ -248,6 +254,7 @@ await test('action center routes', async (suite) => {
       const first = await start(randomUUID())
       assert.equal(first.status, 200)
       assert.equal(first.json.status, 'requested')
+      assert.equal(first.json.reason, 'waiting')
       const second = await start(randomUUID())
       assert.deepEqual([second.json.status, second.json.wakeId], ['same', first.json.wakeId])
       const open = await t.admin.query<{ n: string }>(
@@ -338,6 +345,7 @@ await test('action center routes', async (suite) => {
         body: { maximumCents: 10, key: randomUUID() },
       })
       assert.ok(blocked.status === 404 || blocked.status === 409, String(blocked.status))
+      assert.equal(blocked.json.reason, 'task_removed')
       const later = await task()
       const deferred = await site(owner, `/tasks/${later}/remove`, {
         method: 'POST',
@@ -354,13 +362,17 @@ await test('action center routes', async (suite) => {
       const ownerOrg = await orgStamp(owner)
       const view = await call(owner, `/organizations/${team}/agents`, ownerOrg)
       assert.equal(view.status, 200)
+      const currentCap = (json: unknown) =>
+        AgentsView.parse(json).siteCaps?.find((row) => row.workspaceId === a)
+      assert.deepEqual(currentCap(view.json), { workspaceId: a, monthlyCents: null })
       // Without a provider profile the installation is self-hosted.
       assert.equal(view.json.channel, 'selfhost')
       const row = (view.json.agents as { agentId: string; nextStartAt: number | null }[]).find(
         (x) => x.agentId === lead.agentId,
       )
       assert.ok(row?.nextStartAt && row.nextStartAt > Date.now())
-      assert.ok((view.json.models as unknown[]).length > 0)
+      // Without an own key nothing is offered, built-in names included.
+      assert.deepEqual(view.json.models, [])
       const watcher = agent('watcher', 100, null)
       const editorOrg = await orgStamp(editor)
       assert.equal(
@@ -409,6 +421,22 @@ await test('action center routes', async (suite) => {
       )
       const cap = await site(owner, '/agent-cap', { method: 'PUT', body: { monthlyCents: 100 } })
       assert.deepEqual(cap.json, { workspaceId: a, monthlyCents: 100 })
+      const path = `/organizations/${team}/agents`
+      assert.deepEqual(currentCap((await call(owner, path, ownerOrg)).json), cap.json)
+      const member = await call(editor, path, editorOrg)
+      assert.equal(member.status, 200)
+      assert.ok(!('siteCaps' in member.json))
+      const foreign = await call(other, path, ownerOrg)
+      assert.ok(foreign.status === 403 || foreign.status === 404)
+      assert.ok(!('siteCaps' in foreign.json))
+      for (const monthlyCents of [0, null]) {
+        const saved = await site(owner, '/agent-cap', { method: 'PUT', body: { monthlyCents } })
+        assert.equal(saved.status, 200)
+        assert.deepEqual(currentCap((await call(owner, path, ownerOrg)).json), {
+          workspaceId: a,
+          monthlyCents,
+        })
+      }
     })
 
     await suite.test('impact and SEO basics answer signed-in sessions', async () => {
@@ -590,6 +618,16 @@ await test('action center routes', async (suite) => {
       assert.deepEqual([revoked.status, revoked.json.revoked], [200, true])
       assert.ok(!(await names()).some((n) => n.startsWith('task_')))
     })
+    await suite.test('a manager of one website sees only its limit', async () => {
+      await t.admin.query(
+        "UPDATE app.membership SET level='manage' WHERE user_id=$1 AND organization_id=$2",
+        [reader.subject, team],
+      )
+      const view = await call(reader, `/organizations/${team}/agents`, await orgStamp(reader))
+      assert.equal(view.status, 200)
+      assert.equal(view.json.canManage, false)
+      assert.deepEqual(view.json.siteCaps, [{ workspaceId: a, monthlyCents: null }])
+    })
     await suite.test('clients and billing-only members see no agents and no costs', async () => {
       const mine = await site(owner, '/runs')
       assert.equal(mine.status, 200)
@@ -605,6 +643,12 @@ await test('action center routes', async (suite) => {
         ],
       )
       assert.equal((mine.json.week as { cents: number }[])[0]?.cents, 40)
+      const first = await site(owner, '/runs?limit=1')
+      assert.equal(typeof first.json.nextCursor, 'string')
+      const second = await site(owner, '/runs?limit=1&cursor=' + String(first.json.nextCursor))
+      assert.equal(second.json.nextCursor, null)
+      assert.deepEqual([first.json.runs, second.json.runs].flat(), mine.json.runs)
+      assert.equal((await site(owner, '/runs?limit=201')).status, 400)
       // The reader becomes a customer of the agency for the rest of this suite.
       await t.admin.query(
         "UPDATE app.membership SET level='customer' WHERE user_id=$1 AND organization_id=$2",

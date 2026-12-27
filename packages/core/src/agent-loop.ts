@@ -9,21 +9,19 @@ import {
   type AgentRole,
   type AgentRunId,
   type ModelProvider,
-  type WakeId,
 } from '@crawlfoundry/contracts/agents'
 import type { ConnectAgentReceipt } from '@crawlfoundry/contracts/connect'
 import type { agents } from '@crawlfoundry/database'
 import type { ConnectAgents, RemoteRun, RemoteTurn } from './agent-connect.ts'
-import { deskModels, orderModel, priceProof, type ModelDesk } from './agent-model-catalog.ts'
+import { deskModels, priceProof, type ModelDesk } from './agent-model-catalog.ts'
 import { agentLabel, playbook, playbookVersion, roleSpecs, stepText } from './agent-roles.ts'
-import { planTick, type OpenWake, type PlannedRun, type ScheduledAgent } from './agent-schedule.ts'
-import { refusal, type RefuseStart } from './agent-starts.ts'
 import { sandboxFor, SandboxStopped, type AgentSandbox } from './agent-sandbox.ts'
 import { callTool, closeSteps, StepLog } from './agent-steps.ts'
 export type { AgentSandbox } from './agent-sandbox.ts'
 import {
+  defaultToolChars,
   toolSpecs,
-  toolsFor,
+  platformTools,
   type runToolCall,
   untrusted,
   type Agenda,
@@ -35,9 +33,10 @@ import {
   type StepInput,
   type TaskState,
   type ToolContext,
+  type CatalogReads,
   type ToolRun,
 } from './agent-tools.ts'
-import { digest } from './digest.ts'
+import { assignableModels, type RemoteDesk } from './platform-catalog.ts'
 import {
   companyNotice,
   companySummary,
@@ -49,7 +48,6 @@ import {
 } from './agent-company.ts'
 import {
   modelLabel,
-  platformProvider,
   resolveModel,
   type ChatMessage,
   type ChatOutcome,
@@ -58,16 +56,10 @@ import {
   type RunPrice,
 } from './providers/agent-models.ts'
 
-// One run of a Crawl Foundry agent (ADR 0012, decisions 6, 13 and 14).
-//
-// claim   the run with a new generation. Every later write names it, so a
-//         worker whose lease was taken over writes nothing more.
-// loop    model call with tools, then the tool calls, until the model stops,
-//         calls finish, or a limit ends the run. Each model call reserves its
-//         maximum against the run budget before it leaves and is metered as
-//         operator spend.
-// settle  exactly once with the charged amount. The SQL side captures it and
-//         releases the rest of the reservation.
+// Agent runs (ADR 0012). Every write checks the lease generation.
+// Each model call reserves its maximum before dispatch. Settlement captures
+// the charge once and releases the rest of the reservation. Through Connect the
+// run reserves once and gets one receipt for all its turns.
 
 export {
   agentLabel,
@@ -77,9 +69,16 @@ export {
   playbookVersion,
   roleSpecs,
 } from './agent-roles.ts'
+export {
+  schedulePass,
+  type AdmissionOutcome,
+  type SchedulerStore,
+  type SchedulerDeps,
+} from './agent-admission.ts'
 export { agentTimeZone, busyMs, lastStart, nextStart, planTick } from './agent-schedule.ts'
 export {
   agentTools,
+  toolSpecs,
   taskFingerprint,
   toolsFor,
   untrusted,
@@ -91,6 +90,7 @@ export {
 export {
   defaultAgentModel,
   platformGateway,
+  openRouterChat,
   platformModels,
   platformPrice,
   resolveModel,
@@ -103,14 +103,20 @@ export {
 export { RunBudget, StaleLease, type AgentMeter, type Lease } from './agent-call.ts'
 export {
   connectAgents,
+  connectCatalog,
+  linkedAgents,
   reconcileConnect,
   type ConnectAgents,
   type ConnectRunStore,
 } from './agent-connect.ts'
 export type RunInfo = agents.RunInfo
+const relayTariff = (proof?: ModelPriceProof) => (proof?.tariff ? { tariff: proof.tariff } : {})
+const relayTerms = (price: RunPrice, eurPerUsd: string) =>
+  price.billed ? { priceVersion: price.priceVersion, eurPerUsd } : undefined
 export type Channel = Extract<RunPrice, { billed: true }>['channel']
 type Settle = Parameters<typeof agents.settleRun>[2]
 export type RunStore = {
+  catalog?: CatalogReads
   claim(runId: AgentRunId, at: number): Promise<number | null>
   hold(lease: Lease): Promise<true>
   // Connect only: the durable intent before the first request and the receipt.
@@ -128,8 +134,8 @@ export type RunStore = {
   ): Promise<number | null>
   // Run, team, open tasks and removals of the run's website.
   agenda(lease: Lease): Promise<Agenda>
-  // Selection and list of the website's organization. Null without a list.
-  models?(workspaceId: WorkspaceId): Promise<ModelDesk | null>
+  // Selection and list of the website's organization. The relay holds the list for Connect.
+  models?(workspaceId: WorkspaceId): Promise<ModelDesk | RemoteDesk | null>
   // Stored data of the run's own website, at most 50 rows.
   evidence?(lease: Lease, kind: EvidenceKind, query: EvidenceQuery): Promise<unknown>
   // Confirmed company state. The read records it on the run.
@@ -174,7 +180,7 @@ export const loopLimits: LoopLimits = {
   outputTokens: 4096,
   minOutputTokens: 256,
   toolCalls: 8,
-  toolChars: 16_000,
+  toolChars: defaultToolChars,
   contextChars: 60_000,
   failures: 2,
 }
@@ -267,7 +273,11 @@ export function contextMessage(
     info.packageId ? `This run is for task ${info.packageId}.` : 'This run covers all open tasks below.',
     ctx.directTask ? 'Each assignment or handback ends this run. The next agent needs approval.' : '',
     role === 'strategist'
-      ? `Available models: ${JSON.stringify(ctx.models.filter((m) => m.available))}`
+      ? untrusted(
+          'available_models',
+          ctx.models.filter((m) => m.available),
+          max,
+        )
       : '',
     `Team: ${JSON.stringify(team)}`,
     ctx.company ? companyNotice(ctx.company.state, role) : '',
@@ -294,12 +304,17 @@ export function contextMessage(
 
 // A kept price names the ordered model. Such a run never switches to another.
 // The models are those the strategist may assign next. Null on a broken price.
-async function orderedModels({ run, workspaceId }: Agenda, { models, store, channel }: LoopDeps) {
+async function orderedModels({ agent, run, workspaceId }: Agenda, deps: LoopDeps) {
+  const { models, store, channel } = deps
   const kept = run.price?.price
   if (kept && (kept.model !== run.model || priceProof(kept).hash !== run.price?.hash)) return null
   const eurPerUsd = models.eurPerUsd?.()
-  const desk = kept && eurPerUsd ? await store.models?.(workspaceId) : null
-  if (!desk || !eurPerUsd) return { kept, available: models.available() }
+  // Nobody else assigns models, so nobody else asks the relay.
+  const relay = run.connect && agent.role === 'strategist' ? deps.connect : undefined
+  const desk = kept && (eurPerUsd || relay) ? await store.models?.(workspaceId) : null
+  if (desk && 'connectGrant' in desk)
+    return { kept, available: relay ? await assignableModels(desk, relay) : [] }
+  if (!desk || !eurPerUsd) return { kept, available: kept || run.direct ? [] : models.available() }
   const sale = { eurPerUsd, channel: (await channel?.(workspaceId)) ?? 'selfhost' }
   return { kept, available: deskModels(desk, sale) }
 }
@@ -320,6 +335,25 @@ export function toolWrites(
   }
 }
 
+// An approval names one model. One with a price also binds account, rate and terms.
+function approvedModel(
+  run: Agenda['run'],
+  model: NonNullable<ReturnType<ModelGateway['open']>>,
+  changed: boolean,
+) {
+  if (run.connect && changed) return false
+  const binding = run.cloud ?? run.direct
+  return (
+    !binding ||
+    (!changed &&
+      model.account?.grantId === binding.grantId &&
+      model.account.version === (run.cloud?.version ?? run.priceVersion) &&
+      model.eurPerUsd === binding.eurPerUsd &&
+      model.price.inputUsdPer1M === binding.inputUsdPer1M &&
+      model.price.outputUsdPer1M === binding.outputUsdPer1M)
+  )
+}
+
 async function prepareSession(agenda: Agenda, deps: LoopDeps, lease: Lease, steps: StepLog) {
   const { agent, run: info } = agenda
   const { store, clock } = deps
@@ -328,7 +362,7 @@ async function prepareSession(agenda: Agenda, deps: LoopDeps, lease: Lease, step
     ? agenda.team
     : [agent, ...agenda.team]
   const models = info.connect ? deps.connect?.models : deps.models
-  if (!models) return null
+  if (!models || (info.connect && info.connect.grantId !== deps.connect?.grantId)) return null
   const ordered = await orderedModels(agenda, { ...deps, models })
   if (!ordered) return null
   const { kept, available } = ordered
@@ -340,34 +374,22 @@ async function prepareSession(agenda: Agenda, deps: LoopDeps, lease: Lease, step
   )
   const own = info.packageId ? tasks.get(info.packageId) : undefined
   if ((info.direct || info.connect) && !own) return null
-  const choice: ModelChoice | null = kept
-    ? {
-        ...{ provider: info.provider, model: info.model, chosenBy: info.chosenBy, connectionId: null },
-        ...{ reason: 'Model and price of the order', fellBack: false, wanted: null },
-      }
-    : resolveModel({
-        agentId: agent.agentId,
-        policy: agent.model,
-        assignment: own?.brief?.body.assignment ?? null,
-        available,
-      })
-  const model = choice && models.open({ ...choice, price: kept })
-  if (!choice || !model) return null
-  const binding = info.cloud ?? info.direct
+  const choice: ModelChoice | null =
+    kept || info.direct || info.cloud || info.connect
+      ? {
+          ...{ provider: info.provider, model: info.model, chosenBy: info.chosenBy, connectionId: null },
+          ...{ reason: 'Model and price of the order', fellBack: false, wanted: null },
+        }
+      : resolveModel({
+          agentId: agent.agentId,
+          policy: agent.model,
+          assignment: own?.brief?.body.assignment ?? null,
+          available,
+        })
+  if (!choice) return null
+  const model = models.open({ ...choice, price: kept, eurPerUsd: info.price?.eurPerUsd })
   const changed = choice.model !== info.model || choice.provider !== info.provider
-  // The approval through Connect names one model.
-  if (info.connect && changed) return null
-  if (binding) {
-    if (
-      changed ||
-      model.account?.grantId !== binding.grantId ||
-      model.account.version !== (info.cloud?.version ?? info.priceVersion) ||
-      model.eurPerUsd !== binding.eurPerUsd ||
-      model.price.inputUsdPer1M !== binding.inputUsdPer1M ||
-      model.price.outputUsdPer1M !== binding.outputUsdPer1M
-    )
-      return null
-  }
+  if (!model || !approvedModel(info, model, changed)) return null
   if (changed)
     await store.event(
       lease,
@@ -511,6 +533,9 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       failure = 'stopped'
       repositoryExplanation = undefined
     }
+    // Keep the historical failure for the local limit distinct from a supplier refusal.
+    if (failure === 'provider_limit') failure = 'provider_quota'
+    else if (failure === 'key_limit') failure = 'provider_limit'
     const settled = await store.settle(
       lease,
       {
@@ -591,7 +616,8 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       const result = await deliverInstruction(info, ctx, call)
       if (result === 'unknown') return uncertain()
       if (result === 'stopped') return await settle('cancelled', 'stopped')
-      if (result === 'failed') return await settle('failed', 'model_unavailable')
+      if (typeof result === 'string')
+        return await settle('failed', result === 'failed' ? 'model_unavailable' : result)
       tokensIn = result.tokensIn
       tokensOut = result.tokensOut
       billed = true
@@ -618,25 +644,20 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       if (result === 'unknown') return uncertain()
       return await settle(result.state, result.failure, null, result.explanation)
     }
-    const offered = toolsFor(role, {
-      evidence: ctx.evidence,
-      knowledge: !!ctx.knowledge,
-      company: hasCompany(ctx.company),
-      sandbox: !!ctx.sandbox,
-      direct: !!ctx.directTask,
-    })
+    const { offered, notice } = await platformTools(ctx, info, lease, store.catalog)
     const specs = toolSpecs(offered)
     const messages: ChatMessage[] = [
-      { role: 'system', content: playbook(agent) },
+      { role: 'system', content: playbook(agent) + notice },
       { role: 'user', content: contextMessage(ctx, agenda, info, limits.contextChars) },
     ]
     const specChars = JSON.stringify(specs).length
     if (info.connect && deps.connect) {
       const { type, name, instructions, workTypes } = agent
       if (!(await store.openRemote?.(lease))) return await settle('cancelled', 'stopped')
-      remote = deps.connect.run(runId, info.maximumCents, {
+      const profile = {
         model: choice.model,
         priceHash: priceProof(model.price).hash,
+        ...relayTariff(info.price),
         playbookVersion,
         role,
         type,
@@ -646,7 +667,9 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
         evidence: EvidenceKind.options.filter((kind) => !!ctx.evidence[kind]),
         knowledge: !!ctx.knowledge,
         company: hasCompany(ctx.company),
-      })
+      }
+      const terms = relayTerms(price, model.eurPerUsd)
+      remote = deps.connect.run(runId, info.maximumCents, profile, terms)
       const opened = await remote.open()
       if (opened !== 'ready') return await settle('failed', opened)
     }
@@ -729,6 +752,7 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
         ? await remote.turn(rounds, messages, call.renew)
         : await meteredCall({
             ...call,
+            retryBusy: true,
             round: rounds,
             request: {
               model: choice.model,
@@ -752,7 +776,8 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       const cost = 'spentCents' in response ? remoteCost(response.spentCents) : response.cost
       await record(outcome, cost)
       if (!outcome.ok) {
-        if (++failures >= limits.failures) return await settle('failed', 'model_unavailable')
+        if (++failures >= limits.failures)
+          return await settle('failed', outcome.reason ?? 'model_unavailable')
         continue
       }
       finish = await applyReply(outcome)
@@ -806,140 +831,6 @@ async function runCalls(
     if (ctx.directTask && results[index]?.finish !== undefined) return results.slice(0, index + 1)
   }
   return results
-}
-
-// Scheduler ---------------------------------------------------------------------
-
-export type AdmissionOutcome = (typeof agents.AdmissionResult)['options'][number]
-export type SchedulerStore = {
-  openWakes(limit: number): Promise<OpenWake[]>
-  schedule(): Promise<(ScheduledAgent & { type: string })[]>
-  price(workspaceId: WorkspaceId): Promise<RunPrice | null>
-  // What a new run may use. `approved` is the price a person agreed to.
-  models?(
-    workspaceId: WorkspaceId,
-    wakeId: WakeId | null,
-  ): Promise<(ModelDesk & { approved: ModelPriceProof | null }) | null>
-  // Admits, keeps the price and enqueues agent-v1 in one transaction.
-  admit(admission: agents.Admission, price?: ModelPriceProof): Promise<AdmissionOutcome>
-  // Voids a planned start that admission did not accept.
-  refuse?: RefuseStart | undefined
-}
-export type SchedulerDeps = {
-  store: SchedulerStore
-  models: ModelGateway
-  connect?: ConnectAgents | undefined
-  knowledgeVersion: string
-  clock: () => number
-}
-// Model and price from the list. Undefined when the installation has no list or
-// a frozen offer already names the model. Null when no model may start. A run
-// through Connect uses the models its relay sells.
-async function orderFor(deps: SchedulerDeps, run: PlannedRun, role: AgentRole, price: RunPrice | null) {
-  if (price?.billed && (price.instruction || price.channel === 'connect')) return undefined
-  const eurPerUsd = deps.models.eurPerUsd?.()
-  const desk = eurPerUsd && (await deps.store.models?.(run.workspaceId, run.wake?.wakeId ?? null))
-  if (!desk) return undefined
-  const { approved } = desk
-  const picked = approved
-    ? { model: approved.price.model, chosenBy: 'user' as const, proof: approved }
-    : pickedOrder(
-        orderModel({
-          desk,
-          sale: { eurPerUsd, channel: price?.billed ? price.channel : 'selfhost' },
-          role,
-          agentId: run.agentId,
-          policy: run.model,
-          assignment: run.assignment,
-        }),
-      )
-  return picked && { ...picked, provider: platformProvider, connectionId: null }
-}
-function pickedOrder(picked: ReturnType<typeof orderModel>) {
-  if (typeof picked === 'string') return null
-  const { chosenBy, price, hash } = picked
-  return { model: price.model, chosenBy, proof: { price, hash } }
-}
-// One pass: wakes first, then due agents. Admission checks budgets, the
-// website cap and the balance again in SQL. A refused wake stays open.
-export async function schedulePass(deps: SchedulerDeps) {
-  const now = deps.clock()
-  const [wakes, schedule] = await Promise.all([deps.store.openWakes(50), deps.store.schedule()])
-  const roles = new Map(schedule.map((s) => [s.agentId, s.role]))
-  const planned = planTick({ wakes, schedule, now })
-  const outcomes: { runId: AgentRunId; outcome: AdmissionOutcome | 'no_model' }[] = []
-  const note = async (run: PlannedRun, outcome: AdmissionOutcome | 'no_model') => {
-    outcomes.push({ runId: run.runId, outcome })
-    if (run.wake?.reason === 'schedule' && outcome !== 'admitted' && outcome !== 'same')
-      await deps.store.refuse?.(run.wake.wakeId, refusal(outcome), now)
-  }
-  for (const run of planned) {
-    const price = await deps.store.price(run.workspaceId)
-    const remote = price?.billed && price.channel === 'connect'
-    const available = (remote ? deps.connect?.models : deps.models)?.available() ?? []
-    // Fixed model, then the strategist's assignment, then our own agent. The
-    // run resolves again when it starts and records a fallback as a step.
-    const role = roles.get(run.agentId) ?? 'maker'
-    const order = await orderFor(deps, run, role, price)
-    const choice =
-      order === undefined
-        ? resolveModel({
-            agentId: run.agentId,
-            policy: run.model,
-            assignment: run.assignment,
-            available,
-          })
-        : order
-    if (!choice) {
-      await note(run, 'no_model')
-      continue
-    }
-    if (
-      !price ||
-      (!price.billed && !deps.models.simulated) ||
-      (price.billed &&
-        (price.direct || price.instruction || remote) &&
-        run.wake?.reason !== 'user_start_now' &&
-        run.wake?.reason !== 'schedule')
-    ) {
-      await note(run, 'disabled')
-      continue
-    }
-    const maximumCents = price.billed ? (run.wake?.maximumCents ?? roleSpecs[role].runCents) : 0
-    const inputDigest = digest(
-      JSON.stringify([
-        run.request,
-        run.agentId,
-        run.workspaceId,
-        run.packageId,
-        choice.model,
-        playbookVersion,
-        deps.knowledgeVersion,
-      ]),
-    )
-    const admission: agents.Admission = {
-      runId: run.runId,
-      agentId: run.agentId,
-      workspaceId: run.workspaceId,
-      packageId: run.packageId,
-      wakeId: run.wake?.wakeId ?? null,
-      request: run.request,
-      provider: choice.provider,
-      model: choice.model,
-      chosenBy: choice.chosenBy,
-      connectionId: choice.connectionId,
-      playbookVersion,
-      knowledgeVersion: deps.knowledgeVersion,
-      briefVersion: run.briefVersion,
-      inputDigest,
-      maximumCents,
-      priceVersion: price.billed ? price.priceVersion : null,
-      at: now,
-    }
-    const outcome = await deps.store.admit(admission, order?.proof)
-    await note(run, outcome)
-  }
-  return outcomes
 }
 
 // Maintenance -------------------------------------------------------------------

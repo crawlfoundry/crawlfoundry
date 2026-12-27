@@ -23,6 +23,8 @@ import {
   type RemoveTask,
   type SetAgentSchedule,
   type SetEnvironment,
+  type SetSiteCap,
+  SiteCap,
 } from '@crawlfoundry/contracts/agents'
 import {
   StopResult,
@@ -41,6 +43,9 @@ export class Missing extends Error {
   }
 }
 const Accepted = z.unknown()
+// What the page needs of an accepted start. `same`: this start was already confirmed.
+const Started = z.object({ status: z.string().optional(), reason: z.string().nullish() }).nullish()
+export type Started = z.infer<typeof Started>
 export async function optional<T>(pending: Promise<T>) {
   try {
     return await pending
@@ -53,7 +58,8 @@ async function required<T>(pending: Promise<T>) {
   try {
     return await pending
   } catch (e) {
-    if (e instanceof RequestError && e.code === 'not_found') throw new Missing()
+    // With a reason only the task is gone, not the route.
+    if (e instanceof RequestError && e.code === 'not_found' && !e.reason) throw new Missing()
     throw e
   }
 }
@@ -191,7 +197,7 @@ export function actionClient(
             },
             key,
           }),
-          Accepted,
+          Started,
         ),
       ),
     remove: (packageId: PackageId, body: RemoveTask) =>
@@ -218,6 +224,8 @@ export function actionClient(
           changed(packageId),
         ),
       ),
+    setCap: (body: SetSiteCap) =>
+      done(read(send(workspace + '/agent-cap', { method: 'PUT', body }), SiteCap.refine(inSite))),
     setSchedule: (body: SetAgentSchedule) =>
       done(
         read(

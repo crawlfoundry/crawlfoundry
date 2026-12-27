@@ -39,6 +39,7 @@ export async function insert(
     votes: number | null
     stars: number[] | null
     facts: ListingFacts | null
+    received?: number
     reviews: StoredReview[]
   },
   now: number,
@@ -48,7 +49,7 @@ export async function insert(
   const { rows } =
     await tx.execute(sql`INSERT INTO data.business_measure(workspace_id,business_id,order_id,kind,market,language,measured_at,
       asked,received,rating,votes,stars,facts)
-    VALUES(${site},${row.business},${order},${row.kind},${row.market},${row.language},${now},${row.asked},${row.reviews.length},
+    VALUES(${site},${row.business},${order},${row.kind},${row.market},${row.language},${now},${row.asked},${row.received ?? row.reviews.length},
       ${row.rating},${row.votes},${row.stars && sql`${sql.param(row.stars)}::integer[]`},${row.facts && JSON.stringify(row.facts)}::jsonb)
     RETURNING id`)
   const { id } = z.object({ id: z.uuid() }).parse(rows[0])
@@ -124,13 +125,14 @@ export async function summary(tx: Tx, s: Scope, business: string) {
       count(*) FILTER (WHERE r.answer IS NULL)::int AS unanswered,
       count(*) FILTER (WHERE r.answer IS NULL AND r.rating<=2)::int AS critical,
       count(*) FILTER (WHERE r.rating<=2)::int AS low,max(r.written_at) AS newest
-    FROM data.business_review r WHERE r.workspace_id=${s.site} AND r.business_id=${business}`)
+    FROM data.business_review r WHERE r.workspace_id=${s.site} AND r.business_id=${business}
+    HAVING count(*)>0 OR EXISTS (SELECT FROM data.business_measure m
+      WHERE m.workspace_id=${s.site} AND m.business_id=${business} AND m.kind='reviews')`)
   const Found = z.object({
     ...{ stored: z.int(), unanswered: z.int(), critical: z.int(), low: z.int() },
     newest: at.nullable(),
   })
-  const { newest, ...counts } = Found.parse(rows[0])
-  return newest === null ? null : { ...counts, newest }
+  return Found.nullable().parse(rows[0] ?? null)
 }
 
 const Review = z.object({

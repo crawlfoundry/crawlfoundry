@@ -256,9 +256,8 @@ export const activityKinds = [
   // A customer shared a project of a website, after: the GitHub account.
   'shareGithub',
   'removeGithub',
-  // A purchase failed for a reason only the operator can fix. target: the reason
-  // (marketFailureFamily), after: the area. Written by jobs.market_notice. An AI provider
-  // stands before the reason (jobs.visibility_notices).
+  // Only the operator's session sees the reason in target, others see "payer".
+  // after identifies the area (market, visibility or agent).
   'operatorIssue',
 ] as const
 export const Activity = z.strictObject({

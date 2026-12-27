@@ -4,6 +4,8 @@ Ein Crawl liest das ursprüngliche HTML. Erzeugt eine Website Titel, Überschrif
 
 Derselbe Dienst druckt Kundenberichte als PDF. Jeder Bericht bekommt einen eigenen Browser, der keine Netzverbindung hat, keine Skripte ausführt und danach schließt. Während des Drucks rendert der Dienst eine Seite weniger gleichzeitig. Ohne den Dienst gibt es Berichte als HTML, CSV, Excel und JSON.
 
+Sieh zuerst unter **System → Dienste** nach. Die [Installationsanleitung](installation.md#javascript-darstellung) erklärt, wann der Dienst automatisch startet. Die folgenden Schritte brauchst du, wenn deiner Version der Browser fehlt oder du ihn selbst bauen möchtest.
+
 ## Bauen und einschalten
 
 Du brauchst den Quellcode deiner installierten Version, einen Linux-x64-Rechner mit Docker Compose und funktionierende User-Namespaces ohne Root-Rechte für Chromium. Reserviere zwei CPUs und 1 GiB Arbeitsspeicher zusätzlich zur Grundinstallation. Der Dienst rendert dann zwei Seiten gleichzeitig. Der Installer verwendet immer diese Größe.
@@ -14,9 +16,7 @@ Du brauchst den Quellcode deiner installierten Version, einen Linux-x64-Rechner 
 ```sh
 corepack pnpm install --frozen-lockfile
 corepack pnpm package
-corepack pnpm package:renderer
-docker build --pull --no-cache -t crawl-foundry-renderer:local apps/renderer/dist
-image=$(docker image inspect --format '{{.Id}}' crawl-foundry-renderer:local)
+image=$(docker build --quiet --pull --no-cache apps/renderer/dist)
 node dist/cf.mjs renderer --home "$HOME/crawl/instance" --image "$image"
 node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
@@ -61,11 +61,11 @@ Jede Instanz misst immer nur eine Seite, damit parallele Arbeit die Werte nicht 
 
 ## Fehler beheben oder den Dienst abschalten
 
-Startet der Dienst nicht, prüfe Prozessorlast, Arbeitsspeicher, Image, User-Namespaces und seccomp. Lass Sandbox und Netztrennung bestehen. Behebe die Ursache und führe den Befehl zum Einschalten erneut aus. Scheitert das Rendern während eines Crawls, verwendet der Bericht das ursprüngliche HTML und kennzeichnet das Ergebnis als unvollständig.
+Startet der Dienst nicht, prüfe Prozessorlast, Arbeitsspeicher, Image, User-Namespaces und seccomp. Lass Sandbox und Netztrennung bestehen. Docker startet den Browser automatisch neu, solange er nicht angehalten wurde. Behebe nach drei gescheiterten Starts die Ursache und versuche es mit `node dist/cf.mjs start --home DIR` erneut. Mit `status` siehst du, ob er gerade läuft. Scheitert das Rendern während eines Crawls, verwendet der Bericht das ursprüngliche HTML und kennzeichnet das Ergebnis als unvollständig.
 
 ```sh
 node dist/cf.mjs renderer --home "$HOME/crawl/instance" --disable
 node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
 
-Schalte den Renderer vor einem Update aus, das `renderer.yaml` ändert, und danach mit einem Image der neuen Version wieder ein. Baue das Image regelmäßig neu, um Sicherheitskorrekturen für Chromium zu erhalten, und bewahre die vorige Image-ID für eine Rückkehr auf. Sicherungen der Datenbank enthalten das Image nicht. Eine wiederhergestellte Installation startet ohne Rendering.
+Updates behalten dein selbst gewähltes Abbild bei. Baue das Image regelmäßig neu, um Sicherheitskorrekturen für Chromium zu erhalten, und bewahre die vorige Image-ID für eine Rückkehr auf. Sicherungen der Datenbank enthalten das Image nicht. Eine wiederhergestellte Installation startet ohne Rendering.

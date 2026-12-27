@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { sql, type SQL } from 'drizzle-orm'
+import { z } from 'zod'
 import { importKeywords } from '@crawlfoundry/core'
+import { keywordDiscovery as store } from '@crawlfoundry/database'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { DomainSnapshot } from '@crawlfoundry/contracts/market-snapshots'
 import { ImportKeywords } from '@crawlfoundry/contracts/keywords'
 import { setup, type TestSystem } from '../setup.ts'
+import { moduleCommand, moduleQuery } from '../../packages/core/src/modules.ts'
 import { code, fanout, listing, type Live, overview, world } from './keyword-discovery-fixture.ts'
 
 type Spelling = [phrase: string, volume: number | null]
@@ -90,16 +95,23 @@ await test('spellings with one key arrive as one candidate with the reading peop
     ['filter kaffee', 40],
   ])
   assert.deepEqual(await row('filter kaffee'), ['filter kaffee', 40])
-  // Two requests of one order share their time. The weaker one comes last.
+  // Two parts share the order time. Each spelling wins in one delivery order.
   assert.deepEqual(
     await buy(
       { ...related(), modes: ['related', 'suggestions'] },
-      [['mahl werk', 500]],
-      [['mahl-werk', 5]],
+      [
+        ['mahl werk', 500],
+        ['hand-mühle', 5],
+      ],
+      [
+        ['mahl-werk', 5],
+        ['hand mühle', 500],
+      ],
     ),
     { state: 'completed', ...paid, charged: 3, cost: 3, sends: ['answered:true', 'answered:true'] },
   )
   assert.deepEqual(await row('mahl werk'), ['mahl werk', 500])
+  assert.deepEqual(await row('hand mühle'), ['hand mühle', 500])
 })
 
 await test('metrics accept only requested spellings and keep the bill of a rejected answer', async () => {
@@ -322,4 +334,190 @@ await test('a failed write of an AI answer keeps its bill and the cells before i
   assert.equal(w.ai.length, 2)
   assert.deepEqual((await settled(t, id))?.sends, ['answered:true', 'answered:true'])
   assert.equal((await w.discovery.fanout(owner, a, 1)).cells.length, 1)
+})
+
+await test('only organic rows keep their date and only a complete own list can prove gaps', async () => {
+  await using t = await setup()
+  await using w = await world(t, { domainRows: 100 })
+  const { owner, a } = t.fixture
+  await w.start()
+  const { rows } = await t.admin.query<{ domain: string }>(
+    'SELECT domain FROM app.workspace WHERE id=$1',
+    [a],
+  )
+  const own = marketDomain(rows[0]!.domain)
+  const domain = 'other.example'
+  const day = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10)
+  async function snapshot(host: string, source: string, phrase: string, age: number, partial = false) {
+    const body = DomainSnapshot.parse({
+      kind: 'domainSnapshot',
+      domain: host,
+      date: day(age),
+      market,
+      origin: 'snapshot',
+      source,
+      partial,
+      depth: 10,
+      rows: [
+        {
+          phrase,
+          organic: [{ url: 'https://' + host + '/bohnen', position: 4 }],
+          stats: statistics(90),
+          serpLinks: { links: 17, domains: 3.2 },
+        },
+      ],
+    })
+    await t.admin.query(
+      `INSERT INTO data.document(workspace_id,id,kind,title,body,fingerprint,created_at,updated_at)
+       VALUES($1,$2,'domainSnapshot','Snapshot',$3,repeat($4,64),1,1)`,
+      [a, randomUUID(), body, String(age)],
+    )
+    return body.date
+  }
+  const date = await snapshot(domain, 'Ranked keywords', 'Bohnen', 5)
+  await snapshot(domain, 'Paid keywords', 'Anzeige', 2)
+  await snapshot(own, 'Ranked keywords', 'Kaffee', 1, true)
+  const request = { kind: 'competitor', domain }
+  const quote = await w.discovery.quote(owner, a, 1, request)
+  assert.deepEqual([quote.maximumCents, quote.reused], [0, 1])
+  const exact = (phrase: string) => w.discovery.candidates(owner, a, 1, { exact: phrase })
+  assert.equal((await exact('Anzeige')).total, 0)
+  const reused = (await exact('Bohnen')).rows[0]
+  assert.equal(reused?.metrics?.measuredAt, Date.parse(date))
+  assert.equal(reused?.metrics?.fetchedAt, undefined)
+  assert.deepEqual(reused?.metrics?.serpLinks, { links: 17, domains: 3.2 })
+  assert.partialDeepStrictEqual(
+    reused?.provenance.find((p) => p.source === 'competitor'),
+    {
+      position: 4,
+      page: 'https://other.example/bohnen',
+    },
+  )
+  const newer = Date.now() - 86400000
+  await t.admin.query(
+    "UPDATE data.discovery_metric SET measured_at=$2,volume=42 WHERE workspace_id=$1 AND key='bohnen'",
+    [a, newer],
+  )
+  await w.discovery.quote(owner, a, 1, request)
+  assert.partialDeepStrictEqual((await exact('Bohnen')).rows[0]?.metrics, {
+    measuredAt: newer,
+    volume: 42,
+  })
+  const gap = await w.discovery.preview(owner, a, 1, { ...request, gapOnly: true })
+  assert.equal(gap.reused, 0)
+  assert.ok(gap.maximumCents > 0 && gap.purchased === 100)
+  assert.equal(w.posts(), 0)
+})
+
+await test('a fresh delivery updates reuse time but only the winning reading supplies links', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { owner, a } = t.fixture
+  await w.start()
+  const key = 'kaffeemaschine'
+  const at = Date.now() - 10000
+  const save = (measuredAt: number, fetchedAt: number, links?: number) =>
+    moduleCommand('keywords', t.app, owner, a, (tx) =>
+      store.upsertMetrics(tx, a, 'DE', 'de', [
+        {
+          key,
+          phrase: key,
+          ...statistics(90),
+          measuredAt,
+          fetchedAt,
+          ...(links !== undefined && { serpLinks: { links, domains: 3 } }),
+        },
+      ]),
+    )
+  const read = async () => {
+    const { rows } = await w.discovery.candidates(owner, a, 1, { exact: key })
+    const metrics = rows[0]?.metrics
+    return [metrics?.measuredAt, metrics?.fetchedAt, metrics?.serpLinks?.links]
+  }
+  assert.equal(await save(at, at + 1, 17), true)
+  assert.deepEqual(await read(), [at, at + 1, 17])
+  assert.equal(await save(at - 1, at + 2, 99), true)
+  assert.deepEqual(await read(), [at, at + 2, 17])
+  assert.equal(await save(at + 1, at + 3), true)
+  assert.deepEqual(await read(), [at + 1, at + 3, 17])
+  assert.equal(await save(at + 1, at + 3), false)
+  assert.equal(await save(at + 1, at + 3, 24), true)
+  assert.deepEqual(await read(), [at + 1, at + 3, 24])
+})
+
+await test('research combines fresh and archived desktop rankings and respects a later absence', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { owner, a } = t.fixture
+  const run = await w.start()
+  const phrase = 'Kaffeemaschine'
+  const save = async (device: string) => {
+    const result = await importKeywords(
+      t.app,
+      owner,
+      a,
+      ImportKeywords.parse({
+        ...market,
+        device,
+        entries: [{ phrase, topic: null }],
+        source: 'manual',
+        list: null,
+        tracked: false,
+        maximumCents: 0,
+      }),
+    )
+    return result.ids[0]!
+  }
+  const desktop = await save('desktop')
+  const mobile = await save('mobile')
+  const now = Date.now()
+  const insert = (id: string, at: number, position: number | null) =>
+    t.admin.query(
+      `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,source,observed_at,value,depth,position,absolute)
+       VALUES($1,$2,'serp','manual',$3,$4::jsonb,1,$5,$5)`,
+      [
+        a,
+        id,
+        at,
+        { depth: 1, results: [{ absolute: 1, organic: 1, url: 'https://example.org/', title: null }] },
+        position,
+      ],
+    )
+  await t.admin.query(
+    `INSERT INTO data.keyword_position(workspace_id,keyword_id,profile,observed_at,source,depth,position,absolute,archived_at)
+     VALUES($1,$2,'',$3,'manual',10,7,7,$3),($1,$4,'',$3+1,'manual',10,3,3,$3+1)`,
+    [a, desktop, now - 86400000, mobile],
+  )
+  const detail = async () => {
+    await t.admin.query('UPDATE data.discovery_run SET enriched_at=NULL WHERE id=$1', [run.id])
+    return w.discovery.detail(owner, a, run.number, { key: 'kaffeemaschine' })
+  }
+  await insert(desktop, now - 3, 1)
+  await insert(mobile, now - 2, null)
+  // The archive must return just the desktop row, before the outer sort or join.
+  await moduleQuery('keywords', t.app, owner, a, z.null(), async (tx) => {
+    const stored = await store.runById(tx, a, run.id)
+    assert.ok(stored)
+    const explain = {
+      async execute(query: SQL) {
+        const plan = await tx.execute(sql`EXPLAIN (ANALYZE, TIMING OFF, COSTS OFF) ${query}`)
+        const scan = plan.rows.find((row) =>
+          String(row['QUERY PLAN']).includes('Function Scan on keyword_positions'),
+        )
+        assert.match(String(scan?.['QUERY PLAN']), /actual rows=1(?:\.0+)? loops=1/)
+        return { rows: [] }
+      },
+    }
+    await store.savedPositions(explain as never, a, [desktop, mobile])
+    await store.positionHistory(explain as never, a, stored, 'kaffeemaschine')
+    return null
+  })
+  const current = await detail()
+  assert.equal(current.candidate.position?.position, 1)
+  assert.deepEqual(
+    current.history.map((p) => p.position),
+    [7, 1],
+  )
+  await insert(desktop, now - 1, null)
+  assert.equal((await detail()).candidate.position, null)
 })

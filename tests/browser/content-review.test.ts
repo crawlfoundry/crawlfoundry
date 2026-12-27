@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { Client } from 'pg'
 import { z } from 'zod'
+import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { Note, Profile } from '@crawlfoundry/contracts/documents'
 import { PeriodResult, SourceState } from '@crawlfoundry/contracts/sources'
 import { ReportSnapshot } from '@crawlfoundry/contracts/shared-reports'
@@ -631,15 +633,57 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await chart.getByRole('slider', { name: /Ø Position/ }).press('Home')
   await chart.getByRole('tooltip').getByText('Als umgesetzt markiert · 1', { exact: true }).waitFor()
   // The report covers complete UTC days up to yesterday, independent of Google's fixture clock.
+  const report = site.origin + '/#/berichte?site=' + workspaceId + '&entry=new'
+  const today = page.waitForResponse('**/workspaces/' + workspaceId + '/report-builder/readings')
+  await page.goto(report)
+  // Decided today, so the server leaves the task to the next report.
+  assert.equal(ReportSnapshot.parse(await (await today).json()).readings.work.length, 0)
+  // As if it had been done yesterday, this report has it.
+  const pg = new Client({ connectionString: site.urls.migrate })
+  await pg.connect()
+  await pg.query(
+    'UPDATE data.work_package SET created_at=created_at-86400000, decided_at=decided_at-86400000 WHERE id=$1',
+    [task.packageId],
+  )
+  await pg.end()
   await page.route('**/workspaces/' + workspaceId + '/report-builder/readings', async (route) => {
     const response = await route.fetch()
     const snapshot = ReportSnapshot.parse(await response.json())
     const applied = snapshot.readings.work?.find((row) => row.packageId === task.packageId)
     assert.ok(applied && applied.decision === 'applied')
-    applied.decidedAt = Date.now() - 86400000
+    const day = 86400000
+    // Two finished measurements, one that still runs and one whose days are not complete.
+    const clicks = (value: number) => ({
+      ...{ clicks: value, impressions: value * 20 },
+      ctr: 0.05,
+      position: 8,
+    })
+    const [liveAt, readAt] = [Date.now() - 32 * day, Date.now() - day]
+    const known = {
+      state: 'done',
+      liveAt,
+      readAt,
+      days: { before: 28, after: 28 },
+      reason: null,
+    } as const
+    snapshot.readings.impact = {
+      workspaceId: WorkspaceId.parse(workspaceId),
+      measurements: [
+        { number: 12, ...known, before: clicks(40), after: clicks(66) },
+        { number: 9, ...known, before: clicks(120), after: clicks(104) },
+        {
+          ...{ number: 14, state: 'measuring', liveAt: readAt, readAt: null, reason: null },
+          ...{ before: null, after: null, dueAt: Date.now() + 30 * day },
+        },
+        {
+          ...{ number: 7, state: 'not_measurable', liveAt: readAt, readAt: null },
+          ...{ before: null, after: null, reason: 'missing_days' },
+        },
+      ],
+    }
     await route.fulfill({ response, json: snapshot })
   })
-  await page.goto(site.origin + '/#/berichte?site=' + workspaceId + '&entry=new')
+  await page.goto(report)
   const work = page.getByRole('checkbox', { name: 'Erledigte Arbeiten' })
   await work.waitFor()
   assert.equal(await work.isChecked(), false)
@@ -647,6 +691,22 @@ await test('content links observed HTML, query and page evidence and saved ranki
   assert.equal(await article.getByText('Erledigte Arbeiten').count(), 0)
   await work.check()
   await article.getByText('Als umgesetzt markiert', { exact: true }).waitFor()
+  // Each task keeps its own two figures. A missing one names the reason, and nothing is added up.
+  const compared = article.getByRole('table', { name: 'Erledigte Arbeiten' })
+  const figures = (name: RegExp) => compared.getByRole('row', { name }).innerText()
+  const measurements = async () => {
+    assert.equal(await compared.locator('tbody tr').count(), 4)
+    assert.match(await figures(/^#12, umgesetzt am/), /40[^]*66[^]*▲\s?26/)
+    assert.match(await figures(/^#9, umgesetzt am/), /120[^]*104[^]*▼\s?16/)
+    assert.match(await figures(/^#14, umgesetzt am/), /Ergebnis ab \d/)
+    assert.match(await figures(/^#7, umgesetzt am/), /Einzelne Tage fehlen/)
+  }
+  await measurements()
+  // The letter stays plain, the other two designs draw the figures as bars.
+  assert.equal(await compared.locator('.rp-bar').count(), 0)
+  await page.getByRole('combobox', { name: 'Design' }).selectOption('Karten')
+  await compared.locator('.rp-bar').first().waitFor()
+  assert.equal(await compared.locator('.rp-bar').count(), 4)
   await page.getByLabel('Titel des Berichts').fill('Ergebnisse der Website-Prüfung')
   await click('Entwurf speichern')
   await visible('Entwurf bearbeiten')
@@ -656,7 +716,11 @@ await test('content links observed HTML, query and page evidence and saved ranki
     await article.innerText(),
     /\/kontakt\/|Nachgeprüft|Behebung bestätigt|title_missing/,
   )
+  await measurements()
   await screens('reports-work')
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  await screens('reports-work-dark')
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'light'))
   await page.unroute('**/workspaces/' + workspaceId + '/work-packages')
   await page.unroute('**/workspaces/' + workspaceId + '/report-builder/readings')
   for (const phrase of ['rosen 180', null]) {

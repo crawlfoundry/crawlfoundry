@@ -380,7 +380,12 @@ async function* tableRows<T extends BacklinkTableName>(
 ) {
   const release = releaseTo(db, actor, site)
   const read = async (paging: { part: number } | { rest: number } | { page: number }) => {
-    const table = await backlinkService(db).table(actor, site, { ...query, size: 100, ...paging })
+    const table = await backlinkService(db).table(
+      actor,
+      site,
+      { ...query, size: 100, ...paging },
+      { file: true },
+    )
     const { domain, date, fetched, target = query.target } = { ...table, target: query.target }
     // Domains and anchor texts of a target are counted from links.
     const counted = target && (table.table === 'domains' || table.table === 'anchors')
@@ -413,6 +418,7 @@ async function* tableRows<T extends BacklinkTableName>(
 // The rule for lists behind the older backlink views (data.market_export). A program has read
 // every row on its own way already.
 const releaseTo = (db: Database, actor: Principal, site: WorkspaceId) => async (query: MarketExport) => {
+  if (actor.kind === 'own_agent') throw new Fault('forbidden')
   if (actor.kind !== 'session') return
   if (!(await domainProfileService(db).exportDecision(actor, site, query)).allowed)
     throw new Fault('forbidden')

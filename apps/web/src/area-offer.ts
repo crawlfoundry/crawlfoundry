@@ -6,8 +6,6 @@ import { usePage } from './context.ts'
 import { useExpired } from './evidence.tsx'
 
 const settling = 350
-// As the server writes an amount: exact, without zeros at the end.
-const decimal = (value: number) => value.toFixed(8).replace(/\.?0+$/, '')
 // The price of a plan. It changes with every entry, so it waits until the entries rest.
 export function usePlanOffer(request: AreaPreviewInput | null, already = 0) {
   const { client, generation, site, linked, locale } = usePage()
@@ -34,20 +32,8 @@ export function usePlanOffer(request: AreaPreviewInput | null, already = 0) {
   })
   const quote = query.data
   const expired = useExpired(quote?.validUntil ?? Infinity)
-  const priced = quote && areaAmounts(quote, linked, locale)
-  // Dates that already ran are not bought again.
-  const runs = Math.max(1, (quote?.maximumRuns ?? 1) - already)
-  const rest =
-    quote &&
-    areaAmounts(
-      {
-        ...quote,
-        maximumRuns: runs,
-        totalExternalUsd: quote.externalUsd === null ? null : decimal(Number(quote.externalUsd) * runs),
-      },
-      linked,
-      locale,
-    )
+  const runs = Math.max(0, (quote?.maximumRuns ?? 1) - already)
+  const priced = quote && areaAmounts(quote, linked, locale, runs)
   const state = !request
     ? 'none'
     : query.isError
@@ -63,7 +49,7 @@ export function usePlanOffer(request: AreaPreviewInput | null, already = 0) {
               : 'ready'
   return {
     ...({ state, quote, runs, error: query.error } as const),
-    ...{ run: priced?.run ?? null, total: rest?.total ?? null },
+    ...{ own: priced?.own, run: priced?.run ?? null, total: priced?.total ?? null },
     renew: () => {
       query.refetch().catch(() => undefined)
     },

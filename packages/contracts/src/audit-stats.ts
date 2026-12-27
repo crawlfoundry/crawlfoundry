@@ -227,6 +227,7 @@ export const RunPoint = AuditSummary.pick({
   source: true,
   extent: true,
 }).extend({
+  number: z.int().positive().optional(),
   // Page details are still stored for this run.
   details: z.boolean(),
   // full, reduced (no single links) or none. Absent before audit_retention_tiers.sql.
@@ -380,6 +381,42 @@ export function comparison(runs: Ruled[], newest: Ruled) {
     return rule && !keep(rule) ? [rule] : []
   })
   return { keep, levels, fresh }
+}
+
+export function healthBreak(
+  previous: Pick<RunPoint, 'ruleVersion'> | undefined,
+  run: Pick<RunPoint, 'ruleVersion'>,
+) {
+  if (!previous || previous.ruleVersion === run.ruleVersion) return undefined
+  if (previous.ruleVersion == null || run.ruleVersion == null) return null
+  return Rule.options.filter((rule) => !ruleComparable(previous.ruleVersion, run.ruleVersion, rule))
+    .length
+}
+
+export function healthHistory(runs: RunPoint[]) {
+  return measuredRuns(runs).flatMap((run, i, all) => {
+    const score = runHealth(run.stats)
+    return score === null || run.number === undefined
+      ? []
+      : [
+          {
+            runNumber: run.number,
+            checkedAt: run.checkedAt,
+            score,
+            affectedPages: run.stats.affected,
+            fresh: healthBreak(all[i - 1], run),
+          },
+        ]
+  })
+}
+
+export function comparedFindings(before: Ruled, after: Ruled) {
+  const { keep, levels } = comparison([before, after], after)
+  const totals = (run: Ruled) => {
+    const { error, warning, notice } = levels(run)
+    return { errors: error, warnings: warning + notice, asFindings: error + warning + notice }
+  }
+  return { keep, before: totals(before), after: totals(after) }
 }
 
 // Status of the internal link structure score from its three shares.

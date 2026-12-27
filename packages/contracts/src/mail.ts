@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { reasonEnum } from './errors.ts'
+import { Setup, SetupStep } from './setup.ts'
 
 // Header values never carry control characters, so CR/LF cannot start a new header.
 const control = /\p{Cc}/u
@@ -82,6 +83,18 @@ export const MailSettingsInput = z.strictObject({
   sender: MailAddress,
 })
 export type MailSettingsInput = z.infer<typeof MailSettingsInput>
+export const MailCheckReason = z.enum(['dns', 'connect', 'tls', 'auth', 'sender', 'timeout'])
+export type MailCheckReason = z.infer<typeof MailCheckReason>
+export const MailSetup = Setup.extend({
+  provider: z.literal('mail'),
+  steps: z.array(
+    SetupStep.extend({
+      id: z.enum(['server', 'login', 'sender', 'attempt']),
+      reason: MailCheckReason.nullable(),
+    }),
+  ),
+})
+export type MailSetup = z.infer<typeof MailSetup>
 export const RemoveMailSettings = z.strictObject({
   version: z.int().min(0),
   confirmed: z.literal(true),
@@ -96,6 +109,7 @@ export const MailTest = z.strictObject({
   finishedAt: z.int().nullable(),
 })
 export const MailSettings = z.strictObject({
+  connect: z.literal(true).optional(),
   configured: z.boolean(),
   version: z.int().min(0),
   host: z.string().nullable(),

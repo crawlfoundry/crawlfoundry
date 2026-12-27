@@ -10,12 +10,16 @@ import {
   Select,
   State,
 } from '@crawlfoundry/ui'
+import { LoadProblem } from './evidence.tsx'
+import { RequestError } from './api.ts'
 import { AuditId } from '@crawlfoundry/contracts/access'
 import {
   ChangeState,
+  comparedFindings,
   runHealth,
   ruleChangeLimit,
   type RunDetail,
+  type RunPoint,
   type RunStats,
 } from '@crawlfoundry/contracts/audit-stats'
 import { Rule } from '@crawlfoundry/contracts/evidence'
@@ -35,6 +39,7 @@ type Row = {
   after: number | null
   // Higher is better, so a decrease counts against the site.
   positive?: boolean | undefined
+  fresh?: boolean
   rule?: Rule
   fewer?: number
   more?: number
@@ -62,21 +67,27 @@ const metrics: Metric[] = [
 ]
 
 function split(row: Row): Row {
-  if (row.fewer !== undefined || row.before === null || row.after === null) return row
+  if (row.fresh || row.fewer !== undefined || row.before === null || row.after === null) return row
   const delta = row.after - row.before
   return { ...row, fewer: delta < 0 ? -delta : 0, more: delta > 0 ? delta : 0 }
 }
 
 function rows(data: Compared, t: ReturnType<typeof usePage>['t']) {
-  const general = metrics.map((m) =>
-    split({
-      key: m.key,
+  const totals = comparedFindings(data.before, data.after)
+  const general = metrics.map((m) => {
+    const key = m.key
+    const sum = key === 'asFindings' || key === 'errors' || key === 'warnings'
+    return split({
+      key,
+      fresh:
+        (key === 'asHealth' || key === 'auWithFindings') &&
+        data.before.ruleVersion !== data.after.ruleVersion,
       label: t(m.key),
-      before: m.value(data.before, data.before.stats),
-      after: m.value(data.after, data.after.stats),
+      before: sum ? totals.before[key] : m.value(data.before, data.before.stats),
+      after: sum ? totals.after[key] : m.value(data.after, data.after.stats),
       positive: m.positive,
-    }),
-  )
+    })
+  })
   const keys = new Set([
     ...Object.keys(data.before.stats?.rules ?? {}),
     ...Object.keys(data.after.stats?.rules ?? {}),
@@ -85,12 +96,14 @@ function rows(data: Compared, t: ReturnType<typeof usePage>['t']) {
   const issues = [...keys].flatMap((key) => {
     const rule = Rule.safeParse(key)
     if (!rule.success) return []
-    const pages = data.pages?.[key]
+    const fresh = !totals.keep(rule.data)
+    const pages = fresh ? undefined : data.pages?.[key]
     const row: Row = {
       key,
       label: t(rule.data),
       rule: rule.data,
-      before: data.before.stats ? (data.before.stats.rules[key] ?? 0) : null,
+      fresh,
+      before: !fresh && data.before.stats ? (data.before.stats.rules[key] ?? 0) : null,
       after: data.after.stats ? (data.after.stats.rules[key] ?? 0) : null,
       ...(pages ? { fewer: pages.fixed, more: pages.new } : {}),
     }
@@ -98,6 +111,7 @@ function rows(data: Compared, t: ReturnType<typeof usePage>['t']) {
   })
   const order = (a: Row, b: Row) => (b.after ?? 0) - (a.after ?? 0) || a.label.localeCompare(b.label)
   return {
+    keep: totals.keep,
     general,
     errors: issues
       .filter((i) => i.severity === 'error')
@@ -111,7 +125,8 @@ function rows(data: Compared, t: ReturnType<typeof usePage>['t']) {
 }
 
 // A row changed when its count moved or pages came and went at an equal count.
-const changed = (row: Row) => row.before !== row.after || (row.more ?? 0) > 0 || (row.fewer ?? 0) > 0
+const changed = (row: Row) =>
+  !row.fresh && (row.before !== row.after || (row.more ?? 0) > 0 || (row.fewer ?? 0) > 0)
 
 function Section({
   title,
@@ -133,6 +148,7 @@ function Section({
   // One signed change per row. Green when it helps the site, red when it hurts.
   const change = (row: Row) => (row.more ?? 0) - (row.fewer ?? 0)
   const difference = (row: Row) => {
+    if (row.fresh) return t('asFresh')
     if (row.fewer === undefined || row.more === undefined) return '–'
     const value = change(row)
     const detail =
@@ -171,7 +187,7 @@ function Section({
             mobile: true,
             sort: (row) => row.label,
             display: (row) =>
-              row.rule && detailed ? (
+              row.rule && !row.fresh && detailed ? (
                 <Button variant="link" onClick={() => update({ rule: row.rule, filter: 'new' })}>
                   {row.label}
                 </Button>
@@ -370,37 +386,56 @@ function Table({ before, after, only }: { before: AuditId; after: AuditId; only:
         ![...sections.general, ...sections.errors, ...sections.warnings, ...(common?.rows ?? [])].some(
           changed,
         ) && <State icon="history" title={t('asNoChanges')} />}
-      {rule.success && data.pages && <RulePages key={rule.data} data={data} rule={rule.data} />}
+      {rule.success && sections.keep(rule.data) && data.pages && (
+        <RulePages key={rule.data} data={data} rule={rule.data} />
+      )}
     </>
   )
 }
 
+function useSelectedRun(value: string | undefined, runs: RunPoint[]) {
+  const id = AuditId.safeParse(value).data
+  const known = runs.find((r) => r.auditId === id)
+  const query = useAuditStats({ part: 'run', auditId: id as AuditId }, !!id && !known)
+  if (value === undefined || known) return { run: known }
+  if (!id) return { status: <LoadProblem error={new RequestError('not_found')} /> }
+  if (query.data && query.data.run.auditId !== id)
+    return { status: <LoadProblem error={new RequestError('not_found')} /> }
+  return { run: query.data?.run, status: query.status }
+}
+
 export function AuditCompare() {
+  const series = useAuditStats({ part: 'series' })
+  return series.data ? <RunPair recent={series.data.runs} /> : series.status
+}
+
+function RunPair({ recent }: { recent: RunPoint[] }) {
   const { t, locale, search, site, openSite } = usePage()
   const [only, setOnly] = useState(false)
-  const series = useAuditStats({ part: 'series' })
-  if (!series.data) return series.status
-  const runs = series.data.runs
+  const left = useSelectedRun(search.entry, recent)
+  const right = useSelectedRun(search.report, recent)
+  if (search.entry && !left.run) return left.status
+  if (search.report && !right.run) return right.status
+  const runs = [...recent]
+  for (const run of [left.run, right.run])
+    if (run && !runs.some((r) => r.auditId === run.auditId)) runs.push(run)
   if (runs.length < 2)
     return (
       <Panel>
         <State icon="history" title={t('asCompareNeedsTwo')} />
       </Panel>
     )
-  const pick = (value: string | undefined, fallback: AuditId) => {
-    const id = AuditId.safeParse(value)
-    return id.success && runs.some((r) => r.auditId === id.data) ? id.data : fallback
-  }
-  const after = pick(search.report, runs[0]!.auditId)
-  const before = pick(search.entry, runs.find((r) => r.auditId !== after)!.auditId)
+  const after = right.run?.auditId ?? runs.find((r) => r.auditId !== left.run?.auditId)!.auditId
+  const before = left.run?.auditId ?? runs.find((r) => r.auditId !== after)!.auditId
   const ordered = [before, after].sort(
     (a, b) =>
       (runs.find((r) => r.auditId === a)?.checkedAt ?? 0) -
       (runs.find((r) => r.auditId === b)?.checkedAt ?? 0),
   ) as [AuditId, AuditId]
-  const options = runs.map((r, i) => ({
+  const options = runs.map((r) => ({
     value: r.auditId,
-    label: auditTime(r.checkedAt, locale) + ' · ' + t('asRunNumber', { count: runs.length - i }),
+    label:
+      auditTime(r.checkedAt, locale) + (r.number ? ' · ' + t('asRunNumber', { count: r.number }) : ''),
   }))
   const choose = (patch: Search) =>
     openSite(site, '/audit', { ansicht: 'vergleich', entry: before, report: after, ...patch })

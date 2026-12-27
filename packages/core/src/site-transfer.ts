@@ -1,3 +1,4 @@
+import type { Language } from '@crawlfoundry/contracts/session'
 import { randomBytes } from 'node:crypto'
 import { MailAddress } from '@crawlfoundry/contracts/mail'
 import type { Organization } from '@crawlfoundry/contracts/organization'
@@ -7,7 +8,7 @@ import {
   HandoverResult,
   readHandoverCode,
 } from '@crawlfoundry/contracts/site-transfer'
-import { mail, siteTransfers, type Database, type Tx } from '@crawlfoundry/database'
+import { installation, mail, siteTransfers, type Database, type Tx } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
 import { appPaths, appUrl } from './addresses.ts'
 import { enqueueMail, handoverMail, receivedMail } from './mail.ts'
@@ -35,6 +36,7 @@ export async function handoverSite(
   input: HandoverCommand,
   key: Buffer,
   origin?: string,
+  language: Language = 'en',
 ): Promise<HandoverResult> {
   if (org.role !== 'owner') throw new Fault('forbidden')
   if (org.revision !== input.revision) throw new Fault('conflict')
@@ -72,7 +74,14 @@ export async function handoverSite(
   if (result.action !== 'create') return result
   if (!issued) throw new Fault('internal_error')
   const link = origin ? appUrl(origin, appPaths.handover(issued)) : appPaths.handover(issued)
-  if (email && !(await enqueueMail(tx, queue, handoverMail(key, email, link))))
+  if (
+    email &&
+    !(await enqueueMail(
+      tx,
+      queue,
+      handoverMail(key, email, link, (await installation.mailLanguage(tx, email)) ?? language),
+    ))
+  )
     throw new Fault('mail_unavailable')
   return HandoverResult.parse({ ...result, code: issued, link, mailed: !!email })
 }

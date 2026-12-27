@@ -1,9 +1,9 @@
 import { HttpsProfile, PublicHttpsProfile } from '@crawlfoundry/contracts/fetch'
 import { previewPolicy } from './gateway/network.ts'
-import { PublicHttpsNetwork, SiteCrawlNetwork } from './gateway/targets.ts'
+import { PublicHttpsNetwork } from './gateway/targets.ts'
 import { bridge } from './fetch-client.ts'
 import { serveBridge } from './gateway/bridge.ts'
-import { gateway, httpsGateway, publicHttpsGateway, siteGateway } from './gateway/proxy.ts'
+import { gateway, httpsGateway, publicHttpsGateway, siteGatewayOrOff } from './gateway/proxy.ts'
 
 // Trust, debug and proxy settings that could redirect or expose public requests.
 const unsafe = [
@@ -32,14 +32,11 @@ function source() {
     )
       throw new Error('Site crawls require a dedicated browser environment')
     if (CF_SITE_CRAWL !== '1') throw new Error('Set CF_SITE_CRAWL=1 to enable site crawls')
-    // The contact names the operator in the user agent. CF_CRAWL_DNS pins one resolver.
     const { CF_CRAWL_CONTACT, CF_CRAWL_DNS } = process.env
-    return siteGateway(
-      SiteCrawlNetwork.parse({
-        contact: CF_CRAWL_CONTACT,
-        ...(CF_CRAWL_DNS && { nameserver: CF_CRAWL_DNS }),
-      }),
-    )
+    return siteGatewayOrOff({
+      ...(CF_CRAWL_CONTACT && { contact: CF_CRAWL_CONTACT }),
+      ...(CF_CRAWL_DNS && { nameserver: CF_CRAWL_DNS }),
+    })
   }
   if (CF_PUBLIC_HTTPS_PROFILE !== undefined || CF_PUBLIC_HTTPS_NETWORK !== undefined) {
     if (

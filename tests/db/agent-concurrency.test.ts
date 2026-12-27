@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
-import { defaultAgentModel, platformPrice, type ModelGateway } from '@crawlfoundry/core/agent-loop'
+import type { ModelGateway } from '@crawlfoundry/core/agent-loop'
 import { agents, agentQueue } from '@crawlfoundry/database'
 import { agentMeter, agentWorker, knowledgePort } from '@crawlfoundry/worker/agent'
 import { setup } from '../setup.ts'
-import { agent, org } from './action-agent-fixture.ts'
+import { agent, installAgentCatalog, org } from './action-agent-fixture.ts'
 import { isolatedAgent, manualSandbox } from './sandbox-access-fixture.ts'
 
 await test('offline checks require the isolated worker, manual start, wallet and current assignment', async () => {
@@ -47,13 +47,13 @@ await test('two isolated worker slots run three scheduled agents and charge each
   let calls = 0
   let active = 0
   let peak = 0
+  await installAgentCatalog(t.app)
   const models: ModelGateway = {
-    available: () => [
-      { provider: 'crawlfoundry', model: defaultAgentModel, label: 'Test', available: true },
-    ],
-    open: () => ({
+    available: () => [],
+    eurPerUsd: () => '1',
+    open: ({ price }) => ({
       eurPerUsd: '1',
-      price: platformPrice(defaultAgentModel)!,
+      price: price!,
       client: {
         async chat(_request, authorize) {
           if (!(await authorize())) return { ok: false, confirmedUnbilled: true }

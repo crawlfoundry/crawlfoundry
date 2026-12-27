@@ -25,7 +25,7 @@ async function world(t: Awaited<ReturnType<typeof setup>>) {
   const stub = seRankingStub()
   const key = randomBytes(32)
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  const settings = providerSettingsService(t.app, key, providerHub(t.app, key), stub.send)
+  const settings = providerSettingsService(t.app, key, providerHub(t.app, key), stub.check)
   const saved = await settings.save(owner, {
     kind: 'seranking',
     version: 0,
@@ -69,7 +69,7 @@ await test('one supplier leaves the domain profile byte for byte unchanged', asy
   const { a, owner } = t.fixture
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   const key = randomBytes(32)
-  const settings = providerSettingsService(t.app, key, providerHub(t.app, key), seRankingStub().send)
+  const settings = providerSettingsService(t.app, key, providerHub(t.app, key), seRankingStub().check)
   const saved = await settings.save(owner, {
     kind: 'dataforseo',
     version: 0,
@@ -156,6 +156,10 @@ await test('four separate receipts, a continuous calendar and a customer-wide pr
   assert.equal((await w.orders.quote(owner, sibling, request)).second, null)
   assert.equal(await code(() => w.orders.confirm(owner, a, randomUUID(), consent)), 'conflict')
   const latest = domainProfileService(t.app)
+  const check = { kind: 'suppliedKeywords', ...target, observedAt: data.keywords.observedAt } as const
+  assert.ok((await latest.exportDecision(reader, a, check)).allowed)
+  assert.equal((await latest.exportDecision(owner, b, check)).allowed, false)
+  assert.equal((await latest.exportDecision(owner, a, { ...check, observedAt: 1 })).allowed, false)
   const shared = await latest.latest(owner, sibling, profile)
   assert.deepEqual(shared.figures, [])
   assert.deepEqual(shared.second, {

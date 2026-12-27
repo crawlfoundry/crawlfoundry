@@ -8,7 +8,7 @@ import { LoadProblem } from './evidence.tsx'
 import { searchMetrics } from './analytics-data.ts'
 import { metrics } from './analytics-labels.ts'
 import { exportRows } from './delimited.ts'
-import { comparison, measuredWindow } from './monitor-report-data.ts'
+import { comparison, deliveredWindow } from './monitor-report-data.ts'
 import {
   sameSearchReport,
   toSearchRow,
@@ -82,8 +82,9 @@ export function SearchExport({
     ])
   }
   function googleCells(dates: string[], headers: string[]) {
-    const current = measuredWindow(data.current)
-    const prior = comparison(data)?.period
+    const current = deliveredWindow(data.current)
+    const previous = comparison(data)
+    const prior = previous && deliveredWindow(previous)
     return {
       to: current.to,
       head: [...dates, ...headers, ...[...dates, ...headers].map((v) => v + ' · ' + t('msPrevious'))],

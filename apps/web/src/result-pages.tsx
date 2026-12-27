@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   Button,
   Check,
@@ -11,6 +11,7 @@ import {
   Pager,
   SelectionBar,
 } from '@crawlfoundry/ui'
+import { normalize } from '@crawlfoundry/contracts/keywords'
 import { resultPageRows, type ResultRow, type ResultWish } from '@crawlfoundry/contracts/result-pages'
 import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
@@ -34,6 +35,7 @@ import {
 import { ResultComparePage } from './result-pages-compare.tsx'
 import { ResultCoursePage } from './result-pages-course.tsx'
 import { LookUpDialog, ResultOrderDialog, useOrders } from './result-pages-order.tsx'
+import { MarketLink } from './provider-link.tsx'
 import { OwnPosition, Refused } from './result-pages-parts.tsx'
 import { ResultReading } from './result-pages-reading.tsx'
 import { useSiteOptions } from './site-options.ts'
@@ -41,7 +43,7 @@ import { useSiteOptions } from './site-options.ts'
 type Buying =
   | { kind: 'new'; text?: string | undefined }
   | { kind: 'wish'; title: string; wish: ResultWish; town: string | null; group: boolean }
-type Told = { text: string; undo?: (() => void) | undefined }
+type Told = { text: ReactNode; undo?: (() => void) | undefined }
 
 // Result pages of any phrase: the phrases on the left, the page of one on the right. Both keep
 // their size whatever is chosen, long lists scroll inside.
@@ -56,7 +58,15 @@ export function ResultPages() {
   const [picked, setPicked] = useState<ReadonlyMap<string, Subject>>(new Map())
   const [buying, setBuying] = useState<Buying>()
   const [told, setTold] = useState<Told>()
-  const orders = useOrders((text) => setTold({ text }))
+  const orders = useOrders((text, order) =>
+    setTold({
+      text: (
+        <>
+          {text} <MarketLink issue={order} />
+        </>
+      ),
+    }),
+  )
   const courses = useCourses()
   const page = search.page ?? 1
   const filter = search.kwText ?? ''
@@ -102,7 +112,9 @@ export function ResultPages() {
       one && {
         ...{ kind: 'wish', title: t('srpCourse'), town: null, group: subjects.length > 1 },
         wish: {
-          ...{ kind: 'serp_history', fresh: false, phrases: subjects.map(({ phrase }) => phrase) },
+          kind: 'serp_history',
+          fresh: false,
+          phrases: [...new Map(subjects.map(({ phrase }) => [normalize(phrase), phrase])).values()],
           ...{ market: one.market, language: one.language },
         },
       }
@@ -153,7 +165,10 @@ export function ResultPages() {
       () => api.file(subjects),
       (file) => downloadBlob(site.domain + '-result-pages.csv', file),
     )
-  const row = (subject: Subject, state: Pick<ResultRow, 'position' | 'depth'> | 'running' | 'new') => (
+  const row = (
+    subject: Subject,
+    state: Pick<ResultRow, 'position' | 'depth' | 'unknown'> | 'running' | 'new',
+  ) => (
     <PhraseRow
       key={subjectKey(subject)}
       {...{ subject, state }}
@@ -345,7 +360,7 @@ function PhraseRow({
   pick,
 }: {
   subject: Subject
-  state: Pick<ResultRow, 'position' | 'depth'> | 'running' | 'new'
+  state: Pick<ResultRow, 'position' | 'depth' | 'unknown'> | 'running' | 'new'
   active: boolean
   search: { site: string; kwText?: string | undefined; page?: number | undefined }
   pick: { on: boolean; change: (on: boolean) => void } | undefined

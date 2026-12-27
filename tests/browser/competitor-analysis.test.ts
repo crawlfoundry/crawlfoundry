@@ -5,6 +5,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Client } from 'pg'
+import { competitorPoolService } from '@crawlfoundry/core/competitors'
+import { domainProfileService } from '@crawlfoundry/core/domain-profile'
+import { CompetitorAnalysis, CompetitorDuel } from '@crawlfoundry/contracts/competitors'
 import { MutationResult } from '@crawlfoundry/contracts/keywords'
 import {
   AnyLinkReportDocument,
@@ -14,6 +17,7 @@ import {
 import { Answer } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { gap, save } from '../db/market-lists-fixture.ts'
+import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
 const shots = process.env.CF_SHOTS
@@ -182,6 +186,7 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
                 links: 5200 - i * 1200,
                 domains: 610 - i * 150,
                 nofollowDomains: 90 + i * 40,
+                ...(i === 1 && { nofollow: 1000 }),
                 rank: 430 - i * 60,
                 spam: 4 + i * 6,
               },
@@ -200,10 +205,10 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
           domain: 'garten.example',
           market,
           date: today,
-          partial: false,
+          partial: i === 1,
           source: 'Synthetischer Test',
           delivery: 'purchase',
-          total: 6,
+          total: i ? 4300 : 6,
           report: {
             type: 'linkGap',
             rival,
@@ -297,7 +302,14 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
     await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true })
   }
   // Overview at one and three months: own row first with "du", both groups side by side.
+  const filtered = page.waitForRequest('**/competitors/analysis')
   await page.goto(base + '&zeit=30')
+  assert.deepEqual(((await filtered).postDataJSON() as { filter: unknown }).filter, {
+    tracked: true,
+    device: 'desktop',
+    market: 'DE',
+    language: 'de',
+  })
   const table = page.locator('.ca-compare')
   await table.waitFor()
   await page.locator('.ca-history svg.ca-plot').waitFor()
@@ -327,16 +339,38 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   await table.getByText('mittel', { exact: true }).first().waitFor()
   const gap = page.locator('.ca-gap-table')
   await gap.getByText('gartenblog.example').waitFor()
+  await page
+    .getByText(/4 von 4\.300 Domains/)
+    .first()
+    .waitFor()
+  await page.locator('.ca-stack[title*="Follow 75,0 %"]').waitFor()
   assert.equal(await gap.locator('tbody tr').count(), 6)
   // The domain opens its detail with the stored market modules.
   await page.getByRole('button', { name: 'Details zu ' + rivals[0] + ' öffnen' }).click()
   const detail = page.getByRole('dialog', { name: rivals[0]! })
   await detail.getByText('Link-Kennzahlen').waitFor()
+  await detail.getByText('75,0 %', { exact: true }).waitFor()
   await detail.getByRole('button', { name: 'Keyword-Vergleich öffnen' }).waitFor()
   if (shots) await page.screenshot({ path: `${shots}/detail-light.png` })
   await page.keyboard.press('Escape')
   await detail.waitFor({ state: 'hidden' })
 
+  // A draw stays neutral. The side with no losses has no "only" label.
+  await page.route('**/competitors/duel', async (route) => {
+    const response = await route.fetch()
+    const json = CompetitorDuel.parse(await response.json())
+    json.points[0]!.a = 3
+    json.points[0]!.b = 3
+    await route.fulfill({ response, json })
+  })
+  await page.route('**/competitors/analysis', async (route) => {
+    const response = await route.fetch()
+    const json = CompetitorAnalysis.parse(await response.json())
+    json.hosts[1]!.left = 0
+    json.hosts[2]!.left = 2
+    await route.fulfill({ response, json })
+  })
+  await page.reload()
   // Two ticked rows: the action bar offers the duel.
   await page.getByRole('checkbox', { name: rivals[0] + ' auswählen' }).check()
   await page.getByRole('checkbox', { name: rivals[1] + ' auswählen' }).check()
@@ -347,6 +381,12 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   assert.match(page.url(), new RegExp(`duel/${rivals[0]}/${rivals[1]}`))
   await page.locator('.ca-pairs').waitFor()
   await page.getByRole('img', { name: 'Positionsfeld' }).waitFor()
+  await page.getByText('Gleichstand', { exact: false }).first().waitFor()
+  await page.locator('.ca-dot circle[stroke="currentColor"]').first().waitFor()
+  const losses = page.locator('.ca-pairs tr').filter({ hasText: 'Aus Top 10 gefallen' })
+  assert.doesNotMatch(await losses.innerText(), /nur /)
+  await page.unroute('**/competitors/duel')
+  await page.unroute('**/competitors/analysis')
   await shot('duell-light')
   // Every volume names where it came from in the tip.
   const origin = page.getByRole('tooltip')
@@ -508,7 +548,7 @@ await test('competitor analysis without rankings: market data, full analysis, du
     assert.equal(await page.locator('.ca-history svg.ca-plot').count(), 0)
     // Cards without data give way to one line with the prices instead of empty columns.
     await page.locator('.ca-missing').getByText('Noch ohne Daten:').waitFor()
-    await table.getByText('Traffic, Keywords und 12 Monate Verlauf je Domain').waitFor()
+    await table.getByText('Traffic, Keywords und 18 Monate Verlauf je Domain').waitFor()
     const complete = page.getByRole('button', { name: /^Marktdaten abrufen · / }).first()
     await complete.waitFor()
     await shot('ohne-messung-light')
@@ -552,7 +592,7 @@ await test('competitor analysis without rankings: market data, full analysis, du
     await complete.click()
     await dialog.waitFor()
     assert.equal(await dialog.locator('tbody tr').count(), 3)
-    await dialog.getByRole('columnheader', { name: /Verlauf 12 M/ }).waitFor()
+    await dialog.getByRole('columnheader', { name: /Verlauf 18 M/ }).waitFor()
     await dialog.getByRole('columnheader', { name: /Wettbewerber/ }).waitFor()
     // Link figures stay unticked until chosen, the whole column with one box.
     const links = dialog.getByRole('checkbox', { name: 'Alle Links an- oder abwählen' })
@@ -580,6 +620,10 @@ await test('competitor analysis without rankings: market data, full analysis, du
     await table.getByText(/€/).first().waitFor({ timeout: 90000 })
     await complete.waitFor({ state: 'hidden', timeout: 90000 })
     await page.locator('.ca-cards .ca-bands').first().waitFor()
+    await page
+      .locator('.ca-history')
+      .getByText(/^Marktdaten · 18 Monate bis /)
+      .waitFor()
     await shot('nach-sammelkauf-light')
     // The first purchase opened the analysis for the own website.
     const opened = await admin.query<{ n: string }>(
@@ -609,6 +653,54 @@ await test('competitor analysis without rankings: market data, full analysis, du
     await shot('herkunft-luecke')
     await page.mouse.move(0, 0)
     await tip.waitFor({ state: 'hidden' })
+
+    // What is known about a keyword opens beside the list and stays in the address.
+    const known = gap(
+      pool[1]!,
+      Array.from({ length: 14 }, (_, i) => [`hochbeet idee ${i + 1}`, i + 2, 2400 - i * 110]),
+    )
+    for (const [i, item] of known.report.rows.entries())
+      Object.assign(item.stats, {
+        ...{ difficulty: 12 + i * 5, intent: 'transactional' },
+        cpc: { minor: 84 + i, currency: 'EUR' },
+        trend: Array.from({ length: 12 }, (_, month) => ({
+          month: iso(Date.UTC(2025, month, 1)),
+          volume: 900 + 200 * ((month * 5) % 9),
+        })),
+      })
+    await save({ admin }, site.fixture.a, 'domainReport', 0, known)
+    await page.reload()
+    await lists.getByText('1 bis 10 von').waitFor()
+    await lists.getByRole('button', { name: 'hochbeet idee 3', exact: true }).click()
+    await page.waitForURL(/chosen=hochbeet/)
+    const pane = lists.getByRole('region', { name: 'hochbeet idee 3' })
+    await pane.getByText('Will kaufen oder beauftragen').waitFor()
+    await pane.getByText('Gesucht im Jahr').waitFor()
+    await pane.getByRole('link', { name: '/hochbeet-idee-3' }).waitFor()
+    const looks = [
+      ['light', [1440, 1024, 768, 375]],
+      ['dark', [1440, 375]],
+    ] as const
+    for (const [mode, widths] of looks) {
+      await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), mode)
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 900 })
+        await verifyLayout(page, `keyword gap ${mode} ${width}`)
+        await shot(`luecke-offen-${width}-${mode}`)
+      }
+      await accessibility(page)
+    }
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'light'))
+    // On a phone the pane takes the place of the list and leads back to it.
+    await pane.getByRole('button', { name: 'Zurück zur Liste' }).click()
+    await pane.waitFor({ state: 'detached' })
+    await page.setViewportSize({ width: 1440, height: 940 })
+    await lists.getByRole('button', { name: 'hochbeet idee 1', exact: true }).focus()
+    await page.keyboard.press('Enter')
+    await lists.getByRole('button', { name: 'Merken' }).click()
+    await lists.getByRole('button', { name: 'Gemerkt' }).waitFor()
+    await lists.locator('.ln-side').getByRole('button', { name: 'Schließen' }).click()
+    await page.waitForURL((url) => !url.href.includes('chosen='))
 
     // The duel with market data only.
     await page.goto(
@@ -690,6 +782,89 @@ await test('competitor analysis without rankings: market data, full analysis, du
       await table.waitFor()
       assert.equal(await table.locator('tbody tr').count(), 2)
     }
+  } finally {
+    await admin.end()
+  }
+})
+
+await test('hidden hosts on later pages stay hidden and a refused addition is explained', async () => {
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  const { site, page } = p
+  const admin = new Client({ connectionString: site.urls.migrate })
+  await admin.connect()
+  try {
+    await save({ admin }, site.fixture.a, 'domainReport', 0, {
+      delivery: 'purchase',
+      report: {
+        type: 'rivals',
+        rows: [
+          { domain: 'hidden.example', intersections: 10 },
+          { domain: 'new.example', intersections: 9 },
+        ],
+      },
+    })
+    const pool = competitorPoolService(site.db)
+    const { owner, a } = site.fixture
+    await pool.change(owner, a, { domain: 'hidden.example', state: 'hidden' })
+    for (let n = 1; n <= 10; n++) {
+      await pool.change(owner, a, { domain: `aaa${n}.example`, state: 'hidden' })
+    }
+    const second = await pool.list(owner, a, { state: 'hidden', page: 2 })
+    assert.ok(second.items.some(({ host }) => host === 'hidden.example'))
+    await page.goto(site.origin + '/#/domains?site=' + site.fixture.a)
+    const panel = page.locator('.ca-suggest')
+    const add = panel.getByRole('button', { name: 'new.example in den Pool aufnehmen' })
+    await add.waitFor()
+    assert.equal(await panel.getByText('hidden.example').count(), 0)
+    await page.route('**/competitors/pool', (route) => route.abort(), { times: 1 })
+    await add.click()
+    await panel.getByRole('alert').waitFor()
+  } finally {
+    await admin.end()
+  }
+})
+
+await test('growth, the log scale and missing traffic values keep zero separate from unknown', async () => {
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  const { site, page } = p
+  const { owner, a } = site.fixture
+  const domain = 'garten.example'
+  const rival = rivals[0]!
+  await competitorPoolService(site.db).change(owner, a, {
+    domain: rival,
+    source: 'analysis',
+    state: 'confirmed',
+  })
+  await domainProfileService(site.db).open(owner, a, { domain, surface: 'competitors' })
+  const admin = new Client({ connectionString: site.urls.migrate })
+  await admin.connect()
+  try {
+    const month = (n: number) => {
+      const now = new Date()
+      return iso(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + n, 1))
+    }
+    for (const host of [domain, rival])
+      await save({ admin }, a, 'domainReport', 0, {
+        domain: host,
+        delivery: 'purchase',
+        report: {
+          type: 'history',
+          rows: (host === domain ? [0, 10, 1000] : [42]).map((traffic, i) => ({
+            month: month(i - 3),
+            organic: { traffic },
+          })),
+        },
+      })
+    await page.goto(site.origin + '/#/domains?site=' + a)
+    const legend = page.locator('.ca-history-legend')
+    await legend.getByText(/neu/).waitFor()
+    assert.equal(await legend.locator('.ca-delta').last().innerText(), '–')
+    await page.getByRole('group', { name: 'Achse' }).getByRole('button', { name: 'Log' }).click()
+    const chart = page.locator('.ca-history svg.ca-plot')
+    await chart.getByText('100', { exact: true }).waitFor()
+    await chart.getByText('0', { exact: true }).waitFor()
+    const values = page.locator('.ca-card').filter({ hasText: 'Organisch und bezahlt' })
+    assert.equal(await values.locator('tbody .ca-num').first().innerText(), '–')
   } finally {
     await admin.end()
   }

@@ -17,7 +17,7 @@ import { agents } from '@crawlfoundry/database'
 import { agentRows, nextStartAt } from '../../packages/core/src/agents.ts'
 import { impactReport, impactView, searchImpact } from '../../packages/core/src/agent-impact.ts'
 import { briefSummary, lane, requester } from '../../packages/core/src/tasks.ts'
-import { impactGaps } from '../../apps/server/src/capabilities/actions.ts'
+import { impactGaps } from '@crawlfoundry/core/capabilities/actions'
 import { knowledge, readerTools } from '../../apps/server/src/reader-tools.ts'
 import { writerTools } from '../../apps/server/src/writer-tools.ts'
 
@@ -450,6 +450,16 @@ await test('the agents view names the installation channel', () => {
   })
   for (const channel of ['cloud', 'connect', 'selfhost'] as const)
     assert.equal(agentRows(records, now, channel).channel, channel)
+  for (const available of [true, false, null]) {
+    const model = {
+      provider: 'crawlfoundry' as const,
+      model: 'example/model',
+      label: 'Example',
+      available,
+    }
+    const view = agentRows(records, now, 'connect', undefined, undefined, [model])
+    assert.equal(view.models[0]?.available, available)
+  }
   assert.equal(
     AgentsView.safeParse({ ...agentRows(records, now, 'cloud'), channel: undefined }).success,
     false,

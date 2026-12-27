@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Revision, WorkspaceId } from './access.ts'
 import { DecimalAmount } from './order-money.ts'
 import { DocumentInfo, DocumentId, Prompt, Answer, shortText } from './documents.ts'
+import { TargetPage } from './keywords.ts'
 import { registrableDomain } from './site-hosts.ts'
 
 export const VisibilityQuery = z.strictObject({
@@ -266,6 +267,7 @@ export const VisibilityTerms = z.strictObject({
       z.strictObject({
         provider: VisibilityProvider,
         model: Answer.shape.model,
+        profile: profile.optional(),
         estimatedMicros: micros,
         maximumMicros: micros,
       }),
@@ -516,11 +518,17 @@ export const ownNames = (brand: string, spelling?: BrandSpelling | null): Names 
 })
 // A stored link has at most 1024 characters. Written out, one of them can take nine (%E6%BC%A2).
 export const linkLimit = 10_000
+export const unknownPage = (url: string) => url === URL.parse(url)?.origin
+// Only a provider can report a website without a page. Older entries lack the trailing slash.
+export function answerPages(body: Answer, origin: AnswerOrigin): Answer {
+  if (origin !== 'unknown') return body
+  const page = (url: string) => TargetPage.safeParse(url).data ?? url
+  return { ...body, citations: body.citations.map(page), sources: body.sources.map(page) }
+}
+const linkAddress = (url: string) => (unknownPage(url) ? url : new URL(url).href)
 export function answerLinks(response: Answer) {
-  const citations = new Set(response.citations.map((url) => new URL(url).href))
-  const sources = new Set(
-    response.sources.map((url) => new URL(url).href).filter((url) => !citations.has(url)),
-  )
+  const citations = new Set(response.citations.map(linkAddress))
+  const sources = new Set(response.sources.map(linkAddress).filter((url) => !citations.has(url)))
   return { citationUrls: [...citations], sourceUrls: [...sources] }
 }
 function linksTo(domain: string, urls: readonly string[]) {
@@ -554,12 +562,16 @@ export function citationPage(address: string) {
   const host = url.hostname.replace(/^www\./, '')
   for (const name of new Set(url.searchParams.keys()))
     if (trackingParameter.test(name)) url.searchParams.delete(name)
-  return { page: host + url.pathname + url.search, host, domain: registrableDomain(host) ?? host }
+  return {
+    page: unknownPage(address) ? host : host + url.pathname + url.search,
+    host,
+    domain: registrableDomain(host) ?? host,
+  }
 }
 
 // Raise it with every change of the functions above that counts a stored answer differently. The
 // server then counts all of them again.
-export const answerRule = 3
+export const answerRule = 4
 type Own = { domain: string; brand: string; spelling?: BrandSpelling | null }
 type Rival = { domain: string; brand?: string | undefined; names?: readonly string[] | undefined }
 // Everything the stored rows of an answer contain (visibility_evidence.sql). brands holds hits only.

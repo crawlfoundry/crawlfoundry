@@ -2,6 +2,8 @@
 
 A [connected program](mcp.md) reads how AI assistants talk about your brand, which pages they link to and where only competitors are named. It keeps questions, topics and brand names up to date. Reading and changing are free. It can also ask the assistants now, after a preview of the price.
 
+Use `ai_checks_get` with `view: check` for a mentions check. In `mentions.gaps`, each value in `months` belongs to the entry at the same position in `monthKeys` (YYYY-MM). A null date is unknown. Missing months are gaps, not zeros. Earlier checks have no dates.
+
 ## Ask like this
 
 - "How visible are we in ChatGPT, Gemini and Perplexity compared with our competitors?"

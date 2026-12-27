@@ -2,6 +2,14 @@
 
 Diese Seite hilft nach dem Verlust eines Servers, bei einem Umzug oder nach einem gescheiterten Update. [Lege zuerst Sicherungen an und prüfe sie](installation.md#sichern-und-aktualisieren). Zu einem Zeitpunkt zwischen zwei Sicherungen führt [Einen benannten Datenbankstand wiederherstellen](wal.md).
 
+Die Sicherung hilft bei Fehlern, beschädigten Daten und misslungenen Updates. Geht der ganze Rechner verloren, geht auch die lokale Sicherung verloren. Nutze dafür einen zweiten Ablageort auf einem anderen Gerät oder kopiere die Archive dorthin. Bewahre den Wiederherstellungsschlüssel getrennt auf.
+
+Kopiere die Archive vor dem Stoppen mit `backup-export --directory ORDNER` oder nimm eine geprüfte `.cfb` vom zweiten Ablageort. Die [Kopierbeispiele](installation.md#sichern-und-aktualisieren) zeigen beide Installationswege. Für `verify-backup` und `restore` brauchst du den ursprünglichen Schlüssel. Nach der Freigabe sichert sich die wiederhergestellte Installation selbst. Bewahre auch ihren neuen Schlüssel getrennt auf.
+
+## Zur vorherigen Version zurückkehren
+
+Stoppe die aktualisierte Installation mit dem dazugehörigen Paket. Bewahre ihr Verzeichnis und ihre Daten für den Abgleich auf. Wechsle für die drei Befehle unten zum **alten Paket**. Setze `ARCHIVE` auf die geprüfte `.cfb`, die `update --archive` vor der Umstellung angelegt hat. Nutze den ursprünglichen Schlüssel und ein **neues Verzeichnis**. Starte die alte Anwendung nie mit der aktualisierten Datenbank. Spätere Änderungen fehlen in der Sicherung. Gleiche sie ab, bevor du die Quelle mit `resume --from` stilllegst. Version 0.0.2 schaltet Crawls mit `crawler --contact crawler@deine-domain.example` statt mit `--enable` ein.
+
 ## In ein neues Verzeichnis wiederherstellen
 
 Offene Bestellungen, Reservierungen und kostenpflichtige Agentenläufe können eine Wiederherstellung sperren. Starte `check-recovery` an der laufenden Quelle und kläre, was der Befehl nennt, zum Beispiel mit den [Belegen des Anbieters](invoice-check.md). Erstelle danach einen neuen Snapshot.
@@ -17,6 +25,18 @@ node dist/cf.mjs resume --home "$HOME/crawl/recovered" --from "$HOME/crawl/insta
 ```
 
 Die Wiederherstellung setzt die Anmeldeepoche und das Passwort neu. Erstelle und prüfe anschließend sofort eine neue Sicherung. Erteile nur noch benötigte Zugänge erneut.
+
+Nach `resume` sind öffentliche Crawls, Suchvorschläge und Marktdaten aus. Bei einer regulären eigenen Installation schaltest du die gewünschten Funktionen in dieser Reihenfolge ein. Überspringe, was du nicht brauchst.
+
+```sh
+dir="$HOME/crawl/recovered"
+node dist/cf.mjs crawler --home "$dir" --enable
+printf '{"external":true}' | node dist/cf.mjs providers --home "$dir"
+node dist/cf.mjs autocomplete --home "$dir" --direct google-web
+node dist/cf.mjs status --home "$dir"
+```
+
+`providers` ersetzt alle optionalen Quellen. Gib weitere benötigte Quellen mit an und verbinde dein Konto für Marktdaten in der App erneut. Für Cloud oder Connect nutze das [passende Profil](providers.md). Direkte Vorschläge senden schon beim Tippen den Suchbegriff, das Land und die Sprache an Google. Prüfe den Schalter unter **Einstellungen → Betreiber → System**.
 
 Richte nach `resume` den Mailversand neu ein und bestätige die Empfänger geplanter Berichte erneut. Das gilt auch für SMTP ohne Passwort. Die Wiederherstellung entfernt die alte Verbindung und die Empfängerlisten der Zeitpläne. Sie schließt ausstehende Nachrichten als fehlgeschlagen ab. Prüfe vor einem erneuten Versand die Versandbelege der Quelle. Manche Nachrichten können nach der Sicherung bereits zugestellt worden sein.
 

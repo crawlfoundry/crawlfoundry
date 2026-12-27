@@ -1,7 +1,10 @@
 import type { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { platformHosts, poolHost } from '@crawlfoundry/contracts/competitors'
-import { belongsTo } from '@crawlfoundry/contracts/market-snapshots'
+import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
+import { rankedRows } from '@crawlfoundry/contracts/domain-view'
+import { AnyLinkReportDocument, DomainReportDocument } from '@crawlfoundry/contracts/market-reports'
+import { DomainSnapshot, belongsTo } from '@crawlfoundry/contracts/market-snapshots'
 import { fetchable, MarketTarget, targetKey } from '@crawlfoundry/contracts/market-target'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import {
@@ -44,6 +47,7 @@ import {
 } from '@crawlfoundry/contracts/domain-profile'
 import {
   competitors,
+  marketMarks,
   domainProfile,
   settings,
   type Database,
@@ -75,6 +79,7 @@ const exportFeature = {
   discovery: 'keywords',
   area: 'keywords',
   domainKeywords: 'keywords',
+  suppliedKeywords: 'keywords',
 } as const
 const targetModules = {
   keywords: { kind: 'targetReport', modules: ['targetKeywords', 'targetPages'] },
@@ -103,7 +108,10 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
         actor,
         WorkspaceId.parse(id),
         MarketExportDecision,
-        (tx, s) => domainProfile.exportDecision(tx, s, query),
+        (tx, s) =>
+          query.kind === 'suppliedKeywords' && actor.kind !== 'session'
+            ? Promise.resolve({ allowed: false })
+            : domainProfile.exportDecision(tx, s, query),
       )
     },
     // The newest known value of every figure with its day and origin.
@@ -316,8 +324,27 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
       const kinds = query.group === 'backlinks' ? ['linkReport'] : ['domainReport', 'domainSnapshot']
       return moduleQuery(query.group, db, actor, WorkspaceId.parse(id), DomainModules, async (tx, s) => {
         const rows = await domainProfile.documents(tx, s, query.domains, kinds, today(), 1)
+        if (query.competitionGaps) await filterCompetitionGaps(tx, s, query, rows)
+        const failures =
+          query.watch?.length && query.domains.length === 1
+            ? (await domainProfile.orders(tx, s, query.domains[0]!)).flatMap((order) =>
+                order.own &&
+                order.id &&
+                query.watch?.includes(order.id) &&
+                order.market_key === (query.group === 'backlinks' ? 'global' : key) &&
+                (order.state === 'failed' || order.state === 'cancelled')
+                  ? [
+                      {
+                        id: order.id,
+                        reason: MarketFailure.safeParse(order.failure).data ?? ('unknown' as const),
+                      },
+                    ]
+                  : [],
+              )
+            : undefined
         return {
           workspaceId: s.site,
+          ...(failures && { failures }),
           documents: rows
             .filter((row) => {
               const body = row.body as { market?: Parameters<typeof marketKey>[0] }
@@ -423,6 +450,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
             total: copy?.total ?? null,
             since: decided.since,
             reason: decided.reason,
+            ...(decided.reason && order?.supplier && { supplier: order.supplier }),
             price,
             orderId: mine?.id ?? null,
             chargedCents: ended ? (mine?.charged ?? null) : null,
@@ -549,6 +577,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
                 fresh: decided.fresh,
                 since: decided.since,
                 reason: decided.reason,
+                ...(decided.reason && order?.supplier && { supplier: order.supplier }),
                 orderId: mine?.id ?? null,
                 chargedCents: ended ? (mine?.charged ?? null) : null,
                 canCancel: canBuy && decided.state === 'running' && mine?.cancellable === true,
@@ -793,4 +822,58 @@ async function openedOf(tx: Tx, s: Scope, domain: string): Promise<SurfacesOpene
     if (surface) opened[surface] = { first: row.first_at, last: row.last_at }
   }
   return opened
+}
+
+async function filterCompetitionGaps(
+  tx: Tx,
+  s: Scope,
+  query: ModulesQuery,
+  rows: domainProfile.Document[],
+) {
+  const links = query.group === 'backlinks'
+  const hidden = links
+    ? new Set(
+        (await marketMarks.linkMarks(tx, s)).filter((m) => m.flag === 'ignored').map((m) => m.domain),
+      )
+    : await marketMarks.hiddenGaps(tx, s)
+  const ranked = new Map<string, string>()
+  if (!links && query.domains.some((d) => poolHost(d) === poolHost(s.domain))) {
+    const saved = await domainProfile.documents(tx, s, [s.domain], ['domainSnapshot'], today(), 1, {
+      depth: 10,
+    })
+    for (const row of saved) {
+      const body = DomainSnapshot.safeParse(row.body).data
+      if (
+        !body ||
+        marketKey(body.market) !== marketKey(query.market) ||
+        (body.delivery === 'purchase' && body.source === 'Paid keywords')
+      )
+        continue
+      for (const entry of rankedRows(body)) {
+        const key = entry.phrase.toLowerCase()
+        if ((ranked.get(key) ?? '') < row.day) ranked.set(key, row.day)
+      }
+    }
+  }
+  for (const row of rows) {
+    const body = (links ? AnyLinkReportDocument : DomainReportDocument).safeParse(row.body).data
+    if (!body) continue
+    const report = body.report
+    if (report.type !== 'gap' && report.type !== 'linkGap') continue
+    const own = poolHost(body.domain) === poolHost(s.domain)
+    const kept =
+      report.type === 'gap'
+        ? report.rows.filter((entry) => {
+            const key = entry.phrase.toLowerCase()
+            return !hidden.has(key) && (!own || (ranked.get(key) ?? '') <= body.date)
+          })
+        : report.rows.filter((entry) => !hidden.has(entry.domain))
+    const removed = report.rows.length - kept.length
+    if (removed)
+      row.body = {
+        ...body,
+        report: { ...report, rows: kept },
+        ...(body.total !== undefined && { total: body.total - removed }),
+      }
+  }
 }

@@ -21,7 +21,7 @@ import {
   type Column,
 } from '@crawlfoundry/ui'
 import { usePage, type Search } from './context.ts'
-import { useReferrerPrices, VerdictCell, type LinkActions } from './backlinks-actions.tsx'
+import { taskLimit, useReferrerPrices, VerdictCell, type LinkActions } from './backlinks-actions.tsx'
 import { Duo, useOpened } from './backlinks-duo.tsx'
 import { ExportBacklinks } from './backlinks-export.tsx'
 import type { ReferrerFetch } from './backlinks-fetch.tsx'
@@ -129,8 +129,9 @@ function useList(target: BacklinkTarget, table: BacklinkTableName, saved: string
       others && { others, ...(search.blOrigin && { origin: search.blOrigin }) }),
   } satisfies BacklinkTableQuery
   // A list fetched or deleted for the chosen part changes the rows.
-  const query = useSiteQuery(['backlinks-table', request, saved, { page, size }], (signal) =>
-    api.table({ ...request, page, size }, signal),
+  const query = useSiteQuery(
+    ['backlinks-table', request, saved, { part: table, page, size }],
+    (signal) => api.table({ ...request, page, size }, signal),
   )
   const change = (patch: Partial<Search>, replace = true) =>
     go(
@@ -209,8 +210,14 @@ const enterColumn = (t: ReturnType<typeof usePage>['t']): Column<AnyRow> => ({
   display: () => <Icon name="next" />,
 })
 
-// The boxes in front of the rows of one page.
-function useSelect(rows: AnyRow[], chosen: string[], setChosen: (keys: string[]) => void) {
+// The boxes in front of the rows of one page. Rows that are about to make room for the next page
+// cannot be chosen, the choice would be gone with them.
+function useSelect(
+  rows: AnyRow[],
+  leaving: boolean,
+  chosen: string[],
+  setChosen: (keys: string[]) => void,
+) {
   const { t } = usePage()
   // Several links can share an address whose path is not stored.
   const keyOf = (row: AnyRow) =>
@@ -223,6 +230,7 @@ function useSelect(rows: AnyRow[], chosen: string[], setChosen: (keys: string[])
         hiddenLabel
         label={t('b2SelectPage')}
         checked={all}
+        disabled={leaving}
         change={(on) => setChosen(on ? rows.map(keyOf) : [])}
       />
     ),
@@ -231,6 +239,7 @@ function useSelect(rows: AnyRow[], chosen: string[], setChosen: (keys: string[])
         hiddenLabel
         label={t('b2SelectRow', { name: rowName(row, t) })}
         checked={chosen.includes(keyOf(row))}
+        disabled={leaving}
         change={(on) => setChosen(on ? [...chosen, keyOf(row)] : chosen.filter((k) => k !== keyOf(row)))}
       />
     ),
@@ -557,7 +566,7 @@ export function LinksTab({
       ),
     },
   })
-  const { keyOf, select } = useSelect(rows, chosen, setChosen)
+  const { keyOf, select } = useSelect(rows, query.isPlaceholderData, chosen, setChosen)
   const picked = rows.filter((row) => chosen.includes(keyOf(row)))
   const active = activeFilters(search, table, list)
   const clear = () =>
@@ -664,7 +673,7 @@ export function LinksTab({
         data={data}
         target={target}
         actions={actions}
-        clear={() => setChosen([])}
+        clear={(done) => setChosen((keys) => (done ? keys.filter((key) => !done.includes(key)) : []))}
         save={() => setPicking(true)}
       />
       {(exporting || picking) && data && (
@@ -710,7 +719,7 @@ function Picked({
   data: BacklinkTable | undefined
   target: BacklinkTarget
   actions: LinkActions
-  clear: () => void
+  clear: (done?: string[]) => void
   save: () => void
 }) {
   const { t, locale } = usePage()
@@ -721,6 +730,7 @@ function Picked({
     'from' in row && row.state !== 'lost' && !row.fromCut ? [row] : [],
   )
   const lost = domains.filter((row) => row.state === 'lost').map(({ domain }) => domain)
+  const taskLabel = t('lnTasks', { count: Math.min(taskLimit, lost.length) })
   const checkable = domains.filter((row) => row.state !== 'lost' && row.saved)
   const names = domains.map(({ domain }) => domain)
   // Addresses alone, one per line. They need the same check as a file.
@@ -764,8 +774,8 @@ function Picked({
                 {
                   ...{
                     id: 'task',
-                    label: t('lnTasks', { count: lost.length }),
-                    short: t('lnTaskShort'),
+                    label: taskLabel,
+                    short: lost.length > taskLimit ? taskLabel : t('lnTaskShort'),
                   },
                   ...{ icon: 'list' as const, priority: 2, disabled: actions.tasking },
                   run: () => actions.task(lost, 'lost', clear),
@@ -801,7 +811,7 @@ function Picked({
             ...{ icon: 'download' as const, priority: 4, run: save },
           },
         ]}
-        close={clear}
+        close={() => clear()}
         closeLabel={t('close')}
         moreLabel={t('b2More')}
       />

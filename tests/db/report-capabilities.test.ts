@@ -11,7 +11,7 @@ import { printExport } from '@crawlfoundry/core/worker'
 import { listScopes, type Principal } from '@crawlfoundry/database'
 import { agentServer, origin, without, type Channel } from '../agent.ts'
 import { october, ranked } from '../capabilities/reports.ts'
-import { setup, type TestSystem } from '../setup.ts'
+import { setSetupModules, setup, type TestSystem } from '../setup.ts'
 import { marketReceipt } from './market-channel-fixture.ts'
 
 const day = 86400000
@@ -382,6 +382,9 @@ await test('a report is mailed once, after a confirmation and to allowed address
     const shown = await sending({ at })
     const planned = await sending({ at, confirm: shown.confirm })
     assert.equal(planned.state, 'planned')
+    assert.deepEqual((await send({ at, confirm: shown.confirm })).body.fields, [
+      { path: 'confirm', issue: 'already_sent' },
+    ])
     const cancel = (reportId: string) =>
       server.call(program, 'reports_send', {
         ...{ action: 'cancel', reportId, deliveryId: planned.deliveryId },
@@ -404,6 +407,22 @@ await test('a report is mailed once, after a confirmation and to allowed address
     const { status, body } = await send({ reportId: draft, recipients })
     assert.deepEqual([status, body.fields], [400, [{ path: 'reportId', issue: 'still_a_draft' }]])
   })
+  await suite.test('repeating a refused confirmation returns the original refusal', async () => {
+    await purchases(t, Date.parse(october.period.from) + day).rankings()
+    const view = await server.call(program, 'reports_get', { reportId: id, view: 'content' })
+    assert.equal(view.status, 200)
+    assert.doesNotMatch(view.text, /Das Wichtigste/)
+    const { confirm } = await sending({ recipients })
+    assert.ok(confirm)
+    const before = await mails(t)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { status, body } = await send({ recipients, confirm })
+      assert.deepEqual([status, body.error], [403, 'not_shared'])
+    }
+    const history = await reportDelivery.deliveries(t.app, manager, a, id)
+    assert.equal(history.items.filter((item) => item.failure === 'not_shared').length, 1)
+    assert.equal(await mails(t), before)
+  })
 })
 
 await test('the address of a link is shown once and never recorded', async () => {
@@ -424,6 +443,10 @@ await test('the address of a link is shown once and never recorded', async () =>
   const links = await server.call(program, 'reports_get', { reportId: id, view: 'links' })
   assert.ok(!links.text.includes(secret))
   assert.equal((links.body.data as { items: { views: number }[] }).items[0]?.views, 1)
+  await setSetupModules(t, t.fixture.owner, ['reports'])
+  await assert.rejects(opened(), fails('not_found'))
+  await setSetupModules(t, t.fixture.owner, [])
+  assert.equal((await opened()).state, 'ready')
   const { rows } = await t.admin.query<{ row: string }>(
     'SELECT to_jsonb(g)::text AS row FROM app.grant_call g',
   )

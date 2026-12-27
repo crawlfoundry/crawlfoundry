@@ -31,7 +31,7 @@ export type AiBody = z.infer<typeof AiBody>
 export type CheckResults = {
   links: BacklinkCheck
   mentions: { report: StoredAnswers; domain: string; topic: string }
-  brand: BrandAnswers
+  brand: BrandAnswers & { missingUncharged?: true }
   prompt: { answers: LiveAnswer[]; question: string; brand: string | null; domain: string | null }
 }
 export type CheckResult = { [K in CheckKind]: { kind: K; data: CheckResults[K] } }[CheckKind]
@@ -49,7 +49,7 @@ const once = <T>(rows: T[], key: (row: T) => string) => [
 ]
 
 type Stored = Pick<CheckPage, 'module' | 'page' | 'day' | 'total' | 'body'>
-type Asked = Pick<CheckEntry, 'kind' | 'domain' | 'asked'>
+type Asked = Pick<CheckEntry, 'kind' | 'domain' | 'asked'> & Partial<Pick<CheckEntry, 'cost'>>
 
 // Null when the part every view needs is missing: nothing arrived yet, or the raw rows
 // left after 183 days. The frame says which of the two it is.
@@ -91,8 +91,10 @@ export function checkResult(check: Asked, pages: readonly Stored[]): CheckResult
     .parse({ brand, questions, facts })
   const judgement = bodies('brandJudgement')[0]
   const mood = bodies('webMood')[0]
-  const data: BrandAnswers = {
+  const data: CheckResults['brand'] = {
     ...asked,
+    ...(check.cost?.missingUncharged && { missingUncharged: true as const }),
+    engines: AiCheck.options[1].shape.engines.optional().parse(check.asked.engines),
     domain: check.domain,
     answers: {
       known: answers(brandPages.known),
@@ -137,8 +139,8 @@ function links(
     return { rows, total: Math.max(part.total ?? 0, rows.length) }
   }
   const totals = report('linkTotals')?.rows[0]
-  if (!domain || !totals) return null
   const days = pages.filter((page) => page.body !== null).map((page) => page.day)
+  if (!domain || !days.length) return null
   return {
     kind: 'links',
     data: {

@@ -1,34 +1,29 @@
 import { useState } from 'react'
-import { Button, CardEmpty, Notice, Table } from '@crawlfoundry/ui'
+import { Button, CardEmpty, Loading, Notice, Table } from '@crawlfoundry/ui'
 import { platformHosts, poolHost, poolLimit } from '@crawlfoundry/contracts/competitors'
 import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
-import { usePoolMembers } from './competitor-pool.tsx'
+import { errorLabel } from './api.ts'
+import { LoadProblem } from './evidence.tsx'
+import { useHiddenHosts, usePoolMembers } from './competitor-pool.tsx'
 import { CompetitorPool } from './competitor-pool.tsx'
-import {
-  keywordGapRows,
-  rivalRows,
-  shortHost,
-  type KeywordGap,
-  type Line,
-  type Side,
-} from './competitors-data.ts'
-import { Mark, Meter } from './competitors-chart.tsx'
-import { Card, DomainName, FetchButton, type Shared } from './competitors-parts.tsx'
+import { rivalRows, type KeywordGap, type Line, type Side } from './competitors-data.ts'
+import { Meter } from './competitors-chart.tsx'
+import { useGapSummary, Card, DomainName, FetchButton, type Shared } from './competitors-parts.tsx'
 import { boughtOn } from './supplier-reading.ts'
 import { OriginFigure } from './supplier-value.tsx'
 
 // Market views of the analysis: keyword gaps, organic competitors as pool
 // suggestions and the compact hint where only the own measurement could answer.
 
-function gapLines(shared: Shared, domain: string | undefined, rivals: Side[]): Line[] {
+export function gapLines(shared: Shared, domain: string | undefined, rivals: Side[]): Line[] {
   return domain
     ? rivals
-        .filter((s) => !shared.keywordGaps.has(s.host))
+        .filter((s) => shared.due({ domain, module: 'gap', rival: s.host }))
         .map((s) => ({ domain, module: 'gap', rival: s.host }))
     : []
 }
-function newestGap(gaps: Map<string, { date: string; report: KeywordGap }>) {
+export function newestGap(gaps: Map<string, { date: string; report: KeywordGap }>) {
   return [...gaps.values()]
     .map((g) => g.date)
     .sort()
@@ -38,7 +33,7 @@ function newestGap(gaps: Map<string, { date: string; report: KeywordGap }>) {
 // Overview card without the own measurement: how many keywords each rival has that you lack.
 export function KeywordGapCard({ shared }: { shared: Shared }) {
   const { t, locale } = usePage()
-  const { fmt } = shared
+  const summary = useGapSummary(shared)
   const rivals = shared.sides.slice(1)
   const lines = gapLines(shared, shared.gapDomain, rivals)
   const counts = rivals.map((side) => {
@@ -46,11 +41,10 @@ export function KeywordGapCard({ shared }: { shared: Shared }) {
     return {
       side,
       gap,
-      count: gap?.report.rows.length ?? 0,
-      traffic: gap?.report.rows.reduce((sum, row) => sum + (row.traffic ?? 0), 0) ?? 0,
+      count: gap?.total ?? gap?.report.rows.length,
     }
   })
-  const max = Math.max(1, ...counts.map((c) => c.count))
+  const max = Math.max(1, ...counts.flatMap((c) => c.count ?? []))
   const date = newestGap(shared.keywordGaps)
   return (
     <Card
@@ -86,10 +80,12 @@ export function KeywordGapCard({ shared }: { shared: Shared }) {
                 {gap ? (
                   <>
                     <td className="ca-bar-cell">
-                      <Meter parts={[{ share: count / max, color: side.color }]} />
+                      <Meter
+                        parts={[{ share: (count ?? gap.report.rows.length) / max, color: side.color }]}
+                      />
                     </td>
                     <td className="number">
-                      <b className="ca-num">{fmt.int(count)}</b>
+                      <b className="ca-num">{summary(gap)}</b>
                     </td>
                   </>
                 ) : (
@@ -111,112 +107,6 @@ export function KeywordGapCard({ shared }: { shared: Shared }) {
   )
 }
 
-// The keyword gap as a table: keywords the rivals rank for and the own website lacks.
-export function KeywordGapTable({ shared, rivals }: { shared: Shared; rivals?: Side[] }) {
-  const { t, locale } = usePage()
-  const { fmt } = shared
-  const list = rivals ?? shared.sides.slice(1)
-  const [shown, setShown] = useState(50)
-  const sideOf = new Map(list.map((side) => [side.host, side]))
-  const rows = keywordGapRows(shared.keywordGaps, [...sideOf.keys()])
-  const lines = gapLines(shared, shared.gapDomain, list)
-  const date = newestGap(shared.keywordGaps)
-  const fetched = list.filter((s) => shared.keywordGaps.has(s.host)).length
-  return (
-    <section className="panel ca-table-card ca-keyword-gap">
-      <header className="panel-title ca-toolbar">
-        <h2>{t('caKeywordGap')}</h2>
-        <span className="ca-note">
-          {date
-            ? t('caKeywordGapNote', {
-                count: fmt.int(rows.length),
-                date: t('caAsOf', { date: formatDay(date, locale, false) }),
-              })
-            : t('caKeywordGapIntro')}
-        </span>
-        <span className="ca-grow" />
-        {lines.length > 0 && (
-          <FetchButton
-            shared={shared}
-            lines={lines}
-            domain={t('caKeywordGap')}
-            label={fetched ? t('caLinkGapMore', { count: lines.length }) : t('caKeywordGapFetch')}
-          />
-        )}
-      </header>
-      {rows.length ? (
-        <div className="ca-scroll">
-          <Table caption={t('caKeywordGap')}>
-            <thead>
-              <tr>
-                <th scope="col">{t('caKeyword')}</th>
-                <th scope="col" className="number">
-                  {t('caVolume')}
-                </th>
-                <th scope="col">{t('caRankedBy')}</th>
-                <th scope="col" className="number">
-                  {t('caTrafficMonth')}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.slice(0, shown).map((row) => (
-                <tr key={row.phrase}>
-                  <th scope="row">
-                    <bdi>{row.phrase}</bdi>
-                  </th>
-                  <td className="number">
-                    <OriginFigure field="volume" source={boughtOn(row.volumeDay)}>
-                      {fmt.int(row.volume)}
-                    </OriginFigure>
-                  </td>
-                  <td>
-                    <span className="ca-marks">
-                      {row.rivals.map(({ host, position }) => (
-                        <span key={host} title={host} className="ca-mark-chip">
-                          <Mark side={sideOf.get(host)!} />
-                          {shortHost(host)} · {position}
-                        </span>
-                      ))}
-                    </span>
-                  </td>
-                  <td className="number">{fmt.big(row.traffic)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </div>
-      ) : (
-        <div className="ca-pad">
-          <Notice
-            icon="search"
-            title={t(date ? 'caKeywordGapEmpty' : 'caKeywordGapNone')}
-            description={t('caKeywordGapHint')}
-          />
-        </div>
-      )}
-      {rows.length > shown && (
-        <footer className="ca-card-foot">
-          <span className="ca-legend">
-            <span>
-              {t('caLinkGapFoot', {
-                shown: fmt.int(shown),
-                total: fmt.int(rows.length),
-                fetched: fmt.int(fetched),
-                rivals: fmt.int(list.length),
-              })}
-            </span>
-            <span className="ca-grow" />
-            <Button variant="ghost" onClick={() => setShown((n) => n + 50)}>
-              {t('more')}
-            </Button>
-          </span>
-        </footer>
-      )}
-    </section>
-  )
-}
-
 // Duel without own measurement: keywords of B the left side lacks.
 export function DuelKeywordGap({
   shared,
@@ -233,6 +123,8 @@ export function DuelKeywordGap({
 }) {
   const { t, locale } = usePage()
   const { fmt } = shared
+  const summary = useGapSummary(shared)
+  if (shared.gapProblem) return <Card title={t('caKeywordGap')}>{shared.gapProblem}</Card>
   const gap = shared.keywordGaps.get(B.host)
   const rows = (gap?.report.rows ?? [])
     .toSorted((x, y) => (y.stats?.volume ?? 0) - (x.stats?.volume ?? 0) || x.position - y.position)
@@ -250,7 +142,9 @@ export function DuelKeywordGap({
         <span className="ca-legend">
           {gap && (
             <span>
-              {t('caKeywordGapDuelFoot', { count: fmt.int(gap.report.rows.length), name: nameA })}
+              {gap.partial
+                ? summary(gap)
+                : t('caKeywordGapDuelFoot', { count: summary(gap), name: nameA })}
             </span>
           )}
           <span className="ca-grow" />
@@ -336,6 +230,8 @@ export function EmptyPool({ shared, changed }: { shared: Shared; changed: () => 
   const { t } = usePage()
   const own = shared.sides[0]!
   const members = usePoolMembers()
+  const hidden = useHiddenHosts()
+  const [problem, setProblem] = useState<{ domain: string; error: unknown }>()
   const [busy, setBusy] = useState<string>()
   const rivals = rivalRows(shared.figures.get(own.host))
     .filter((row) => {
@@ -344,6 +240,7 @@ export function EmptyPool({ shared, changed }: { shared: Shared; changed: () => 
         host !== own.host &&
         !host.endsWith('.' + own.host) &&
         !members.hosts.has(host) &&
+        !hidden.data?.has(host) &&
         !platformHosts.some((p) => host === p || host.endsWith('.' + p))
       )
     })
@@ -373,7 +270,11 @@ export function EmptyPool({ shared, changed }: { shared: Shared; changed: () => 
             </span>
           }
         >
-          {rivals.length ? (
+          {hidden.isError ? (
+            <LoadProblem query={hidden} />
+          ) : !hidden.data ? (
+            <Loading label={t('loading')} />
+          ) : rivals.length ? (
             <div className="ca-mini">
               <Table caption={t('caSuggestTitle')}>
                 <thead>
@@ -412,16 +313,25 @@ export function EmptyPool({ shared, changed }: { shared: Shared; changed: () => 
                             disabled={!!busy || members.full}
                             aria-label={t('caAddDomain', { domain: row.domain })}
                             onClick={() => {
+                              setProblem(undefined)
                               setBusy(row.domain)
                               members
                                 .confirm(row.domain, 'analysis')
                                 .then(changed)
-                                .catch(() => undefined)
+                                .catch((error: unknown) => setProblem({ domain: row.domain, error }))
                                 .finally(() => setBusy(undefined))
                             }}
                           >
                             {t('caAdd')}
                           </Button>
+                        )}
+                        {problem?.domain === row.domain && (
+                          <Notice
+                            alert
+                            tone="red"
+                            title={t(errorLabel(problem.error))}
+                            action={<Button onClick={() => setProblem(undefined)}>{t('close')}</Button>}
+                          />
                         )}
                       </td>
                     </tr>

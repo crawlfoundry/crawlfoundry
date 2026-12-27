@@ -243,6 +243,7 @@ export async function assemble(tx: Tx, raw: Raw, window: Window, readAt: number)
       ...(ranks && { ranks }),
       ...(raw.rival && {
         rival: {
+          id: raw.rival.id,
           domain: raw.rival.domain,
           market: raw.rival.market,
           language: raw.rival.language,
@@ -273,7 +274,10 @@ export async function assemble(tx: Tx, raw: Raw, window: Window, readAt: number)
           ),
         },
       }),
-      local: raw.areas,
+      local: Array.isArray(raw.areas) ? [] : raw.areas.rows,
+      ...(!Array.isArray(raw.areas) && {
+        localTotals: { total: raw.areas.total, points: raw.areas.points, top: raw.areas.top },
+      }),
       impact: { workspaceId, measurements: raw.impact },
       work: raw.work.map((task) => ({ ...task, workspaceId, state: taskState(task) })) as Tasks,
     },

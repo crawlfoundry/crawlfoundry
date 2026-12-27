@@ -28,6 +28,7 @@ import {
   sharedReports,
   modules,
   StorageError,
+  providerSettings,
   visibilityApp,
   visibilityRuns,
   type Database,
@@ -41,6 +42,7 @@ import { checkLinkSchedule, type MarketLookup } from './automation-links.ts'
 import { checkEven, computeNextRunAt, monthWindowMs, scheduleEndsAt } from './automation-schedule.ts'
 import { agreeVisibility, type VisibilityLookup } from './automation-visibility.ts'
 import { automationViews, organizationScopes } from './automation-views.ts'
+import { measurementRefresh } from './providers/provider-model-lists.ts'
 import { requireOperator } from './installation.ts'
 import { moduleCommand } from './modules.ts'
 import type { VisibilityService } from './visibility-runs.ts'
@@ -185,6 +187,15 @@ function scheduleTiming(
       ? computeNextRunAt(rhythm, Math.max(now, notBefore), true)
       : (existing?.nextRunAt ?? null)
   return { rhythm, state, nextRunAt, ...monthWindowMs(now, rhythm.timezone) }
+}
+
+// Prices are asked outside the transaction, then the run starts again.
+class StalePrices extends Error {
+  readonly items: Awaited<ReturnType<typeof providerSettings.staleMeasurements>>
+  constructor(items: StalePrices['items']) {
+    super('stale prices')
+    this.items = items
+  }
 }
 
 export type PriceLookups = {
@@ -509,8 +520,15 @@ function scheduleCommands(
     workspaceId: WorkspaceId,
     scheduleId: ScheduleId,
   ): Promise<AutomationRunRecord> {
-    const run = (second: boolean) =>
+    const slot = Date.now()
+    type Refreshed = Awaited<ReturnType<ReturnType<typeof measurementRefresh>>>
+    const run = (second: boolean, refreshed?: Refreshed) =>
       purchaseCommand(actor, workspaceId, scheduleId, async (tx, scope, existing, queue) => {
+        if (refreshed) await refreshed(tx)
+        else if (existing.toolKind === 'visibility') {
+          const stale = await providerSettings.staleMeasurements(tx, scheduleId, slot)
+          if (stale.length) throw new StalePrices(stale)
+        }
         const n = Date.now()
         const claim = await runSlot(tx, queue, existing, n, n, scope, getRates, getMarket, second)
         if (claim.decision === 'deferred') throw new Fault('unavailable')
@@ -529,11 +547,19 @@ function scheduleCommands(
         if (!receipt) throw new Fault('conflict')
         return receipt
       })
+    const start = async (refreshed?: Refreshed) => {
+      try {
+        return await run(true, refreshed)
+      } catch (error) {
+        if (!(error instanceof SecondNotCovered)) throw error
+        return run(false, refreshed)
+      }
+    }
     try {
-      return await run(true)
+      return await start()
     } catch (error) {
-      if (!(error instanceof SecondNotCovered)) throw error
-      return run(false)
+      if (!(error instanceof StalePrices)) throw error
+      return start(await measurementRefresh()(scheduleId, slot, error.items))
     }
   }
   return { createSchedule, updateSchedule, pauseSchedule, resumeSchedule, deleteSchedule, runNow }

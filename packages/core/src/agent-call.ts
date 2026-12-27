@@ -9,6 +9,7 @@ import {
   runCents,
   usageUsd,
   type ChatOutcome,
+  type ChatRefusal,
   type ChatRequest,
   type ChatModel,
   type RunPrice,
@@ -69,6 +70,7 @@ export type RunCall = {
   renew(): Promise<boolean>
 }
 type Call = RunCall & {
+  retryBusy?: boolean
   authorizeClose?: (ref: string) => Promise<boolean>
   round: number
   request: ChatRequest
@@ -94,7 +96,8 @@ type Result =
   | 'unknown'
   | 'stopped'
   | 'budget'
-  | 'provider_limit'
+  | ChatRefusal
+  | 'key_limit'
   | 'no_model'
 
 // From provider reservation until a confirmed receipt, exceptions are ambiguous.
@@ -122,7 +125,7 @@ export async function meteredCall(call: Call): Promise<Result> {
   if (metered !== 'ok') {
     budget.settle(hold, 0)
     if (metered === 'stopped') return 'stopped'
-    return metered === 'limit' ? 'provider_limit' : 'no_model'
+    return metered === 'limit' ? 'key_limit' : 'no_model'
   }
 
   let stopped = false
@@ -160,7 +163,10 @@ export async function meteredCall(call: Call): Promise<Result> {
     if (!(await meter.settle(ref, actual))) return 'unknown'
     const cost = budget.settle(hold, charge)
     if (lost) throw new StaleLease()
-    return stopped ? 'stopped' : { outcome, cost }
+    if (stopped) return 'stopped'
+    if (!outcome.ok && outcome.reason && !(call.retryBusy && outcome.reason === 'provider_busy'))
+      return outcome.reason
+    return { outcome, cost }
   } catch (error) {
     if (error instanceof StaleLease && lost) throw error
     return 'unknown'

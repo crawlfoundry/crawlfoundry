@@ -1,3 +1,4 @@
+import { TextConsent, TextPreview } from './connect-installation.ts'
 import { z } from 'zod'
 import { PackageId, Revision, WorkspaceId } from './access.ts'
 import { ModelSelection } from './agent-model-catalog.ts'
@@ -70,6 +71,7 @@ export const CompanyState = z.strictObject({
         category: Note.shape.category.unwrap(),
         chamber: Note.shape.chamber.unwrap().or(z.literal('unknown')),
         origin: Note.shape.origin,
+        content: z.string().max(8000).optional(),
       }),
     )
     .max(50),
@@ -199,7 +201,9 @@ export const CompanyBriefQuery = z.strictObject({ selection: ModelSelection.null
 export type CompanyBriefQuery = z.infer<typeof CompanyBriefQuery>
 // What the calls for this website cost so far, in EUR cents rounded up. Not exact
 // while one of them has no reliable amount. Null when nothing was paid.
-const BriefPaid = z.strictObject({ cents: z.int().nonnegative(), exact: z.boolean() }).nullable()
+const BriefPaid = z
+  .strictObject({ cents: z.int().nonnegative(), exact: z.boolean(), open: z.literal(true).optional() })
+  .nullable()
 export type BriefPaid = z.infer<typeof BriefPaid>
 export const CompanyBrief = z.strictObject({
   workspaceId: WorkspaceId,
@@ -210,6 +214,7 @@ export const CompanyBrief = z.strictObject({
   offer: z
     .strictObject({
       maximumCents: z.int().positive(),
+      connect: TextPreview.optional(),
       // The site audit holds enough to read.
       stored: z.boolean(),
       automatic: z.boolean(),
@@ -225,6 +230,7 @@ export type CompanyBrief = z.infer<typeof CompanyBrief>
 // POST /api/v1/workspaces/{id}/company/brief/text. One paid call at most.
 export const WriteCompanyBrief = z
   .strictObject({
+    connect: TextConsent.optional(),
     selection: ModelSelection,
     language: z.enum(['de', 'en']),
     // The price the person saw. A higher one is refused.
@@ -244,7 +250,7 @@ export type WriteCompanyBrief = z.infer<typeof WriteCompanyBrief>
 export const CompanyBriefText = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), text: z.string().max(briefLength), paid: BriefPaid }),
   // little: nothing useful found. unreachable: the address gave no page.
-  z.strictObject({ status: z.enum(['little', 'unreachable', 'failed']), paid: BriefPaid }),
+  z.strictObject({ status: z.enum(['open', 'little', 'unreachable', 'failed']), paid: BriefPaid }),
 ])
 export type CompanyBriefText = z.infer<typeof CompanyBriefText>
 // POST /api/v1/workspaces/{id}/company/profile. Exactly the text the person saw

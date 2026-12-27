@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { SearchLinkImport, SearchLinkReceipt } from '@crawlfoundry/contracts/backlinks'
 import { Button, Dialog, Field, FileField, Icon, Loading, Table } from '@crawlfoundry/ui'
+import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { Mark, OriginMarks } from './backlinks-charts.tsx'
@@ -36,17 +37,18 @@ export function SearchImport({ close, done }: { close: () => void; done: () => v
   const api = useBacklinks()
   const command = useCommand('backlinks-import')
   const [files, setFiles] = useState<Partial<Record<SearchFileKind, SearchFile>>>({})
+  const [oversized, setOversized] = useState<string[]>([])
   const [unknown, setUnknown] = useState<string[]>([])
   const [date, setDate] = useState(today())
   const [touched, setTouched] = useState(false)
-  const [preview, setPreview] = useState<SearchLinkReceipt | 'loading' | 'failed'>()
+  const [preview, setPreview] = useState<SearchLinkReceipt | 'loading' | 'failed' | 'trashed'>()
   const [over, setOver] = useState(false)
   const chosen = Object.values(files)
   const mismatch = chosen.some((f) => f.site === 'mismatch')
   const matched = chosen.some((f) => f.site === 'match')
   const validDay = /^\d{4}-\d{2}-\d{2}$/u.test(date) && date <= today()
   const body = useMemo(() => payload(files, date, true), [files, date])
-  const ready = chosen.some((f) => f.rows.length > 0) && validDay && !mismatch
+  const ready = chosen.length > 0 && chosen.every((f) => f.rows.length > 0) && validDay && !mismatch
   useEffect(() => {
     if (!ready) return setPreview(undefined)
     let live = true
@@ -54,13 +56,18 @@ export function SearchImport({ close, done }: { close: () => void; done: () => v
     api
       .importSearch(body)
       .then((value) => live && setPreview(value))
-      .catch(() => live && setPreview('failed'))
+      .catch(
+        (error) =>
+          live &&
+          setPreview(error instanceof RequestError && error.code === 'conflict' ? 'trashed' : 'failed'),
+      )
     return () => {
       live = false
     }
   }, [ready, body, api])
   async function take(list: File[]) {
-    const { found, unknown: rest } = await readSearchFiles(list, site.domain)
+    const { found, unknown: rest, oversized } = await readSearchFiles(list, site.domain)
+    setOversized(oversized)
     setUnknown(rest)
     if (!found.length) return
     const next = { ...files }
@@ -71,11 +78,6 @@ export function SearchImport({ close, done }: { close: () => void; done: () => v
   }
   const pick = (list: File[]) => {
     take(list).catch(() => setUnknown(list.map((f) => f.name)))
-  }
-  const counts = {
-    domains: new Set([...(files.sites?.kind === 'sites' ? files.sites.rows.map((r) => r.domain) : [])])
-      .size,
-    links: files.links?.rows.length ?? 0,
   }
   const result = preview && typeof preview === 'object' ? preview : undefined
   const help = 'https://search.google.com/search-console/links?resource_id=sc-domain%3A' + site.domain
@@ -121,6 +123,7 @@ export function SearchImport({ close, done }: { close: () => void; done: () => v
                     <span className="bl2-state new">
                       <Mark kind="active" />
                       {t('b3Rows', { count: number(file.rows.length, locale) })}
+                      {t('b3Skipped', { count: number(file.skipped, locale) })}
                     </span>
                   ) : (
                     <span className="bl2-state active">{t('b3Missing')}</span>
@@ -156,6 +159,11 @@ export function SearchImport({ close, done }: { close: () => void; done: () => v
             )
           })}
         </div>
+        {oversized.length > 0 && (
+          <p className="bl3-warn" role="alert">
+            <Mark kind="lost" /> {t('b3Oversized', { names: oversized.join(', ') })}
+          </p>
+        )}
         {unknown.length > 0 && (
           <p className="bl3-warn" role="alert">
             <Mark kind="lost" /> {t('b3UnknownFiles', { names: unknown.join(', ') })}
@@ -194,8 +202,10 @@ export function SearchImport({ close, done }: { close: () => void; done: () => v
           </div>
           <div>
             <span className="sub">{t('b3Found')}</span>
-            <strong>{t('b3FoundDomains', { count: result?.domains ?? counts.domains })}</strong>
-            <span className="sub">{t('b3FoundLinks', { count: counts.links })}</span>
+            <strong>{result ? t('b3FoundDomains', { count: result.domains }) : '–'}</strong>
+            <span className="sub">
+              {result?.links === undefined ? '–' : t('b3FoundLinks', { count: result.links })}
+            </span>
           </div>
           <div>
             <span className="sub">{t('b3AfterMerge')}</span>
@@ -260,6 +270,7 @@ export function SearchImport({ close, done }: { close: () => void; done: () => v
             </Table>
           </div>
         )}
+        {preview === 'trashed' && <p className="bl3-warn">{t('b3Trashed')}</p>}
         {preview === 'failed' && <p className="bl3-warn">{t('b3PreviewFailed')}</p>}
         <footer className="bl3-import-foot">
           <span className="sub">

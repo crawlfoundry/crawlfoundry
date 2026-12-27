@@ -17,6 +17,8 @@ Answers through the interface of a provider can differ from those in its app.
 
 ## Read the results
 
+The timeline marks changes to questions, assistants and models. Related questions on Google appear with the answer and do not count as searches by an assistant.
+
 - **Overview**: In how many answers you are mentioned and linked, your best rank, the trend against your competitors, wins and losses, topics and sources. The choice at the top or a click on an assistant shows everything for this one only.
 - **Questions**: Every question with its result per assistant. A click opens the answer beside it in its own words, with brands highlighted, sources, searches and history. The list stays, and after closing it has its whole width again.
 - **Topics** and **Sources**: see below.
@@ -36,6 +38,8 @@ Where an answer is missing, the reason stands there. **Try again** asks only for
 The prompt explorer uses the same [checks](tools.md) as the other tools and needs the access to SEO data. It does not ask models you connected yourself, a local model or data bought through Crawl Foundry with your own installation. For those, measure the question under **AI visibility**. Questions from the previous explorer stay readable below the form.
 
 ## Measure all questions on a schedule
+
+Changing the time preserves all selected weekdays or the saved day of the month.
 
 One schedule per website covers all tracked questions and all chosen assistants. Only people who manage the website can create, change or pause it. Measuring by hand also works with the right to edit.
 
@@ -61,13 +65,17 @@ You can also ask the apps of ChatGPT and Gemini. You then see what people read t
 - The questions are ordered together and the answers arrive later, usually within one hour. Answers you measure by hand or ask for again are ordered right away and therefore cost twice as much as in the schedule.
 - **Ordered** in a measurement means that a question is on its way. **Waiting** means that it was not sent yet and costs nothing so far. Waiting questions end after six hours.
 - After twelve hours an ordered question counts as **Unresolved**. It is never ordered twice. The maximum stays reserved for at most 24 hours after sending. A late answer is still accepted, for up to 30 days.
-- An ordered answer is charged even if the app returns no text. The measurement then says so, and asking again is charged anew.
+- A valid answer without text is charged once. Confirming the same order again costs nothing. Asking the question again starts a new purchase. An unreadable answer costs no balance. If you use your own account, the supplier may still charge you.
 - The Gemini app is not confirmed for German yet and cannot be chosen while a tracked question is in German.
 - If another account would order the answers, they rest until you confirm the schedule again. The other providers go on.
 
 The apps are not available in the prompt explorer and for data bought through Crawl Foundry with your own installation.
 
 ## Pages AI cites
+
+When you enter a link by hand, `https://garten.example` points to the homepage, just like `https://garten.example/`. This also applies to older entries.
+
+When Google identifies only the website, it counts as a source with an unknown page. Older measurements may show fewer sources. Affected comparisons across this change show no gain or loss.
 
 **AI visibility → Sources** lists the pages and websites that the answers of the last measurement link to. You see how many answers link to you, to your competitors and to others, and how that develops.
 
@@ -103,7 +111,11 @@ The trend has one point for each measurement. A measurement is a run of the sche
 
 ## Supported models
 
-The first permitted model of a provider answers. Claude and Perplexity answer through OpenRouter, because their own interfaces give no reliable maximum for an answer with web search. If no maximum can be calculated for a model, it is not offered. Crawl Foundry never switches to another one by itself.
+The first permitted model answers. The table shows the built-in choices. The [weekly list](providers.md#models-for-ai-visibility) adds models with a reliable price ceiling. Perplexity uses OpenRouter. With both accounts connected, a newly listed direct Claude model uses your Anthropic account.
+
+The maximum covers the most expensive price tier and search fees. Each request uses the provider and tariff on its receipt. A schedule can use a different endpoint if the model and data retention stay the same. Equal or lower maximum prices need no new approval. The run reserves only what it needs within your confirmed limits per answer, per run, per calendar month and overall. A higher maximum per answer or a change of model or retention pauses the schedule. You can review and confirm the new maximum. Older single plans through OpenRouter also continue with the same account and model within the approved price.
+
+When a price is more than 14 days old, Crawl Foundry checks public prices once per provider for all schedules due together. If that fails, models with a fixed fallback price can still run within your limits. Without a valid price, the run stops before any charge and tries again automatically at the next check.
 
 | Provider      | Models                                                                           | Web search                         |
 | ------------- | -------------------------------------------------------------------------------- | ---------------------------------- |

@@ -67,6 +67,8 @@ export function visibilityBatches(db: Database, registry: Registry, measure: Mea
         provider: o.provider,
         model: o.model,
         profile: o.profile,
+        scheduleProfile: registry.scheduleProfile(o),
+        tariffAt: registry.tariffAt(o),
         priceVersion: o.priceVersion,
         eurPerUsd: o.eurPerUsd,
         maximumUsd: o.maximumUsd,

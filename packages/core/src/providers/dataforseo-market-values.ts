@@ -41,7 +41,7 @@ const decimal = z.union([z.string(), z.number().transform(String)]).nullish()
 const optional = <T extends z.ZodType>(schema: T) => schema.nullish().catch(null)
 const count = optional(z.number().min(0).max(1e12))
 const rankScale = optional(z.number().min(0).max(1000))
-const strength = optional(
+export const strength = optional(
   z.object({
     backlinks: count,
     referring_domains: count,
@@ -94,7 +94,11 @@ const ranked = z.object({
 
 // One decimal keeps supplier averages readable and the stored document small.
 const tenth = (value: number) => Math.round(value * 10) / 10
-function linkStrength(raw: z.infer<typeof strength>, rank?: number | null, domainRank?: number | null) {
+export function linkStrength(
+  raw: z.infer<typeof strength>,
+  rank?: number | null,
+  domainRank?: number | null,
+) {
   if (raw?.backlinks == null || raw.referring_domains == null) return undefined
   const page = rank ?? raw.rank
   const site = domainRank ?? raw.main_domain_rank

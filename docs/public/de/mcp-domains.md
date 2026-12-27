@@ -23,6 +23,8 @@ Traffic und sein Wert sind Schätzungen. Eine Antwort nennt den Tag ihrer Daten 
 
 `domains_get` mit `history` zeigt den Jahresvergleich, `domains_history` mit `changes` die Änderungen zwischen zwei Tagen.
 
+Für Rankings fragen wir bis zu 18 volle Monate an. Die Preisvorschau berücksichtigt bereits vorhandene Monate und die Grenze des Anbieters. Kürzere Verläufe kannst du weiter lesen.
+
 Ohne `domain` meint ein Werkzeug die Website selbst. Ohne `market` und `language` gelten Land und Sprache der Website. Gib beide an oder keines.
 
 ## Verschiedene Zahlen für dasselbe

@@ -9,6 +9,7 @@ import {
 import { Button, Check, Dialog, Icon, Loading, Notice, StepDialog } from '@crawlfoundry/ui'
 import type { z } from 'zod'
 import { usePage } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import { isLimit, LimitNotice } from './backlinks-limit.tsx'
 import { longDay, shortDay, useBacklinks, type BacklinkTarget } from './backlinks-state.ts'
 import { useCommand } from './feature-state.tsx'
@@ -228,6 +229,7 @@ function PackageRow({
           }
         >
           {stand}
+          {!running && !date && !unavailable && <MarketLink issue={failed?.failure} />}
         </span>
       </div>
       <b className={'bl2-num' + (free && !shut ? ' good' : '')}>

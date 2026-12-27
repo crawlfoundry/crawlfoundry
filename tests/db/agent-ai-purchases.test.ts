@@ -332,8 +332,11 @@ await test('a program checks one new question for its website', async (suite) =>
   }
   const price = async (input: object = wish) =>
     t.data(PurchasePreview, await t.send(program, checkPath, input))
-  await suite.test('confirmed twice it is asked once and belongs to the website', async () => {
+  await suite.test('confirmed twice it is asked once and belongs to the website', async (part) => {
     const offer = await price()
+    // A different preview fingerprint must still match the running question.
+    const second = await price({ ...wish, fresh: true })
+    assert.equal(second.state, 'ready')
     assert.partialDeepStrictEqual(offer, {
       ...{ kind: 'ai_visibility.check', state: 'ready', payer: 'wallet', supplierUsd: null },
       items: [
@@ -344,6 +347,13 @@ await test('a program checks one new question for its website', async (suite) =>
     const bought = await t.confirm(program, offer.previewId)
     assert.deepEqual([bought.state, bought.runs.length], ['accepted', 1])
     assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+    await part.test('another preview of the running question reports already bought', async () => {
+      const late = await t.send(program, '/purchases', { previewId: second.previewId })
+      assert.deepEqual(
+        [late.status, late.body.error, late.body.reason],
+        [409, 'conflict', 'already_bought'],
+      )
+    })
     assert.partialDeepStrictEqual(await price(), { state: 'nothing_to_buy', running: bought.runs })
     await t.work()
     assert.equal(t.sent.length, 2)

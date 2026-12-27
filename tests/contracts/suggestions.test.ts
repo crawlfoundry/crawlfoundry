@@ -221,6 +221,11 @@ await test(
       const query = await suggestions.claim(worker, job)
       assert.ok(query)
       assert.deepEqual(query, input)
+      await db.query('UPDATE app.autocomplete_pace SET enabled=false')
+      assert.equal(await suggestions.authorize(worker, job), false)
+      assert.deepEqual(await ok(await owner.call(path + 'ions')), { enabled: false })
+      await expectProblem(await owner.call(path, input), 409)
+      await db.query('UPDATE app.autocomplete_pace SET enabled=true')
       const client = autocomplete(config, async (request) => {
         assert.equal(await suggestions.authorize(worker, job), true)
         assert.equal(new URL(request.url).searchParams.get('q'), base.phrase)

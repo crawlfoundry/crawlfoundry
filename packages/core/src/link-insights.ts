@@ -280,8 +280,8 @@ export function linkInsightService(db: Database, { file = false } = {}) {
         domain ?? (await read(actor, id, z.string(), (_, s) => Promise.resolve(marketDomain(s.domain))))
       const view = await backlinkService(db).view(actor, id, { domain: wanted, span, ...(at && { at }) })
       const strongest = sortBy(
-        view.map.map(({ domain, authority, links, first, state }) => ({
-          ...{ domain, authority, links, first, state },
+        view.map.map(({ domain, authority, links, first, state, broken }) => ({
+          ...{ domain, authority, links, first, state, broken },
         })),
         (row) => row.authority,
         true,
@@ -434,7 +434,7 @@ export function linkInsightService(db: Database, { file = false } = {}) {
         })),
       }))
     },
-    // Puts one import into the trash. A new import of the same day takes its place.
+    // Puts one import into the trash. Restore it before importing the same day again.
     removeImport(actor: Principal, id: WorkspaceId, input: LinkImportRemoval) {
       const { day } = LinkImportRemoval.parse(input)
       return moduleCommand('backlinks', db, actor, WorkspaceId.parse(id), async (tx, s) => {

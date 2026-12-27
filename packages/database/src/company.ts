@@ -1,3 +1,4 @@
+import { ModelRules, ModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import {
@@ -27,6 +28,13 @@ async function value<T extends z.ZodType>(tx: Tx, schema: T, query: ReturnType<t
 }
 export function run(tx: Tx, lease: Lease) {
   return value(tx, RunCompany, sql`data.run_company(${lease.runId},${lease.generation}::integer)`)
+}
+export function notes(tx: Tx, lease: Lease, query: string | undefined, offset: number) {
+  return value(
+    tx,
+    CompanyState.pick({ notes: true, noteTotal: true }),
+    sql`data.run_company_notes(${lease.runId},${lease.generation}::integer,${query ?? null}::text,${offset}::integer)`,
+  )
 }
 export function note(tx: Tx, lease: Lease, id: DocumentId, part: number) {
   return value(
@@ -83,6 +91,22 @@ export function decide(
 // limit, the balance in the Cloud and the operator's account count it together.
 // review: the answer to a review of Google Maps (review_answers.sql).
 export type TextSource = 'stored' | 'address' | 'document' | 'review' | 'analysis'
+const TextLink = z.strictObject({
+  grantId: z.uuid(),
+  payer: z.string(),
+  priceVersion: z.int().positive(),
+  availableCents: z.int().nonnegative(),
+  validUntil: z.int().positive(),
+  selection: ModelSelection,
+  revision: z.int().nonnegative(),
+  rules: ModelRules,
+})
+export function textLink(tx: Tx, s: Scope, source: TextSource) {
+  return value(tx, TextLink.nullable(), sql`jobs.connect_text_offer(${s.site},${source}::text)`)
+}
+export function textCurrent(db: Database, ref: string) {
+  return db.entry((tx) => value(tx, z.boolean(), sql`jobs.connect_text_current(${ref}::uuid)`))
+}
 export function briefRoom(tx: Tx, s: Scope, maximumCents: number, source: TextSource) {
   return value(
     tx,
@@ -160,6 +184,10 @@ export async function closeBriefs(db: Database) {
 const PagePurpose = z.enum(['company', 'content', 'import', 'brand'])
 export type PagePurpose = z.infer<typeof PagePurpose>
 const PageWords = z.strictObject({
+  lang: z
+    .string()
+    .regex(/^[a-z]{2,3}$/)
+    .optional(),
   url: z.string(),
   title: z.string(),
   description: z.string(),

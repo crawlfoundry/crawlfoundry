@@ -10,7 +10,7 @@ import type {
   ModelState,
   ModelTier,
 } from '@crawlfoundry/contracts/agent-model-catalog'
-import { orderable } from '@crawlfoundry/contracts/agent-model-catalog'
+import { familiarModel, orderable } from '@crawlfoundry/contracts/agent-model-catalog'
 import type {
   AgentId,
   AgentRole,
@@ -139,9 +139,8 @@ function lookup(catalog: AgentModelCatalog, model: string) {
   return retired && { entry: retired.entry, retired }
 }
 const stores = (entry: CatalogModel) => entry.storage.kind !== 'none'
-// Models with storage somebody chose knowingly. Automatic never contains any.
-const acceptedBy = (selection: ModelSelection) =>
-  selection.policy === 'chosen' ? (selection.stored ?? []) : []
+// Models with storage somebody chose knowingly. They count for a fixed model only.
+export const acceptedBy = (selection: ModelSelection): readonly string[] => selection.stored ?? []
 // With `accepted` the state says whether a run may start, not only the offer.
 export function modelState(
   catalog: AgentModelCatalog,
@@ -162,6 +161,10 @@ export function modelState(
   return found.retired ? 'superseded' : 'offered'
 }
 
+export function catalogAge(checkedAt: number | null, now = Date.now()) {
+  return { checkedAt, stale: checkedAt !== null && now - checkedAt >= 3 * 86_400_000 }
+}
+
 const tierOrder: Record<ModelTier, number> = { strong: 0, balanced: 1, cheap: 2 }
 const makerOrder = ['Anthropic', 'OpenAI', 'Google', 'DeepSeek', 'Mistral']
 const makerRank = (maker: string) => makerOrder.indexOf(maker) + 1 || makerOrder.length + 1
@@ -175,14 +178,16 @@ function placeOf({ hosts }: CatalogModel): ModelOption['place'] {
     complete: named || hosts.every((h) => h.country),
   }
 }
-// What a person sees: everything on offer plus whatever is still in use.
+// What a person sees: everything on offer plus whatever is still in use. With the selection
+// of an organization the state of its own models says whether they may start.
 export function modelOptions(
   catalog: AgentModelCatalog,
   sale: ModelSale,
   used: readonly string[] = [],
-  selection: ModelSelection = { policy: 'auto' },
+  selection?: ModelSelection,
 ): ModelOption[] {
-  const chosen = selection.policy === 'chosen' ? selection.models : []
+  const chosen = selection?.policy === 'chosen' ? selection.models : []
+  const own = selection?.policy === 'auto' ? used : chosen
   const listed = catalog.models
     .map((m) => m.model)
     .filter(
@@ -207,10 +212,11 @@ export function modelOptions(
             catalog,
             model,
             sale,
-            chosen.includes(model) ? acceptedBy(selection) : undefined,
+            selection && own.includes(model) ? acceptedBy(selection) : undefined,
           ),
           successor: successor && orderable(modelState(catalog, successor, sale)) ? successor : null,
           storage: entry.storage,
+          ...(stores(entry) && { operators: entry.hosts.map((host) => host.name) }),
           typicalRunMilliCents: typicalRunMilliCents(entry.price, sale.eurPerUsd, sale.channel),
           place: placeOf(entry),
         },
@@ -218,6 +224,7 @@ export function modelOptions(
     })
     .sort(
       (a, b) =>
+        Number(a.state === 'superseded') - Number(b.state === 'superseded') ||
         tierOrder[a.tier] - tierOrder[b.tier] ||
         makerRank(a.maker) - makerRank(b.maker) ||
         b.typicalRunMilliCents - a.typicalRunMilliCents ||
@@ -234,8 +241,25 @@ const preference: Record<AgentRole, readonly ModelTier[]> = {
 export type PickedModel = { entry: CatalogModel; chosenBy: ChosenBy } & ModelPriceProof
 export type ModelRefusal = 'model_missing' | 'model_blocked' | 'model_price_changed'
 
+// Preserve the legacy picker result while explaining the exact rejected rule.
+export function modelBlock(
+  { catalog, rules, selection }: ModelDesk,
+  sale: Omit<ModelSale, 'rules'>,
+  policy: ModelPolicy,
+  role: AgentRole,
+  refusal: ModelRefusal,
+) {
+  const fixed = policy.policy === 'fixed' ? policy.fixedModel.model : undefined
+  const allowed = fixed && (selection.policy === 'auto' || selection.models.includes(fixed))
+  const pinned = allowed ? fixed : sale.channel === 'selfhost' && rules.byRole?.[role]
+  if (!pinned) return refusal === 'model_missing' ? 'no_model' : refusal
+  if (refusal !== 'model_blocked') return refusal
+  const state = modelState(catalog, pinned, { ...sale, rules }, allowed ? acceptedBy(selection) : [])
+  return state === 'too_expensive' || state === 'storage_changed' ? state : refusal
+}
+
 // The model and price of a new run. A fixed model is never replaced silently.
-// Automatic stays inside the selection and takes tested, orderable models only.
+// Automatic stays inside the selection and uses familiar makers only.
 // A model that stores input runs only when a person fixed it after choosing it.
 export function pickModel(input: {
   catalog: AgentModelCatalog
@@ -265,7 +289,7 @@ export function pickModel(input: {
     if (state === 'price_changed') return 'model_price_changed'
     return state === 'withdrawn' ? 'model_missing' : 'model_blocked'
   }
-  if (assigned && allowed(assigned)) {
+  if (assigned && allowed(assigned) && (byUser || familiarModel(assigned))) {
     const old = byUser ? undefined : lookup(catalog, assigned)?.entry
     const newer =
       old &&
@@ -279,9 +303,12 @@ export function pickModel(input: {
         )
         .sort((a, b) => b.createdAt - a.createdAt)[0]
     if (newer) return picked(newer.model, 'strategist')
-    if (orderable(modelState(catalog, assigned, sale, []))) return picked(assigned, 'strategist')
+    const state = modelState(catalog, assigned, sale, [])
+    if (state === 'offered' || (byUser && orderable(state))) return picked(assigned, 'strategist')
   }
-  const open = pool.filter((model) => orderable(modelState(catalog, model, sale, [])))
+  const open = pool.filter(
+    (model) => familiarModel(model) && modelState(catalog, model, sale, []) === 'offered',
+  )
   for (const tier of preference[role]) {
     const [best] = open
       .map((model) => lookup(catalog, model)!.entry)
@@ -304,7 +331,8 @@ export type ModelDesk = { catalog: AgentModelCatalog; rules: ModelRules; selecti
 export function deskModels({ catalog, selection, rules }: ModelDesk, sale: Omit<ModelSale, 'rules'>) {
   const names = selection.policy === 'chosen' ? selection.models : catalog.models.map((m) => m.model)
   return names.flatMap((model): AvailableModel[] => {
-    if (!orderable(modelState(catalog, model, { ...sale, rules }, []))) return []
+    if (!familiarModel(model) || modelState(catalog, model, { ...sale, rules }, []) !== 'offered')
+      return []
     return [
       { provider: 'crawlfoundry', model, label: lookup(catalog, model)!.entry.name, available: true },
     ]

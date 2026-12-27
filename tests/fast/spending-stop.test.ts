@@ -98,7 +98,10 @@ await test('a purchase stops at the own allowance like at a budget, and says whi
     // The first order stays, the refused one is not repeated and the third never sent.
     const competitors = supplier(code)
     const result = await buyAnalysis(analysis, competitors, active)
-    assert.deepEqual(result, { ordered: [lines[0]], blocked: own ? 'spending' : 'budget' })
+    assert.deepEqual(result, {
+      ordered: [{ ...lines[0], orderId: competitors.bought[0] }],
+      blocked: own ? 'spending' : 'budget',
+    })
     assert.equal(competitors.bought.length, 2)
 
     const missing = supplier(code)

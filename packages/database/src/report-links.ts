@@ -12,7 +12,7 @@ export async function list(tx: Tx, s: Scope, id: DocumentId) {
 }
 const Created = z.union([
   PublicLinkInfo,
-  z.strictObject({ error: z.enum(['not_found', 'invalid_request', 'limit_reached']) }),
+  z.strictObject({ error: z.enum(['not_found', 'invalid_request', 'limit_reached', 'not_shared']) }),
 ])
 export async function create(
   tx: Tx,

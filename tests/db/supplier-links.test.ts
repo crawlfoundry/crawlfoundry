@@ -35,7 +35,7 @@ async function world(t: TestSystem) {
   const stub = seRankingStub()
   const key = randomBytes(32)
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  const settings = providerSettingsService(t.app, key, providerHub(t.app, key), stub.send)
+  const settings = providerSettingsService(t.app, key, providerHub(t.app, key), stub.check)
   const worker = await t.worker()
   const hub = providerHub(worker, key)
   const runner = discoveryRunner(worker, {

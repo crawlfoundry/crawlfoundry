@@ -13,7 +13,7 @@ import type { Ranked, TrafficReport } from '@crawlfoundry/contracts/monitoring'
 import { dimensions, metrics, metricValue } from './analytics-labels.ts'
 import type { Measure } from './analytics-data.ts'
 import { usePage } from './context.ts'
-import { useSiteQuery } from './feature-state.tsx'
+import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { eventName } from './goals-data.ts'
 import type { Label } from './messages.ts'
 import { change, sortEntries } from './monitor-report-data.ts'
@@ -79,6 +79,16 @@ export function VisitorTables({
           <div key={key} className={'mv-view mv-' + key + 's'} inert={key !== view}>
             {key === 'page' ? (
               <Pages data={data} rows={page ?? []} at={search.page ?? 1} turn={turn} {...paging} />
+            ) : key === 'event' && google ? (
+              <ResultPanel query={measured.query}>
+                {({ period }) =>
+                  period ? (
+                    <Events rows={measured.rows} name={measured.name} {...paging} />
+                  ) : (
+                    <CardEmpty text={t('vsEventsMissing')} />
+                  )
+                }
+              </ResultPanel>
             ) : key === 'event' ? (
               <Events rows={events ?? []} name={measured.name} {...paging} />
             ) : (
@@ -279,17 +289,15 @@ function Origins({
 function useGoogleEvents(enabled: boolean) {
   const { t, client, search } = usePage()
   const span = periodStep(search.zeit) ?? defaultStep
-  const { data } = useSiteQuery(
-    ['goal-events', { part: 'names', span }],
-    (signal) => client.goalEvents(span, signal),
-    enabled,
-  )
+  const query = useSiteQuery(['goal-events', span], (signal) => client.goalEvents(span, signal), enabled)
+  const { data } = query
   const found = data?.events.flatMap(({ event, count, before }) =>
     count ? [{ name: event, value: count, before }] : [],
   )
   const total = found?.reduce((sum, { value }) => sum + value, 0) ?? 0
   const own = new Map(data?.events.map((row) => [row.event, row.ownLabel]))
   return {
+    query,
     rows: (found ?? []).map((row): Ranked => ({ ...row, share: (100 * row.value) / total })),
     name: enabled ? (event: string) => eventName(t, event, own.get(event)) : undefined,
   }

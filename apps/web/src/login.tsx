@@ -1,23 +1,30 @@
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Setup, type DemoProfile } from '@crawlfoundry/contracts/session'
+import { Suspense, useEffect, useState, type ComponentProps } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { DemoProfile } from '@crawlfoundry/contracts/session'
 import { FactorLogin } from '@crawlfoundry/contracts/factor'
 import { Badge, Button, Field, Loading, Notice, Select } from '@crawlfoundry/ui'
-import { api, errorLabel, RequestError } from './api.ts'
+import { api, errorLabel } from './api.ts'
 import type { Shell } from './context.ts'
-import { CodeField, EntryForm, EntryPage, Head, Password, Steps } from './entry.tsx'
+import { CodeField, EntryForm, EntryPage, Head, Password } from './entry.tsx'
 import { factorApi } from './factor-api.ts'
+import type { SetupVisitor } from './first-setup-visitor.tsx'
 import type { Label } from './messages.ts'
+import { screenModule } from './screen-module.tsx'
 import {
   audience,
   ForgotPage,
   isEmail,
+  legalLinks,
   Problem,
   SignupPage,
   Submit,
   type EntryPlace,
   type EntryProps,
 } from './signup.tsx'
+
+const Visitor = screenModule<ComponentProps<typeof SetupVisitor>>(() =>
+  import('./first-setup-visitor.tsx').then((m) => m.SetupVisitor),
+)
 
 // Every page without a session: set up, sign in, sign up, forgotten password.
 export function Login({
@@ -37,8 +44,14 @@ export function Login({
     queryFn: api.capabilities,
     retry: false,
   })
+  const queries = useQueryClient()
   const [email, setEmail] = useState('')
   const [again, setAgain] = useState(false)
+  // Without an operator every address leads to the first page of the setup.
+  const astray = !!data?.setup && !data.demo && !place.startsWith('/setup')
+  useEffect(() => {
+    if (astray) go('/setup', true)
+  }, [astray, go])
   if (!data)
     return (
       <EntryPage shell={shell} title={t('signIn')}>
@@ -67,7 +80,28 @@ export function Login({
     )
   const props = { shell, capabilities: data, email, setEmail, go, success }
   if (data.demo) return <Demo {...props} />
-  if (data.setup) return <SetupPage {...props} refresh={() => refetch()} />
+  if (data.setup)
+    return (
+      <Suspense
+        fallback={
+          <div className="entry">
+            <Loading label={t('loading')} />
+          </div>
+        }
+      >
+        <Visitor
+          t={t}
+          shell={shell}
+          account={place === '/setup/account'}
+          go={go}
+          success={() => {
+            queries.setQueryData(['capabilities'], { ...data, setup: false })
+            success('/setup')
+          }}
+          refresh={() => refetch()}
+        />
+      </Suspense>
+    )
   if (place === '/signup') return <SignupPage {...props} />
   if (place === '/forgot') return <ForgotPage {...props} />
   return <SignIn {...props} />
@@ -118,67 +152,6 @@ function Demo({ shell, success }: EntryProps) {
   )
 }
 
-// The account of the operator. The first website follows inside the app.
-function SetupPage({
-  shell,
-  capabilities,
-  email,
-  setEmail,
-  success,
-  refresh,
-}: EntryProps & { refresh: () => Promise<unknown> }) {
-  const { t } = shell
-  const [code, setCode] = useState('')
-  const [password, setPassword] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<Label>()
-  const input = Setup.safeParse({ code: code.trim(), email: email.trim(), password })
-  const submit = () => {
-    if (busy || !input.success) return
-    setBusy(true)
-    setError(undefined)
-    api
-      .setup(input.data)
-      .then(() => success(true))
-      .catch((e: unknown) => {
-        setCode('')
-        setBusy(false)
-        setError(e instanceof RequestError && e.code === 'forbidden' ? 'setupInvalid' : errorLabel(e))
-        // Somebody else may have finished the setup meanwhile.
-        refresh().catch(() => undefined)
-      })
-  }
-  return (
-    <EntryPage shell={shell} title={t('firstOwner')} news={audience(capabilities)}>
-      <EntryForm submit={submit} focus>
-        <Steps t={t} at={1} of={2} />
-        <Head title={t('firstOwner')}>{t('suSetupText')}</Head>
-        <Field
-          type="password"
-          name="setup"
-          autoComplete="one-time-code"
-          value={code}
-          label={t('setupCode')}
-          change={setCode}
-        />
-        <Field
-          type="email"
-          name="email"
-          label={t('email')}
-          autoComplete="email"
-          value={email}
-          change={setEmail}
-        />
-        <Password t={t} value={password} change={setPassword} fresh />
-        <Problem t={t} error={error} />
-        <Submit busy={busy} ready={input.success}>
-          {t('suNext')}
-        </Submit>
-      </EntryForm>
-    </EntryPage>
-  )
-}
-
 function SignIn({ shell, capabilities, email, setEmail, go, success }: EntryProps) {
   const { t } = shell
   const [password, setPassword] = useState('')
@@ -216,18 +189,24 @@ function SignIn({ shell, capabilities, email, setEmail, go, success }: EntryProp
       </EntryPage>
     )
   const open = (capabilities.signup ?? 'closed') !== 'closed'
+  const legal = legalLinks(t, capabilities.links)
   return (
     <EntryPage
       shell={shell}
       title={t('signIn')}
       news={audience(capabilities)}
       foot={
-        open && (
+        (open || legal) && (
           <>
-            {t('suNewHere')}
-            <Button variant="link" onClick={() => go('/signup')}>
-              {t(capabilities.signup === 'approval' ? 'suAskTitle' : 'suTitle')}
-            </Button>
+            {open && (
+              <>
+                {t('suNewHere')}
+                <Button variant="link" onClick={() => go('/signup')}>
+                  {t(capabilities.signup === 'approval' ? 'suAskTitle' : 'suTitle')}
+                </Button>
+              </>
+            )}
+            {legal}
           </>
         )
       }

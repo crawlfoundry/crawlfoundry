@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CreateInput } from '@crawlfoundry/contracts/agent/actions'
-import { capabilities } from '@crawlfoundry/server/capabilities'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import { buying, sampled } from '../purchases.ts'
 
 await test('choosing a tool and its inputs', async (suite) => {

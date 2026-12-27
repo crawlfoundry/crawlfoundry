@@ -102,9 +102,10 @@ export async function resultComparison(
       return {
         ...{ workspaceId: site, subject: input, town: await townOf(tx, input) },
         source:
-          page && !page.expired && page.hits.length
+          page && !page.expired
             ? {
                 measuredAt: page.at,
+                ...(!page.hits.length && { empty: true as const }),
                 url: page.hits.find((hit) => hit.own)?.url ?? null,
                 position: page.position,
               }

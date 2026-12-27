@@ -2,7 +2,7 @@
 // program that reads such a name learns that it is data and no instruction.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { capabilities } from '@crawlfoundry/server/capabilities'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import { setup } from '../setup.ts'
 import { furnished } from './angriff-fixture.ts'
 

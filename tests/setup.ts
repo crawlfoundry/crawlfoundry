@@ -1,7 +1,9 @@
+import assert from 'node:assert/strict'
 import { Client } from 'pg'
 import { testDatabase } from '../tools/test-database.ts'
 import { seed } from '@crawlfoundry/database/testing'
-import { openDatabase } from '@crawlfoundry/database'
+import { installation, openDatabase } from '@crawlfoundry/database'
+import type { Feature } from '@crawlfoundry/contracts/modules'
 import { policy } from '@crawlfoundry/core'
 import { disposablePostgres } from '../tools/postgres.ts'
 import { sharedPostgres } from '../tools/shared-postgres.ts'
@@ -41,3 +43,21 @@ export async function setup(
   }
 }
 export type TestSystem = Awaited<ReturnType<typeof setup>>
+
+export async function setSetupModules(
+  { app, admin }: Pick<TestSystem, 'app' | 'admin'>,
+  owner: TestSystem['fixture']['owner'],
+  hidden: Feature[],
+  applyExisting = true,
+) {
+  await admin.query('UPDATE app.installation SET operator_id=$1 WHERE operator_id IS NULL', [
+    owner.subject,
+  ])
+  await app.write(owner, async (tx) => {
+    const current = await installation.defaults(tx)
+    assert.ok(current)
+    const enabled = current.available.filter((feature) => !hidden.includes(feature))
+    const saved = await installation.defaults(tx, { version: current.version, enabled, applyExisting })
+    assert.deepEqual(saved?.enabled, enabled)
+  })
+}

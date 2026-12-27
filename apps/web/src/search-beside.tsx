@@ -4,12 +4,13 @@ import type { BingConnection, BingReport } from '@crawlfoundry/contracts/bing'
 import { nearestStep, type GoogleReport, type SavedPeriod } from '@crawlfoundry/contracts/monitoring'
 import type { Connection } from '@crawlfoundry/contracts/sources'
 import type { Measure } from './analytics-data.ts'
-import { metrics, range } from './analytics-labels.ts'
-import { bingIssue, ConnectDialog } from './bing-connection.tsx'
+import { formatDay, metrics, range } from './analytics-labels.ts'
+import { bingTrouble } from './bing-guide.tsx'
+import { useConnect } from './connect-visit.ts'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
-import { measuredWindow } from './monitor-report-data.ts'
+import { deliveredWindow, measuredWindow } from './monitor-report-data.ts'
 import { Trends } from './monitor-report-trends.tsx'
 import { selectedSpan } from './period.ts'
 import { EngineName, engines, type Engine } from './search-beside-table.tsx'
@@ -120,9 +121,9 @@ export function SearchBeside({
   waiting: ReactNode
   children: ReactNode
 }) {
-  const { t, locale, client, search } = usePage()
+  const { t, locale, client, search, site } = usePage()
   const [metric, select] = useState<Measure>('clicks')
-  const [signing, sign] = useState(false)
+  const connect = useConnect()
   const { run, pending, problem } = useCommand()
   const { connection } = bing
   const span = nearestStep(selectedSpan(search.zeit) ?? 30)
@@ -132,15 +133,17 @@ export function SearchBeside({
     !!connection,
   )
   const { course, index } = connection && read.data ? read.data : { course: null, index: null }
-  const issue = bingIssue(connection)
-  const expired = issue === 'biAccess'
+  const issue = bingTrouble(connection)
+  const expired = issue === 'gsNoAccess'
   // Days cut out of a longer report have no rows of their own.
   const dailyOnly = !!report && report !== source?.snapshot && !saved && !partial
   const engine = (id: Engine) => ({ id, name: engines[id], metric, select })
   // Clicks and impressions come by day, places of Bing only by week.
   const pace = (id: Engine) =>
     t(id === 'bing' && metric === 'position' ? 'sbPerWeek' : 'msTrend', { metric: t(metrics[metric]) })
-  const again = manages && bing.configured && <Button onClick={() => sign(true)}>{t('biAgain')}</Button>
+  const again = manages && bing.configured && (
+    <Button onClick={() => connect('bing')}>{t('biAgain')}</Button>
+  )
 
   function bingBody() {
     if (!connection)
@@ -156,7 +159,7 @@ export function SearchBeside({
           title={t('sbOffer')}
           note={t('sbOfferNote')}
           action={
-            <Button variant={source ? 'primary' : 'plain'} icon="link" onClick={() => sign(true)}>
+            <Button variant={source ? 'primary' : 'plain'} icon="link" onClick={() => connect('bing')}>
               {t('biConnect')}
             </Button>
           }
@@ -195,7 +198,16 @@ export function SearchBeside({
   }
   function table() {
     if (report && dailyOnly) return null
-    const common = { canRefresh, source, saved }
+    const common = {
+      canRefresh,
+      source,
+      saved,
+      weeks: ({ from, to }: GoogleReport['current']['period']) => (
+        <p className="sub ac-foot">
+          {t('sbFootWeeks', { from: formatDay(from, locale), to: formatDay(to, locale) })}
+        </p>
+      ),
+    }
     const key = [source?.id, source?.fetchedAt, saved?.at, span, partial, course?.current.period.to]
     if (report)
       return (
@@ -258,17 +270,16 @@ export function SearchBeside({
         <p className="sub ac-foot">
           {[
             ...(report
-              ? [t('sbFootGoogle', { range: range(t, locale, measuredWindow(report.current)) })]
+              ? [t('sbFootGoogle', { range: range(t, locale, deliveredWindow(report.current)) })]
               : []),
             ...(course
               ? [t('sbFootBing', { range: range(t, locale, measuredWindow(course.current)) })]
               : []),
-            ...(course && issue ? [t(issue)] : []),
+            ...(course && issue ? [t(issue, { name: 'Bing', domain: site.domain })] : []),
             ...(report && course ? [t('sbFootNever')] : []),
           ].join(' ')}
         </p>
       )}
-      {signing && <ConnectDialog data={bing} back close={() => sign(false)} />}
     </>
   )
 }

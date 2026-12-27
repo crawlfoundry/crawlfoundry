@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DataSupplier } from './supplier-names.ts'
 import { AuditId, OperationId, PackageId, Site, WorkspaceId } from './access.ts'
 import { JobQuery, Operation, OperationState, jobsPerPage } from './audit.ts'
 import { KeywordId, Phrase } from './keywords.ts'
@@ -99,6 +100,7 @@ const MarketEntry = z
       documentId: DocumentId.nullable(),
       // Why it failed. Null on older failures from before the reason was stored.
       failure: MarketFailure.nullable(),
+      supplier: DataSupplier.optional(),
       // The paid answer could not be read. It is kept and read again for free.
       kept: z.boolean(),
       report: MarketReport.optional(),
@@ -160,6 +162,7 @@ export const Order = z.discriminatedUnion('kind', [
       delivered: count,
       // Why it ended before it was sent. Null otherwise and on older orders.
       failure: KeywordFailure.nullable(),
+      supplier: DataSupplier.optional(),
       externalUsd: usd,
       actualUsd: usd,
       budget: BudgetUsage.optional(),

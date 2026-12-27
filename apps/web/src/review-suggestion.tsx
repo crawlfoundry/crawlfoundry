@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@crawlfoundry/ui'
 import { longestAnswer, type AnswerOffer, type WrittenAnswer } from '@crawlfoundry/contracts/evaluations'
 import { errorLabel, RequestError } from './api.ts'
+import { connectTextPrice, textConsent } from './agents-labels.ts'
 import { usePage } from './context.ts'
 import { useEvaluations } from './evaluations-api.ts'
 import { ProblemReference } from './evidence.tsx'
@@ -70,7 +71,11 @@ export function Suggestion({
   }, [arrived])
   const send = async (maximumCents: number) => {
     try {
-      const result = await api.writeAnswer(review, { request: request.current, maximumCents })
+      const result = await api.writeAnswer(review, {
+        request: request.current,
+        maximumCents,
+        ...(offer?.connect && textConsent(offer.connect)),
+      })
       if (result.status === 'ready') change((now) => replaced(now, result.text))
       if (result.status !== 'open') request.current = crypto.randomUUID()
       return result
@@ -120,7 +125,7 @@ export function Suggestion({
           aria-describedby="lp-suggest-price"
           onClick={write}
         >
-          {t(again ? 'lpSuggestNew' : 'lpSuggest')}
+          {t(offer?.connect ? 'abBuy' : again ? 'lpSuggestNew' : 'lpSuggest')}
         </Button>
         <Terms
           data={data}
@@ -171,9 +176,11 @@ function Terms({
   let action: ReactNode = null
   let reference: ReactNode = null
   if (offer)
-    head = t(offer.payer === 'balance' ? 'lpSuggestBalance' : 'lpSuggestAccount', {
-      ...{ price: euro(offer.maximumCents, locale), name: team?.name ?? '' },
-    })
+    head = offer.connect
+      ? connectTextPrice(t, locale, offer.connect)
+      : t(offer.payer === 'balance' ? 'lpSuggestBalance' : 'lpSuggestAccount', {
+          ...{ price: euro(offer.maximumCents, locale), name: team?.name ?? '' },
+        })
   if (busy) line = t('lpSuggestBusy')
   else if (missing) {
     const [why, next] = reasons[missing]
@@ -190,7 +197,7 @@ function Terms({
     )
   } else if (offer?.short) {
     line = t('lpSuggestShort')
-    action = team && <TopUpButton {...page} view={{ organization: team }} />
+    action = !offer.connect && team && <TopUpButton {...page} view={{ organization: team }} />
   } else if (error !== undefined) {
     const changed = error instanceof RequestError && error.code === 'conflict'
     ;[line, bad] = [t(changed ? 'lpSuggestChanged' : errorLabel(error)), true]

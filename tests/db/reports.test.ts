@@ -49,6 +49,10 @@ await test('restore keeps the report and its dates but revokes existing customer
     assert.ok(scope)
     const manager = { ...owner, expectedAccess: scope.stamp }
     await storeDocument(db, manager, a, { id, title: 'February', version: null, maximumCents: 0, body })
+    assert.deepEqual((await readDocument(db, manager, a, 'report', id)).body, {
+      ...body,
+      generatedText: false,
+    })
     const { version, siteRevision } = await sharedReports.state(db, manager, a, id)
     const released = await sharedReports.change(db, manager, a, {
       id,
@@ -103,7 +107,10 @@ await test('restore keeps the report and its dates but revokes existing customer
     const [scope] = await restored.read(actor, (tx) => listScopes(tx, a))
     assert.ok(scope)
     const manager = { ...actor, expectedAccess: scope.stamp }
-    assert.deepEqual((await readDocument(restored, manager, a, 'report', id)).body, body)
+    assert.deepEqual((await readDocument(restored, manager, a, 'report', id)).body, {
+      ...body,
+      generatedText: false,
+    })
     const state = await sharedReports.state(restored, manager, a, id)
     assert.equal(state.releasedAt, null)
     assert.equal(state.recipients, 0)

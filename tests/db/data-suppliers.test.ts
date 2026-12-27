@@ -55,7 +55,7 @@ async function world(t: System, stub = seRankingStub()) {
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   const key = randomBytes(32)
   const hub = providerHub(t.app, key)
-  const settings = providerSettingsService(t.app, key, hub, stub.send)
+  const settings = providerSettingsService(t.app, key, hub, stub.check)
   const rates = exampleRates({ channel: 'selfhost' })
   const orders = keywordOrderService(t.app, rates)
   const batches = keywordBatches(orders)
@@ -72,7 +72,12 @@ async function world(t: System, stub = seRankingStub()) {
     send: { seranking: stub.send },
   })
   const connect = async (...entries: (typeof seranking | typeof dataforseo)[]) => {
+    const before = stub.checks.length
     for (const entry of entries) assert.ok((await settings.save(owner, entry)).ok, entry.kind)
+    assert.deepEqual(
+      stub.checks.slice(before),
+      entries.map((entry) => entry.kind),
+    )
     await workerHub.refresh()
   }
   const add = async (phrases: string[], site = a, device: 'desktop' | 'mobile' = 'desktop') =>
@@ -226,6 +231,7 @@ await test('the second supplier alone: price, consent, one request, values with 
   assert.equal(quote.counts.reused, 1)
   // The preview names what the limits still allow.
   assert.equal(quote.remainingCents, 5000)
+  assert.deepEqual(w.stub.checks, ['seranking'])
   assert.equal(w.stub.requests.length, 0)
 
   const wrong = { ...w.consent(quote), maximumCents: 1 }

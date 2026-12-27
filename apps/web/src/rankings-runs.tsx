@@ -12,6 +12,7 @@ import {
 import type { OrderKeywords } from '@crawlfoundry/contracts/rankings'
 import type { KeywordOrder } from '@crawlfoundry/contracts/keyword-orders'
 import { usePage } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import { useFailureLabel } from './failure-reasons.ts'
 import { LoadProblem } from './evidence.tsx'
 import { cost, usd, usdCeiling } from './order-money.tsx'
@@ -302,7 +303,9 @@ function RunKeywords({
         />
       </header>
       {order.failure && order.state !== 'unresolved' && (
-        <p className="sub rk-run-note">{t(failure(order.failure))}</p>
+        <p className="sub rk-run-note">
+          {t(failure(order.failure))} <MarketLink issue={order} />
+        </p>
       )}
       {open(order) && (
         <p className="sub rk-run-note" role="status">

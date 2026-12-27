@@ -30,7 +30,7 @@ import {
 } from '@crawlfoundry/contracts/rankings'
 import { usePage, type Search } from './context.ts'
 import { CutAddress } from './cut-address.tsx'
-import { RowChange } from './rankings-cards.tsx'
+import { RowChange, VisiblePlace } from './rankings-cards.tsx'
 import { DoubtNote, useDoubtText } from './rank-doubt.tsx'
 import {
   deltaAddress,
@@ -205,6 +205,7 @@ export function RankingsTable({
     history: charted,
     url: (row) => row.url !== null || row.position !== null,
     volume: (row) => row.volume !== null,
+    visible: (row) => row.absolute != null,
     cpc: (row) => row.cpc !== null,
     traffic: (row) => row.traffic !== null,
     serp: (row) => shownFeatures(row).length > 0 || (full && (row.serp ?? []).length > 0),
@@ -221,6 +222,8 @@ export function RankingsTable({
             </span>
           ),
         }
+  // On a phone the visible place takes the room of the change, once one is stored.
+  const placed = full && rows.some((row) => row.absolute != null)
   const all: Column<RankingRow>[] = [
     {
       id: 'select',
@@ -299,10 +302,21 @@ export function RankingsTable({
         )
       },
     },
+    ...(full
+      ? ([
+          {
+            id: 'visible',
+            title: t('rkVisible'),
+            numeric: true,
+            mobile: placed,
+            display: (row) => <VisiblePlace row={row} />,
+          },
+        ] satisfies Column<RankingRow>[])
+      : []),
     {
       id: 'change',
       title: t('rkChange'),
-      mobile: true,
+      mobile: !placed,
       sort: sortable,
       sortLabel: sortLabel(t('rkChange')),
       // A loss opens what may be behind it.

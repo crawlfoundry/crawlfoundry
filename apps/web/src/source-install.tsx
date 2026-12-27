@@ -118,51 +118,6 @@ export function InstallScript({ initial, close }: { initial: SourceState; close:
     </Dialog>
   )
 }
-export function RemoveSource({
-  state,
-  source,
-  close,
-}: {
-  state: SourceState
-  source: Connection
-  close: () => void
-}) {
-  const { t, site, client } = usePage()
-  const { run, pending, problem } = useCommand()
-  return (
-    <Dialog
-      title={t('scDrop')}
-      closeLabel={t('close')}
-      close={() => {
-        if (!pending) close()
-      }}
-    >
-      <div className="stack">
-        <strong>
-          {sourceName(t, source.provider)} · {source.label}
-        </strong>
-        <p>{t('scDropHint', { domain: site.domain })}</p>
-        {source.provider === 'tracking' && <p className="sub">{t('scRemoveTag')}</p>}
-        {problem}
-        <div className="feature-row split">
-          <Button disabled={pending} onClick={close}>
-            {t('cancel')}
-          </Button>
-          <Button
-            disabled={pending}
-            variant="primary"
-            icon={pending ? 'loading' : 'offline'}
-            onClick={() =>
-              run(() => client.sourceDisconnect({ feature: state.feature, id: source.id }), close)
-            }
-          >
-            {t('scDrop')}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
-  )
-}
 // Keeps the open report current while its tab is visible and offers one manual refresh.
 export function useSourceRefresh(state: SourceState | undefined, source: Connection | null | undefined) {
   const { client } = usePage()
@@ -241,13 +196,17 @@ export function SourceStatus({
   state,
   source,
   install,
+  fix,
 }: {
   state: SourceState
   source: Connection
   // Opens the snippet, for those who may install it.
   install?: (() => void) | undefined
+  // Opens the window that brings the connection back.
+  fix?: (() => void) | undefined
 }) {
   const { t } = usePage()
+  const mend = fix && <Button onClick={fix}>{t('vbFix')}</Button>
   const google = state.feature === 'googleSearch'
   const previousAccount = earlierConnection(source)
   return (
@@ -259,9 +218,9 @@ export function SourceStatus({
           <Notice icon="shield" title={t('gcAsk')} />
         )}
       {source.restored ? (
-        <Notice icon="offline" tone="amber" title={t('scRestored')} />
+        <Notice icon="offline" tone="amber" title={t('scRestored')} action={mend} />
       ) : source.failure && !(google && source.failure === 'empty' && !source.snapshot) ? (
-        <SourceError issue={source.failure} stale={!!source.fetchedAt} />
+        <SourceError issue={source.failure} stale={!!source.fetchedAt} action={mend} />
       ) : null}
       {!source.restored && previousAccount ? (
         <Notice icon="clock" tone="blue" title={t('gcAwaitingReport')} />
@@ -301,16 +260,15 @@ export function SourceConnection({
   source,
   sync,
   show,
-  renew,
-  remove,
+  manage,
   close,
 }: {
   state: SourceState
   source: Connection
   sync: SourceRefresh
   show: () => void
-  renew: () => void
-  remove: () => void
+  // Opens the window of the connection: another access, switching off and everything else.
+  manage: () => void
   close: () => void
 }) {
   const { t, locale, site } = usePage()
@@ -356,12 +314,9 @@ export function SourceConnection({
                 {seconds ? t('scRefreshWait', { seconds }) : t('scRefresh')}
               </Button>
             )}
-            {(source.provider === 'gsc' || source.provider === 'ga4') &&
-              state.providers.includes(source.provider) && (
-                <Button icon="switch" disabled={pending} onClick={renew}>
-                  {t('gcRenew')}
-                </Button>
-              )}
+            <Button icon="settings" disabled={pending} onClick={manage}>
+              {t('vbManage')}
+            </Button>
             {state.install && (
               <Button icon="copy" disabled={pending} onClick={show}>
                 {t('scShow')}
@@ -373,14 +328,7 @@ export function SourceConnection({
         {!source.restored && source.fetchedAt && !previousAccount && (
           <DailySchedule key={source.id} source={source} feature={state.feature} allowed={allowed} />
         )}
-        <div className="feature-row split">
-          {state.canManage ? (
-            <Button variant="ghost" icon="offline" disabled={pending} onClick={remove}>
-              {t('scDrop')}
-            </Button>
-          ) : (
-            <span />
-          )}
+        <div className="actions end">
           <Button onClick={close}>{t('close')}</Button>
         </div>
       </div>

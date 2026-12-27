@@ -13,7 +13,7 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { agentConnections, Fault } from '@crawlfoundry/core'
 import type { Principal } from '@crawlfoundry/database'
 import { createApp, type ServerOptions } from '@crawlfoundry/server/app'
-import { isShared, type Place } from '@crawlfoundry/server/capabilities'
+import { isShared, type Place } from '@crawlfoundry/core/capabilities'
 import type { TestSystem } from './setup.ts'
 
 // Programs against the real server: connections with chosen rights, REST and MCP.

@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
+  GoogleChoices,
+  GoogleChoicesRequest,
   GoogleFind,
   GoogleFound,
   propertyReach,
@@ -9,13 +11,13 @@ import {
   type PropertyReach,
 } from '@crawlfoundry/contracts/google'
 import type { Candidates } from '@crawlfoundry/contracts/sources'
-import { google, sources, type Database, type Principal } from '@crawlfoundry/database'
-import { Fault } from './access.ts'
+import { google, sources, StorageError, type Database, type Principal } from '@crawlfoundry/database'
+import { Fault, workspaceCommand } from './access.ts'
 import type { GoogleAccounts } from './google.ts'
 import { moduleQuery } from './modules.ts'
 import { personOrGrant } from './person-or-grant.ts'
 import { batch } from './providers/periods.ts'
-import { sourceFeature, type WebsiteSources } from './sources.ts'
+import { manage, problem, sourceFeature, type WebsiteSources } from './sources.ts'
 
 const keep = 60_000
 // Accounts read at the same time for one opened dialog. One Analytics account
@@ -23,6 +25,13 @@ const keep = 60_000
 const parallel: Record<GoogleProvider, number> = { gsc: 4, ga4: 1 }
 const order: Record<PropertyReach, number> = { domain: 0, https: 1, http: 2, part: 3 }
 type Entry = { until: number; value: Promise<Candidates | null> }
+
+// What fits without a look: the whole website, never a directory or one of several Analytics properties.
+function suggested(matches: GoogleMatch[]) {
+  const best = matches.find((match) => match.reach !== 'part')
+  if (!best) return null
+  return best.reach !== null || matches.every((match) => match.target === best.target) ? best : null
+}
 
 // Looks for the property of one website in every Google account this person may
 // use. Connecting stays a separate, explicit step that reads Google again.
@@ -43,6 +52,7 @@ export function googleFinder(
     fresh: boolean,
   ) {
     for (const [key, entry] of recent) if (entry.until <= now()) recent.delete(key)
+    if (actor.kind === 'own_agent') throw new Fault('forbidden')
     const who = actor.kind === 'session' ? actor.subject : actor.digest
     const key = JSON.stringify([who, site, provider, account])
     const known = recent.get(key)
@@ -125,6 +135,38 @@ export function googleFinder(
       failures,
     })
   }
-  return { find }
+  async function choices(actor: Principal, site: WorkspaceId, input: GoogleChoicesRequest) {
+    const { fresh } = GoogleChoicesRequest.parse(input)
+    if (actor.kind !== 'session') throw new Fault('forbidden')
+    const permission = () =>
+      workspaceCommand(db, actor, site, async (tx, s) => {
+        await manage(tx, s)
+        const allowed = await google.allowed(tx, s)
+        if (!allowed.length) throw new Fault('forbidden')
+        return { allowed, stamp: s.stamp }
+      })
+    const before = await permission()
+    async function readSource(provider: GoogleProvider): Promise<GoogleChoices['gsc']> {
+      if (!before.allowed.includes(provider)) return { ok: false, issue: 'access' }
+      try {
+        const found = await find(actor, site, { provider, fresh })
+        if (!found.configured) return { ok: false, issue: 'setup' }
+        const failed = found.failures[0]
+        if (failed && found.failures.length === found.accounts.length)
+          return { ok: false, issue: failed.issue }
+        return { ok: true, found, suggestion: suggested(found.matches) }
+      } catch (error) {
+        if (error instanceof Fault || error instanceof StorageError) throw error
+        return { ok: false, issue: problem(error) }
+      }
+    }
+    const [gsc, ga4] = await Promise.all([readSource('gsc'), readSource('ga4')])
+    // The faster source may have lost access while the other one was reading. The stamp covers the domain.
+    const after = await permission()
+    if (after.stamp !== before.stamp || before.allowed.some((p) => !after.allowed.includes(p)))
+      throw new Fault('forbidden')
+    return GoogleChoices.parse({ gsc, ga4 })
+  }
+  return { find, choices }
 }
 export type GoogleFinder = ReturnType<typeof googleFinder>

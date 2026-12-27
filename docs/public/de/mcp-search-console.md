@@ -29,6 +29,8 @@ Klicks und Impressionen in `search_opportunities` gelten für die ganze Suchanfr
 
 ## Zeiträume und Lücken
 
+In der Übersicht kannst du weitere Zeilen für den gewählten Bericht abrufen. Tabelle, Details und Export nennen für beide Zeiträume jeweils den letzten Tag, den Google geliefert hat.
+
 `period` zählt vom letzten Tag mit Daten zurück, denn Google liefert zwei bis drei Tage später. `known` und `days` sagen, wie viele Tage des Zeitraums vorliegen. Mit `interval` nennt eine Woche oder ein Monat mit fehlenden Tagen ein eigenes `known`, damit die kleinere Summe nicht wie ein Einbruch aussieht. Suchanfragen und Seiten gibt es für Zeiträume, die am Stück abgerufen wurden. Fehlt einer, steht unter `missing` der Grund `not_measured` und `search_sync` mit `action: google` und demselben `period` holt ihn.
 
 Mit `compare` stellt die Antwort einen anderen Zeitraum daneben, zum Beispiel `year`. Ist für diese Tage nichts gespeichert, sind `before` und `change` `null`, und `missing` nennt `no_comparison`.

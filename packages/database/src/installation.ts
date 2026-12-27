@@ -1,8 +1,13 @@
+import { files } from './history.ts'
+import { BackupFailure, FutureArchive } from '@crawlfoundry/contracts/session'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { HttpsProfile, PublicHttpsProfile, verificationDigest } from '@crawlfoundry/contracts/fetch'
+import { Language, SetupProgress, type Theme } from '@crawlfoundry/contracts/session'
+import { ModuleDefaults, type SetModuleDefaults } from '@crawlfoundry/contracts/modules'
 import type { Database, Principal, Tx } from './connection.ts'
 import { marketApplication } from './market-wait.ts'
+import { suggestionsApplication } from './queue.ts'
 
 export function needsSetup(db: Database) {
   return db.entry(async (tx) =>
@@ -21,25 +26,54 @@ export function provision(
   passwordHash: string,
   organization?: string,
   domain?: string,
+  name?: string,
+  language: Language = 'en',
+  theme: Theme = 'light',
 ) {
-  return db.entry(async (tx) =>
-    z
-      .boolean()
-      .parse(
-        (
-          await tx.execute(
-            organization
-              ? sql`SELECT app.complete_setup_site(${hash},${email},${passwordHash},${organization},${domain ?? null}) AS ok`
-              : sql`SELECT app.complete_setup_account(${hash},${email},${passwordHash}) AS ok`,
-          )
-        ).rows[0]?.ok,
-      ),
+  return db.entry(async (tx) => {
+    const result = await tx.execute(sql`SELECT app.claim_installation(${hash},${email},${passwordHash},
+      ${organization ?? null},${domain ?? null},${name ?? null},${language},${theme}) AS ok`)
+    return z.boolean().parse(result.rows[0]?.ok)
+  })
+}
+
+export async function progress(tx: Tx, input?: SetupProgress) {
+  const value = input
+    ? sql`app.save_setup_progress(${input.version},${input.mode},${sql.param(input.done)}::text[],
+    ${sql.param(input.skipped)}::text[],${input.last},${input.finished})`
+    : sql`app.setup_progress()`
+  return SetupProgress.nullable().parse((await tx.execute(sql`SELECT ${value} AS value`)).rows[0]?.value)
+}
+
+export async function defaults(tx: Tx, input?: SetModuleDefaults) {
+  const value = input
+    ? sql`app.set_module_defaults(${input.version},${sql.param(input.enabled)}::text[],${input.applyExisting ?? false})`
+    : sql`app.module_defaults()`
+  return ModuleDefaults.nullable().parse(
+    (await tx.execute(sql`SELECT ${value} AS value`)).rows[0]?.value,
   )
 }
+
+export async function connectReleases(tx: Tx) {
+  const { rows } = await tx.execute(
+    sql`SELECT app.setup_agents_released() AS agents,app.setup_texts_released() AS texts`,
+  )
+  const flag = z.boolean().nullable()
+  const { agents, texts } = z.strictObject({ agents: flag, texts: flag }).parse(rows[0])
+  return agents === null || texts === null ? null : { agents, texts }
+}
+
+export async function mailLanguage(tx: Tx, email: string) {
+  return Language.nullable().parse(
+    (await tx.execute(sql`SELECT app.mail_language(${email}) AS value`)).rows[0]?.value,
+  )
+}
+
 export function heartbeat(
   db: Database,
   fetchReady: boolean,
   http: boolean | HttpsProfile | PublicHttpsProfile = false,
+  renderer?: boolean,
 ) {
   const profile = fetchReady && typeof http === 'object' ? http : null
   const lab = profile && !('kind' in profile) ? HttpsProfile.parse(profile) : null
@@ -48,13 +82,20 @@ export function heartbeat(
     await tx.execute(sql`SELECT app.beat(${fetchReady}),app.mark_http(${fetchReady && http === true}),
       app.mark_https(${lab && JSON.stringify(lab)}::jsonb),
       app.mark_public_https(${approved && JSON.stringify(approved)}::jsonb)`)
+    if (renderer !== undefined) await tx.execute(sql`SELECT app.mark_renderer(${renderer})`)
   })
 }
-// An open connection of the market service proves that it is running. PostgreSQL
-// shows the name to every role and drops it together with the process.
-export async function marketRunning(tx: Tx) {
+export async function rendererRunning(tx: Tx) {
+  const { rows } = await tx.execute(sql`SELECT app.renderer_online() AS running`)
+  return rows[0]?.running === true
+}
+// PostgreSQL drops the connection together with the service. Suggestions poll
+// on the queue pool even while the regular pool has no open connections.
+export const marketRunning = (tx: Tx) => serviceRunning(tx, marketApplication)
+export const suggestionsRunning = (tx: Tx) => serviceRunning(tx, suggestionsApplication)
+async function serviceRunning(tx: Tx, name: string) {
   const { rows } = await tx.execute(sql`SELECT EXISTS(SELECT FROM pg_stat_activity
-    WHERE datname=current_database() AND application_name=${marketApplication}) AS running`)
+    WHERE datname=current_database() AND application_name=${name}) AS running`)
   return rows[0]?.running === true
 }
 export function operatorAccess(db: Database, actor: Principal) {
@@ -62,6 +103,32 @@ export function operatorAccess(db: Database, actor: Principal) {
     const result = await tx.execute(sql`SELECT app.directory()->'operator' AS allowed`)
     return result.rows[0]?.allowed === true
   })
+}
+export function automaticBackup(db: Database, actor: Principal) {
+  return db.read(
+    actor,
+    async (tx) => (await tx.execute(sql`SELECT app.automatic_backup() AS result`)).rows[0]?.result,
+  )
+}
+export function requestBackup(db: Database, actor: Principal) {
+  return db.write(
+    actor,
+    async (tx) =>
+      (await tx.execute(sql`SELECT app.request_backup() AS accepted`)).rows[0]?.accepted === true,
+  )
+}
+export async function backupNotice(tx: Tx, warmedUp: boolean) {
+  if (!files.includes('automatic_backups.sql')) return null
+  const { rows } = await tx.execute(sql`SELECT app.backup_notice(${warmedUp}) AS notice`)
+  return z
+    .strictObject({
+      reason: BackupFailure,
+      day: z.iso.date(),
+      operator: z.string().nullable(),
+      file: FutureArchive.nullable(),
+    })
+    .nullable()
+    .parse(rows[0]?.notice)
 }
 export function operatorStatus(db: Database, actor: Principal, release?: string) {
   const details = release ? sql`app.operator_status(${release}::text)` : sql`app.operator_status()`

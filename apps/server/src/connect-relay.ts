@@ -1,5 +1,7 @@
 import { Hono } from 'hono'
+import { z } from 'zod'
 import { bodyLimit } from 'hono/body-limit'
+import { html } from 'hono/html'
 import {
   LinkStatus,
   LinkUses,
@@ -7,6 +9,7 @@ import {
   SignedCall,
   type LinkCall,
 } from '@crawlfoundry/contracts/connect-link'
+import { relayModels } from '@crawlfoundry/core/platform-catalog'
 import { logError, logEvent } from '@crawlfoundry/core/log'
 import {
   contexts,
@@ -15,6 +18,8 @@ import {
   limiter,
   once,
   purchases,
+  relayMail,
+  unsubscribePath,
   signed,
   verified,
   type RelayConfig,
@@ -27,6 +32,7 @@ type Caller = connectLinks.Caller
 type RelayStore = connectLinks.RelayStore
 
 const clockMs = 30_000
+const mailRequest = z.object({ envelope: z.object({ call: z.object({ action: z.literal('mail') }) }) })
 
 export function createRelay({
   config,
@@ -34,6 +40,7 @@ export function createRelay({
   store,
   supplier,
   patience,
+  mailSender,
   parallel,
   clock = Date.now,
 }: {
@@ -42,9 +49,11 @@ export function createRelay({
   store: RelayStore
   supplier: SupplierAccount
   patience?: number
+  mailSender?: Parameters<typeof relayMail>[3]
   parallel?: [number, number]
   clock?: () => number
 }) {
+  const mail = relayMail(config, store, db, mailSender)
   const shop = purchases({
     config,
     db,
@@ -79,10 +88,16 @@ export function createRelay({
       fundsUrl: `${config.cloud}/o/${slug}/funds?connect=${caller.link}`,
       tariff: shop.tariff(),
       products,
-      rights: rights.map((right) => ({
-        right,
-        signature: signed(config.identity, contexts.right, right),
-      })),
+      rights: rights
+        .filter(
+          ({ product }) =>
+            (product !== 'text' && product !== 'agent') ||
+            products.some((offer) => offer.product === product && !offer.blocked),
+        )
+        .map((right) => ({
+          right,
+          signature: signed(config.identity, contexts.right, right),
+        })),
       nextRelayKey: config.nextPublicKey,
     })
   }
@@ -98,6 +113,13 @@ export function createRelay({
     switch (call.action) {
       case 'status':
         return status(caller, call.confirmedEpoch === true)
+      case 'mail-ready':
+        return mail.offered(caller)
+      case 'mail':
+        return mail.deliver(caller, call)
+      case 'agent-models':
+        if ((await store.seen(caller, false)) !== 'active') throw new Denied()
+        return relayModels(db)
       case 'ranking':
         return (await store.seen(caller, false)) === 'active' ? shop.ranking() : null
       case 'uses':
@@ -111,6 +133,8 @@ export function createRelay({
       // A restored copy of the installation must not buy, see connect_link_seen.
       case 'open':
         return shop.open(caller, await store.seen(caller, false), call)
+      case 'agent-turn':
+        return shop.turn(caller, await store.seen(caller, false), call)
       case 'send':
         return shop.send(caller, await store.seen(caller, false), call)
       case 'fetch':
@@ -139,6 +163,28 @@ export function createRelay({
   app.get('/health', async (c) => {
     const alive = await store.alive().catch(() => false)
     return c.json({ status: alive ? 'ok' : 'unavailable' }, alive ? 200 : 503)
+  })
+
+  // A link preview must never unsubscribe the payer.
+  app.get(unsubscribePath + '/:token', (c) => {
+    c.header('referrer-policy', 'no-referrer')
+    c.header('content-security-policy', "default-src 'none'; form-action 'self'; frame-ancestors 'none'")
+    return c.html(
+      html`<form method="post">
+        <button name="List-Unsubscribe" value="One-Click">${mail.stopLabel}</button>
+      </form>`,
+    )
+  })
+  app.post(unsubscribePath + '/:token', async (c) => {
+    const resume = c.req.query('resume') === '1'
+    if (!(await mail.preference(c.req.param('token') ?? '', resume))) return c.text(mail.expired)
+    if (resume) return c.text(mail.resumed)
+    c.header('referrer-policy', 'no-referrer')
+    c.header('content-security-policy', "default-src 'none'; form-action 'self'; frame-ancestors 'none'")
+    return c.html(
+      html`<p>${mail.stopped}</p>
+        <form method="post" action="?resume=1"><button>${mail.resumeLabel}</button></form>`,
+    )
   })
 
   app.post('/v1/pair', async (c) => {
@@ -203,7 +249,10 @@ export function createRelay({
   app.post('/v1/link', async (c) => {
     const started = Date.now()
     const address = c.req.header('x-real-ip')
-    const parsed = SignedCall.safeParse(await c.req.json().catch(() => null)).data
+    const raw: unknown = await c.req.json().catch(() => null)
+    const parsed = SignedCall.safeParse(raw).data
+    if (!parsed && mailRequest.safeParse(raw).success)
+      return c.json({ error: 'invalid_request', reason: 'own_mail_server_required' }, 400)
     if (!parsed) return c.json({ error: 'invalid' }, 400)
     const { envelope, signature } = parsed
     const { link, installation, key, epoch, nonce, at, call } = envelope

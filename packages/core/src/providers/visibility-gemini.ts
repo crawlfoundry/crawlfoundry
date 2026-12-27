@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { aiReceipt } from './receipt.ts'
 import { contextLimit, flashLite, geminiUsageUsd, visibilityMaximumUsd } from './visibility-limits.ts'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
-import { ModelId, modelSettings } from './visibility-models.ts'
+import { type StoredTariff, type WithTariffs, ModelId, modelSettings } from './visibility-models.ts'
 import {
   cleanResponseText,
   dispatchJsonPost,
@@ -97,6 +97,7 @@ function groundingEvidence(grounding: Candidate['groundingMetadata']) {
 }
 
 function readUsage(
+  tariff: StoredTariff | undefined,
   usage: z.infer<typeof ResponseSchema>['usageMetadata'] = {},
   model: string,
   maxOutputTokens: number,
@@ -112,7 +113,7 @@ function readUsage(
     inputTokens > contextLimit ||
     cachedInputTokens > (usage.promptTokenCount ?? 0) ||
     (!webSearch && toolTokens > 0) ||
-    (model === flashLite && thoughtTokens > 0) ||
+    ((model === flashLite || tariff) && thoughtTokens > 0) ||
     outputTokens > maxOutputTokens ||
     (usage.totalTokenCount !== undefined && usage.totalTokenCount !== inputTokens + outputTokens)
   )
@@ -128,6 +129,7 @@ function readUsage(
             searchCalls: groundedPrompts,
           },
           Date.now(),
+          tariff,
         )
       : null
   return {
@@ -143,7 +145,7 @@ function readUsage(
 }
 
 export async function askGeminiVisibility(
-  config: GeminiVisibilityConfig,
+  config: GeminiVisibilityConfig & WithTariffs,
   prompt: Prompt,
   requestId: string,
   authorize: () => Promise<boolean>,
@@ -166,11 +168,17 @@ export async function askGeminiVisibility(
       followUps: [],
       brands: extractBrands(response, prompt.brand),
       actualUsd: spec.estimatedUsd,
-      receipt: { provider: 'gemini', requestId, model, simulated: true, costUsd: spec.estimatedUsd },
+      receipt: {
+        provider: 'gemini',
+        requestId,
+        model,
+        simulated: true,
+        costUsd: spec.estimatedUsd,
+      },
     }
   }
 
-  if (!visibilityMaximumUsd('gemini', model, maxOutputTokens, webSearch))
+  if (!visibilityMaximumUsd('gemini', model, maxOutputTokens, webSearch, {}, config.tariffs?.[model]))
     return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
   const body = {
     systemInstruction: { parts: [{ text: safePromptInstruction(prompt) }] },
@@ -179,7 +187,10 @@ export async function askGeminiVisibility(
     generationConfig: {
       maxOutputTokens,
       candidateCount: 1,
-      thinkingConfig: model === flashLite ? { thinkingBudget: 0 } : { thinkingLevel: 'LOW' },
+      thinkingConfig:
+        model === flashLite || config.tariffs?.[model]
+          ? { thinkingBudget: 0 }
+          : { thinkingLevel: 'LOW' },
     },
   }
 
@@ -197,7 +208,11 @@ export async function askGeminiVisibility(
   })
   if (!res.ok) return { kind: 'failed', ...res }
 
-  const receipt = { provider: 'gemini', requestId, supplier: aiReceipt('gemini', res.json) } as const
+  const receipt = {
+    provider: 'gemini',
+    requestId,
+    supplier: aiReceipt('gemini', res.json),
+  } as const
   const parsed = ResponseSchema.safeParse(res.json)
   const candidate = parsed.success ? parsed.data.candidates?.[0] : undefined
   if (
@@ -221,6 +236,7 @@ export async function askGeminiVisibility(
 
   // Flash-Lite 2.5 charges per grounded prompt, even for multiple queries.
   const usage = readUsage(
+    config.tariffs?.[model],
     parsed.data.usageMetadata,
     model,
     maxOutputTokens,

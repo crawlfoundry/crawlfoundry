@@ -162,6 +162,7 @@ await test('Action Center plans, opens, rechecks and removes the work of the sel
   assert.equal(await page.locator('.ac-more').count(), 0)
   await click('Sprache wechseln · EN')
   await page.locator('.task-card .ac-open').filter({ hasText: 'Missing page title' }).click()
+  await click('Open task')
   await visible('Pflanzen im Sommer')
   assert.equal(await page.getByRole('button', { name: 'Start recheck' }).count(), 0)
   const denied: string[] = []

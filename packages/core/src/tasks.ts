@@ -4,7 +4,7 @@ import { PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   CompanyFacts,
   AddInstruction,
-  AgentId,
+  type AgentId,
   AgentRunId,
   ApproveTask,
   AssignTask,
@@ -20,17 +20,13 @@ import {
   ProposerIssued,
   ProposerRevoked,
   PullTask,
-  RepositoryCheck,
   ReviewTask,
   RemoveTask,
   RunsView,
-  StartQuote,
-  StartTask,
   TaskAssigned,
   TaskAssignmentOptions,
   TaskDetail,
   TaskPulled,
-  WakeId,
   type ActorRef,
   type Agent,
   type AgentWork,
@@ -38,45 +34,32 @@ import {
   type Requester,
   type StoredBrief,
 } from '@crawlfoundry/contracts/agents'
-import { TaskApproved, TaskBoard } from '@crawlfoundry/contracts/task-work'
+import { AgentRunQuery, TaskApproved, TaskBoard } from '@crawlfoundry/contracts/task-work'
 import { readerKeyPrefix } from '@crawlfoundry/contracts/settings'
 import {
-  agentModels,
   agents,
   company,
-  purchaseCover,
-  repositoryRead,
   settings,
-  spending,
   taskWork,
   type Database,
   type Principal,
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { publications, settings as repositorySettings } from '@crawlfoundry/database/repository'
+import { publications } from '@crawlfoundry/database/repository'
 import type { PublicationStage } from '@crawlfoundry/contracts/repository'
 import { attachChange, TaskChange } from './repository-change.ts'
 import { stageOf } from './repository-stage.ts'
 import { Fault, digest } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { scheduledStart } from './agents.ts'
-import { orderModel } from './agent-model-catalog.ts'
 import { companyFacts } from './agent-company.ts'
 import { taskProgress } from './agent-roles.ts'
-import {
-  connectModels,
-  platformModels,
-  platformPrice,
-  platformProvider,
-  resolveModel,
-} from './providers/agent-models.ts'
+import { platformProvider } from './providers/agent-models.ts'
 export { cloudInstruction, InstructionRequest, InstructionResult } from './cloud-instruction.ts'
 
 // Tasks of the Action Center (ADR 0012). Work of a connection is in task-work.ts. The raw brief stays on the server, the page sees its summary.
 // Start now and Approve change money or results and run only for a session.
-
-type Known = agents.AgentRecords['agents'][number]
 
 // What the task page may show of the brief. Evidence, constraints, approvals
 // and the budget cap of the brief stay on the server.
@@ -150,6 +133,7 @@ export async function agentWork(tx: Tx, s: Scope, actor: Principal, now: number)
   const work = new Map<PackageId, AgentWork>()
   for (const t of stored) {
     if (
+      !t.startReason &&
       !t.briefed &&
       !t.steps.count &&
       !t.wake &&
@@ -165,6 +149,7 @@ export async function agentWork(tx: Tx, s: Scope, actor: Principal, now: number)
       ...(t.assignment ? { assignment: t.assignment } : {}),
       briefVersion: t.briefVersion,
       steps: t.steps,
+      ...(t.startReason && { startReason: t.startReason }),
       lane: lane({
         decided: false,
         ...t,
@@ -182,13 +167,15 @@ export async function agentWork(tx: Tx, s: Scope, actor: Principal, now: number)
   return { stored, work }
 }
 export { TaskBoard }
-export function taskBoard(db: Database, actor: Principal, site: WorkspaceId) {
+export function taskBoard(db: Database, actor: Principal, site: WorkspaceId, offset = 0) {
   return moduleQuery('agents', db, actor, WorkspaceId.parse(site), TaskBoard, async (tx, s) => {
     const { work } = await agentWork(tx, s, actor, Date.now())
+    const free = await taskWork.freePage(tx, s, offset)
     return {
       workspaceId: s.site,
       tasks: [...work].map(([packageId, w]) => ({ packageId, ...w })),
-      free: await taskWork.free(tx, s),
+      free: free.slice(0, 300),
+      more: free.length > 300,
     }
   })
 }
@@ -233,6 +220,7 @@ export async function readDetail(
     handedBack: progress.handbacks,
     proposal: record.proposal,
     runs: record.runs.slice(0, 20),
+    ...(record.startReason && { startReason: record.startReason }),
     wake: record.wake,
     dismissal: record.dismissal,
     lane: lane({
@@ -263,264 +251,7 @@ export function taskDetail(db: Database, actor: Principal, site: WorkspaceId, ta
   })
 }
 
-// The agent that would work on the task: the latest brief's agent, else the
-// strategist of the website, else the one of the organization (data.task_target).
-function target(site: WorkspaceId, record: agents.TaskRecord, team: readonly Known[]) {
-  const author = record.brief?.agentId
-  const strategists = team.filter((a) => a.role === 'strategist')
-  return (
-    team.find((a) => a.agentId === author) ??
-    strategists.find((a) => a.workspaceId === site) ??
-    strategists.find((a) => a.workspaceId === null)
-  )
-}
-
-const markupPercent = 40
-// Connect names a pairing instead of a tariff. The relay settles the exact
-// model cost with its markup, the approval here binds the maximum.
-async function connectFunding(
-  tx: Tx,
-  s: Scope,
-  agent: Known,
-  brief: StoredBrief | null,
-  expiresAt: number,
-) {
-  const offer = await agents.connectOffer(tx, s)
-  if (!offer) return null
-  if (offer.kind === 'none' || expiresAt <= Date.now() || expiresAt > Date.now() + 300_000)
-    throw new Fault('conflict')
-  const choice = resolveModel({
-    agentId: agent.agentId,
-    policy: agent.model,
-    assignment: brief?.body.assignment ?? null,
-    available: connectModels,
-  })
-  if (!choice || choice.provider !== platformProvider) throw new Fault('conflict')
-  const terms: agents.ConnectApproval = {
-    agentId: agent.agentId,
-    revision: agent.revision,
-    brief: brief?.version ?? 1,
-    model: choice.model,
-    grantId: offer.grantId,
-    priceVersion: offer.priceVersion,
-    expiresAt,
-  }
-  return { limit: offer.remaining, terms }
-}
-
-// The model a person approves. With a stored list the whole price is part of the
-// approval, so a later price needs a new one.
-async function directModel(
-  tx: Tx,
-  s: Scope,
-  agent: Known,
-  brief: StoredBrief | null,
-  payer: { models: string[]; eurPerUsd: string },
-) {
-  const choice = {
-    agentId: agent.agentId,
-    policy: agent.model,
-    assignment: brief?.body.assignment ?? null,
-  }
-  const desk = await agentModels.view(tx, s.org)
-  if (desk) {
-    const sale = { eurPerUsd: payer.eurPerUsd, channel: 'selfhost' as const }
-    const picked = orderModel({ ...choice, desk, sale, role: agent.role })
-    if (typeof picked === 'string') throw new Fault('conflict')
-    const { price, hash } = picked
-    return { model: price.model, price, proof: { price, hash } }
-  }
-  const available = platformModels.map((m) => ({
-    model: m.model,
-    label: m.label,
-    provider: platformProvider,
-    available: payer.models.includes(m.model),
-  }))
-  const found = resolveModel({ ...choice, available })
-  const price = found?.provider === platformProvider ? platformPrice(found.model) : null
-  if (!price) throw new Fault('conflict')
-  return { model: price.model, price, proof: undefined }
-}
-
-// A wallet supplies a spending limit up to the wanted amount. Direct funding also binds the exact
-// model, tariff and optional file selection shown to the approving person.
-async function taskFunding(
-  tx: Tx,
-  s: Scope,
-  agent: Known,
-  brief: StoredBrief | null,
-  expiresAt: number,
-  wantedCents: number,
-  check?: RepositoryCheck,
-) {
-  const payer = await agents.funding(tx, s)
-  if (!payer) throw new Fault('conflict')
-  if (payer.kind === 'wallet') {
-    if (check) throw new Fault('conflict')
-    const cover = await purchaseCover(tx, s, wantedCents)
-    if (!cover.opened) throw new Fault('conflict')
-    return { limit: cover.availableCents ?? cover.coveredCents }
-  }
-  if (check) {
-    if (agent.role !== 'maker' || !brief) throw new Fault('conflict')
-    const { connection } = await repositorySettings(tx, s)
-    if (
-      !connection ||
-      connection.repositoryId !== check.repositoryId ||
-      connection.revision !== check.revision ||
-      (connection.root && check.paths.some((path) => !path.startsWith(connection.root + '/')))
-    )
-      throw new Fault('conflict')
-  }
-  if (expiresAt <= Date.now() || expiresAt > Date.now() + 300_000) throw new Fault('conflict')
-  const { model, price, proof } = await directModel(tx, s, agent, brief, payer)
-  const terms: agents.DirectApproval = {
-    agentId: agent.agentId,
-    revision: agent.revision,
-    brief: brief?.version ?? 1,
-    model,
-    profile: payer.profile,
-    expiresAt,
-    // The path grammar excludes colons. SQL rechecks this ordered selection at admission.
-    ...(check && {
-      repositoryCheck: digest(
-        [check.kind, check.repositoryId, check.revision, check.commit, ...check.paths].join(':'),
-      ),
-    }),
-    inputUsdPer1M: price.inputUsdPer1M,
-    outputUsdPer1M: price.outputUsdPer1M,
-    ...(proof && { price: proof }),
-  }
-  return { limit: payer.remaining, terms, eurPerUsd: payer.eurPerUsd }
-}
-
-// What the user may still spend this month, null without a personal limit.
-async function allowed(tx: Tx, cents: number) {
-  const own = await spending.remaining(tx)
-  if (own !== null && own < cents) throw new Fault('spending_limit')
-  return own
-}
-
-// Spending the user can still allow: remaining agent budget of the month, the
-// website cap, the available balance and the user's own allowance. Admission
-// checks all four again.
-async function quote(
-  tx: Tx,
-  s: Scope,
-  record: agents.TaskRecord,
-  check?: RepositoryCheck,
-  expiresAt = Date.now() + 300_000,
-) {
-  if (record.decision !== null) throw new Fault('not_found')
-  // The customer role never sees money, so it cannot approve spending.
-  if (!record.costs) throw new Fault('forbidden')
-  const own = await allowed(tx, 1)
-  const overview = await agents.overview(tx, s.org)
-  if (overview.environment.kind !== 'crawlfoundry') throw new Fault('conflict')
-  const agent = target(s.site, record, overview.agents)
-  if (!agent || agent.state !== 'active') throw new Fault('conflict')
-  const remaining = Math.max(0, agent.budgetCents - (agent.monthUsedCents ?? 0))
-  const cap = overview.siteCaps.find((c) => c.workspaceId === s.site)
-  const remote = await connectFunding(tx, s, agent, record.brief, expiresAt)
-  if (remote && check) throw new Fault('conflict')
-  const open = Math.min(remaining, cap?.monthlyCents ?? Infinity, own ?? Infinity, 1_000_000)
-  const wanted = Math.min(record.brief?.body.budgetCapCents ?? open, open)
-  const { limit, terms, eurPerUsd } = remote
-    ? { limit: remote.limit }
-    : await taskFunding(tx, s, agent, record.brief, expiresAt, wanted, check)
-  const availableCents = Math.min(open, limit)
-  const maximumCents = Math.min(wanted, availableCents)
-  if ((terms || remote) && maximumCents === 0) throw new Fault('conflict')
-  const proof = (approval: agents.DirectApproval | agents.ConnectApproval) =>
-    digest(JSON.stringify([s.org, s.site, record.packageId, approval, maximumCents]))
-  const offer = StartQuote.parse({
-    ...(check && { repositoryCheck: check }),
-    agentId: agent.agentId,
-    plannedAt: terms || remote ? null : scheduledStart(overview, agent, Date.now()),
-    maximumCents,
-    availableCents,
-    ...(terms && {
-      direct: {
-        model: terms.model,
-        eurPerUsd,
-        inputUsdPer1M: terms.inputUsdPer1M,
-        outputUsdPer1M: terms.outputUsdPer1M,
-        expiresAt,
-        proof: proof(terms),
-      },
-    }),
-    ...(remote && {
-      connect: { model: remote.terms.model, markupPercent, expiresAt, proof: proof(remote.terms) },
-    }),
-  })
-  return { offer, terms, remote: remote?.terms }
-}
-
-export const StartAccepted = z.strictObject({
-  workspaceId: WorkspaceId,
-  packageId: PackageId,
-  status: z.enum(['requested', 'same']),
-  wakeId: WakeId.nullable(),
-  agentId: AgentId,
-})
-export type StartAccepted = z.infer<typeof StartAccepted>
-export const StartResult = z.union([StartQuote, StartAccepted])
-// First {quote: true} for the cap, then {maximumCents, key} for the wake. A
-// second click with a new key returns the open wake (status same).
-export function startTask(
-  db: Database,
-  actor: Principal,
-  site: WorkspaceId,
-  task: PackageId,
-  raw: StartTask,
-): Promise<StartQuote | StartAccepted> {
-  const id = PackageId.parse(task)
-  const input = StartTask.parse(raw)
-  if (input.repositoryCheck && (actor.kind !== 'session' || !actor.expectedAccess))
-    throw new Fault('forbidden')
-  return moduleCommand('agents', db, actor, WorkspaceId.parse(site), async (tx, s) => {
-    const record = await agents.taskRecord(tx, s, id)
-    if (!record || record.packageId !== id) throw new Fault('not_found')
-    if ('quote' in input) return (await quote(tx, s, record, input.repositoryCheck)).offer
-    if (!record.costs) throw new Fault('forbidden')
-    const check = input.repositoryCheck && RepositoryCheck.strip().parse(input.repositoryCheck)
-    const approval = input.direct ?? input.connect
-    if (approval) await allowed(tx, input.maximumCents)
-    const confirmed = approval && (await quote(tx, s, record, check, approval.expiresAt))
-    if (
-      approval &&
-      (confirmed?.offer[input.connect ? 'connect' : 'direct']?.proof !== approval.proof ||
-        confirmed.offer.maximumCents !== input.maximumCents)
-    )
-      throw new Fault('conflict')
-    const result = confirmed?.remote
-      ? await agents.startConnect(tx, s, id, input.maximumCents, input.key, confirmed.remote)
-      : await agents.startTask(tx, s, id, input.maximumCents, input.key, confirmed?.terms)
-    if (result.status === 'not_found') throw new Fault('not_found')
-    if (result.status === 'invalid') throw new Fault('invalid_request')
-    // A repeated click changes nothing and stays valid after the reservation.
-    if (!approval && result.status === 'requested') await allowed(tx, input.maximumCents)
-    // Deferred, paused or without an agent: the board must refresh first.
-    if ((result.status !== 'requested' && result.status !== 'same') || !result.agentId)
-      throw new Fault('conflict')
-    // The wake, pricing approval and read grant commit together. A replay may
-    // acknowledge the same binding, never attach a new one to an existing run.
-    if (check && result.status === 'requested') {
-      if (
-        !result.wakeId ||
-        !(await repositoryRead.grant(tx, s, id, { ...check, wakeId: result.wakeId }))
-      )
-        throw new Fault('conflict')
-    }
-    return StartAccepted.parse({
-      workspaceId: s.site,
-      packageId: id,
-      status: result.status,
-      wakeId: result.wakeId ?? null,
-      agentId: result.agentId,
-    })
-  })
-}
+export { startTask, StartResult, StartAccepted } from './agent-task-start.ts'
 
 export const InstructionAdded = z.strictObject({
   workspaceId: WorkspaceId,
@@ -696,7 +427,7 @@ export function approveTask(
   const input = ApproveTask.parse(raw)
   return moduleCommand('agents', db, actor, WorkspaceId.parse(site), async (tx, s) => {
     const result = await agents.approveTask(tx, s, id, input)
-    if (result.status === 'not_found') throw new Fault('not_found')
+    if (result.status === 'not_found') throw new Fault('not_found', { reason: 'task_removed' })
     if (result.status === 'conflict') throw new Fault('conflict')
     return TaskApproved.parse({
       workspaceId: s.site,
@@ -708,10 +439,29 @@ export function approveTask(
 }
 
 // Runs with cost per run and the week's sum per agent. Null costs for the customer role.
-export function agentRuns(db: Database, actor: Principal, site: WorkspaceId) {
-  return moduleQuery('agents', db, actor, WorkspaceId.parse(site), RunsView, (tx, s) =>
-    agents.runs(tx, s, 200),
-  )
+export async function runPage(tx: Tx, s: Scope, query: z.output<typeof AgentRunQuery>) {
+  const { costs, runs } = await taskWork.runs(tx, s, query)
+  const items = runs.slice(0, query.limit)
+  const last = items.at(-1)
+  return {
+    workspaceId: s.site,
+    costs,
+    items,
+    nextCursor: last && runs.length > items.length ? last.createdAt + '.' + last.runId : null,
+  }
+}
+export function agentRuns(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  raw: AgentRunQuery = { limit: 200 },
+) {
+  const query = AgentRunQuery.parse(raw)
+  return moduleQuery('agents', db, actor, WorkspaceId.parse(site), RunsView, async (tx, s) => {
+    const { items, ...page } = await runPage(tx, s, query)
+    const { week } = await agents.runs(tx, s, 1)
+    return { ...page, runs: items, week }
+  })
 }
 
 // MCP proposers (ADR 0012, phase A). An owner grants one external agent a key

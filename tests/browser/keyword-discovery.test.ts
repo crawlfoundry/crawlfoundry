@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Page, Request } from 'playwright'
+import { CandidateDetail, CandidatePage } from '@crawlfoundry/contracts/keyword-discovery'
 import { product } from './product.ts'
 import { verifyLayout, accessibility } from './checks.ts'
 import { discovery, seed, topicIds, topicNames } from './keyword-discovery-fixture.ts'
@@ -265,7 +266,10 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await single('tools')
   assert.deepEqual(
     (await filters.locator('.table-chip').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ')),
-    ['Alle 1.000', 'Nur neue 923', 'Fragen 200', 'KI-Suchen 112', 'Leicht 180', '100+ Suchen 600'],
+    [
+      ...['Alle 1.000', 'Schnelle Chancen 81', 'Nur neue 923', 'Fragen 200', 'KI-Suchen 112'],
+      ...['Leicht 180', '100+ Suchen 600'],
+    ],
   )
   const search = filters.getByRole('searchbox', { name: 'Keyword suchen' })
   assert.equal(await search.getAttribute('placeholder'), 'Keyword suchen')
@@ -288,6 +292,22 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await main.getByText('1 bis 50 von 200').waitFor()
   assert.equal(await columns(), width)
   assert.equal(await main.locator('.kd-words, .kd-topics, .kd-matrix').count(), 0)
+  // Places four to twenty with the clicks they bring today. Without own data a row says nothing.
+  await filters.getByRole('button', { name: /^Schnelle Chancen/ }).click()
+  await page.waitForURL((url) => url.searchParams.get('quick') === 'chances')
+  await main.getByText(/^1 bis 50 von 81$/).waitFor()
+  assert.equal(await columns(), width)
+  const own = table.locator('tbody td.col-clicks')
+  assert.match(await own.first().innerText(), /^(180|12)\s+1\.840 gesehen$/)
+  for (const size of [1440, 1100, 768, 375]) {
+    await page.setViewportSize({ width: size, height: 940 })
+    await verifyLayout(page, 'quick wins ' + String(size))
+    await shot(page, 'chancen-' + String(size) + '-light')
+  }
+  await page.setViewportSize({ width: 1440, height: 940 })
+  await theme(page, true)
+  await shot(page, 'chancen-1440-dark')
+  await theme(page, false)
   await filters.getByRole('button', { name: /^KI-Suchen/ }).click()
   await page.waitForURL((url) => url.searchParams.get('quick') === 'ai')
   await main.getByText('1 bis 50 von 112').waitFor()
@@ -549,11 +569,48 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await dialog.waitFor({ state: 'detached' })
 
   // A known position shows its history as a line beside it.
+  const detailApi = '**/keyword-discovery/runs/7/detail'
+  const candidatesApi = '**/keyword-discovery/runs/7/candidates'
+  const firstPage = page.waitForResponse(candidatesApi)
+  const firstDetail = page.waitForResponse(detailApi)
   await page.goto(base + '/r/7')
   await table.locator('tbody tr').first().locator('button.kd-phrase').click()
   await dialog.locator('.kd-curve.position').waitFor()
   await dialog.locator('a.url-link').waitFor()
+  const months = 'Januar 2025 – Dezember 2025'
+  assert.equal(await dialog.locator('.kd-big small').getAttribute('title'), months)
+  assert.equal(await table.locator('.kd-trend small').first().getAttribute('title'), months)
   await shot(page, 'detail-position-light')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+
+  const knownPage = CandidatePage.parse(await (await firstPage).json())
+  const knownDetail = CandidateDetail.parse(await (await firstDetail).json())
+  const headers = { 'X-Crawl-Release': release }
+  const metrics = knownDetail.candidate.metrics
+  assert.ok(metrics)
+  metrics.volume = null
+  metrics.measuredAt = Date.now() - 31 * 86400000
+  await page.route(
+    candidatesApi,
+    (route) =>
+      route.fulfill({
+        headers,
+        json: { ...knownPage, page: 2, total: knownPage.pageSize, rows: [] },
+      }),
+    { times: 1 },
+  )
+  await page.goto(base + '/r/7?page=2')
+  await page.waitForURL((url) => !url.searchParams.has('page'))
+  await table.locator('tbody tr').first().waitFor()
+  await page.route(detailApi, (route) => route.fulfill({ headers, json: knownDetail }), { times: 1 })
+  await page.route(detailApi, (route) => route.abort(), { times: 1 })
+  await table.locator('tbody tr').first().locator('button.kd-phrase').click()
+  await dialog.getByRole('button', { name: 'Erneut versuchen' }).click()
+  await dialog.getByText('Suchvolumen unbekannt').waitFor()
+  await dialog.getByText(/Schwierigkeit ·/).waitFor()
+  await dialog.getByRole('img', { name: 'Suchvolumen der letzten Monate' }).waitFor()
+  await dialog.getByRole('button', { name: /Kennzahlen erneuern · .*€/ }).waitFor()
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
 
@@ -683,7 +740,7 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await page.goto(page.url())
   await fromConsole.getByText('Keine Daten aus der Search Console').waitFor()
   await level('unconnected')
-  await fromConsole.getByRole('button', { name: 'Search Console verbinden' }).click()
+  await fromConsole.getByRole('button', { name: 'Mit Google verbinden' }).click()
   await dialog.waitFor()
   assert.ok(new URL(page.url()).pathname.endsWith('/keywords'))
   await shot(page, 'connect-light')

@@ -5,6 +5,7 @@ import { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { connectProfile, type ConnectProfile } from './connect-profile.ts'
 import { connect, type Database } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
+import { relayModels } from './platform-catalog.ts'
 import { connectPeer, connectIdentity, connectRelay } from './connect.ts'
 import { connectInvoice, reviewInvoice } from './connect-supplier.ts'
 import { basis } from './keyword-quote.ts'
@@ -13,7 +14,7 @@ import { readSupplierSecret } from './market-supplier-secret.ts'
 import { connectMetricsAccount } from './providers/dataforseo-client.ts'
 import { products } from './providers/dataforseo-products.ts'
 import { providerHttp, type Transport } from './providers/provider-http.ts'
-import { purchasing, type Purchase } from './purchase-stop.ts'
+import { purchasing, serviceStop, type Purchase } from './purchase-stop.ts'
 
 function tariff(config: ConnectProfile) {
   return RateCard.parse({
@@ -80,8 +81,12 @@ function cloudHandler(
     const scope = [payer, config.agreement.reference, approvedLoginHash, rates.priceVersion] as const
     const pending = await db.entry((tx) => connect.review(tx, ...scope))
     if (!pending) return
-    const invoice = await reviewInvoice(supplier, rates, pending, () =>
-      db.entry((tx) => connect.reviewAllowed(tx, pending.sale, ...scope)),
+    const invoice = await reviewInvoice(
+      supplier,
+      rates,
+      pending,
+      () => db.entry((tx) => connect.reviewAllowed(tx, pending.sale, ...scope)),
+      serviceStop(db),
     )
     if (invoice) await db.entry((tx) => connect.finish(tx, pending.sale, invoice))
   }
@@ -89,12 +94,17 @@ function cloudHandler(
     const call = request.call
     const control = (command: RelayRequest['call']) =>
       db.entry((tx) => connect.control(tx, { ...request, call: command }, keyHash, tariff))
-    if (call.action === 'balance-status' || call.action === 'balance') {
+    if (
+      call.action === 'agent-models' ||
+      call.action === 'balance-status' ||
+      call.action === 'balance'
+    ) {
       const current = ConnectReply.parse(
         await db.entry((tx) => connect.balanceStatus(tx, request, keyHash, config)),
       )
       if (current.kind !== 'balance-status') throw new Fault('unavailable')
       if (call.action === 'balance-status') return current
+      if (call.action === 'agent-models') return { kind: 'agent-models', catalog: await relayModels(db) }
       // Older clients cannot express an unreconciled account. Fail closed.
       if (current.availableCents === null) throw new Fault('unavailable')
       return { kind: 'balance', availableCents: current.availableCents }

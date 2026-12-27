@@ -1,5 +1,6 @@
 // An offer belongs to the account that priced it. The operator changes the source of all
 // SEO data between the price and the click.
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -16,7 +17,7 @@ await test('an own account keeps its offers through edits, and a changed source 
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [operator.subject])
   const installation = randomBytes(32)
   const hub = providerHub(t.app, installation)
-  const settings = providerSettingsService(t.app, installation, hub)
+  const settings = providerSettingsService(t.app, installation, hub, modelProbe)
   const save = async (version: number, dailyLimitCents: number) =>
     assert.ok(
       (
@@ -64,8 +65,9 @@ await test('an own account keeps its offers through edits, and a changed source 
   assert.ok(operator.kind === 'session' && info)
   const owner = { ...operator, expectedAccess: info.accessRevision }
   const checks = domainCheckService(t.app, hub.checkAccount)
-  const quote = async () => {
+  const quote = async (fresh = false) => {
     const offer = await checks.quote(owner, org, {
+      fresh,
       check: {
         kind: 'links',
         domain: 'fremd.example',
@@ -91,7 +93,7 @@ await test('an own account keeps its offers through edits, and a changed source 
 
   const scope = hub.checkAccount(org)?.scope
   assert.ok(scope)
-  const [first, second, late] = [await quote(), await quote(), await quote()]
+  const [first, second, late] = [await quote(), await quote(true), await quote()]
   await choose('connect')
   assert.equal(hub.checkAccount(org), undefined)
   await assert.rejects(buy(first), { code: 'conflict' })

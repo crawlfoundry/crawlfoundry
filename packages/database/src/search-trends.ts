@@ -65,6 +65,9 @@ const Row = z.object({
   language: z.string(),
   at,
   average: z.coerce.number().nullable(),
+  averageMonths: z.int(),
+  seasonGap: z.boolean(),
+  monthCount: z.int(),
   yearChange: z.coerce.number().nullable(),
   season: Season,
   strong: z.array(z.int()),
@@ -79,6 +82,11 @@ export type TrendRow = z.infer<typeof Row>
 const ListRow = Row.extend({ index: z.array(z.int()) })
 export type ListedTrend = z.infer<typeof ListRow>
 const columns = sql`t.id,t.phrase,t.market,t.language,t.measured_at AS at,t.average,t.year_change AS "yearChange",
+  jsonb_array_length(t.months) AS "monthCount",
+  (SELECT count(*)::int FROM jsonb_array_elements(t.months) m
+    WHERE ((m->>'month')||'-01')::date > ((t.months -> -1 ->> 'month')||'-01')::date - interval '12 months') AS "averageMonths",
+  coalesce(((t.months -> (-least(24,jsonb_array_length(t.months))) ->> 'month')||'-01')::date <
+    ((t.months -> -1 ->> 'month')||'-01')::date - (least(24,jsonb_array_length(t.months))-1)*interval '1 month',false) AS "seasonGap",
   t.season,t.strong,t.starts,t.peak,t.ends,t.advice,t.soon,(SELECT k.id FROM data.keyword k
     WHERE k.workspace_id=t.workspace_id AND k.normalized=t.normalized AND k.market=t.market AND k.language=t.language
     ORDER BY k.tracked DESC,k.location,k.created_at,k.id LIMIT 1) AS "keywordId"`
@@ -136,7 +144,10 @@ export async function list(
   const all =
     await tx.execute(sql`SELECT count(*) FILTER (WHERE ${chosen})::int AS total,count(*)::int AS "all",
     count(*) FILTER (WHERE t.soon)::int AS soon,count(*) FILTER (WHERE ${grows})::int AS growing,
-    max(t.measured_at) AS "measuredAt",max(t.months->-1->>'month') AS through,
+    min(t.measured_at) FILTER (WHERE ${chosen}) AS "oldestAt",
+    max(t.measured_at) FILTER (WHERE ${chosen}) AS "measuredAt",
+    min(t.months -> -1 ->> 'month') FILTER (WHERE ${chosen}) AS "oldestThrough",
+    max(t.months -> -1 ->> 'month') FILTER (WHERE ${chosen}) AS through,
     coalesce(jsonb_agg(DISTINCT jsonb_build_object('market',t.market,'language',t.language)),'[]') AS places ${base}`)
   return { rows: z.array(ListRow).parse(rows), ...Summary.parse(all.rows[0]) }
 }
@@ -145,7 +156,8 @@ const Summary = z.object({
   all: z.int(),
   soon: z.int(),
   growing: z.int(),
-  // The newest purchase and the newest month of all of them.
+  oldestAt: at.nullable(),
+  oldestThrough: z.string().nullable(),
   measuredAt: at.nullable(),
   through: z.string().nullable(),
   places: z.array(z.object({ market: z.string(), language: z.string() })),

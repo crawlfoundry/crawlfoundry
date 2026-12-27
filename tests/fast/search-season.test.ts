@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { Trend } from '@crawlfoundry/contracts/evaluations'
+import { collectPages } from '../../apps/web/src/collect-pages.ts'
+import { trendArea } from '../../apps/web/src/export-trends.ts'
+import { translator } from '../../apps/web/src/messages.ts'
+import { adviceOf, asOfText, trendAverage } from '../../apps/web/src/search-trends-data.ts'
 import { nextSeason, seasonOf, seasonPlan, yearsOf } from '../../packages/core/src/search-season.ts'
 
 // The season behind monthly searches.
@@ -69,4 +74,79 @@ await test('years name their strongest month, and an average only when they are 
     { year: 2024, months: 12, average: 121, peakMonth: 6 },
     { year: 2025, months: 2, average: null, peakMonth: 1 },
   ])
+})
+
+await test('a gap cannot pull a thirteenth month into the average', () => {
+  const months = course(2023, 13, (m, y) => (y === 2023 && m === 1 ? 900 : 10))
+  assert.equal(seasonOf(months.filter(({ month }) => month !== '2023-08')).average, 10)
+})
+
+const t = translator('de')
+const empty = Trend.parse({
+  id: '00000000-0000-4000-8000-000000000001',
+  phrase: 'leer',
+  market: 'DE',
+  language: 'de',
+  at: Date.UTC(2026, 8, 1),
+  average: null,
+  yearChange: null,
+  season: 'unknown',
+  strong: [],
+  advice: null,
+  soon: false,
+  prepareFrom: null,
+  onlineBy: null,
+  startsIn: null,
+  peaksIn: null,
+  plan: [],
+  index: [],
+  keywordId: null,
+})
+
+await test('the trend chart keeps measured zero and omits unmeasured phrases', () => {
+  const area = trendArea({ t, locale: 'de' })
+  assert.deepEqual(area.content([empty], 10).charts, [])
+  const zero = { ...empty, phrase: 'null', average: 0 }
+  assert.deepEqual(area.content([zero, empty], 10).charts[0]?.items, [{ label: 'null', value: 0 }])
+})
+await test('the trend export restarts on a changed measurement or total', async () => {
+  for (const change of [{ stamp: 'new' }, { total: 3 }]) {
+    const pages: number[] = []
+    const result = await collectPages(
+      (page) => {
+        pages.push(page)
+        return Promise.resolve({
+          total: 2,
+          stamp: 'old',
+          rows: [String(page)],
+          ...(pages.length === 2 && change),
+        })
+      },
+      (row) => row,
+    )
+    assert.deepEqual(pages, [1, 2, 1, 2])
+    assert.deepEqual(result, ['1', '2'])
+  }
+})
+await test('a short average and the reason for an unknown season are explicit', () => {
+  const row = { ...empty, average: 0, averageMonths: 3, monthCount: 24 }
+  assert.equal(trendAverage(row, t, 'de'), '0 (3 Monate)')
+  assert.match(adviceOf(row, t, 'de').note, /volle Jahre mit Suchen/)
+  assert.match(adviceOf({ ...row, seasonGap: true }, t, 'de').note, /Monate fehlen/)
+  assert.equal(adviceOf(empty, t, 'de').note, 'keine Monatswerte erhalten')
+})
+await test('the date range covers earlier purchases and older final months', () => {
+  const text = asOfText(
+    {
+      measuredAt: Date.UTC(2026, 8, 1),
+      oldestAt: Date.UTC(2025, 6, 3),
+      through: '2026-08',
+      oldestThrough: '2025-06',
+      places: [],
+    },
+    t,
+    'de',
+  )
+  assert.match(text, /Juni 2025.*August 2026/)
+  assert.match(text, /2025.*2026.*2025.*2026/)
 })

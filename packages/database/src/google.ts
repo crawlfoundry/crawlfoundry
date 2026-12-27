@@ -9,7 +9,9 @@ import {
   type IndexObservation,
   GoogleAccount,
   type GoogleChange,
-  type GoogleProvider,
+  GoogleProvider,
+  GoogleProviders,
+  type GoogleRequest,
   LoginPurpose,
   type Forget,
 } from '@crawlfoundry/contracts/google'
@@ -28,17 +30,73 @@ export async function begin(tx: Tx, s: Scope, input: LoginRequest, digest: strin
     sql`SELECT app.begin_google(${s.site},${input.provider},${digest},${input.label},${input.shared})`,
   )
 }
+export async function allowed(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT app.module_site('googleSearch',true) AS gsc,
+    app.module_site('monitoring',true) AS ga4`)
+  return GoogleProvider.options.filter((provider) => result.rows[0]?.[provider] === s.site)
+}
+
+export async function start(
+  tx: Tx,
+  s: Scope,
+  input: GoogleRequest,
+  providers: GoogleProvider[],
+  hash: string,
+) {
+  const renew = 'renew' in input
+  const result = await tx.execute(sql`SELECT app.start_google_sources(
+    ${s.site},${providers[0]},${hash},${renew ? null : input.label},${renew ? null : input.shared},
+    ${renew ? input.renew : null},${providers.length === 2}) AS providers`)
+  // Null while a revocation may still be on its way to Google.
+  return GoogleProviders.nullable().parse(result.rows[0]?.providers)
+}
+
 const Pending = GoogleDraft.extend({
   provider: LoginPurpose,
   site: WorkspaceId,
   org: OrganizationId,
   stamp: Version.shape.accessRevision,
   renews: z.uuid().optional(),
+  paired: z.boolean().optional(),
+  peer: z.uuid().optional(),
 })
 export async function finish(tx: Tx, digest: string) {
   const result = await tx.execute(sql`SELECT app.finish_google(${digest}) AS value`)
   return Pending.nullable().parse(result.rows[0]?.value)
 }
+// One property per renewed account that it read last. Only for the server, never for an answer.
+const Proof = z.array(
+  z.strictObject({ provider: GoogleProvider, target: z.string(), domain: z.string() }),
+)
+export async function proof(tx: Tx, s: Scope, hash: string) {
+  const result = await tx.execute(sql`SELECT app.google_proof(${s.site},${hash}) AS items`)
+  return Proof.parse(result.rows[0]?.items)
+}
+export async function saveSources(
+  tx: Tx,
+  s: Scope,
+  hash: string,
+  client: string,
+  fingerprint: string,
+  accounts: { provider: GoogleProvider; id: string; sealed: string }[],
+) {
+  await tx.execute(sql`SELECT app.save_google_sources(${s.site},${hash},${client},${fingerprint},
+    ${JSON.stringify(accounts)}::jsonb)`)
+}
+
+const Release = z.strictObject({
+  fingerprint: z.string(),
+  sealed: z.string(),
+  context: z.tuple([z.uuid(), z.uuid(), GoogleProvider, z.string().nullable()]),
+})
+export async function nextRelease(tx: Tx, deliver: boolean) {
+  const result = await tx.execute(sql`SELECT app.google_release_next(${deliver}) AS value`)
+  return Release.nullable().parse(result.rows[0]?.value)
+}
+export async function released(tx: Tx, fingerprint: string) {
+  await tx.execute(sql`SELECT app.google_released(${fingerprint})`)
+}
+
 export async function register(
   tx: Tx,
   s: Scope,

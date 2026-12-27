@@ -1,3 +1,4 @@
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -9,12 +10,14 @@ import { VisibilityState } from '@crawlfoundry/contracts/visibility'
 import type { ProviderRequest } from '../../packages/core/src/providers/provider-http.ts'
 import { expectProblem } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
+import { guided } from './guide.ts'
 import { product } from './product.ts'
 
 await test('operator web search policy survives editing the limit and invalidates a prior search approval', async () => {
   const model = 'gemini-2.5-flash-lite'
   const sent: ProviderRequest[] = []
   const providers: Record<string, unknown> = {
+    externalSend: modelProbe,
     visibility: {
       transports: {
         gemini: (req: ProviderRequest) => {
@@ -32,7 +35,7 @@ await test('operator web search policy survives editing the limit and invalidate
     },
   }
   await using p = await product(providers)
-  const { site, page, dialog } = p
+  const { site, page } = p
   const pg = new Client({ connectionString: site.urls.migrate })
   await pg.connect()
   try {
@@ -69,7 +72,14 @@ await test('operator web search policy survives editing the limit and invalidate
         version: null,
         title: 'Balkon',
         maximumCents: 0,
-        body: { kind: 'prompt', text, brand: 'Garten', market: 'DE', language: 'de', tracked: true },
+        body: {
+          kind: 'prompt',
+          text,
+          brand: 'Garten',
+          market: 'DE',
+          language: 'de',
+          tracked: true,
+        },
       }),
     ),
   )
@@ -101,15 +111,17 @@ await test('operator web search policy survives editing the limit and invalidate
   assert.notEqual(plain.line.profile, original.line.profile)
   await expectProblem(await owner.call(path, original.buy), 409, 'conflict')
   assert.equal(sent.length, 0)
+  const guide = guided(page, 'gemini')
   await page.goto(origin + '/admin/providers')
-  await page
-    .getByRole('row')
-    .filter({ hasText: 'Google Gemini' })
-    .getByRole('button', { name: 'Bearbeiten' })
-    .click()
-  await dialog.getByLabel('Monatslimit in Euro').fill('6')
-  await p.accept('Speichern')
-  await dialog.getByText('Gespeichert. Die Änderung gilt sofort.').waitFor()
+  await p.click('Ansehen: Google Gemini')
+  await guide.press('Modelle: Ändern')
+  await guide.window
+    .getByText(/^\d+(,\d)? Cent$/)
+    .first()
+    .waitFor()
+  await guide.window.getByLabel('Höchstens im Monat, in Euro').fill('6')
+  await guide.press('Übernehmen')
+  await guide.window.getByText(/höchstens 6\s€ im Monat/).waitFor()
   await page.keyboard.press('Escape')
   await page.goto(origin + '/#/ki/prompts?site=' + site.fixture.a + '&entry=' + prompt.id)
   // The price says how the assistant answers, before anything is bought.

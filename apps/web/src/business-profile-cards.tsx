@@ -4,6 +4,7 @@ import {
   Icon,
   Panel,
   RatingCourse,
+  SourcedValue,
   Stars,
   WordBars,
   type Column,
@@ -18,6 +19,7 @@ import {
   stepText,
   type Chosen,
 } from './business-profiles-data.ts'
+import type { ComparedStep } from './business-profile-window.tsx'
 import { usePage } from './context.ts'
 import { dayText } from './evaluations-api.ts'
 
@@ -35,8 +37,8 @@ export function RatingCard({ chosen }: { chosen: Chosen }) {
       <div className="lp-rating">
         <strong className="lp-score">{rating === null ? '–' : ratingText(rating, locale)}</strong>
         <span>
-          <Stars value={rating ?? 0} label={starsText(rating ?? 0, t, locale)} />
-          <span className="sub">{t('lpCount', { count: votes ?? 0 })}</span>
+          {rating !== null && <Stars value={rating} label={starsText(rating, t, locale)} />}
+          <span className="sub">{votes === null ? '–' : t('lpCount', { count: votes })}</span>
         </span>
       </div>
       <WordBars
@@ -67,10 +69,13 @@ type Row = ReturnType<typeof comparison>[number]
 export function Comparison({
   chosen,
   against,
+  attributes,
   choose,
 }: {
   chosen: Chosen
   against: ComparedProfile[]
+  // What any of the compared listings states.
+  attributes: readonly string[] | undefined
   choose: (() => void) | undefined
 }) {
   const { t, locale } = usePage()
@@ -90,7 +95,13 @@ export function Comparison({
               –
             </span>
           )
-        const { text, tone, title } = read(profile)
+        const { text, tone, title, tip } = read(profile)
+        if (tip)
+          return (
+            <SourcedValue mark tip={tip} className={'lp-value ' + (tone ?? '')}>
+              {text}
+            </SourcedValue>
+          )
         return (
           <span className={'lp-value ' + (tone ?? '')} title={title}>
             {text}
@@ -114,7 +125,7 @@ export function Comparison({
       <div className="lp-scroll" role="region" aria-label={t('lpCompare')} tabIndex={0}>
         <DataTable<Row>
           caption={t('lpCompare')}
-          rows={comparison(t, locale)}
+          rows={comparison(t, locale, attributes)}
           columns={columns}
           identify={({ id }) => id}
           empty={null}
@@ -128,10 +139,13 @@ export function NextSteps({
   chosen,
   steps,
   show,
+  compare,
 }: {
   chosen: Chosen
   steps: ListingStep[]
   show: (reviews: ReviewShow) => void
+  // Opens the figures behind a step.
+  compare: (step: ComparedStep) => void
 }) {
   const { t, locale } = usePage()
   const page = atGoogle(chosen)
@@ -151,6 +165,8 @@ export function NextSteps({
         <ol>
           {steps.map((step) => {
             const { icon, tone, title, why, show: reviews } = stepText(step, chosen.category, t, locale)
+            const compared: ComparedStep | undefined =
+              step.step === 'saturday' || step.step === 'attributes' ? step.step : undefined
             return (
               <li key={step.step}>
                 <span className={'lp-step ' + tone}>
@@ -161,6 +177,11 @@ export function NextSteps({
                   <span className="sub">{why}</span>
                 </div>
                 {reviews && <Button onClick={() => show(reviews)}>{t('lpSeeReviews')}</Button>}
+                {compared && (
+                  <Button onClick={() => compare(compared)}>
+                    {t(compared === 'saturday' ? 'lpSeeHours' : 'lpSeeList')}
+                  </Button>
+                )}
               </li>
             )
           })}

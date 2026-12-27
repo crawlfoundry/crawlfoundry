@@ -255,8 +255,17 @@ export function courseDays(
     const day = dayOf(at)
     const fresh = measured.get(day)
     if (fresh) state = fresh
-    else if (state && at - Date.parse(state.day) > localHoldDays * oneDay) state = null
-    days.push({ day, state, fresh: !!fresh, clicks: clicked.get(day) ?? null })
+    else if (
+      state &&
+      (state.validThrough
+        ? day > state.validThrough
+        : at - Date.parse(state.day) >= localHoldDays * oneDay)
+    )
+      state = null
+    days.push({ day, state, fresh: !!fresh?.renewed, clicks: clicked.get(day) ?? null })
   }
   return days
 }
+
+export const comparableStart = (items: readonly LocalDay[]) =>
+  items.findLast((item) => item.keywordsChanged || item.gridChanged) ?? items[0]

@@ -10,6 +10,7 @@ import {
   type RunListItem,
   RunNumber,
   RunSummary,
+  metricAge,
   runLimits,
   UpdateRun,
   type SourceIssue,
@@ -17,6 +18,7 @@ import {
 import {
   keywordDiscovery as store,
   settings,
+  suggestions,
   trash,
   type Database,
   type Principal,
@@ -39,7 +41,7 @@ import { enrichFor, metricInput, refreshEnrichment, staleFor } from './keyword-d
 import type { DiscoveryDeps } from './keyword-discovery.ts'
 
 type Run = store.RunRow
-export const reuseAge = 30 * 86_400_000
+export const reuseAge = metricAge
 
 export async function findRun(tx: Tx, s: Scope, number: number) {
   const run = await store.runByNumber(tx, s.site, RunNumber.parse(number))
@@ -133,11 +135,12 @@ async function localSources(tx: Tx, s: Scope, actor: Principal, run: Run, seeds:
     seedOf.set(id, seed)
     savedFound.push({ phrase, provenance: { source: 'saved', seed } })
   }
-  const reuse = saved.flatMap((k) =>
-    k.observed_at && k.observed_at > Date.now() - reuseAge
-      ? (metricInput(fold(k.phrase), k.phrase, k.metrics, k.observed_at) ?? [])
-      : [],
-  )
+  const since = Date.now() - reuseAge
+  const reuse = saved.flatMap((k) => {
+    const fetched = k.fetched_at ?? k.observed_at
+    if (!k.observed_at || !fetched || fetched <= since) return []
+    return metricInput(fold(k.phrase), k.phrase, k.metrics, k.observed_at, fetched) ?? []
+  })
   if (reuse.length)
     await store.upsertMetrics(tx, s.site, market, language, reuse, {
       onlyMissing: actor.kind !== 'session',
@@ -191,7 +194,8 @@ export function discoveryRuns(db: Database, deps: Pick<DiscoveryDeps, 'autocompl
   ) {
     const { found, sources, gatewaySupported } = await localSources(tx, s, actor, run, seeds)
     const config = deps.autocomplete()
-    const supported = !!config && ('direct' in config || gatewaySupported)
+    const supported =
+      !!config && ('direct' in config || gatewaySupported) && (await suggestions.state(tx)).enabled
     // Without a running service nobody would look the suggestions up. The run is then
     // complete with the sources of this installation.
     const service = supported ? await marketServiceState(db, tx) : undefined

@@ -12,6 +12,10 @@ import { Trends } from './monitor-report-trends.tsx'
 
 export { Trends }
 
+// These two count days in UTC.
+const countsInUtc = (source?: Connection) =>
+  source?.provider === 'tracking' || source?.provider === 'umami'
+
 export function MonitorReport({
   data,
   source,
@@ -70,11 +74,8 @@ export function MonitorReport({
             <VisitorLive
               key={'live' + scope}
               live={current}
-              utcDay={
-                source?.provider === 'tracking' || source?.provider === 'umami'
-                  ? data.current.period.to
-                  : undefined
-              }
+              stamp={reading?.data?.checkedAt ?? data.measuredThrough ?? source?.fetchedAt}
+              utc={!reading?.data && countsInUtc(source)}
               reading={reading}
             />
           )}
@@ -90,7 +91,7 @@ export function MonitorReport({
           {current && (
             <VisitorStand
               reading={reading}
-              stamp={reading?.data?.checkedAt ?? source?.fetchedAt ?? undefined}
+              stamp={reading?.data?.checkedAt ?? data.measuredThrough ?? source?.fetchedAt ?? undefined}
             />
           )}
         </>

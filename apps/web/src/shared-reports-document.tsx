@@ -9,7 +9,7 @@ import {
 import { translator, type Locale, type Translate } from './messages.ts'
 import { BrandMark, brandStyle } from './report-brand.tsx'
 import { formatDay } from './analytics-labels.ts'
-import { ReportChartView, ReportTableView } from './report-chart.tsx'
+import { comparesRows, ReportChartView, ReportTableView } from './report-chart.tsx'
 
 // What a chapter measures. Its charts take that colour, as everywhere in the product.
 const chapterSource: Partial<Record<ReportChapter, ChartSource>> = {
@@ -244,6 +244,8 @@ export function ReportPage({
         </dl>
       </header>
       {body.sections.map((section, i) => {
+        const { chart, table } = section
+        const paired = layout !== 'letter' && !!chart && !!table && comparesRows(chart, table)
         const figures = layout === 'letter' ? section.metrics?.slice(0, 2) : section.metrics
         return (
           <section
@@ -270,15 +272,21 @@ export function ReportPage({
                 />
               )}
               <p>{section.text}</p>
-              {section.chart && layout !== 'letter' && (
+              {chart && !paired && layout !== 'letter' && (
                 <ReportChartView
-                  chart={section.chart}
+                  chart={chart}
                   locale={language}
                   title={section.heading}
                   source={section.chapter && chapterSource[section.chapter]}
                 />
               )}
-              {section.table && <ReportTableView table={section.table} caption={section.heading} />}
+              {table && (
+                <ReportTableView
+                  {...{ language, table }}
+                  chart={paired ? chart : undefined}
+                  caption={section.heading}
+                />
+              )}
               {section.next && <p className="rp-next">{section.next}</p>}
             </div>
             <footer>

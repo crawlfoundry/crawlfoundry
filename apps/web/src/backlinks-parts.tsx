@@ -6,6 +6,7 @@ import type {
 } from '@crawlfoundry/contracts/backlinks'
 import { Button, EmptyState, GhostTable } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import { useLocked } from './empty-state-owner.tsx'
 import { useFailureLabel } from './failure-reasons.ts'
 
@@ -31,6 +32,18 @@ export const packState = (pack: BacklinkPackagePrice | undefined) =>
             ? 'there'
             : 'missing'
 
+// Why the last fetch brought nothing, and where the operator settles it.
+export function FetchFailure({ issue }: { issue: BacklinkPackagePrice['parts'][number]['failure'] }) {
+  const { t } = usePage()
+  const failure = useFailureLabel()
+  if (!issue?.reason) return t('lnSupplierSilent')
+  return (
+    <>
+      {t(failure(issue.reason))} <MarketLink issue={issue} />
+    </>
+  )
+}
+
 const words = {
   overview: ['lnCourseMissing', 'lnCourseMissingText', 'lnCourseFailed', 'lnPackOverview'],
   links: ['lnLinksMissing', 'lnLinksMissingText', 'lnLinksFailed', 'lnPackLinks'],
@@ -47,12 +60,11 @@ export function usePackWords(
   kept = true,
 ) {
   const { t, go } = usePage()
-  const failure = useFailureLabel()
   const pack = packOf(packs, id)
   const known = packState(pack)
   const state = known === 'withheld' && !kept ? 'missing' : known
   const [missing, text, failed] = words[id]
-  const reason = pack?.parts.find((part) => part.failure)?.failure?.reason
+  const issue = pack?.parts.find((part) => part.failure)?.failure ?? null
   const none = pack?.unavailable === 'no_rivals'
   // An order would only find the saved list again.
   const shut = state === 'withheld' && !pack?.maximumCents
@@ -68,15 +80,15 @@ export function usePackWords(
             ? t('lnWithheld')
             : t(none ? 'lnNoRivals' : missing),
     text:
-      state === 'running'
-        ? t('lnComingText')
-        : state === 'failed'
-          ? reason
-            ? t(failure(reason))
-            : t('lnSupplierSilent')
-          : state === 'withheld'
-            ? t(shut ? 'lnWithheldShut' : 'lnWithheldText')
-            : t(none ? 'lnNoRivalsText' : text),
+      state === 'running' ? (
+        t('lnComingText')
+      ) : state === 'failed' ? (
+        <FetchFailure issue={issue} />
+      ) : state === 'withheld' ? (
+        t(shut ? 'lnWithheldShut' : 'lnWithheldText')
+      ) : (
+        t(none ? 'lnNoRivalsText' : text)
+      ),
     action: none ? (
       <Button variant={variant} onClick={() => go('/domains', {})}>
         {t('lnAddRivals')}

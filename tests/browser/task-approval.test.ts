@@ -53,6 +53,7 @@ await test('a manager sees the exact instruction and cannot approve a replacemen
   const first = await submit('Garten im Sommer')
   await page.goto(site.origin + '/#/action?site=' + a)
   await page.locator('.task-card .ac-open').filter({ hasText: 'Seitentitel fehlt' }).first().click()
+  await click('Aufgabe öffnen')
   async function review() {
     const receipt = page.waitForResponse((r) => r.url().endsWith('/tasks/' + packageId + '/review'))
     await click('Freigeben')

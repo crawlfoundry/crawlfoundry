@@ -130,6 +130,11 @@ export const installation = app.table(
     enabled: boolean().notNull().default(true),
     allowOrganizations: boolean('allow_organizations').notNull().default(true),
     allowRegistration: boolean('allow_registration').notNull().default(false),
+    registrationMode: text('registration_mode'),
+    imprintUrl: text('imprint_url'),
+    setupProgress: jsonb('setup_progress'),
+    defaultsRevision: integer('defaults_revision').notNull().default(0),
+    moduleDefaults: text('module_defaults').array(),
     ...moduleSelection(),
     operatorId: text('operator_id').references(() => users.id),
     setupHash: text('setup_hash'),
@@ -138,9 +143,20 @@ export const installation = app.table(
     verifiedAt: millis('verified_at'),
     recoveredAt: millis('recovered_at'),
     sourceBackupAt: millis('source_backup_at'),
+    backupState: jsonb('backup_state'),
+    backupReason: text('backup_reason'),
   },
   (t) => [
+    check(
+      'backup_reason_bound',
+      sql`${t.backupReason} in ('space','key','export','restore','check_start','copy','interrupted','pending','connect','connect_sent','too_large','operation','archive','future','overdue')`,
+    ),
     check('single_installation', sql`${t.id}`),
+    check('registration_mode_valid', sql`${t.registrationMode} in ('approval','code')`),
+    check(
+      'imprint_url_valid',
+      sql`${t.imprintUrl} ~ '^https://[^[:space:]<>"]{3,}$' and length(${t.imprintUrl})<=508`,
+    ),
     check(
       'service_mode_bound',
       sql`${t.serviceMode} in ('selfhost','cloud','connect-local','connect-cloud')`,
@@ -213,6 +229,10 @@ export const workspaces = app
       slugChangedAt: millis('slug_changed_at'),
       slugCorrected: boolean('slug_corrected').notNull().default(false),
       origin: text(),
+      setupHidden: text('setup_hidden')
+        .array()
+        .notNull()
+        .default(sql`'{}'::text[]`),
       visibilityAssistants: jsonb('visibility_assistants'),
       sampleTitle: text('sample_title'),
       sampleDescription: text('sample_description'),

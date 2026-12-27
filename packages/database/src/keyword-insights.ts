@@ -429,11 +429,11 @@ export async function days(tx: Tx, s: Scope, id: KeywordId) {
   return z.array(z.object({ day: z.string(), page: z.boolean() })).parse(rows)
 }
 export async function page(tx: Tx, s: Scope, id: KeywordId, from?: number) {
-  const { rows } = await tx.execute(sql`SELECT observed_at AS at,value FROM data.keyword_reading
+  const { rows } = await tx.execute(sql`SELECT observed_at AS at,source,value FROM data.keyword_reading
     WHERE workspace_id=${s.site} AND keyword_id=${id} AND kind='serp'
       ${from === undefined ? sql`` : sql`AND observed_at>=${from} AND observed_at<${from + 86400000}`}
     ORDER BY ${newest} LIMIT 1`)
-  return z.object({ at: number, value: z.unknown() }).optional().parse(rows[0])
+  return z.object({ at: number, source: z.string(), value: z.unknown() }).optional().parse(rows[0])
 }
 
 // National keywords without figures or with old ones, the oldest first.
@@ -447,10 +447,18 @@ export async function outdated(
     tx,
     s,
     q.filter,
-    sql`k.id,k.location='' AS national,m.observed_at AS at,k.priority='high' AS wanted,${volume} AS v,
-      (${q.missing} AND m.observed_at IS NULL) OR m.observed_at<${before} AS due`,
+    sql`k.id,k.location='' AS national,k.priority='high' AS wanted,${volume} AS v,
+      CASE WHEN m.observed_at IS NOT NULL THEN greatest(m.observed_at,
+        (SELECT max(r.fetched_at) FROM data.keyword sibling JOIN data.keyword_reading r
+          ON r.workspace_id=sibling.workspace_id AND r.keyword_id=sibling.id AND r.kind='metrics'
+          WHERE sibling.workspace_id=k.workspace_id AND sibling.normalized=k.normalized AND sibling.market=k.market
+            AND sibling.language=k.language AND sibling.engine=k.engine AND sibling.location=k.location),
+        (SELECT d.fetched_at FROM data.discovery_metric d WHERE k.location='' AND d.workspace_id=k.workspace_id
+          AND d.market=k.market AND d.language=k.language AND d.key=data.rank_fold(k.normalized))) END AS at`,
+    'figures',
   )
-  const { rows } = await tx.execute(sql`${base}
+  const { rows } = await tx.execute(sql`${base},
+    sel AS (SELECT *,(${q.missing} AND at IS NULL) OR at<${before} AS due FROM figures)
     SELECT (SELECT count(*)::int FROM sel) AS total,(SELECT count(*)::int FROM sel WHERE due AND national) AS due,
       (SELECT count(*)::int FROM sel WHERE due AND NOT national) AS unsuited,
       ARRAY(SELECT id FROM sel WHERE due AND national
@@ -477,7 +485,8 @@ export async function stored(
     known AS MATERIALIZED (${knownMetrics(s, sql`coalesce((SELECT array_agg(id) FROM ids),'{}')`)})
     SELECT w.normalized,coalesce(x.observed_at,d.measured_at) AS at,coalesce(x.value,jsonb_build_object('volume',d.volume,
         'difficulty',d.difficulty,'competition',d.competition,'cpc',CASE WHEN d.cpc_minor IS NULL THEN NULL
-          ELSE jsonb_build_object('minor',d.cpc_minor,'currency',d.cpc_currency) END,'intent',d.intent,'trend',d.trend)) AS value
+          ELSE jsonb_build_object('minor',d.cpc_minor,'currency',d.cpc_currency) END,'intent',d.intent,'trend',d.trend)
+        || jsonb_strip_nulls(jsonb_build_object('serpLinks',d.serp_links,'additionalIntents',d.additional_intents))) AS value
     FROM wanted w LEFT JOIN ids ON ids.normalized=w.normalized LEFT JOIN known x ON x.keyword_id=ids.id
       LEFT JOIN LATERAL (${researched(s.site, q, sql`w.key`)}) d ON x.keyword_id IS NULL
     WHERE x.keyword_id IS NOT NULL OR d.measured_at IS NOT NULL`)

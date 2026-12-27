@@ -22,6 +22,7 @@ import {
   type PublicHttpsProfile,
   type BrowserStatus,
 } from '@crawlfoundry/contracts/fetch'
+import { localRenderer } from './render-client.ts'
 import { localFetch } from './fetch-client.ts'
 import { readIndexList } from './index-lists.ts'
 import { labsIdle, storePerformance } from './lab-metrics.ts'
@@ -39,6 +40,7 @@ import {
   processVisibilityApps,
   emptyTrash,
   expireExports,
+  noticeOperator,
   noticeVisibility,
   noticeWebmasters,
   warnAgreements,
@@ -51,10 +53,10 @@ import {
 import type { OperationId } from '@crawlfoundry/contracts/access'
 import { reportDelivery, sharedReports, type ConnectClient } from '@crawlfoundry/core'
 import { researchWorker, type ResearchOptions } from './discovery.ts'
-import { finishPurchases } from '@crawlfoundry/core/purchase-stop'
-import { setTimeout as delay } from 'node:timers/promises'
+import { finishPurchases, waitForCleanup } from '@crawlfoundry/core/purchase-stop'
 import { backgroundStarted, withLogContext } from '@crawlfoundry/core/log'
 import {
+  agents,
   auditPerformance,
   closures,
   company,
@@ -172,11 +174,8 @@ export function contractWarnings(db: Database) {
 // to 40, an answer of an AI system up to 60. Both are stored first.
 // Everything else keeps the 25 seconds it had before.
 export async function closeWorker(db: Database, stopped: unknown[], patience = 25000) {
-  await Promise.all([
-    finishPurchases(db),
-    Promise.race([Promise.all(stopped), delay(patience, undefined, { ref: false })]),
-  ])
-  await db.close()
+  await Promise.all([finishPurchases(db), waitForCleanup(Promise.all(stopped), patience)])
+  await waitForCleanup(db.close())
 }
 
 export async function runConnectWorker(
@@ -341,6 +340,7 @@ export async function runInstallationSupplier(
   research?: ResearchOptions,
   // Keeps the link to Crawl Foundry alive and settles what was bought with it.
   link?: () => Promise<void>,
+  notices?: () => Promise<void>,
 ) {
   if ((db.serviceMode ?? 'selfhost') !== 'selfhost') throw new Error('Direct supplier unavailable')
   const shutdown = new AbortController()
@@ -438,6 +438,7 @@ export async function runInstallationSupplier(
     const stopPlaces = await pollPlaces(db, freshAccount(hub), shutdown.signal)
     const stopVolume = await pollVolume(db, shutdown.signal, account, formerAccount)
     const stopApps = pollApps(db, hub, shutdown.signal)
+    const stopNotices = notices && poll('mail', notices, 2000, onError)
     const stopLink = link && poll('connect', link, 30_000, logged('connect.upkeep_failed'), 'now')
     const stopAreas = pollAreas(() => {
       let refreshed: Promise<boolean> | undefined
@@ -464,6 +465,7 @@ export async function runInstallationSupplier(
         stopVolume(),
         stopApps(),
         stopLink?.(),
+        stopNotices?.(),
       ])
     }
   } catch (error) {
@@ -556,6 +558,19 @@ export function auditSlots(capacity: number) {
     idle: () => Promise.allSettled([...running.values()]),
   }
 }
+export async function cleanupSteps(
+  steps: (() => Promise<unknown>)[],
+  onError: (error: unknown) => void,
+) {
+  for (const step of steps) {
+    try {
+      await step()
+    } catch (error) {
+      onError(error)
+    }
+  }
+}
+
 export async function runWorker(
   db: Database,
   source: AuditSource,
@@ -563,14 +578,23 @@ export async function runWorker(
   checkBrowser: () => Promise<BrowserStatus> = () => Promise.resolve('offline'),
   orders?: KeywordSource,
 ) {
+  const startedAt = performance.now()
   let publicProfile: PublicHttpsProfile | undefined
+  const renderer = process.env.CF_RENDER_ENABLED === '1' ? localRenderer() : undefined
+  let nextProbe = 0
   const pulse = async () => {
     const status = await checkBrowser().catch(() => 'offline')
     publicProfile = undefined
+    let ready: boolean | undefined
+    if (renderer && performance.now() >= nextProbe) {
+      nextProbe = performance.now() + 60_000
+      ready = await renderer.ready(AbortSignal.timeout(1000)).catch(() => false)
+    }
     await installation.heartbeat(
       db,
       status !== 'offline',
       typeof status === 'object' ? status : status === 'http',
+      ready,
     )
     // Site crawls start only while the fetch service takes origins per job.
     await work.markSiteCrawl(db, status === 'public')
@@ -632,19 +656,27 @@ export async function runWorker(
     await tickAutomation()
   }
   async function cleanup() {
-    await work.cleanup(db)
-    // Stores the link metrics of a few older runs per minute.
-    await fillLinkMetrics(db)
-    // Lab runs of a lost worker process end as interrupted (crawl_leniency.sql).
-    await auditPerformance.expireLabs(db)
-    await suggestions.expire(db)
-    await daily.dispatch(db)
-    await sharedReports.issueEditions(db)
-    await company.closeBriefs(db)
-    await maintainChecks(db)
-    await emptyTrash(db)
-    await expireExports(db)
-    await reportDelivery.sendDue(db, shutdown.signal)
+    await cleanupSteps(
+      [
+        () => work.cleanup(db),
+        () => db.process(agents.expireStarts),
+        () => noticeOperator(db, 'agents'),
+        () => noticeOperator(db, { kind: 'backup', uptimeMs: performance.now() - startedAt }),
+        // Stores the link metrics of a few older runs per minute.
+        () => fillLinkMetrics(db),
+        // Lab runs of a lost worker process end as interrupted (crawl_leniency.sql).
+        () => auditPerformance.expireLabs(db),
+        () => suggestions.expire(db),
+        () => daily.dispatch(db),
+        () => sharedReports.issueEditions(db),
+        () => company.closeBriefs(db),
+        () => maintainChecks(db),
+        () => emptyTrash(db),
+        () => expireExports(db),
+        () => reportDelivery.sendDue(db, shutdown.signal),
+      ],
+      onError,
+    )
   }
   backgroundStarted('cleanup')
   await cleanup()
@@ -731,6 +763,7 @@ export async function runWorker(
     shutdown.abort()
     clearInterval(timer)
     await Promise.all([
+      finishPurchases(db),
       stopKeywords?.(),
       stopAutomation(),
       stopHeartbeat(),
@@ -749,6 +782,6 @@ export async function runWorker(
     ])
     await slots.idle()
     await labsIdle()
-    await db.close()
+    await waitForCleanup(db.close())
   }
 }

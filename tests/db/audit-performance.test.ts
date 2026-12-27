@@ -130,6 +130,14 @@ await test('a published crawl keeps compact performance counts, a lab state and 
     assert.equal(detail.detail?.state, 'failed')
     assert.deepEqual(detail.row.resources?.blockingScripts, 1)
 
+    await assert.rejects(
+      auditPerformance.getAuditPerformance(
+        t.app,
+        actor,
+        { workspaceId: b, auditId },
+        { part: 'sample' },
+      ),
+    )
     // Other workspaces, other organizations and forged worker writes are refused.
     await assert.rejects(
       auditPerformance.getAuditPerformance(
@@ -332,6 +340,37 @@ await test('lab runs queue, store each page at once, reuse fresh results, supers
     assert.ok(rows.part === 'pages')
     const home = rows.rows.find((row) => row.path === '/')
     assert.equal(home?.lab?.measuredAt, now - 1000)
+    const desktop = await auditPerformance.getAuditPerformance(
+      t.app,
+      { ...owner, expectedAccess: scope.stamp },
+      { workspaceId: a, auditId },
+      { part: 'pages', lab: '1', device: 'desktop' },
+    )
+    assert.ok(desktop.part === 'pages')
+    assert.deepEqual(
+      desktop.rows.map((r) => [r.path, r.lab?.measuredAt]),
+      [['/', now - 500]],
+    )
+    const summary = await auditPerformance.getAuditPerformance(
+      t.app,
+      { ...owner, expectedAccess: scope.stamp },
+      { workspaceId: a, auditId },
+      { part: 'summary', device: 'desktop' },
+    )
+    assert.ok(summary.part === 'summary')
+    assert.equal(summary.summary.lab.desktop, 'measured')
+    const sample = await auditPerformance.getAuditPerformance(
+      t.app,
+      { ...owner, expectedAccess: scope.stamp },
+      { workspaceId: a, auditId },
+      { part: 'sample', device: 'desktop' },
+    )
+    assert.ok(sample.part === 'sample')
+    assert.equal(sample.labState, 'running')
+    assert.deepEqual(
+      sample.measured.map((p) => p.detail.measuredAt),
+      [now - 500],
+    )
 
     // A running lab without a sign of its worker for ten minutes ends as interrupted.
     await t.admin.query(`UPDATE data.audit_performance SET lab_beat=lab_beat-600001 WHERE audit_id=$1`, [

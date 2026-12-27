@@ -201,11 +201,12 @@ await test('Google Maps compares the listing over the same points', async () => 
   const { a, owner } = t.fixture
   const old = mapsFixture(when(2))
   const now = mapsFixture(when(9))
+  now.places.push({ ...now.places[1]!, reviews: 22 })
   now.points = now.points.map((point, i) =>
     i === 0
       ? { ...point, result: null }
       : i === 1
-        ? { ...point, result: { checked: 20, rank: null, places: [1, 2] } }
+        ? { ...point, result: { checked: 20, rank: null, places: [4, 2] } }
         : point,
   )
   await storeMaps(t.urls, a, [old, now])
@@ -224,4 +225,18 @@ await test('Google Maps compares the listing over the same points', async () => 
   // One listing vanished, the point without an answer does not count.
   assert.deepEqual([row.change?.points, place.change], [-1, { series: 1, points: -1 }])
   assert.deepEqual(row.leader, { name: 'Blumen Beet', own: false, points: 4 })
+})
+
+await test('planned terms already shown do not become waiting on page two', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const grid = areaFixture(when(3))
+  await store(t, grid)
+  for (let i = 0; i < 40; i++) await store(t, { ...grid, phrase: 'Baum ' + i })
+  await plan(t, mitte)
+  const read = (page: number) => readLocalOverview(t.app, owner, a, { surface: 'organic', page })
+  const [first, second] = [await read(1), await read(2)]
+  assert.equal(first.rows.total, 42)
+  assert.equal(second.rows.total, first.rows.total)
+  assert.equal(first.rows.items.length + second.rows.items.length, 42)
 })

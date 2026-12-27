@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type {
   BacklinkDomainRow,
-  BacklinkPageRow,
   BacklinkTableName,
   BacklinkView,
 } from '@crawlfoundry/contracts/backlinks'
@@ -17,6 +16,7 @@ import {
   TimeChart,
   type Column,
 } from '@crawlfoundry/ui'
+import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { taskLimit, type LinkActions, type PageTask } from './backlinks-actions.tsx'
 import { ExportChances, gapChecks, listChecks, useChanceCopy } from './backlinks-chance-export.tsx'
@@ -26,7 +26,7 @@ import { BackToList } from './backlinks-duo.tsx'
 import type { ReferrerFetch } from './backlinks-fetch.tsx'
 import { Pane, paneRows } from './backlinks-pane.tsx'
 import { PackEmpty, packOf, PackQuiet, packState, Quiet, type Packs } from './backlinks-parts.tsx'
-import { HostName, pathOf, Spam, StateMark, Strength } from './backlinks-rows.tsx'
+import { type PanePage, HostName, pathOf, Spam, StateMark, Strength } from './backlinks-rows.tsx'
 import type { SitePage } from './backlinks-search-gap-data.ts'
 import { unlinkedPages } from './backlinks-summary.tsx'
 import {
@@ -371,7 +371,7 @@ export function useGaps({ target, packs }: Pick<Shared, 'target' | 'packs'>) {
   }
   const query = { ...shown, limit: size, ...(page > 1 && { cursor: String((page - 1) * size) }) }
   const list = useSiteQuery(
-    ['backlinks-gaps', target.domain, query],
+    ['backlinks-gaps', target.domain, shown, { part: 'gaps', page, size }],
     (signal) => api.gaps(query, signal),
     there && names.length > 0 && search.blWin === undefined,
   )
@@ -524,7 +524,7 @@ function useLost({ target, view }: Pick<Shared, 'target' | 'view'>) {
   } as const
   const active = search.blWin === 'lost'
   const query = useSiteQuery(
-    ['backlinks-lost', request, active ? { page, size } : { page: 1, size: 10 }],
+    ['backlinks-lost', request, { part: active, page: active ? page : 1, size: active ? size : 10 }],
     (signal) =>
       api.table(
         { ...request, page: active ? page : 1, size: (active ? size : 10) as 10 | 25 | 50 },
@@ -547,7 +547,7 @@ function LostList({
   lost: ReturnType<typeof useLost>
   chosen: string[]
   choose: (ids: string[]) => void
-  pane: (table: BacklinkTableName, row: BacklinkDomainRow | BacklinkPageRow) => ReactNode
+  pane: (table: BacklinkTableName, row: BacklinkDomainRow | PanePage) => ReactNode
 }) {
   const { t, locale, search } = usePage()
   const change = useChange()
@@ -643,17 +643,35 @@ function useSitePages(
   const request = {
     domain: target.domain,
     span: target.span,
+    ...(target.at && { at: target.at }),
     table: 'pages',
     filter: 'broken',
     size: 100,
   } as const
   const broken = useSiteQuery(
     ['backlinks-broken', request],
-    (signal) => api.table(request, signal),
-    listed && !target.at,
+    async (signal) => {
+      const first = await api.table(request, signal)
+      if (first.table !== 'pages') throw new RequestError('proxy')
+      const rows = [...first.rows]
+      for (let page = 2; rows.length < first.total; page++) {
+        const next = await api.table({ ...request, page }, signal)
+        if (
+          next.table !== 'pages' ||
+          next.date !== first.date ||
+          next.total !== first.total ||
+          !next.rows.length
+        )
+          throw new RequestError('conflict')
+        rows.push(...next.rows)
+      }
+      return { ...first, rows }
+    },
+    listed,
   )
+  const unlinked = useMemo(() => unlinkedPages(view, pages), [view, pages])
   const rows = useMemo(() => {
-    const found = broken.data?.table === 'pages' ? broken.data.rows : []
+    const found = broken.data?.rows ?? []
     return [
       ...found.map((row): SitePage => {
         const seen = pages instanceof Map ? pages.get(pageKey(row.url) ?? '') : undefined
@@ -662,13 +680,20 @@ function useSitePages(
           ...{ clicks: seen?.clicks ?? null, position: seen?.position ?? null },
         }
       }),
-      ...unlinkedPages(view, pages).map(({ url, clicks, position }): SitePage => ({
-        ...{ url, broken: false, links: 0, domains: 0, status: null, clicks, position },
+      ...unlinked.map(({ url, clicks, position }): SitePage => ({
+        url,
+        broken: false,
+        links: view.partialTargets ? null : 0,
+        domains: view.partialTargets ? null : 0,
+        status: null,
+        clicks,
+        position,
       })),
     ]
-  }, [broken.data, pages, view])
+  }, [broken.data, pages, view.partialTargets, unlinked])
   const loading = pages === 'loading' || (listed && broken.isPending)
-  return { rows, loading, listed, searched: pages instanceof Map, query: broken }
+  const total = loading || broken.isError ? undefined : (broken.data?.total ?? 0) + unlinked.length
+  return { rows, total, loading, listed, searched: pages instanceof Map, query: broken }
 }
 type SitePages = ReturnType<typeof useSitePages>
 
@@ -688,7 +713,7 @@ function SiteList({
   site: SitePages
   chosen: string[]
   choose: (ids: string[]) => void
-  pane: (table: BacklinkTableName, row: BacklinkDomainRow | BacklinkPageRow) => ReactNode
+  pane: (table: BacklinkTableName, row: BacklinkDomainRow | PanePage) => ReactNode
 }) {
   const { t, locale, search } = usePage()
   const change = useChange()
@@ -724,7 +749,9 @@ function SiteList({
       ...{ id: 'reason', title: t('lnReason'), sort: () => 0 },
       display: (row) => (
         <span className={row.broken ? 'ln-bad' : ''}>
-          {t(row.broken ? 'lnReasonBroken' : 'lnReasonUnlinked')}
+          {t(
+            row.broken ? 'lnReasonBroken' : row.links === null ? 'lnReasonUnknown' : 'lnReasonUnlinked',
+          )}
         </span>
       ),
     },
@@ -828,7 +855,7 @@ export function ChancesTab({
   }
   const openRow = (table: BacklinkTableName, id: string) =>
     go('/backlinks', backlinkSearch(search, { blView: 'links', blTable: table, blOpen: id }))
-  const pane = (table: BacklinkTableName, row: BacklinkDomainRow | BacklinkPageRow) => (
+  const pane = (table: BacklinkTableName, row: BacklinkDomainRow | PanePage) => (
     <Pane
       key={blOpen}
       table={table}
@@ -851,11 +878,10 @@ export function ChancesTab({
   )
   const count = (value: number | undefined) => (value === undefined ? undefined : number(value, locale))
   const tasks = () => {
+    const done = (keys: string[]) => choose((current) => current.filter((key) => !keys.includes(key)))
     if (kind === 'pages')
-      return actions.pageTasks(site.rows.filter(({ url }) => chosen.includes(url)).map(taskOf), () =>
-        choose([]),
-      )
-    actions.task(chosen, kind === 'lost' ? 'lost' : 'gaps', () => choose([]))
+      return actions.pageTasks(site.rows.filter(({ url }) => chosen.includes(url)).map(taskOf), done)
+    actions.task(chosen, kind === 'lost' ? 'lost' : 'gaps', done)
   }
   return (
     <>
@@ -876,7 +902,7 @@ export function ChancesTab({
               },
               {
                 ...{ value: 'pages', label: t('lnOwnPages') },
-                count: count(site.loading ? undefined : site.rows.length),
+                count: count(site.total),
               },
             ]}
             change={(id) =>
@@ -909,7 +935,11 @@ export function ChancesTab({
               : undefined
           }
           lost={kind === 'lost' ? { query: lost.request, data: lost.query.data } : undefined}
-          pages={kind === 'pages' ? { rows: site.rows, data: site.query.data } : undefined}
+          pages={
+            kind === 'pages' && site.total !== undefined
+              ? { rows: site.rows, data: site.query.data }
+              : undefined
+          }
           asked={exporting}
           done={exported}
         />

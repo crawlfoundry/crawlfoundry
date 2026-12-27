@@ -153,15 +153,13 @@ async function lab(t: TestContext, options: { subscription?: boolean } = {}) {
   // A planned start that waits for the computer.
   const wake = async (task: string, person: string) => {
     const id = randomUUID()
+    // Both rows appear together, as in jobs.begin_start. The worker runs meanwhile.
     await sys.admin.query(
-      `INSERT INTO jobs.task_wake(id,organization_id,workspace_id,package_id,target_agent,by_actor,reason,requested_at,state)
-       SELECT $1,$2,p.workspace_id,p.id,data.task_target(p.workspace_id,p.id),$4,'schedule',1,'open'
-       FROM data.work_package p WHERE p.id=$3`,
+      `WITH k AS (INSERT INTO jobs.task_wake(id,organization_id,workspace_id,package_id,target_agent,by_actor,reason,requested_at,state)
+         SELECT $1,$2,p.workspace_id,p.id,data.task_target(p.workspace_id,p.id),$4,'schedule',1,'open'
+         FROM data.work_package p WHERE p.id=$3 RETURNING id,target_agent,workspace_id)
+       INSERT INTO jobs.agent_start SELECT target_agent,workspace_id,1,'waiting',1,id FROM k`,
       [id, org, task, 'user:' + person],
-    )
-    await sys.admin.query(
-      `INSERT INTO jobs.agent_start SELECT target_agent,workspace_id,1,'waiting',1,id FROM jobs.task_wake WHERE id=$1`,
-      [id],
     )
   }
   const wakes = async () =>
@@ -651,14 +649,19 @@ await test('a confirmed schedule decides what is due and a stopped run reaches t
   assert.equal((await l.runs()).length, 0, 'nothing is due')
   // A due start needs no fixed model here, but a fixed one must fit.
   const candidate = (change: string) => l.candidate(id, change)
-  const auto = JSON.stringify({ model_policy: 'auto', fixed_provider: null, fixed_model: null })
+  const open = { model_policy: 'auto', fixed_provider: null, fixed_model: null }
+  const auto = JSON.stringify(open)
   await l.confirm()
   assert.equal(await candidate('{}'), id)
   assert.equal(await candidate(auto), id)
   assert.equal(await candidate('{"fixed_model":"other-model"}'), 'nothing_to_do')
-  // Without a connected computer an external client still needs a model.
+  // Without a connected computer an external client names its own model to an automatic strategist.
+  // Every other role still needs a fixed model or an assignment.
   await l.sys.admin.query("UPDATE app.agent_computer SET epoch='gone'")
-  assert.equal(await candidate(auto), 'nothing_to_do')
+  assert.equal(await candidate(auto), id)
+  const maker = { role: 'maker' }
+  assert.equal(await candidate(JSON.stringify({ ...open, ...maker })), 'nothing_to_do')
+  assert.equal(await candidate(JSON.stringify(maker)), id)
   assert.equal(await candidate('{"fixed_model":"other-model"}'), id)
   await l.sys.admin.query('UPDATE app.agent_computer SET epoch=$1', [l.sys.epoch])
   await l.wake(id, editor.subject)

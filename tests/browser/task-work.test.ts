@@ -16,6 +16,7 @@ import { agents } from '@crawlfoundry/database'
 import { Client } from 'pg'
 import { agentServer } from '../agent.ts'
 import { agent } from '../db/action-agent-fixture.ts'
+import { accessibility, windowEverywhere } from './checks.ts'
 import { product } from './product.ts'
 
 // A connected agent works on tasks. The person follows, answers and approves on
@@ -80,6 +81,7 @@ await test('a person follows a connected agent, answers it and approves its resu
   const card = page.locator('.task-card').filter({ hasText: 'Ratgeber zum Kompost schreiben' })
   await card.getByText('Frage wartet auf deine Antwort').waitFor()
   await card.locator('.ac-open').click()
+  await click('Aufgabe öffnen')
   await page.getByRole('heading', { name: 'Ratgeber zum Kompost schreiben' }).waitFor()
   await visible('Claude Code am Laptop')
   await visible('Hat die Aufgabe übernommen')
@@ -117,6 +119,7 @@ await test('a person follows a connected agent, answers it and approves its resu
   await claim(other)
   await click('Action Center')
   await page.locator('.task-card .ac-open').filter({ hasText: 'Öffnungszeiten ergänzen' }).click()
+  await click('Aufgabe öffnen')
   await click('Lauf stoppen')
   await accept('Lauf stoppen')
   await dialog.waitFor({ state: 'detached' })
@@ -128,6 +131,46 @@ await test('a person follows a connected agent, answers it and approves its resu
   await p.screens('task-free')
   const { item } = await readTask(site.db, editor, a, other)
   assert.deepEqual([item.state, item.priority], ['open', 'low'])
+  p.clean()
+})
+
+await test('a person writes a task in three fields and finds it on its own page', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false })
+  const { site, page, dialog } = p
+  const { a, org, owner } = site.fixture
+  await site.db.write(owner, (tx) => agents.configureAgent(tx, org, agent('content_maker', 1500)))
+  await site.db.write(owner, (tx) => agents.configureAgent(tx, org, agent('technical_maker', 1500)))
+  const start = page.locator('.page-head').getByRole('button', { name: 'Aufgabe anlegen' })
+  await page.goto(site.origin + '/#/action?site=' + a)
+  await start.click()
+  const goal = dialog.getByRole('textbox', { name: 'Was soll passieren?' })
+  const create = dialog.getByRole('button', { name: 'Anlegen', exact: true })
+  assert.equal(await create.isDisabled(), true)
+  assert.equal(await dialog.getByRole('radio').count(), 3)
+  await goal.fill('Preise auf der Seite Garten ergänzen')
+  await dialog.getByRole('combobox', { name: 'Auf welcher Seite?' }).fill('/garten/')
+  await page.keyboard.press('Escape')
+  await dialog.getByText('Der Agent startet erst nach deiner Freigabe.').waitFor()
+  await dialog.getByText('Ich selbst').click()
+  await dialog.getByText('Du setzt die Aufgabe selbst auf erledigt.').waitFor()
+  await windowEverywhere(page, 'aufgabe')
+  await accessibility(page)
+  await create.click()
+  await page.getByRole('heading', { name: 'Preise auf der Seite Garten ergänzen' }).waitFor()
+  await page.getByText('Selbst angelegt. Eine Person erledigt das ohne Agent.').first().waitFor()
+
+  // An agent without an open task offers the same window, with itself chosen.
+  await page.goto(site.origin + '/#/action?action=agenten&site=' + a)
+  const idle = page.getByRole('button', { name: /^Aufgabe anlegen für .+$/ })
+  await idle.first().waitFor()
+  await p.screens('agents-new-task')
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  await p.screens('agents-new-task-dark')
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'light'))
+  await idle.first().click()
+  assert.equal(await dialog.getByRole('radio').first().isChecked(), true)
+  await dialog.getByRole('button', { name: 'Abbrechen' }).click()
+  await dialog.waitFor({ state: 'detached' })
   p.clean()
 })
 
@@ -199,6 +242,7 @@ await test('a person confirms what a program wrote and sees the earlier task', a
 
   await page.goto(site.origin + '/#/action?site=' + a)
   await page.locator('.task-card .ac-open').filter({ hasText: matter.goal }).first().click()
+  await click('Aufgabe öffnen')
   await page.getByRole('heading', { name: matter.goal }).waitFor()
   await visible('Frühere Aufgabe dazu: Nr. ' + String(await numberOf(old.packageId)))
   await page.getByRole('button', { name: 'Auftrag bestätigen', exact: true }).waitFor()

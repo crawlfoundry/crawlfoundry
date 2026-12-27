@@ -103,10 +103,6 @@ export const signupMessages = {
     'Führe auf dem Server diesen Befehl aus. Er setzt ein neues Passwort und beendet alle Sitzungen.',
     'Run this command on the server. It sets a new password and ends all sessions.',
   ],
-  suSetupText: [
-    'Du wirst Betreiber dieser Installation. Den Einmalcode zeigt der Installer im Terminal. Er gilt 15 Minuten.',
-    'You become the operator of this installation. The installer shows the one-time code in the terminal. It works for 15 minutes.',
-  ],
   suInvitePart: ['Einladung annehmen', 'Accept invitation'],
 
   sfTitle: ['Zweite Anmeldung', 'Second step'],
@@ -221,8 +217,8 @@ export const signupMessages = {
     'The first audit did not start and cost nothing. You can start it later in the overview.',
   ],
   osUnreachable: [
-    'Diese Website lässt sich gerade nicht prüfen',
-    'This website cannot be audited right now',
+    'Diese Adresse ist für öffentliche Crawls gesperrt. Wähle eine öffentliche Domain oder lade einen Website-Export hoch.',
+    'This address cannot be crawled publicly. Choose a public domain or upload a website export.',
   ],
   osCrawlerBusy: [
     'Der Dienst für Prüfungen antwortet gerade nicht',
@@ -232,11 +228,7 @@ export const signupMessages = {
     'Prüfungen öffentlicher Websites sind noch nicht eingeschaltet',
     'Audits of public websites are not switched on yet',
   ],
-  osCrawlerOn: [
-    'Schalte sie einmal auf dem Server ein, mit deiner Kontaktadresse für den Crawler:',
-    'Switch them on once on the server, with your contact address for the crawler:',
-  ],
-  osContact: ['ADRESSE', 'ADDRESS'],
+  osCrawlerOn: ['Schalte sie einmal auf dem Server ein:', 'Switch them on once on the server:'],
   osPriceChanged: ['Der Preis hat sich gerade geändert', 'The price has just changed'],
   osToOverview: ['Zur Übersicht', 'Go to the overview'],
   osTopUp: ['Guthaben aufladen', 'Top up balance'],
@@ -341,6 +333,9 @@ export const signupMessages = {
   adEvFactor: ['Zweite Anmeldung zurückgesetzt', 'Second step reset'],
   registration_opened: ['Registrierung geöffnet', 'Sign-up opened'],
   registration_closed: ['Registrierung geschlossen', 'Sign-up closed'],
+  registration_approval: ['Freigabe für neue Konten gewählt', 'Manual approval selected'],
+  registration_code: ['E-Mail-Code für neue Konten gewählt', 'Email code selected for new accounts'],
+  module_defaults_changed: ['Module für neue Websites geändert', 'Modules changed for new websites'],
   signup_declined: ['Anfrage abgelehnt', 'Request declined'],
   welcome_changed: ['Startguthaben geändert', 'Starting balance changed'],
 } as const satisfies Record<string, readonly [string, string]>

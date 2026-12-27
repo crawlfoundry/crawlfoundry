@@ -90,6 +90,11 @@ await test('a stored grid is measured from its list, for all keywords or for som
   const details = page.locator('.lr-price-details:visible')
   await details.getByText('600 Abfragen').first().waitFor()
   await details
+    .getByText('Jede Abfrage ist neu. Auch Punkte und Suchen ohne Treffer werden berechnet.', {
+      exact: true,
+    })
+    .waitFor()
+  await details
     .getByText(/^Guthaben von /)
     .first()
     .waitFor()

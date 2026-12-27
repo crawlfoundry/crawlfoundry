@@ -1,0 +1,465 @@
+/* The tiles that show what applies: seven of them, eight while customers pay. Both fill two rows. */
+.su-board {
+  --edge: color-mix(in srgb, var(--primary) 20%, var(--line));
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-rows: 212px;
+  gap: 16px;
+}
+.su-tile {
+  display: grid;
+  grid-column: span 3;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  padding: 17px 20px;
+  overflow: hidden;
+  border: 1.5px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.su-tile:hover {
+  border-color: var(--primary);
+}
+.su-tile:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+.su-tile.open {
+  border-style: dashed;
+  border-color: var(--strong);
+}
+.su-tile:is([data-tile='modules'], [data-tile='sources']) {
+  grid-column: span 4;
+}
+.su-tile[data-tile='services'] {
+  grid-column: span 5;
+}
+.su-tile[data-tile='legal'],
+[data-tiles='8'] .su-tile[data-tile='services'] {
+  grid-column: span 2;
+}
+.su-tile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+}
+.su-tile-head strong {
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: -0.018em;
+  white-space: nowrap;
+}
+.su-tile-head > svg {
+  flex: none;
+  color: var(--sub);
+}
+.su-tile-ok {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--viz-good-soft);
+  color: var(--viz-good-text);
+}
+.su-tile-ok svg {
+  width: 14px;
+  height: 14px;
+}
+.su-tile > small {
+  min-height: 20px;
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 14px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.su-tile-art {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  font-size: 9.5px;
+}
+[data-tile='registration'] .su-tile-art {
+  font-size: 8px;
+}
+
+/* What is switched on, what runs, what is connected. */
+.su-lit,
+.su-lamps {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 9px;
+  width: 100%;
+}
+.su-lamps {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+.su-lamps.n2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+.su-lamps.n3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+:is(.su-lit, .su-lamps) i {
+  display: grid;
+  place-items: center;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--strong);
+}
+.su-lamps i {
+  height: 58px;
+}
+.su-lamps svg {
+  width: 21px;
+  height: 21px;
+}
+.su-lit .on {
+  border-color: transparent;
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+.su-lamps .on {
+  border-color: transparent;
+  background: var(--viz-good-soft);
+  color: var(--viz-good-text);
+}
+.su-lamps .bad {
+  border-color: var(--viz-bad-text);
+  color: var(--viz-bad-text);
+}
+:is([data-tiles='8'] [data-tile='services'], [data-tile='providers']) .su-lamps:is(.n3, .n4) {
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+:is([data-tiles='8'] [data-tile='services'], [data-tile='providers']) .su-lamps i {
+  height: 44px;
+}
+[data-tile='providers'] .su-lamps:is(.n3, .n5) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+[data-tile='providers'] .su-lamps:is(.n3, .n5) i {
+  flex: 0 0 calc((100% - 20px) / 3);
+}
+
+/* Where it comes from. */
+.su-slots {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+.su-slots.n3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.su-slots.n2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.su-slots > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  min-width: 0;
+  min-height: 74px;
+  padding: 8px 12px;
+  border: 1px dashed var(--strong);
+  border-radius: 14px;
+  font-size: 14px;
+}
+.su-slots > .on {
+  border: 1px solid color-mix(in srgb, var(--viz-good-text) 50%, var(--line));
+}
+.su-slots.n3 > span {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  min-height: 92px;
+  padding: 8px 9px;
+}
+.su-slots > span > span:last-child {
+  display: grid;
+  min-width: 0;
+  max-width: 100%;
+}
+.su-slots :is(b, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.su-slots b {
+  font-weight: 600;
+}
+.su-short {
+  display: none;
+}
+.su-slots small {
+  color: var(--sub);
+  font-size: 13px;
+}
+.su-slots.n3 small {
+  font-size: 12.5px;
+  letter-spacing: -0.015em;
+}
+.su-slot-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.su-slot-mark svg {
+  width: 16px;
+  height: 16px;
+}
+.su-papers {
+  display: flex;
+  gap: 8px;
+}
+.su-site {
+  width: 100%;
+  font-size: 9px;
+}
+.su-site:not(.on) {
+  opacity: 0.45;
+}
+.su-site:not(.on) .sp-page b {
+  visibility: hidden;
+}
+
+/* On the card in the settings. */
+.su-board.compact {
+  grid-auto-rows: 196px;
+  gap: 14px;
+}
+.compact .su-tile-head strong {
+  font-size: 15.5px;
+}
+.compact .su-lit {
+  gap: 6px;
+}
+.compact .su-lit i {
+  height: 28px;
+  border-radius: 8px;
+}
+.compact .su-lit svg {
+  width: 14px;
+}
+.compact .su-slots:is(.n2, .n3) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.compact .su-slots > span,
+.compact .su-slots.n3 > span {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.compact .su-slots:is(.n2, .n3) .su-slot-mark {
+  width: 22px;
+  height: 22px;
+  border: 0;
+}
+.compact .su-slots.n1 > span {
+  min-height: 60px;
+}
+.compact .su-slots small {
+  display: none;
+}
+.compact .su-papers {
+  gap: 6px;
+}
+.compact .su-site {
+  font-size: 7.6px;
+}
+.compact .su-tile > small {
+  font-size: 13px;
+}
+@media (min-width: 691px) {
+  .compact .su-tile[data-tile] {
+    grid-column: span 3;
+    padding: 14px 15px;
+  }
+  .compact:not([data-tiles='8']) .su-tile[data-tile='services'] {
+    grid-column: span 6;
+  }
+  .compact [data-tile='registration'] .su-tile-art {
+    font-size: 6.6px;
+  }
+}
+@media (min-width: 691px) and (max-width: 1360px) {
+  .su-board.compact {
+    gap: 11px;
+  }
+  .compact .su-tile[data-tile] {
+    padding-inline: 12px;
+  }
+  .compact .su-tile > small {
+    font-size: 12.5px;
+    letter-spacing: -0.015em;
+  }
+}
+@media (min-width: 691px) and (min-height: 880px) {
+  .su-board:not(.compact) {
+    grid-auto-rows: 236px;
+  }
+  .su-board:not(.compact) .su-tile-art {
+    font-size: 11px;
+  }
+  .su-board:not(.compact) [data-tile='registration'] .su-tile-art {
+    font-size: 9.6px;
+  }
+}
+@media (min-width: 691px) and (max-height: 879.9px) {
+  .su-board:not(.compact) {
+    grid-auto-rows: 206px;
+  }
+}
+@media (max-width: 690px) {
+  .su-board,
+  .su-board.compact {
+    grid-auto-rows: 134px;
+    gap: 9px;
+  }
+  .su-board .su-tile[data-tile] {
+    grid-column: span 6;
+    gap: 5px;
+    padding: 11px 13px;
+    border-radius: 15px;
+  }
+  .su-board:not([data-tiles='8']) .su-tile[data-tile='modules'] {
+    grid-column: span 12;
+  }
+  .su-tile-head {
+    gap: 4px;
+    min-height: 24px;
+  }
+  .su-tile-head strong,
+  .compact .su-tile-head strong {
+    font-size: 14px;
+    letter-spacing: -0.02em;
+  }
+  [data-tile='sources'] .su-tile-head strong {
+    font-size: 13.5px;
+    letter-spacing: -0.03em;
+  }
+  .su-tile-ok {
+    width: 22px;
+    height: 22px;
+  }
+  .su-tile > small {
+    font-size: 13px;
+  }
+  .compact .su-tile[data-tile] {
+    padding-inline: 11px;
+  }
+  .compact .su-tile > small {
+    font-size: 12.5px;
+    letter-spacing: -0.015em;
+  }
+  .su-lit,
+  .compact .su-lit {
+    grid-template-columns: repeat(10, 1fr);
+    gap: 5px;
+  }
+  .su-lit i {
+    height: 32px;
+    border-radius: 9px;
+  }
+  .su-lit svg {
+    width: 14px;
+  }
+  [data-tiles='8'] .su-lit {
+    grid-template-columns: repeat(5, 1fr);
+  }
+  [data-tiles='8'] .su-lit i {
+    height: 24px;
+    border-radius: 7px;
+  }
+  .su-tile[data-tile] .su-lamps {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+  .su-tile[data-tile] .su-lamps i {
+    flex: 1 1 0;
+    height: 34px;
+    border-radius: 9px;
+  }
+  .su-lamps svg {
+    width: 16px;
+  }
+  .su-slots.n1 > span,
+  .compact .su-slots.n1 > span {
+    min-height: 38px;
+    padding: 1px 8px;
+    font-size: 13px;
+  }
+  .su-slots small,
+  .su-long,
+  .su-slots.n1 > span > :first-child {
+    display: none;
+  }
+  .su-short {
+    display: block;
+  }
+  .su-slots:is(.n2, .n3),
+  .compact .su-slots:is(.n2, .n3) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .su-slots:is(.n2, .n3) > span,
+  .compact .su-slots:is(.n2, .n3) > span {
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 0;
+  }
+  .su-slots:is(.n2, .n3) > span > :first-child {
+    border: 0;
+    background: none;
+  }
+  .su-slots:is(.n2, .n3) > span > span:last-child {
+    display: none;
+  }
+  .su-board [data-tile='registration'] .su-tile-art {
+    font-size: 4.5px;
+  }
+  .su-site,
+  .compact .su-site {
+    font-size: 5px;
+  }
+  .su-papers .sp-paper {
+    width: 34px;
+    height: 44px;
+    padding: 6px;
+    gap: 4px;
+  }
+  .su-papers .sp-bars u:nth-child(n + 3) {
+    display: none;
+  }
+}

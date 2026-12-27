@@ -54,6 +54,7 @@ const afterFailure: Record<FailureFamily, RunNext> = {
   transient: 'retry',
   internal: 'retry',
   user: 'change_request',
+  owner: 'change_request',
   site: 'fix_website',
   operator: 'contact_operator',
 }

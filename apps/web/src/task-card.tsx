@@ -12,6 +12,7 @@ import {
 } from '@crawlfoundry/contracts/task-work'
 import { ActionMenu, Button, Icon, type SymbolName } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
+import { stateText, stateTitle } from './agent-reasons.ts'
 import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
 import { useCommand, useExpired } from './evidence.tsx'
@@ -62,16 +63,20 @@ function describe(t: Translate, task: Work) {
   return { title: current ? t(current.rule) : t('singlePackage'), detail: current?.path ?? null }
 }
 
-// One short line per state: an amber call to act, blue work under way, green live.
-export function cardState(
-  t: Translate,
-  locale: Parameters<typeof when>[1],
-  task: Work,
-  run?: Operation,
-): CardState {
-  if (task.state === 'expired') return { label: t('expired'), tone: 'quiet', icon: 'clock' }
-  if (task.state === 'declined') return { label: t('acRemoved'), tone: 'quiet', icon: 'close' }
+// What the work of the agents says about the task, before its own state counts.
+function agentCard(t: Translate, locale: Parameters<typeof when>[1], task: Work): CardState | undefined {
   const work = task.agentWork
+  // A start that waits or a run nobody could settle is no work under way.
+  const held =
+    work?.startReason !== 'busy' && work?.startReason !== 'review' ? work?.startReason : undefined
+  if (work && held && (work.lane === 'working' || work.lane === 'planned')) {
+    return {
+      label: stateTitle(t, held),
+      ...('then' in stateText(held)
+        ? ({ tone: 'quiet', icon: 'clock' } as const)
+        : ({ tone: 'warn', icon: 'warning' } as const)),
+    }
+  }
   if (work?.lane === 'planned' && work.plannedAt)
     return {
       label: t('acStarts', { time: when(t, locale, work.plannedAt) }),
@@ -87,6 +92,20 @@ export function cardState(
         ? { label: t('acQuestionShort'), tone: 'warn', icon: 'help' }
         : { label: t('acApproveStartShort'), tone: 'warn', icon: 'play' }
   }
+  return undefined
+}
+
+// One short line per state: an amber call to act, blue work under way, green live.
+export function cardState(
+  t: Translate,
+  locale: Parameters<typeof when>[1],
+  task: Work,
+  run?: Operation,
+): CardState {
+  if (task.state === 'expired') return { label: t('expired'), tone: 'quiet', icon: 'clock' }
+  if (task.state === 'declined') return { label: t('acRemoved'), tone: 'quiet', icon: 'close' }
+  const agent = agentCard(t, locale, task)
+  if (agent) return agent
   if (run?.status === 'queued' || run?.status === 'running')
     return { label: t('acRecheckRunning'), tone: 'info', icon: 'activity' }
   if (run && run.status !== 'completed') return { label: t(run.status), tone: 'bad', icon: 'warning' }
@@ -178,11 +197,16 @@ function Card({
   by,
   state,
   open,
+  row,
+  current = false,
   menu,
   action,
 }: {
   label: string
   detail: string | null
+  // The key of a row that opens beside the list.
+  row?: string | undefined
+  current?: boolean | undefined
   reading?: string | null | undefined
   by: ReactNode
   state: ReactNode
@@ -198,9 +222,9 @@ function Card({
     </>
   )
   return (
-    <article className="panel ac-card task-card">
+    <article className="ac-card task-card" data-current={current || undefined}>
       {open ? (
-        <Button variant="row" className="ac-open" onClick={open}>
+        <Button variant="row" className="ac-open" data-row={row} aria-current={current} onClick={open}>
           {text}
         </Button>
       ) : (
@@ -254,6 +278,8 @@ function NextStep({
 
 // A finished change on its way to the live website, or already found there.
 type Live = { change?: Publication | undefined; review: () => void }
+// Opens the task beside the list.
+type Opens = { open: () => void; current: boolean }
 const goesLive = (task: Work, { change }: Live) =>
   task.agentWork?.lane === 'live' || (change?.stage === 'live' && task.state !== 'declined')
 // An approved change is on its way. Until then it can still be reworked or removed.
@@ -268,18 +294,15 @@ function LiveLines({ task, change }: { task: Work; change: Publication | undefin
 // Somebody works on it, for the team or through a connection.
 const stoppable = (task: Work) => task.agentWork?.lane === 'working'
 const stopItem = (act: () => void): Item => ({ label: 'acStopRun', icon: 'close', act })
-function useTaskPage(task: Work) {
-  const { site, search, openSite } = usePage()
-  return () => openSite(site, '/action', { task: task.packageId, action: search.action })
-}
-
 export function TaskCard({
   task,
   run,
+  open,
+  current,
   ...live
-}: { task: ActionPackage | FreeTask; run?: Operation | undefined } & Live) {
-  const { t, locale, data, site } = usePage()
-  const page = useTaskPage(task)
+}: { task: ActionPackage | FreeTask; run?: Operation | undefined } & Live & Opens) {
+  const { t, locale, data, site, openSite } = usePage()
+  const page = () => openSite(site, '/action', { task: task.packageId })
   const [dialog, show] = useState<TaskDialog>()
   const { title, detail } = taskTitle(t, task)
   const goes = goesLive(task, live)
@@ -307,7 +330,9 @@ export function TaskCard({
         detail={detail}
         by={goes ? <LiveLines task={task} change={live.change} /> : <RequesterLine task={task} />}
         state={<StateLine state={goes ? liveState(t, live.change) : cardState(t, locale, task, run)} />}
-        open={goes ? live.review : page}
+        open={goes ? live.review : open}
+        row={task.packageId}
+        current={current}
         menu={<Menu label={title} items={items} />}
         action={!goes && <NextStep task={task} title={title} show={show} />}
       />
@@ -317,9 +342,13 @@ export function TaskCard({
 }
 
 // A card of stored data work carries every action. Its page shows the history.
-export function DataTaskCard({ task, ...live }: { task: DataWorkPackage } & Live) {
+export function DataTaskCard({
+  task,
+  open,
+  current,
+  ...live
+}: { task: DataWorkPackage } & Live & Opens) {
   const { t, locale, data, site, client } = usePage()
-  const page = useTaskPage(task)
   const [dialog, show] = useState<TaskDialog>()
   const command = useCommand('data-' + task.packageId)
   const expired = useExpired(deadline(task))
@@ -355,7 +384,9 @@ export function DataTaskCard({ task, ...live }: { task: DataWorkPackage } & Live
         detail={detail}
         reading={reading}
         by={goes ? <LiveLines task={task} change={live.change} /> : <RequesterLine task={task} />}
-        open={goes ? live.review : page}
+        open={goes ? live.review : open}
+        row={task.packageId}
+        current={current}
         state={
           command.error !== undefined ? (
             <span className="ac-state bad" role="alert">

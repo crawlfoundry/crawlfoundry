@@ -73,9 +73,18 @@ export function visitorPerformance(
   input: PeriodChoice,
 ) {
   const choice = PeriodChoice.parse(input)
-  return moduleQuery(feature, db, actor, site, VisitorPerformance, async (tx, s) =>
-    performanceIn(await measuredReports.days(tx, s, feature), visitorKind, choice),
-  )
+  return moduleQuery(feature, db, actor, site, VisitorPerformance, async (tx, s) => {
+    const stored = await measuredReports.days(tx, s, feature)
+    const result = performanceIn(stored, visitorKind, choice)
+    if ('missing' in result) return result
+    const { from, to } = result.current
+    // A window assembled from several reports has no single supplier flag.
+    const exact = stored?.reports.find(
+      ({ current }) => current.period.from === from && current.period.to === to,
+    )
+    const flag = exact?.subjectToThresholding
+    return flag == null ? result : { ...result, subjectToThresholding: flag }
+  })
 }
 
 async function storedReport(tx: Tx, s: Scope, last = 30) {
@@ -94,7 +103,7 @@ async function storedReport(tx: Tx, s: Scope, last = 30) {
   }
   const parts: Partial<Omit<TrafficReport, 'kind'>> = report ?? period?.breakdown ?? {}
   // Visits from AI services are only read together with a saved period.
-  return { about, parts, ai: period?.ai ?? null }
+  return { about, parts, ai: period?.ai ?? null, threshold: series.subjectToThresholding }
 }
 
 const part = ({ value, before, share }: Ranked) => ({
@@ -125,6 +134,7 @@ export function visitorBreakdown(
       ...page,
       items: items.map((row) => ({ name: row.name, ...part(row) })),
       ...about,
+      ...(stored.threshold != null && { subjectToThresholding: stored.threshold }),
       unit: by === 'event' ? ('events' as const) : (parts.groupMetric ?? 'visits'),
     }
   })

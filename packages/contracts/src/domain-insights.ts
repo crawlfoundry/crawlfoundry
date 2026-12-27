@@ -3,7 +3,7 @@ import { WorkspaceId } from './access.ts'
 import { Day, Window } from './analytics.ts'
 import { MarketDomain } from './market-domain.ts'
 import { MarketKey } from './domain-profile.ts'
-import { chances, type Ranked, type Zone } from './domain-view.ts'
+import { chances, namesBrand, type Ranked, type Zone } from './domain-view.ts'
 import { Intent, ListName, Market, Phrase, TagName, tagLimit } from './keywords.ts'
 import {
   amount,
@@ -350,12 +350,7 @@ export const DomainKeywords = z.strictObject({
   ...pageOf(KeywordRow.extend({ rival: WebsiteDomain.optional() })),
 })
 
-// The brand of a domain is its name. Suppliers mark brand keywords rarely.
-export function namesBrand(row: Pick<Ranked, 'phrase' | 'branded'>, domain: string) {
-  const plain = (text: string) => text.toLowerCase().replace(/[\s.-]+/g, '')
-  const brand = plain(domain.split('.')[0] ?? '')
-  return row.branded || (brand.length >= 3 && plain(row.phrase).includes(brand))
-}
+export { namesBrand }
 export const inside = (value: number | null, range: NumberRange | undefined) =>
   !range || (value !== null && value >= (range.min ?? -Infinity) && value <= (range.max ?? Infinity))
 export function onPath(url: string | null, wanted: string | undefined) {

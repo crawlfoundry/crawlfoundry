@@ -18,6 +18,7 @@ import {
   Visibility,
   VisibilityQuery,
   answerLinks,
+  answerPages,
   evidence,
   ownNames,
 } from '@crawlfoundry/contracts/visibility'
@@ -172,7 +173,7 @@ export function storeDocument(
     throw new Fault('forbidden')
   return moduleCommand(ownerOf[body.kind], db, actor, workspace, async (tx, s) => {
     if (body.kind === 'report')
-      return store(tx, s, { ...saved, body: await withLinkOrigin(tx, s, body) })
+      return store(tx, s, { ...saved, body: await withLinkOrigin(tx, s, saved.title, body) })
     if (body.kind !== 'domainSnapshot' && body.kind !== 'marketLinks') return store(tx, s, saved)
     // The website's own data keeps its full name. Every reader takes both names
     // (marketNames, data.market_names).
@@ -257,7 +258,7 @@ export function visibility(
       const { prompt, model, observedAt } = body
       const question = byId.get(prompt)
       if (!question) throw new Fault('conflict')
-      const links = answerLinks(body)
+      const links = answerLinks(answerPages(body, source))
       const counts = evidence(body, ownNames(question.brand, spelling), s.domain, links)
       const observations = {
         id,

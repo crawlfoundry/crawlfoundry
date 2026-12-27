@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { instant } from '@crawlfoundry/contracts/agent/common'
@@ -117,8 +118,10 @@ export async function writingPlan(
   actor: Principal,
   site: WorkspaceId,
   input: BriefRequest,
+  briefId?: BriefId,
 ) {
   const { body } = await prepareBrief(db, actor, site, input)
+  const saved = briefId && (await readBrief(db, actor, site, briefId))
   const { keyword, facts, linkTargets, open } = body
   const compared = await moduleQuery(
     'content',
@@ -143,6 +146,9 @@ export async function writingPlan(
       }))
   return WritingPlan.parse({
     goal: objective(body),
+    ...(saved && isDeepStrictEqual(saved.body, body) && { sameBrief: saved.briefId }),
+    volume: body.volume,
+    intent: body.intent,
     outline: outline.map((item) => ({ ...item, covered: compared?.covered(item.heading) ?? null })),
     outlineFrom: body.outline.length ? 'own' : questions.length ? 'questions' : null,
     pageOne: compared?.shown ?? null,
@@ -152,8 +158,9 @@ export async function writingPlan(
     facts: facts.map(({ at, text, ...fact }) => ({
       ...fact,
       updatedAt: instant(at),
-      text: text.slice(0, 400).toWellFormed(),
-      shortened: text.length > 400,
+      text:
+        fact.category === 'rule' || fact.category === 'tone' ? text : text.slice(0, 400).toWellFormed(),
+      shortened: fact.category !== 'rule' && fact.category !== 'tone' && text.length > 400,
     })),
   })
 }

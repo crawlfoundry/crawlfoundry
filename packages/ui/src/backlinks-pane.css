@@ -492,6 +492,51 @@
   }
 }
 
+/* Links into nowhere: the missing page, the one that fits instead and the way there. */
+.ln-dead {
+  display: grid;
+  gap: 8px;
+  padding: 14px var(--pad);
+  border-bottom: 1px solid var(--line);
+  background: var(--viz-warn-soft);
+}
+.ln-dead h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.ln-dead h3 svg {
+  width: 16px;
+  height: 16px;
+  color: var(--viz-warn-text);
+}
+.ln-dead ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ln-dead li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+}
+.ln-dead li > span {
+  display: grid;
+  min-width: 0;
+}
+.ln-dead li b {
+  font-weight: 560;
+}
+.ln-dead li > .btn {
+  grid-column: -2;
+}
+
 /* On a phone the opened row is a step of its own. */
 @container links (max-width: 49.3rem) {
   .ln-area .ln-phone {
@@ -630,6 +675,17 @@
   }
   .ln-way > svg {
     transform: rotate(90deg);
+  }
+  .ln-dead {
+    padding-inline: 12px;
+  }
+  .ln-dead li {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 10px;
+  }
+  .ln-dead li > span:first-child,
+  .ln-dead li > .btn {
+    grid-column: 1 / -1;
   }
   .ln-offer {
     flex-direction: column;

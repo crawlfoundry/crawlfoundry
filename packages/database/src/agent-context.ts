@@ -164,6 +164,7 @@ const Held = z.strictObject({
   current: z.int(),
   at: z.coerce.number(),
   oldest: z.coerce.number().nullable(),
+  measured: z.coerce.number().optional(),
 })
 export type Held = z.infer<typeof Held>
 const held = (
@@ -179,8 +180,9 @@ export async function heldReadings(
   watched?: boolean,
 ) {
   const { rows } = await tx.execute(sql`
-    SELECT market,language,CASE WHEN ${kind}='serp' THEN device END AS device,${held(since)}
-    FROM data.keyword k CROSS JOIN LATERAL (SELECT r.observed_at AS at FROM data.keyword_reading r
+    SELECT market,language,CASE WHEN ${kind}='serp' THEN device END AS device,${held(since)},max(newest.measured) AS measured
+    FROM data.keyword k CROSS JOIN LATERAL (
+      SELECT coalesce(r.fetched_at,r.observed_at) AS at,r.observed_at AS measured FROM data.keyword_reading r
       WHERE r.workspace_id=k.workspace_id AND r.keyword_id=k.id AND r.kind=${kind} AND r.source='provider'
       ORDER BY r.observed_at DESC LIMIT 1) newest
     WHERE k.workspace_id=${s.site} AND ${watched === undefined ? sql`true` : sql`k.tracked=${watched}`} GROUP BY 1,2,3`)
@@ -202,9 +204,10 @@ export async function heldValues(
   table: 'local_volume' | 'discovery_metric',
   since: number,
 ) {
+  const at = table === 'discovery_metric' ? sql`coalesce(fetched_at,measured_at)` : sql`measured_at`
   const { rows } = await tx.execute(sql`
-    SELECT market,language,NULL AS device,${held(since)}
-    FROM (SELECT market,language,measured_at AS at FROM ${sql.identifier('data')}.${sql.identifier(table)}
+    SELECT market,language,NULL AS device,${held(since)},max(measured_at) AS measured
+    FROM (SELECT market,language,measured_at,${at} AS at FROM ${sql.identifier('data')}.${sql.identifier(table)}
       WHERE workspace_id=${s.site}) v GROUP BY 1,2`)
   return z.array(Held).parse(rows)
 }

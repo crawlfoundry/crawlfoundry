@@ -10,6 +10,39 @@ import { expectProblem } from '../client.ts'
 import { orderFixture, confirmation } from '../keyword-orders.ts'
 import { standard } from '../setup.ts'
 
+await test('tracking and position failures accept an optional supplier and reject private fields', () => {
+  for (const kind of ['tracking', 'serp']) {
+    const old = {
+      id: randomUUID(),
+      organizationId: randomUUID(),
+      workspaceId: randomUUID(),
+      kind,
+      depth: 10,
+      channel: 'selfhost',
+      simulated: false,
+      priceVersion: 1,
+      state: 'blocked',
+      failure: 'account',
+      requested: 1,
+      cached: 0,
+      delivered: 0,
+      maximumCents: 2,
+      chargedCents: 0,
+      createdAt: 1,
+      finishedAt: 2,
+      nextCheckAt: null,
+      reducedUrls: false,
+    }
+    assert.ok(!('supplier' in KeywordOrder.parse(old)))
+    for (const supplier of ['dataforseo', 'seranking']) {
+      const row = { ...old, supplier }
+      assert.equal(KeywordOrder.parse(row).supplier, supplier)
+      assert.equal(KeywordOrder.safeParse({ ...row, accountId: randomUUID() }).success, false)
+    }
+    assert.equal(KeywordOrder.safeParse({ ...old, supplier: 'unknown' }).success, false)
+  }
+})
+
 await test('only authorized, confirmed, current keyword quotes reserve a shared wallet and enqueue once', async () => {
   await using t = await orderFixture()
   const { site, db, user, offer, order, add } = t

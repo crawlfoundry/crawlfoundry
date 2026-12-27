@@ -10,7 +10,7 @@ import {
   UrlLink,
 } from '@crawlfoundry/ui'
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
-import { answerLinks } from '@crawlfoundry/contracts/visibility'
+import { answerLinks, unknownPage } from '@crawlfoundry/contracts/visibility'
 import type { MeasuredQuestion, MeasuredQuestions } from '@crawlfoundry/contracts/visibility-measured'
 import type { AnswerDetail } from '@crawlfoundry/contracts/visibility-export'
 import { displayDate, usePage } from './context.ts'
@@ -21,9 +21,10 @@ import { BuyButton, measureOrder, useBuy, useRetry } from './visibility-buy.tsx'
 import { EditQuestion } from './visibility-editor.tsx'
 import { type Names } from './visibility-figures.ts'
 import { useAnswer, useQuestions, type Area } from './visibility-measured.ts'
-import { CellValue, gaps, Rated, speakerName, toneOf } from './visibility-parts.tsx'
+import { CellValue, gaps, Rated, relatedQuestions, speakerName, toneOf } from './visibility-parts.tsx'
 import { DeleteQuestions, useChangeQuestions } from './visibility-question-change.tsx'
 import { Detail } from './visibility-split.tsx'
+import { AnswerLink } from './provider-link.tsx'
 
 type Props = {
   id: DocumentId
@@ -180,7 +181,10 @@ function Shown({
             <p className="sub">
               {cell.state === 'failed'
                 ? t(gaps[cell.reason ?? 'unavailable'])
-                : t(cell.state === 'unresolved' ? 'kvUnresolved' : 'kvWaiting')}
+                : t(cell.state === 'unresolved' ? 'kvUnresolved' : 'kvWaiting')}{' '}
+              {cell.state === 'failed' && (
+                <AnswerLink providers={[speaker.provider]} reason={cell.reason} />
+              )}
             </p>
           )}
         </section>
@@ -326,6 +330,7 @@ function Read({ detail, names, name }: { detail: AnswerDetail; names: Names; nam
   const [view, look] = useState<'text' | 'links' | 'words'>('text')
   const answer = detail.record.body
   const { citationUrls, sourceUrls } = answerLinks(answer)
+  const google = relatedQuestions(detail.provider)
   const words = [...new Set(answer.followUps)]
   const named = (detail.brands ?? []).filter((row) => row.named)
   return (
@@ -340,7 +345,7 @@ function Read({ detail, names, name }: { detail: AnswerDetail; names: Names; nam
               value: 'links',
               label: t('kvTabSources') + ' ' + (citationUrls.length + sourceUrls.length),
             },
-            { value: 'words', label: t('kvSearches') + ' ' + words.length },
+            { value: 'words', label: t(google ? 'kvRelatedGoogle' : 'kvSearches') + ' ' + words.length },
           ]}
           change={look}
         />
@@ -371,7 +376,10 @@ function Read({ detail, names, name }: { detail: AnswerDetail; names: Names; nam
         ))}
       {view === 'words' &&
         (words.length ? (
-          <ul className="kv-words plain" aria-label={t('kvSearchedBy', { name })}>
+          <ul
+            className="kv-words plain"
+            aria-label={google ? t('kvRelatedGoogle') : t('kvSearchedBy', { name })}
+          >
             {words.map((word) => (
               <li key={word}>
                 <bdi>{word}</bdi>
@@ -379,7 +387,7 @@ function Read({ detail, names, name }: { detail: AnswerDetail; names: Names; nam
             ))}
           </ul>
         ) : (
-          <p className="sub">{t('kvNoSearches')}</p>
+          <p className="sub">{t(google ? 'kvNoRelated' : 'kvNoSearches')}</p>
         ))}
       <div className="sub kv-stamp">
         <span title={t(detail.localRun ? 'visLocalSources' : 'visLogic')}>
@@ -396,6 +404,7 @@ const brandIsOwn = (names: Names, domain: string) =>
   names.some((row) => row.own && row.domain === domain)
 
 function Links({ title, urls }: { title: string; urls: string[] }) {
+  const { t } = usePage()
   if (!urls.length) return null
   return (
     <div>
@@ -405,7 +414,13 @@ function Links({ title, urls }: { title: string; urls: string[] }) {
       <ul>
         {urls.map((url) => (
           <li key={url}>
-            <UrlLink url={url} host />
+            {unknownPage(url) ? (
+              <bdi>
+                {new URL(url).hostname} · {t('tcUnknownPage')}
+              </bdi>
+            ) : (
+              <UrlLink url={url} host />
+            )}
           </li>
         ))}
       </ul>

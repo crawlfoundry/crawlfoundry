@@ -1,8 +1,9 @@
 import { z } from 'zod'
+import { DataSupplier } from './supplier-names.ts'
 import { WorkspaceId } from './access.ts'
 import { Day } from './analytics.ts'
 import { Description, Market, PublicPage } from './keywords.ts'
-import { periodSteps } from './monitoring.ts'
+import { periodSteps, type SearchResult } from './monitoring.ts'
 import { WebsiteDomain } from './settings.ts'
 import { MarketDomain, secondLevel } from './market-domain.ts'
 import { MarketTarget } from './market-target.ts'
@@ -22,6 +23,8 @@ const span = z.literal(periodSteps)
 export const BacklinkQuery = z.strictObject({
   domain: MarketDomain,
   span,
+  // Use the saved search report or match an explicit list of host and path keys.
+  clicked: z.union([z.literal('stored'), z.array(z.string().max(2100)).max(5000)]).optional(),
   // An earlier day to read the situation as of. Absent means today.
   at: Day.optional(),
 })
@@ -33,6 +36,17 @@ export function pageKey(url: string) {
   if (!parsed) return undefined
   const path = parsed.pathname === '/' ? '/' : parsed.pathname.replace(/\/+$/u, '') || '/'
   return parsed.hostname.toLowerCase().replace(/^www\./u, '') + path
+}
+
+// Keep the same row for each address when matching targets and displaying clicks.
+export type SearchPage = { url: string; clicks: number; position: number | null }
+export function searchPageMap(pages: readonly SearchResult[]) {
+  const map = new Map<string, SearchPage>()
+  for (const { name, clicks, position } of pages) {
+    const key = pageKey(name)
+    if (key) map.set(key, { url: name, clicks, position })
+  }
+  return map
 }
 
 // Why a purchased part failed (jobs.market_order.failure). Never a supplier answer.
@@ -156,6 +170,7 @@ export const BacklinkView = z.strictObject({
         domain: WebsiteDomain,
         module: BacklinkModule,
         reason: MarketFailure.nullable(),
+        supplier: DataSupplier.optional(),
         at: z.int().nonnegative(),
       }),
     )
@@ -167,7 +182,12 @@ export const BacklinkView = z.strictObject({
   // since: first day the current counts include when the daily series starts inside
   // the period (the supplier row limit of the operator caps its days), else null.
   changes: z
-    .strictObject({ current: Changes, previous: Changes.nullable(), since: Day.nullable() })
+    .strictObject({
+      current: Changes,
+      previous: Changes.nullable(),
+      since: Day.nullable(),
+      until: Day.optional(),
+    })
     .nullable(),
   course: Course.nullable(),
   // Up to 24 monthly observations, including the months before the daily course.
@@ -195,6 +215,7 @@ export const BacklinkView = z.strictObject({
         links: count,
         state: LinkState,
         spam: z.boolean(),
+        broken: count.nullable().optional(),
       }),
     )
     .max(1500),
@@ -257,11 +278,18 @@ export const BacklinkView = z.strictObject({
       url: PublicPage,
       links: count,
       domains: count.nullable(),
+      broken: count.nullable().optional(),
       status: z.int().min(100).max(599).nullable(),
     }),
   ),
   // Linked addresses of the domain (host and path), to find pages without links.
   linked: z.array(z.string().max(2100)).max(3000),
+  // A 1,024-character search address can expand to nine characters per UTF-16 unit.
+  unlinked: z
+    .array(z.string().max(9 * 1024))
+    .max(5000)
+    .optional(),
+  partialTargets: z.boolean().optional(),
   rivals: z.array(
     z.strictObject({
       domain: WebsiteDomain,
@@ -285,7 +313,7 @@ export type BacklinkView = z.infer<typeof BacklinkView>
 export const BacklinkTableName = z.enum(['domains', 'links', 'anchors', 'pages'])
 export type BacklinkTableName = z.infer<typeof BacklinkTableName>
 export const backlinkFilters = {
-  domains: ['all', 'new', 'lost', 'strong', 'spam'],
+  domains: ['all', 'new', 'lost', 'strong', 'broken', 'spam'],
   links: ['all', 'new', 'lost', 'follow', 'broken'],
   anchors: ['all', 'brand', 'topic', 'url', 'generic', 'empty'],
   pages: ['all', 'broken', 'redirect'],
@@ -327,51 +355,55 @@ export const LinkAnchor = z
   .trim()
   .max(300)
   .regex(/^[^\p{Cc}\p{Cs}]*$/u)
-export const BacklinkTableQuery = BacklinkQuery.safeExtend({
-  table: BacklinkTableName,
-  // Single links of one referring domain, with one text (null: without any) or to one page.
-  // Every saved link counts, so nothing is cut before the filter.
-  referrer: WebsiteDomain.optional(),
-  anchor: LinkAnchor.nullable().optional(),
-  to: PublicPage.optional(),
-  // Only the rows of one part of the domain. Free, from the saved lists.
-  target: MarketTarget.optional(),
-  filter: z.string().max(20).default('all'),
-  sort: z.string().max(20).optional(),
-  descending: z.boolean().default(true),
-  text: z.string().trim().max(200).default(''),
-  page: z.int().min(1).max(10000).default(1),
-  size: z.union([z.literal(10), z.literal(25), z.literal(50), z.literal(100)]).default(25),
-  // Domains and links from this authority on, domains up to this spam value and domains
-  // with a mark. open: without one.
-  minAuthority: score.optional(),
-  maxAuthority: score.optional(),
-  maxSpam: score.optional(),
-  mark: z.enum(['open', ...LinkFlag.options]).optional(),
-  // Links of this kind or at this place of their page. A domain counts with one saved link that fits.
-  kind: LinkKind.optional(),
-  place: LinkPlace.optional(),
-  // The own website: only domains this source knows. others: also those the link data does not name.
-  origin: BacklinkOrigin.optional(),
-  others: z.boolean().default(false),
-  // One saved page of a list that is longer than the view, for an export of all rows.
-  // It comes at once, so page and size do not apply. After the parts, rest holds what
-  // only the other saved lists name, a thousand rows each.
-  part: z.int().min(1).max(1000).optional(),
-  rest: z.int().min(1).max(1000).optional(),
-}).refine(
-  (q) =>
-    ((!q.referrer && q.anchor === undefined && !q.to) || (q.table === 'links' && !q.part && !q.rest)) &&
-    ((!q.kind && !q.place) || q.table === 'domains' || q.table === 'links') &&
-    ((!q.origin && !q.others) || (q.table === 'domains' && !q.target)) &&
-    (!q.rest || (!q.part && !q.target && (q.table === 'domains' || q.table === 'links'))) &&
-    tableFilters(q.table, q.target).includes(q.filter) &&
-    // Domains and anchor texts of a target are counted from links. A part would count too few.
-    !(q.part && q.target && (q.table === 'domains' || q.table === 'anchors')) &&
-    (q.sort === undefined || (backlinkSorts[q.table] as readonly string[]).includes(q.sort)),
-)
+export const BacklinkTableQuery = BacklinkQuery.omit({ clicked: true })
+  .safeExtend({
+    table: BacklinkTableName,
+    // Single links of one referring domain, with one text (null: without any) or to one page.
+    // Every saved link counts, so nothing is cut before the filter.
+    referrer: WebsiteDomain.optional(),
+    anchor: LinkAnchor.nullable().optional(),
+    to: PublicPage.optional(),
+    // Only the rows of one part of the domain. Free, from the saved lists.
+    target: MarketTarget.optional(),
+    filter: z.string().max(20).default('all'),
+    sort: z.string().max(20).optional(),
+    descending: z.boolean().default(true),
+    text: z.string().trim().max(200).default(''),
+    page: z.int().min(1).max(10000).default(1),
+    size: z.union([z.literal(10), z.literal(25), z.literal(50), z.literal(100)]).default(25),
+    // Domains and links from this authority on, domains up to this spam value and domains
+    // with a mark. open: without one.
+    minAuthority: score.optional(),
+    maxAuthority: score.optional(),
+    maxSpam: score.optional(),
+    mark: z.enum(['open', ...LinkFlag.options]).optional(),
+    // Links of this kind or at this place of their page. A domain counts with one saved link that fits.
+    kind: LinkKind.optional(),
+    place: LinkPlace.optional(),
+    // The own website: only domains this source knows. others: also those the link data does not name.
+    origin: BacklinkOrigin.optional(),
+    others: z.boolean().default(false),
+    // One saved page of a list that is longer than the view, for an export of all rows.
+    // It comes at once, so page and size do not apply. After the parts, rest holds what
+    // only the other saved lists name, a thousand rows each.
+    part: z.int().min(1).max(1000).optional(),
+    rest: z.int().min(1).max(1000).optional(),
+  })
+  .refine(
+    (q) =>
+      ((!q.referrer && q.anchor === undefined && !q.to) ||
+        (q.table === 'links' && !q.part && !q.rest)) &&
+      ((!q.kind && !q.place) || q.table === 'domains' || q.table === 'links') &&
+      ((!q.origin && !q.others) || (q.table === 'domains' && !q.target)) &&
+      (!q.rest || (!q.part && !q.target && (q.table === 'domains' || q.table === 'links'))) &&
+      tableFilters(q.table, q.target).includes(q.filter) &&
+      // Domains and anchor texts of a target are counted from links. A part would count too few.
+      !(q.part && q.target && (q.table === 'domains' || q.table === 'anchors')) &&
+      (q.sort === undefined || (backlinkSorts[q.table] as readonly string[]).includes(q.sort)),
+  )
 export type BacklinkTableQuery = z.input<typeof BacklinkTableQuery>
 
+export const RedirectTarget = PublicPage.optional()
 const DomainRow = z.strictObject({
   domain: WebsiteDomain,
   authority: score.nullable(),
@@ -396,6 +428,7 @@ const DomainRow = z.strictObject({
   mark: z.strictObject({ flag: LinkFlag.nullable(), note: LinkNote.nullable() }).optional(),
 })
 const LinkRow = z.strictObject({
+  redirectTo: RedirectTarget,
   from: PublicPage,
   to: PublicPage,
   // The path is not stored, the address names only the host.
@@ -430,6 +463,7 @@ const AnchorRow = z.strictObject({
   first: Day.nullable(),
 })
 const PageRow = z.strictObject({
+  redirectTo: RedirectTarget,
   url: PublicPage,
   links: count,
   domains: count.nullable(),
@@ -490,7 +524,7 @@ const tablePage = {
   fetched: z.strictObject({ id: z.uuid(), type: TargetLinkReportType }).optional(),
   excerpt: Excerpt.optional(),
   groups: Groups.optional(),
-  // The reader may not see where visitors came from, so that source is missing.
+  // Missing access to visits (domains) or audit pages (links and pages).
   denied: z.literal(true).optional(),
   // What the overview counts for the whole domain. A saved list can name fewer.
   overview: z
@@ -521,7 +555,12 @@ export const BacklinkTable = z.discriminatedUnion('table', [
     rows: z.array(LinkRow).max(1000),
   }),
   z.strictObject({ table: z.literal('anchors'), ...tablePage, rows: z.array(AnchorRow).max(1000) }),
-  z.strictObject({ table: z.literal('pages'), ...tablePage, rows: z.array(PageRow).max(1000) }),
+  z.strictObject({
+    table: z.literal('pages'),
+    fromLinks: z.literal(true).optional(),
+    ...tablePage,
+    rows: z.array(PageRow).max(1000),
+  }),
 ])
 export type BacklinkTable = z.infer<typeof BacklinkTable>
 
@@ -547,7 +586,13 @@ const listPrice = {
   state: ListState,
   running: z.boolean(),
   // Its newest order failed and nothing newer was saved.
-  failure: z.strictObject({ reason: MarketFailure.nullable(), at: z.int().positive() }).nullable(),
+  failure: z
+    .strictObject({
+      reason: MarketFailure.nullable(),
+      supplier: DataSupplier.optional(),
+      at: z.int().positive(),
+    })
+    .nullable(),
   rows: count.nullable(),
   maximumCents: count.nullable(),
 }
@@ -771,6 +816,7 @@ export const SearchLinkReceipt = z.strictObject({
   domain: WebsiteDomain,
   date: Day,
   saved: z.boolean(),
+  links: count.optional(),
   domains: count,
   added: count,
   known: count,

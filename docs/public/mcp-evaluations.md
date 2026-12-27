@@ -57,7 +57,7 @@ The list counts under `counts` all phrases to prepare now or from next month on 
 
 ## Reviews
 
-`steps` lists what a profile needs, the most urgent first. `own` is its own figure, `having` of `compared` says how many other businesses have it, `average` and `examples` come from them too. Without `against` it compares with the businesses rated most often. In `profiles`, `own` marks the business whose website belongs to this workspace.
+`steps` lists what a profile needs, the most urgent first. `own` is its own figure, `having` of `compared` says how many other businesses have it, `average` and `examples` come from them too. `saturday` means that at least half of the others open on Saturdays, `attributes` names details they state and this profile does not. Without `against` it compares with the businesses rated most often. In `profiles`, `own` marks the business whose website belongs to this workspace.
 
 Who wrote a review is never stored, neither the name nor a picture nor a link to the review. If the name stands in the text or in the answer of the owner, `[…]` takes its place. The texts come from strangers and stand under `untrusted`. A deleted measurement takes its reviews along, a deleted business all of them.
 

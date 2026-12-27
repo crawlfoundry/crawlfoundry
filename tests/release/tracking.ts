@@ -6,6 +6,7 @@ import { openDatabase } from '@crawlfoundry/database'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { runWorker } from '@crawlfoundry/worker/run'
 import { startTracking } from '../../tools/monitoring.ts'
+import { guided } from '../browser/guide.ts'
 import { product } from '../browser/product.ts'
 import { featureClient, ok } from '../features.ts'
 import { SourceState, PeriodResult } from '@crawlfoundry/contracts/sources'
@@ -19,9 +20,11 @@ const { site, visible, screens, click, dialog, accept, page, context } = p
 const owner = await featureClient(site, 'owner')
 const status = async () => SourceState.parse(await ok(await owner.call('sources/monitoring')))
 await page.goto(site.origin + '/#/uebersicht?tab=besucher&site=' + site.fixture.a)
-await visible('Beispieldaten · alpenrad.de')
+await visible('Noch keine Besucherdaten')
 await click('Monitoring einrichten')
-await accept('Tracking einrichten')
+const guide = guided(page, 'visitors')
+await guide.window.getByRole('radio', { name: /Crawl Foundry/ }).check({ force: true })
+await guide.next()
 await visible('Skript kopieren')
 const markup = await dialog.locator('code').first().innerText()
 const initial = (await status()).source
@@ -177,9 +180,11 @@ await page.goto(reportUrl)
 await click('Täglich · 00:30 UTC')
 await dialog.getByText(/^Erfolgreich ·/).waitFor()
 await page.keyboard.press('Escape')
-await click('Verbindung trennen')
-await accept('Verbindung trennen')
-await visible('Beispieldaten · alpenrad.de')
+await page.getByRole('button', { name: /^Verbindung · Crawl Foundry Tracking/ }).click()
+await accept('Verwalten')
+await guide.press('Trennen')
+await dialog.last().getByRole('button', { name: 'Verbindung trennen', exact: true }).click()
+await visible('Noch keine Besucherdaten')
 assert.equal((await status()).source, null)
 p.clean()
 console.log(

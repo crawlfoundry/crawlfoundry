@@ -29,6 +29,9 @@ export function pinnedReference(
 }
 // Written into the installer image by tools/release-images.mjs.
 export const Published = z.strictObject({
+  // Optional amd64-only image, outside the mandatory multi-platform batch.
+  renderer: ImageRef.optional(),
+  rendererSource: hash.optional(),
   platforms: z.array(z.enum(['linux/amd64', 'linux/arm64'])).min(1),
   images: z.strictObject({
     app: ImageRef,
@@ -39,6 +42,15 @@ export const Published = z.strictObject({
     caddy: ImageRef,
   }),
 })
+export function installerManifest(platform: string, release: z.infer<typeof Published>) {
+  const { platforms, images, renderer, rendererSource } = release
+  return Published.parse({
+    platforms,
+    images,
+    ...(platform === 'linux/amd64' && renderer && { renderer, rendererSource }),
+  })
+}
+
 export const Release = z.strictObject({
   version: ReleaseVersion,
   platform: z.literal('linux/amd64'),

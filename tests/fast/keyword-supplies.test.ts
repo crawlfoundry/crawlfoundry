@@ -62,8 +62,19 @@ await test('the second supplier: credits, the balance as receipt and strict read
     ['2026-10-01', '2026-11-01'],
   )
   assert.equal(read[0].metrics.cpc, null)
+  assert.equal(read[0].metrics.intent, 'commercial')
+  assert.deepEqual(read[0].metrics.additionalIntents, ['local'])
   const row = { is_data_found: true, keyword: 'hochbeet', volume: 0 }
   assert.equal(seranking.read(request, answered([row]))?.[0]?.metrics?.volume, 0)
+  const figures = (intents?: unknown) =>
+    seranking.read(request, answered([{ ...row, intents }]))?.[0]?.metrics
+  for (const invalid of [undefined, null, 2, ['unknown', {}, 'constructor']]) {
+    assert.equal(figures(invalid)?.volume, 0)
+    assert.equal(figures(invalid)?.additionalIntents, undefined)
+  }
+  assert.deepEqual(figures(['I', 'N', 'I', 'L', 'N', 7])?.additionalIntents, ['navigational', 'local'])
+  const localOnly = { is_data_found: true, keyword: row.keyword, intents: ['L'] }
+  assert.equal(seranking.read(request, answered([localOnly]))?.[0]?.state, 'empty')
   // A term that is missing or unreadable stays open, a foreign one makes the answer worthless.
   assert.deepEqual(
     seranking.read(request, answered([{ ...row, difficulty: 400 }]))?.map(({ state }) => state),

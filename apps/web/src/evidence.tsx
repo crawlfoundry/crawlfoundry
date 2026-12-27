@@ -3,6 +3,7 @@ import { Badge, Button, Notice, Panel, type Tone } from '@crawlfoundry/ui'
 import type { Finding, Rule, ActionPackage, Observations } from '@crawlfoundry/contracts/evidence'
 import { RequestError, errorLabel, retryOf } from './api.ts'
 import { shortReference } from '@crawlfoundry/contracts/errors'
+import { refusedState } from './agent-reasons.ts'
 import { usePage, useSessionPage } from './context.ts'
 import { reloadPage } from './draft.ts'
 import type { Label, Translate } from './messages.ts'
@@ -318,7 +319,9 @@ export function useCommand(scope?: string) {
         if (!active()) return
         if (
           failure instanceof RequestError &&
-          ['unauthorized', 'forbidden', 'not_found'].includes(failure.code)
+          ['unauthorized', 'forbidden', 'not_found'].includes(failure.code) &&
+          // A refused start says why. The page shows it instead of loading anew.
+          !refusedState(failure)
         )
           feed.restart()
         else {

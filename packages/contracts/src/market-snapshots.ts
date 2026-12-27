@@ -1,6 +1,14 @@
 import { z } from 'zod'
 import { Day } from './analytics.ts'
-import { Description, Market, normalize, Phrase, PublicPage, Statistics } from './keywords.ts'
+import {
+  Description,
+  LinkStrength,
+  Market,
+  normalize,
+  Phrase,
+  PublicPage,
+  Statistics,
+} from './keywords.ts'
 import { WebsiteDomain } from './settings.ts'
 import { SerpFeatures, SerpType } from './rank-features-schema.ts'
 export { FeatureState } from './rank-features-schema.ts'
@@ -65,18 +73,7 @@ export const RankChange = z
   })
   .refine(({ state, previous }) => state !== 'new' || previous === undefined)
 export type RankChange = z.infer<typeof RankChange>
-// Link counts of a ranking page, or their average over the pages on a result
-// page. Ranks use the supplier's 0 to 1000 scale. Averages may be fractional.
-const amount = z.number().min(0).max(1e12)
-const scale = z.number().min(0).max(1000)
-export const LinkStrength = z.strictObject({
-  links: amount,
-  domains: amount,
-  follow: amount.optional(),
-  rank: scale.optional(),
-  domainRank: scale.optional(),
-})
-export type LinkStrength = z.infer<typeof LinkStrength>
+export { LinkStrength }
 export const MarketHit = z
   .strictObject({
     position: depth,

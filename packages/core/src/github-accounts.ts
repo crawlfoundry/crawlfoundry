@@ -23,12 +23,16 @@ export function readAccounts(db: Database, actor: Principal, id: OrganizationId)
     await organizationAccess(tx, actor, id)
     const view = await store.githubAccounts(tx, id)
     if (!view) throw new Fault('forbidden')
-    const projects = view.projects.map(({ installationId, repositoryId, owner, repo }) => ({
-      installationId,
-      repositoryId,
-      owner,
-      repo,
-    }))
+    const projects = view.projects.map(
+      ({ installationId, repositoryId, owner, repo, homepageHost, updatedAt }) => ({
+        installationId,
+        repositoryId,
+        owner,
+        repo,
+        ...(homepageHost && { homepageHost }),
+        ...(updatedAt && { updatedAt }),
+      }),
+    )
     return { ...view, organizationId: id, projects }
   })
 }
@@ -80,7 +84,6 @@ export async function acceptInvite(
   account: GithubAccount | undefined,
   share: Share,
 ): Promise<GithubGuest['state']> {
-  if (account?.all) return 'all'
   if (!account?.projects.length) return 'empty'
   return db.entry(async (tx) => {
     const result = await store.acceptInvite(tx, secretDigest, account)

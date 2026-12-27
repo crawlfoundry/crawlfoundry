@@ -461,9 +461,14 @@ await test('rankings model', async (suite) => {
     const exact = await cards(exactFilter)
     assert.deepEqual(exact.series.own, plain.series.own)
     assert.equal(exact.rivals.own.visibility, 28.57)
+    // The earlier measurement has full coverage, but today's broader set does not.
+    await volumes([['marke', 1000]])
+    const prior = { ...q, period: { from: iso(today - 2), to: iso(today - 1) } }
+    assert.equal((await service.timeline(owner, b, prior)).points.at(-1)?.visibilityVolume, 100)
+    const compared = await service.timeline(owner, b, { ...prior, weightAt: iso(today) })
+    assert.equal(compared.points.at(-1)?.visibilityVolume, null)
     // Six of seven with a volume: weighted everywhere, the own site equals the tile.
     await volumes([
-      ['marke', 1000],
       ['auto koeln', 300],
       ['fahrzeug', 200],
       ['automotive', 100],
@@ -604,6 +609,11 @@ await test('rankings model', async (suite) => {
         { quote: { kind: 'tracking', depth: 10, items } },
         Date.now(),
       ],
+    )
+    const cancelled = await service.orderKeywords(owner, a, stopped)
+    assert.deepEqual(
+      cancelled.items.map((row) => row.state),
+      ['missing', 'missing'],
     )
     const again = await service.retryQuotes(owner, a, { orderId: stopped })
     assert.equal(again.keywords, 2)

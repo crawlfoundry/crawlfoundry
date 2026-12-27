@@ -199,7 +199,7 @@ await test('from no connection to own goals, all in the same place', async (suit
 
   await suite.test('without a source it can be connected right here', async () => {
     await page.goto(p.address)
-    await main.getByRole('button', { name: 'Google Analytics verbinden' }).waitFor()
+    await main.getByRole('button', { name: 'Mit Google verbinden' }).waitFor()
     await screens('goals-unconnected')
   })
 

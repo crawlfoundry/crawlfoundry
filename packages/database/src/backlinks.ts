@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import { marketNames } from '@crawlfoundry/contracts/market-domain'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
@@ -57,6 +58,16 @@ export async function linksBeside(tx: Tx, s: Scope, domain: string, day: string,
   )
   return savedDocuments(found.rows).map((row) => ({ ...row, thinned: true as const })) as LinkDocument[]
 }
+export async function savedTargets(tx: Tx, s: Scope, domain: string, day: string) {
+  const result = await tx.execute(sql`SELECT url FROM data.backlink_targets(
+    ${s.site},ARRAY[${nameList(domain)}]::text[],${day})
+    UNION SELECT p.item->>'url' FROM data.search_link_import i
+    CROSS JOIN LATERAL jsonb_array_elements(i.body->'pages') p(item)
+    WHERE i.workspace_id=${s.site} AND i.day<=${day} AND p.item->>'links'<>'0'
+      AND p.item->>'url' IS NOT NULL`)
+  return z.array(z.object({ url: z.string() })).parse(result.rows)
+}
+
 // Which of these domains the newest list of referring domains names on any of its pages.
 export async function namedDomains(
   tx: Tx,
@@ -163,6 +174,12 @@ export async function linkStateItems(
 }
 
 const SearchImportRow = z.object({ day: z.string(), body: z.unknown(), created_at: z.coerce.number() })
+export async function searchImportDay(tx: Tx, s: Scope, day: string) {
+  const result =
+    await tx.execute(sql`SELECT app.in_trash(${s.site},'backlinks.import',${day}) AS trashed,
+    (SELECT body FROM data.search_link_import WHERE workspace_id=${s.site} AND day=${day}) AS body`)
+  return z.object({ trashed: z.boolean(), body: z.unknown() }).parse(result.rows[0])
+}
 // Saved Search Console link exports of the website, newest day first.
 export async function searchImports(tx: Tx, s: Scope, limit: number) {
   const result = await tx.execute(sql`SELECT day,body,created_at FROM data.search_link_import
@@ -203,11 +220,18 @@ const Referrers = z.object({
 // Link parts of one domain whose newest order failed in the last 30 days.
 export async function linkFailures(tx: Tx, s: Scope, domain: string) {
   const result = await tx.execute(
-    sql`SELECT module,failure,at FROM unnest(ARRAY[${nameList(domain)}]::text[]) AS target(name)
+    sql`SELECT module,failure,at,supplier FROM unnest(ARRAY[${nameList(domain)}]::text[]) AS target(name)
       CROSS JOIN LATERAL jobs.market_link_failures(${s.site},target.name)`,
   )
   return z
-    .array(z.object({ module: z.string(), failure: z.string().nullable(), at: z.coerce.number() }))
+    .array(
+      z.object({
+        module: z.string(),
+        failure: z.string().nullable(),
+        supplier: DataSupplier.nullable(),
+        at: z.coerce.number(),
+      }),
+    )
     .parse(result.rows)
 }
 

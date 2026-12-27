@@ -292,6 +292,8 @@ export async function migrate(url: string, epoch: string, policy: string, option
       await conn.query(`
         DELETE FROM app.service_check;
         UPDATE app.installation SET recovered_at=NULL,source_backup_at=NULL,verified_at=NULL,backup_at=NULL`)
+      if (files.includes('0106_backup_state.sql'))
+        await conn.query('UPDATE app.installation SET backup_state=NULL,backup_reason=NULL')
       await conn.query(
         `INSERT INTO app.system_event(at,event,target,actor)
          VALUES(floor(extract(epoch FROM clock_timestamp())*1000),'restore_paused',$1,$2)`,

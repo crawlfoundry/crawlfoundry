@@ -1,3 +1,4 @@
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -5,7 +6,6 @@ import { Client } from 'pg'
 import { AgentRunId, StartQuote, TaskDetail } from '@crawlfoundry/contracts/agents'
 import { WorkPackage } from '@crawlfoundry/contracts/evidence'
 import { digest, getAuditDetails, getOperation, policy, startAudit } from '@crawlfoundry/core'
-import { defaultAgentModel } from '@crawlfoundry/core/agent-loop'
 import { agentKey, providerHub, providerSettingsService } from '@crawlfoundry/core/provider-settings'
 import { StartAccepted } from '@crawlfoundry/core/tasks'
 import { processAudit } from '@crawlfoundry/core/worker'
@@ -16,7 +16,7 @@ import { agentProfile } from '@crawlfoundry/worker/agent'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { standard } from '../setup.ts'
-import { agent } from './action-agent-fixture.ts'
+import { agent, installAgentCatalog } from './action-agent-fixture.ts'
 import { isolatedAgent } from './sandbox-access-fixture.ts'
 
 export async function directTaskFixture(
@@ -35,7 +35,8 @@ export async function directTaskFixture(
   stack.defer(() => shared.close())
   const db = await isolatedAgent({ pg, urls, epoch }, (err) => assert.fail(err))
   stack.defer(() => db.close())
-  const model = defaultAgentModel
+  await installAgentCatalog(app)
+  const model = 'anthropic/claude-sonnet-5.6'
   const connectionKey = randomBytes(32)
   const fixed = { policy: 'fixed', fixedModel: { provider: 'crawlfoundry', model } } as const
   const lead = { ...agent('strategist', 500, a), model: fixed }
@@ -51,8 +52,11 @@ export async function directTaskFixture(
     budget,
     org,
   ])
-  const settings = providerSettingsService(app, connectionKey, providerHub(app, connectionKey), () =>
-    Promise.resolve('{}'),
+  const settings = providerSettingsService(
+    app,
+    connectionKey,
+    providerHub(app, connectionKey),
+    modelProbe,
   )
   const saved = await settings.save(owner, {
     kind: 'openrouter',

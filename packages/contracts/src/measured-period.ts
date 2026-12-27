@@ -45,6 +45,7 @@ export function seriesReport(series: PeriodSeries): ReportData {
     current: series.current,
     previous: series.previous,
     measuredThrough: series.measuredThrough,
+    ...(series.subjectToThresholding != null && { subjectToThresholding: series.subjectToThresholding }),
     live: null,
     vitals: null,
     ...(series.breakdown ?? { groups: {}, groupMetric: 'views' }),

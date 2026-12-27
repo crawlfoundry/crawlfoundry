@@ -25,6 +25,33 @@ const pages: FetchPage = ({ path }) =>
       '</p><a href="/a">A</a><a href="/b">B</a></main></html>',
   })
 
+await test('reserved names are refused before a public crawl is admitted', async () => {
+  await using t = await setup()
+  const { a, editor, other } = t.fixture
+  for (const domain of [
+    'example.com',
+    'www.example.com',
+    'site.test',
+    'site.invalid',
+    'site.example',
+    'site.localhost',
+  ]) {
+    await t.admin.query('UPDATE app.workspace SET offline=true,domain=$2 WHERE id=$1', [a, domain])
+    await assert.rejects(startSiteCrawl(t.app, editor, a, randomUUID(), { pageLimit: 25 }), {
+      code: 'invalid_request',
+      details: { fields: [{ path: 'domain', issue: 'host_is_not_a_public_domain' }] },
+    })
+    assert.equal((await siteCrawlStatus(t.app, editor, a)).origin, null)
+  }
+  await assert.rejects(startSiteCrawl(t.app, other, a, randomUUID(), { pageLimit: 25 }), {
+    code: 'not_found',
+  })
+  assert.equal(
+    (await t.admin.query('SELECT FROM jobs.operation WHERE workspace_id=$1', [a])).rowCount,
+    0,
+  )
+})
+
 await test('a member with write access crawls the workspace website without owner proof', async () => {
   await using t = await setup()
   const { a, b, c, owner, editor, reader, other } = t.fixture

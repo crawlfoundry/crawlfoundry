@@ -8,6 +8,7 @@ import { indexNowWorld } from '../index-now.ts'
 import { goLive } from '../live-changes.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { pictures } from './browser.ts'
+import { googled } from './guide.ts'
 import { product } from './product.ts'
 import { steady } from './steady.ts'
 
@@ -103,9 +104,7 @@ await test('pages are reported and checked at Google from one tab, without anyth
   await page.reload()
   await visible('Von der Änderung bis zum Klick')
   await sizes('meldungen-ohne-google')
-  await click('Search Console verbinden')
-  await accept('Mit Google anmelden')
-  await accept('Verbinden')
+  await googled(page)
   await page.goto(site.origin + '/#/action?site=' + a + '&action=meldungen')
   await page.getByRole('button', { name: 'Bei Google prüfen', exact: true }).waitFor()
 

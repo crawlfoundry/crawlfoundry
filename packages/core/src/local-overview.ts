@@ -202,12 +202,13 @@ export function readLocalOverview(
       ]),
     )
     const none = { id: null, observedAt: null, figures: null, change: null, leader: null }
-    const waiting = planned.filter((phrase) => !rows.has(normalize(phrase)))
+    const terms = new Set(figures.get(chosen.key)?.terms)
+    const waiting = planned.filter((phrase) => !terms.has(normalize(phrase)))
     return {
       ...answer,
       chosen: chosen.key,
       rows: {
-        total: (figures.get(chosen.key)?.measured ?? 0) + waiting.length,
+        total: terms.size + waiting.length,
         items: [
           ...(query.page > 1
             ? []

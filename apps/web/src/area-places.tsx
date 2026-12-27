@@ -340,7 +340,8 @@ function ResumeWindow({
   })
   const quote = query.data
   const expired = useExpired(quote?.validUntil ?? Infinity)
-  const total = quote?.priced ? areaAmounts(quote, linked, locale).total : null
+  const runs = Math.max(0, schedule.maximumRuns - schedule.admitted)
+  const total = quote?.priced ? areaAmounts(quote, linked, locale, runs).total : null
   const ready = quote?.offerId && quote.reason === null && total !== null && !expired
   function resume() {
     if (!quote?.offerId || quote.priceVersion === null) return
@@ -376,6 +377,7 @@ function ResumeWindow({
         {quote ? (
           <AreaQuoteView
             quote={quote}
+            runs={runs}
             icon="place"
             title={name}
             detail={t('lrLookups', { count: quote.unitCount })}

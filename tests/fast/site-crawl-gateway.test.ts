@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { HttpsBinding, PublicHttpsBinding, type FetchPage } from '@crawlfoundry/contracts/fetch'
 import { serveBridge } from '@crawlfoundry/worker/bridge'
 import { checkBrowser, localFetch } from '@crawlfoundry/worker/fetch-client'
-import { siteGateway, type SiteNotice } from '@crawlfoundry/worker/gateway'
+import {
+  siteGateway,
+  siteGatewayOrOff,
+  verifySiteIsolation,
+  type SiteNotice,
+} from '@crawlfoundry/worker/gateway'
 import { selectPublicAddress, systemResolver } from '@crawlfoundry/worker/targets'
 import { samples } from '@crawlfoundry/worker/sample'
 
@@ -33,12 +38,14 @@ async function socket() {
   return resolve('.agent-work/staging/' + randomUUID() + '.sock')
 }
 
-await test('a site crawl connects only to public addresses outside the installation', () => {
+await test('a site crawl rejects private addresses and explicitly excluded public addresses', () => {
   assert.equal(selectPublicAddress(own, [ip, '2606:2800:220:1:248:1893:25c8:1946']), ip)
   for (const answers of [
     [],
     ['10.0.0.1'],
     ['127.0.0.1'],
+    ['168.63.129.16'],
+    [ip, '168.63.129.16'],
     ['169.254.169.254'],
     ['100.64.0.1'],
     ['192.168.1.1'],
@@ -54,9 +61,63 @@ await test('a site crawl connects only to public addresses outside the installat
     assert.throws(() => selectPublicAddress(own, answers), /address/, answers.join(','))
 })
 
-await test('the service entry needs a contact and its own isolation', () => {
-  assert.throws(() => siteGateway({ own }))
-  assert.throws(() => siteGateway({ contact, own }, { isolated: () => assert.fail('isolation') }))
+await test('the default crawl permits shared public hosting and documents the firewall boundary', async () => {
+  const service = siteGateway(
+    {},
+    {
+      isolated,
+      resolve: () => Promise.resolve(own),
+      send: (url, address, policy) => {
+        assert.equal(address, own[0])
+        assert.equal(url.hostname, domain)
+        const rules = 'User-agent: *\nDisallow: /\n\nUser-agent: CrawlFoundry\nAllow: /'
+        return Promise.resolve({ status: 200, body: policy ? rules : '<title>Site</title>' })
+      },
+    },
+  )
+  assert.ok((await service.fetchPage(job, AbortSignal.timeout(3000), allow)).ok)
+  for (const [file, shared] of [
+    ['docs/public/public-https.md', /same public IP address/],
+    ['docs/public/de/public-https.md', /dieselbe öffentliche IP-Adresse/],
+  ] as const) {
+    const guide = await readFile(file, 'utf8')
+    assert.match(guide, shared)
+    assert.doesNotMatch(guide, /public and outside the installation|außerhalb der Installation liegen/)
+  }
+})
+
+await test('site isolation needs no IPv6 routes and missing seccomp leaves only the socket', async () => {
+  const state = {
+    interfaces: [{ name: 'eth0', address: '172.18.0.2' }],
+    status: 'CapEff:\t00000000\nCapPrm:\t00000000\nNoNewPrivs:\t1\nSeccomp:\t2\n',
+  }
+  const transport = { isolated: () => verifySiteIsolation(state), resolve: never, send: never }
+  const active = siteGatewayOrOff({}, transport)
+  assert.ok(active)
+  assert.equal(active.ready(), true)
+  state.status = state.status.replace('Seccomp:\t2', 'Seccomp:\t0')
+  assert.equal(active.ready(), false)
+  const service = siteGatewayOrOff({}, transport)
+  assert.equal(service, undefined)
+  const route = await socket()
+  await using bridge = await serveBridge(route, service)
+  assert.ok(bridge.listening)
+  assert.equal(await checkBrowser(route), 'socket')
+  assert.deepEqual(await localFetch(route)(job, AbortSignal.timeout(3000), allow), {
+    ok: false,
+    reason: 'unreachable',
+  })
+})
+
+await test('site crawls require isolation with or without a public contact', () => {
+  for (const input of [{ own }, { contact, own }]) {
+    assert.throws(
+      () => siteGateway(input, { isolated: () => assert.fail('isolation') }),
+      /Site crawl isolation unavailable/,
+    )
+    assert.ok(siteGateway(input, { isolated, resolve: never, send: never }).ready())
+  }
+  assert.throws(() => siteGateway({ contact: 'invalid' }, { isolated }))
 })
 
 await test('only a public job binding of a public HTTPS origin reaches DNS', async () => {
@@ -83,6 +144,7 @@ await test('private DNS answers and foreign redirects never receive a request', 
   for (const [answers, location, reason, notice] of [
     [['10.0.0.1'], undefined, 'dns', { code: 'dns_private', origin: home }],
     [['169.254.169.254'], undefined, 'dns', { code: 'dns_private', origin: home }],
+    [[ip, '168.63.129.16'], undefined, 'dns', { code: 'dns_private', origin: home }],
     [[ip, '127.0.0.1'], undefined, 'dns', { code: 'dns_private', origin: home }],
     [
       [ip],
@@ -125,6 +187,31 @@ await test('private DNS answers and foreign redirects never receive a request', 
     })
     assert.deepEqual(reported, [notice])
     for (const call of calls) assert.ok(call.startsWith(ip + ' ' + origin + '/'), call)
+  }
+})
+
+await test('a redirect rechecks DNS against explicit exclusions and the Azure platform address', async () => {
+  for (const blocked of [own[0]!, '168.63.129.16']) {
+    const sent: string[] = []
+    const service = siteGateway(
+      { own },
+      {
+        isolated,
+        explain: () => undefined,
+        resolve: () => Promise.resolve(sent.includes('/') ? [ip, blocked] : [ip]),
+        send: (url, _address, policy) => {
+          sent.push(url.pathname)
+          return Promise.resolve(
+            policy ? { status: 404, body: '' } : { status: 302, location: '/next', body: '' },
+          )
+        },
+      },
+    )
+    assert.deepEqual(await service.fetchPage(job, AbortSignal.timeout(3000), allow), {
+      ok: false,
+      reason: 'dns',
+    })
+    assert.deepEqual(sent, ['/robots.txt', '/'])
   }
 })
 

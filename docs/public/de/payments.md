@@ -31,16 +31,37 @@ Ficht jemand eine Zahlung bei der Bank an, kann die Organisation nichts ausgeben
 
 Unter **Admin** → **Zahlungen** richtest du Polar und Stripe ein, jeweils getrennt für Test und Echtbetrieb. Die Schlüssel werden verschlüsselt gespeichert und nie wieder angezeigt.
 
-|                        | Polar                                | Stripe                                    |
-| ---------------------- | ------------------------------------ | ----------------------------------------- |
-| Verkäufer              | Polar                                | du                                        |
-| Steuer                 | legt Polar fest                      | aus deinen Angaben als Verkäufer          |
-| Rechnung an den Kunden | schreibt Polar                       | schreibt diese Installation               |
-| Nötig zum Einschalten  | Schlüssel und Kennung eines Produkts | Schlüssel und deine Angaben als Verkäufer |
+|                        | Polar                       | Stripe                                    |
+| ---------------------- | --------------------------- | ----------------------------------------- |
+| Verkäufer              | Polar                       | du                                        |
+| Steuer                 | legt Polar fest             | aus deinen Angaben als Verkäufer          |
+| Rechnung an den Kunden | schreibt Polar              | schreibt diese Installation               |
+| Nötig zum Einschalten  | Schlüssel und Einmalprodukt | Schlüssel und deine Angaben als Verkäufer |
+
+Scheitert die Einrichtung der Meldungen, bleibt das Produkt gespeichert. Fehlen nur Rechte für Meldungen, kannst du über ein aktives Konto weiter verkaufen. Ergänze das fehlende Recht und wiederhole die Einrichtung.
+
+**Einrichten** öffnet ein Fenster, das dich auf kleinen Seiten mit höchstens drei Anweisungen und einem Bild der Stelle beim Anbieter führt.
+
+1. Bei Stripe trägst du zuerst ein, wer verkauft. Danach öffnest du die Seite für den Schlüssel, setzt die genannten Rechte und fügst ihn ein. Crawl Foundry prüft ihn sofort und nennt fehlende Rechte am Feld.
+2. **Jetzt anlegen** richtet den Rest in deinem Konto ein: bei Polar das Produkt und bei einer öffentlichen HTTPS-Adresse die Zahlungsmeldungen. Scheitert ein Teil, bleibt der andere gespeichert. Ergänze das fehlende Recht oder warte, bis der Anbieter wieder antwortet. Beim nächsten Versuch prüft Crawl Foundry zuerst, was schon vorhanden ist.
+3. Im Echtbetrieb trägst du ein, wer die Steuer geklärt hat. **Einschalten** gibt Aufladungen frei.
+
+Du kannst jederzeit aufhören, das Fenster öffnet beim nächsten Mal beim ersten offenen Schritt. **Ansehen** zeigt später, was gilt und wann es geprüft wurde. Dort änderst du jeden Schritt für sich, prüfst noch einmal, schaltest aus oder entfernst den Zugang.
+
+Die kostenlose Prüfung liest nur Daten und nennt dir fehlende Leserechte. Ob du auch schreiben darfst, zeigt sich erst bei der Nutzung. Lehnt der Anbieter einen Kauf wegen des Schlüssels oder fehlender Rechte ab, steht beim Konto **Prüfung fehlgeschlagen**. Prüfe dann die Schreibrechte und ob dein Konto beim Anbieter Zahlungen annehmen darf. Beim Einschalten prüft die App den Zugang erneut, bei Stripe auch deine Verkäuferangaben und im Echtbetrieb die steuerliche Freigabe. Ein eingeschaltetes Konto bleibt beim Wechsel des Schlüssels an. Scheitert er, gilt der bisherige Schlüssel weiter. Der Schlüssel einer anderen Organisation oder eines anderen Kontos wird abgelehnt. Willst du wirklich wechseln, entferne vorher den Zugang.
+
+Richtest du nach dem Entfernen dieselbe Organisation oder dasselbe Konto wieder ein, bleiben Verlauf, offene Käufe, Erstattungen und Streitfälle erhalten. Schalte das Konto zum Schluss wieder ein. Der Schritt für den Schlüssel kann erledigt sein, obwohl das Schreibrecht noch offen ist. Der Hinweis verschwindet, sobald du mit diesem Schlüssel einen Kauf gestartet oder eine Erstattung ausgelöst hast.
 
 ### Polar
 
-Lege bei Polar ein einmaliges Produkt an. Sein Preis ist egal, die App setzt ihn je Kauf. Der Schlüssel gehört zur Organisation und braucht diese Rechte: `organizations:read`, `products:read`, `checkouts:read`, `checkouts:write`, `orders:read`, `refunds:read`, `refunds:write` und `disputes:read`.
+Erstelle einen Schlüssel für deine Organisation bei [Polar](https://polar.sh/dashboard) oder in der [Testumgebung](https://sandbox.polar.sh/dashboard). Für die vollständige automatische Einrichtung brauchst du elf Rechte.
+
+- Zum Prüfen und Verkaufen gelten die bisherigen acht Rechte `organizations:read`, `products:read`, `checkouts:read`, `checkouts:write`, `orders:read`, `refunds:read`, `refunds:write` und `disputes:read`.
+- Ergänze `products:write` zum Anlegen des Produkts sowie `webhooks:read` und `webhooks:write` für die Meldungen. Ohne öffentliche HTTPS-Adresse entfallen die letzten beiden.
+
+Fehlt dein Produkt oder wurde es archiviert oder gelöscht, sucht Crawl Foundry das für dieses Konto markierte Einmalprodukt. Bei Bedarf legt die App **Guthaben** (auf Englisch **Credit**) mit einem Listenpreis von 10 € an. Nutzt deine Organisation bei Polar eine andere Standardwährung, ergänzt die App dafür einen zweiten Festpreis. Bei jedem Kauf über Crawl Foundry übermittelt sie nur den gewählten Betrag in Euro.
+
+**Mit einem eigenen Produkt** genügen die bisherigen acht Rechte. Sende seine Kennung als `product` an `POST /api/v1/operator/payments/account`, das Fenster fragt nicht danach.
 
 Mit dem Quellcode zur Hand übernimmst du vorhandene Zugangsdaten von Polar auch per Pipe. Sie erscheinen dann weder auf dem Bildschirm noch im Befehlsverlauf. Die Eingabe enthält `POLAR_ACCESS_TOKEN` und, falls vorhanden, `POLAR_WEBHOOK_SECRET` als Zeilen der Form `KEY=VALUE`:
 
@@ -48,11 +69,11 @@ Mit dem Quellcode zur Hand übernimmst du vorhandene Zugangsdaten von Polar auch
 corepack pnpm payments:import < polar.env
 ```
 
-Ohne `--production` schreibt der Befehl in die lokale Entwicklungsdatenbank. Für eine Installation braucht er `--production` und dazu `CF_DB_HOST`, `CF_EPOCH` und `CF_SECRET_DIR`. Mit `--sandbox` übernimmst du einen Schlüssel für Test, mit `--replace` ersetzt du gespeicherte Zugangsdaten. Der Befehl liest bei Polar nur, speichert die Zugangsdaten verschlüsselt und lässt den Anbieter ausgeschaltet. Fehlende Rechte nennt er. Schalte Polar danach unter **Zahlungen** ein und lösche die Datei.
+Ohne `--production` schreibt der Befehl in die lokale Entwicklungsdatenbank. Für eine Installation braucht er `--production` und dazu `CF_DB_HOST`, `CF_EPOCH` und `CF_SECRET_DIR`. Mit `--sandbox` übernimmst du einen Schlüssel für Test, mit `--replace` ersetzt du gespeicherte Zugangsdaten. Der Befehl liest bei Polar nur, speichert die Zugangsdaten verschlüsselt und lässt ein neues Konto ausgeschaltet. Ein eingeschaltetes Konto bleibt beim Schlüsselwechsel an. Fehlende Rechte nennt er. Schalte Polar danach unter **Zahlungen** ein und lösche die Datei.
 
 ### Stripe
 
-Nimm einen geheimen Schlüssel. Ein Schlüssel für Test passt nur zu Test. Ein eingeschränkter Schlüssel muss Checkout-Sitzungen und Erstattungen schreiben und Zahlungen, Belastungen, Streitfälle, Salden und das eigene Konto lesen dürfen.
+Nimm einen [geheimen Schlüssel von Stripe](https://dashboard.stripe.com/apikeys). Ein Schlüssel für Test passt nur zu Test. Ein eingeschränkter Schlüssel muss Checkout-Sitzungen und Erstattungen schreiben und Zahlungen, Belastungen, Streitfälle, Salden und das eigene Konto lesen dürfen. Für automatische Meldungen erlaube außerdem das Schreiben von Meldezielen (`webhook_endpoints:write`). Das schließt das Lesen ein. Ohne öffentliche HTTPS-Adresse oder mit einem eigenen Ziel entfällt dieses Recht. Für Stripe brauchst du kein eigenes Produkt.
 
 ### Verkäuferangaben
 
@@ -66,7 +87,11 @@ Für eigene Verkäufe über Stripe oder Überweisung trägst du unter **Zahlunge
 
 ### Meldungen des Anbieters
 
-Eine Meldeadresse ist nicht nötig. Zahlungen werden auch gebucht, wenn der Kunde zurückkommt, und einmal am Tag beim Anbieter abgeglichen. Ist die Installation unter einer öffentlichen https-Adresse erreichbar, zeigt das Fenster nach dem Speichern eine Adresse für Meldungen. Damit werden Zahlungen auch dann sofort gebucht, wenn der Kunde das Fenster schließt.
+Mit Meldungen kann die App Zahlungen auch dann buchen, wenn der Kunde das Fenster schließt. Ohne öffentliche HTTPS-Adresse entfällt dieser Schritt. Die App bucht auch bei der Rückkehr des Kunden und gleicht Zahlungen täglich ab.
+
+Ein gespeichertes Geheimnis bleibt erhalten. Fehlt es, speichert die App das neue Geheimnis verschlüsselt. Bei Polar ergänzt sie fehlende Ereignisse an derselben Adresse. Stripe zeigt das Geheimnis nur einmal. Fehlt es, ersetzt die App nur das für dieses Konto markierte Ziel mit genau derselben Adresse. Ein selbst angelegtes Ziel bleibt bestehen. Speichere dessen Geheimnis vor der Einrichtung, wenn du ein zweites Ziel vermeiden willst.
+
+**Ein eigenes Ziel** legst du beim Anbieter mit den folgenden Ereignissen an. Seine Adresse ist `hookPrefix`, gefolgt vom `hook` des Kontos, beides aus `GET /api/v1/operator/payments`. Sein Geheimnis sendest du als `hookSecret` an `POST /api/v1/operator/payments/account`. Bei einem neuen Geheimnis entfällt der alte Nachweis. Nach einer Wiederherstellung fügst du den Schlüssel erneut ein und wiederholst die Einrichtung.
 
 | Anbieter | Ereignisse                                                                                                                                                                                 |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -81,7 +106,8 @@ Ein Testkauf durchläuft alles, gibt aber kein nutzbares Guthaben. Der Echtbetri
 
 - Eine geprüfte Überweisung buchst du mit **Überweisung buchen**. Dafür brauchst du deine Verkäuferangaben und die Rechnungsangaben der Organisation. Dieselbe Bankreferenz bucht nie zweimal. Du musst dafür kein Mitglied der Organisation sein.
 - Über Erstattungen entscheidest du unter **Zahlungen**. Jede Entscheidung steht mit Person, Zeitpunkt und Begründung in der Aktivität der Organisation.
-- Nimmt der Anbieter eine freigegebene Erstattung etwa eine Stunde lang nicht an, erscheint sie wieder zur Entscheidung. Der Betrag bleibt gesperrt. Lehnt Stripe eindeutig ab, erscheint sie sofort wieder. Eine erneute Freigabe sucht zuerst nach einer schon vorhandenen Erstattung. Bei eigenen Verkäufen über Stripe kannst du den Betrag auch selbst überweisen und mit der Bankreferenz buchen.
+- Lehnt Polar oder Stripe den Zugang vor der Erstattung ab, siehst du den Grund beim Antrag und beim Konto. Ersetze den Schlüssel oder erteile das fehlende Recht. Du kannst denselben Antrag sofort wieder freigeben, solange kein früherer Versuch ungeklärt ist.
+- Nimmt der Anbieter eine freigegebene Erstattung etwa eine Stunde lang nicht an, erscheint sie wieder zur Entscheidung. Der Betrag bleibt gesperrt. Lehnt Stripe eindeutig ab, erscheint sie sofort wieder. Hast du bei Polar schon alles selbst erstattet, wird das beim nächsten Versuch gebucht. Eine erneute Freigabe sucht zuerst nach einer schon vorhandenen Erstattung. Bei eigenen Verkäufen über Stripe kannst du den Betrag auch selbst überweisen und mit der Bankreferenz buchen.
 - Antwortet Stripe nicht eindeutig, etwa nach einem Abbruch oder Serverfehler, kann die Erstattung schon unterwegs sein. Die Entscheidung ist dann gesperrt, und das Fenster nennt den Grund und den Zeitpunkt, ab dem du auch ohne Antwort entscheiden kannst. Die Anfrage läuft bis zu 23 Stunden mit demselben Schlüssel weiter. Danach liest die App nur noch und bucht eine gefundene Erstattung von allein. Findet sie zweimal keine, frühestens 24 Stunden nach dem letzten Auftrag und mit einer Stunde Abstand, bist du wieder dran. Vor einer neuen Freigabe oder einer eigenen Überweisung öffnest du die Zahlung bei Stripe und bestätigst, dass dort keine Erstattung steht. Person und Zeitpunkt werden festgehalten.
 - Schickt die Bank eine Erstattung später zurück, steht der Betrag dem Kunden wieder als Guthaben zur Verfügung.
 - Solange ein Streitfall offen ist, kann die Organisation nichts ausgeben.

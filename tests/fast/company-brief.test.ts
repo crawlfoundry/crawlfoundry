@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { automaticBriefCents, briefLength, WriteCompanyBrief } from '@crawlfoundry/contracts/company'
-import { maximumRequestUsd, pickModel } from '@crawlfoundry/core/agent-model-catalog'
+import { maximumRequestUsd, pickModel, priceProof } from '@crawlfoundry/core/agent-model-catalog'
+import { fitTextBody, textLine } from '../../packages/core/src/connect-relay/texts.ts'
+import { publishCatalog } from '../../packages/core/src/platform-catalog.ts'
 import { buildCatalog, type CatalogData } from '@crawlfoundry/core/agent-model-catalog-source'
 import {
   briefAddress,
@@ -48,13 +50,59 @@ await test('website text stays marked data and never raises the highest price', 
   }
 })
 
+await test('Connect bounds the complete UTF-8 prompt before sending and checks it again at the relay', () => {
+  const file = new URL('./agent-model-catalog-fixture.json', import.meta.url)
+  const built = buildCatalog(
+    JSON.parse(readFileSync(file, 'utf8')) as CatalogData,
+    [],
+    null,
+    Date.now(),
+  )!
+  const catalog = publishCatalog(built.catalog, '0.9', 'connect')
+  const entry = catalog.models.find(
+    (m) => m.storage.kind === 'none' && m.price.route?.storage === 'none' && m.contextTokens > 6000,
+  )!
+  const common = { model: entry.model, priceHash: priceProof(entry.price).hash, language: 'de' }
+  const text = '東京🌸مرحبا'.repeat(500)
+  const page = { title: '東京', description: 'مرحبا' }
+  const sources = [
+    { kind: 'document', data: text },
+    { kind: 'page', data: { ...page, url: 'https://example.org/', text } },
+    {
+      kind: 'website',
+      data: {
+        website: 'example.org',
+        pages: [{ ...page, path: '/', description: text.slice(0, 3000) }],
+        searches: [],
+      },
+    },
+    {
+      known: { brand: '東京', facts: [] },
+      review: { rating: 4, text, published: text, previous: null },
+    },
+  ]
+  for (const data of sources) {
+    const path = 'review' in data ? 'text/review' : 'text/brief'
+    const raw = { ...common, data }
+    assert.equal(textLine(path, raw, catalog), null)
+    const fitted = fitTextBody(path, raw)
+    const line = textLine(path, fitted, catalog)
+    assert.ok(line)
+    const bytes = Buffer.byteLength(JSON.stringify(line.text.request))
+    assert.ok(bytes <= (path === 'text/review' ? 14000 : 12000) / 3)
+    assert.match(line.text.request.messages[1]!.content, /東京/)
+    assert.doesNotMatch(JSON.stringify(fitted), /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/u)
+    assert.ok(
+      Number(line.maximumUsd) >=
+        Number(maximumRequestUsd(entry.price, bytes, line.text.request.maxOutputTokens)),
+    )
+  }
+})
+
 await test('the cheap model of a real price list stays below the automatic limit', () => {
   const file = new URL('./agent-model-catalog-fixture.json', import.meta.url)
   const data = JSON.parse(readFileSync(file, 'utf8')) as CatalogData
-  const probes = buildCatalog(data, [], null, 1)!.untested.map(({ release }) => {
-    return { release, passed: true as const, costUsd: '0.001', testedAt: 5 }
-  })
-  const { catalog } = buildCatalog(data, probes, null, 1)!
+  const { catalog } = buildCatalog(data, [], null, 1)!
   const rules = { revision: 0, blocked: [], maximumRunCents: null, allowStorage: true }
   const picked = pickModel({
     catalog,
@@ -79,6 +127,8 @@ await test('an answer counts only as short visible text of the one tool', () => 
   ])
   // A tone alone would be read as the audience.
   assert.deepEqual(briefLines(answer({ enough: true, offer, tone: 'Per Du.' })), [offer])
+  const prefix = 'x'.repeat(1799)
+  assert.deepEqual(briefLines(answer({ enough: true, offer: prefix + '🚲' })), [prefix + '\uFFFD'])
   assert.deepEqual(briefLines(answer({ enough: true, offer: 'Räder\u200b\u202e\n\tin  Tirol' })), [
     'Räder in Tirol',
   ])
@@ -140,6 +190,14 @@ await test('a named address is a clean public page and only its readable words a
     ),
     { title: 'Alpenrad', description: 'Räder in Tirol', text: 'Über uns Seit 1998 ' },
   )
+})
+
+await test('a direct summary uses the language of the page', () => {
+  const page = pageText('<html lang="fr-FR"><p>Notre entreprise</p></html>')
+  assert.equal(page.lang, 'fr')
+  const request = briefRequest('model', { kind: 'page', data: page }, page.lang)
+  assert.match(JSON.stringify(request.messages[0]), /company in French/)
+  assert.equal(pageText('<html lang="invalid">').lang, undefined)
 })
 
 await test('only the stored website can be read without a click', () => {

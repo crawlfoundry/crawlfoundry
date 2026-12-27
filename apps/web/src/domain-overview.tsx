@@ -20,6 +20,7 @@ import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { targetKey, targetText, type MarketTarget } from '@crawlfoundry/contracts/market-target'
 import type { Settings } from '@crawlfoundry/contracts/settings'
 import { usePage, type Search } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import { TargetChip, TargetField, Whole } from './target-field.tsx'
 import { TargetFetch } from './target-fetch.tsx'
 import { readAgain, searchTarget, targetSearch, type TargetEntry } from './target-search.ts'
@@ -46,7 +47,7 @@ import type { Label } from './messages.ts'
 import { BuyDialog } from './domain-view-buy.tsx'
 import { Measured, OverviewTab } from './domain-view-overview.tsx'
 import { OpportunitiesTab } from './domain-view-opportunities.tsx'
-import { Row, blockLabel, useStateText } from './domain-view-parts.tsx'
+import { Row, SelectionFix, blockLabel, useStateText } from './domain-view-parts.tsx'
 import { useLocked, useProviderBlock } from './empty-state-owner.tsx'
 import { blockNote, fetchBlock, ofSelection } from './fetch-block.ts'
 import { MarketSeriesPanel } from './market-series.tsx'
@@ -219,13 +220,54 @@ function View({ settings }: { settings: Settings }) {
   return <Profile target={target} market={market} />
 }
 
+// The age of the data lives in the tooltip of this one button.
+function RefreshAction({
+  shared,
+  foreign,
+  stand,
+}: {
+  shared: Shared
+  foreign: Shared['supplied']
+  stand: string | undefined
+}) {
+  const { t, locale } = usePage()
+  if (shared.aimed.used) return <TargetFetch lists={shared.aimed} buy={shared.buyTarget} />
+  // The head keeps its button in place, so changing the supplier moves nothing.
+  if (shared.busy || canRenew(shared, foreign))
+    return (
+      <Button
+        variant="primary"
+        icon={shared.busy ? 'loading' : 'refresh'}
+        disabled={shared.busy || !!foreign}
+        title={
+          shared.busy
+            ? t('dvRunningInfo')
+            : (stand ? t('dvStand', { date: stand }) + ' · ' : '') + t('dvRefreshInfo')
+        }
+        aria-label={
+          shared.busy ? t('dvRunningFetch') : t('dvRefresh') + ' · ' + euro(shared.dueCents, locale)
+        }
+        onClick={shared.buyAll}
+      >
+        {/* Short, so every tab and the title stay in the row. */}
+        {shared.busy ? t('dvRunningShort') : euro(shared.dueCents, locale)}
+      </Button>
+    )
+  if (!stand) return null
+  return (
+    <span className="dv-stand" title={t('dvStandCurrent')}>
+      {t('dvStand', { date: stand })}
+    </span>
+  )
+}
+
 function Profile({ target, market }: { target: string; market: Market }) {
   const { site, search, go, path, t, locale } = usePage()
   const head = useHead()
   const span = spans[search.zeit ?? '90'] ?? 90
   const part = searchTarget(search)
-  const shared = useShared(target, market, span, part)
   const [asking, ask] = useState(false)
+  const shared = useShared(target, market, span, () => ask(true), part)
   const { tab } = head
   function apply(value: string, within: MarketTarget | undefined, next: Market) {
     ask(false)
@@ -245,8 +287,6 @@ function Profile({ target, market }: { target: string; market: Market }) {
   const foreign = supplied?.renews === 'seranking' && !shared.busy ? supplied : undefined
   const empty = !shared.loading && !shared.failed && !shared.fetched
   const stand = headDay(foreign ? foreign.at.seranking : Date.parse(shared.stand ?? ''), locale)
-  // The head keeps its button in place, so changing the supplier moves nothing.
-  const renewable = canRenew(shared, foreign)
   return (
     <div className="stack dv">
       <PageHeader
@@ -267,35 +307,8 @@ function Profile({ target, market }: { target: string; market: Market }) {
               clear={() => go(path, { ...search, ...targetSearch(undefined), page: undefined })}
             />
             <MarketSeriesPanel domain={target} market={market} compact />
-            {/* The empty state carries its own fetch button. The age of the
-                data lives in the tooltip of this one button. */}
-            {!empty && shared.aimed.used && <TargetFetch lists={shared.aimed} buy={shared.buyTarget} />}
-            {!empty && !shared.aimed.used && (shared.busy || renewable) && (
-              <Button
-                variant="primary"
-                icon={shared.busy ? 'loading' : 'refresh'}
-                disabled={shared.busy || !!foreign}
-                title={
-                  shared.busy
-                    ? t('dvRunningInfo')
-                    : (stand ? t('dvStand', { date: stand }) + ' · ' : '') + t('dvRefreshInfo')
-                }
-                aria-label={
-                  shared.busy
-                    ? t('dvRunningFetch')
-                    : t('dvRefresh') + ' · ' + euro(shared.dueCents, locale)
-                }
-                onClick={shared.buyAll}
-              >
-                {/* Short, so every tab and the title stay in the row. */}
-                {shared.busy ? t('dvRunningShort') : euro(shared.dueCents, locale)}
-              </Button>
-            )}
-            {!empty && !shared.aimed.used && !shared.busy && !renewable && stand && (
-              <span className="dv-stand" title={t('dvStandCurrent')}>
-                {t('dvStand', { date: stand })}
-              </span>
-            )}
+            {/* The empty state carries its own fetch button. */}
+            {!empty && <RefreshAction shared={shared} foreign={foreign} stand={stand} />}
           </>
         }
       />
@@ -305,6 +318,8 @@ function Profile({ target, market }: { target: string; market: Market }) {
         <LoadProblem error={shared.failed} retry={() => location.reload()} />
       ) : shared.loading ? (
         <div className="dv-loading" aria-busy="true" />
+      ) : supplied?.stored.error && (empty || (tab === 'history' && !shared.docs.history)) ? (
+        <LoadProblem query={supplied.stored} />
       ) : empty ? (
         <Empty shared={shared} tab={tab} choose={() => ask(true)} />
       ) : (
@@ -369,22 +384,6 @@ const reasonFamily = {
   unconfirmed: 'internal',
   unknown: 'internal',
 } as const satisfies Record<ModuleReason, FailureFamily>
-
-// The one step that makes a refused selection available.
-function SelectionFix({ reason, choose }: { reason: keyof typeof blockNote; choose: () => void }) {
-  const { t, go, path, search } = usePage()
-  const [label, apply] =
-    reason === 'device'
-      ? (['dvUseDesktop', () => go(path, { ...search, kwDevice: undefined })] as const)
-      : reason === 'area'
-        ? (['dvUseCountry', () => go(path, { ...search, kwLocation: undefined })] as const)
-        : (['dvOtherDomain', choose] as const)
-  return (
-    <Button variant="primary" onClick={apply}>
-      {t(label)}
-    </Button>
-  )
-}
 
 // No own fetch for this domain and market yet. Every tab shows the same state
 // before the shape of its own content: what is present, what a fetch brings
@@ -559,11 +558,13 @@ function Empty({ shared, tab, choose }: { shared: Shared; tab: Tab; choose: () =
                   : t('dvEmptyTitle', { domain: shared.domain })
         }
         note={
-          state === 'failed' && failed
-            ? text(shared.status(failed))
-            : ofSelection(reason)
-              ? t(blockNote[reason])
-              : undefined
+          state === 'failed' && failed ? (
+            <>
+              {text(shared.status(failed))} <MarketLink issue={shared.status(failed)} />
+            </>
+          ) : ofSelection(reason) ? (
+            t(blockNote[reason])
+          ) : undefined
         }
         ask={provider?.ask ?? lock.ask}
         cancel={

@@ -49,13 +49,7 @@ import { KeywordBoard } from './keyword-library-board.tsx'
 import { ListRail } from './keyword-library-rail.tsx'
 import { LibraryFilters } from './keyword-library-filters.tsx'
 import { KeywordTable } from './keyword-library-table.tsx'
-import {
-  OpportunityMatrix,
-  quadrantRange,
-  useScatter,
-  type CellRange,
-  type Quadrant,
-} from './keyword-library-scatter.tsx'
+import { OpportunityMatrix, useScatter, type CellRange } from './keyword-library-scatter.tsx'
 import { TagsDialog, useKeywordTags } from './keyword-library-tags.tsx'
 import {
   cleared,
@@ -73,7 +67,10 @@ import {
   withoutFigures,
   withoutFilters,
   writeColumns,
-  writeRange,
+  inQuadrant,
+  inCell,
+  lastPage,
+  type Quadrant,
 } from './keyword-library-state.ts'
 import { useBinned } from './trash-api.ts'
 
@@ -143,6 +140,34 @@ const searchFor = (base: Library, search: ReturnType<typeof usePage>['search']) 
 const withRoom = (modes: ReturnType<typeof useModeTabs>, priced: boolean) =>
   priced ? { ...modes, items: modes.items.map(({ id, label }) => ({ id, label })) } : modes
 
+function useQuadrant(filter: Filter, mode: string, plot: ReturnType<typeof useScatter>['data']) {
+  const [picked, set] = useState<{ key: string; area: Quadrant }>()
+  const key = JSON.stringify(toSelection(filter)) + mode
+  const quadrant =
+    mode === 'matrix' && picked?.key === key && plot?.quadrants[picked.area] ? picked.area : undefined
+  return {
+    quadrant,
+    pickArea: (area: Quadrant | undefined) => set(area && { key, area }),
+    narrowed: quadrant && plot?.median ? inQuadrant(filter, quadrant, plot.median) : filter,
+  }
+}
+
+function useLibraryPage(filter: Filter, mode: string) {
+  const result = useLibrary(filter, mode === 'table' || mode === 'matrix')
+  const navigate = useLibraryNavigate()
+  const pageNumber = lastPage(
+    filter.page,
+    filter.size ?? 25,
+    result.isPlaceholderData ? undefined : result.data?.total,
+  )
+  useLayoutEffect(() => {
+    if (pageNumber !== filter.page && (mode === 'table' || mode === 'matrix'))
+      navigate({ page: pageNumber > 1 ? pageNumber : undefined })
+  }, [pageNumber, filter.page, mode, navigate])
+  const waiting = result.data?.total && !result.data.items.length
+  return { pageNumber, result: waiting ? { ...result, data: undefined } : result }
+}
+
 function Contents({ base }: { base: Library }) {
   const page = usePage()
   const { t, locale, site, path, go, openSite, filterText, setFilterText, client } = page
@@ -159,13 +184,16 @@ function Contents({ base }: { base: Library }) {
   const { filter, mode, columns } = state
   const canEdit = site.canStart
   const orders = useKeywordOrders(base.total > 0 || base.hasOrders === true)
-  const scope = toSelection(filter)
-  const tableFilter: Filter = mode === 'matrix' ? { ...filter, size: 10 } : filter
-  const result = useLibrary(tableFilter, mode === 'table' || mode === 'matrix')
-  const scatter = useScatter(scope, mode === 'matrix')
+  const baseScope = toSelection(filter)
+  const scatter = useScatter(baseScope, mode === 'matrix')
+  const plot = scatter.data
+  const { quadrant, pickArea, narrowed } = useQuadrant(filter, mode, plot)
+  const scope = toSelection(narrowed)
+  const tableFilter: Filter = mode === 'matrix' ? { ...narrowed, size: 10 } : filter
+  const { pageNumber, result } = useLibraryPage(tableFilter, mode)
   // The matrix offers figures for keywords without them, one order of 100 at most.
   const unmeasured = useLibrary(
-    { ...scope, focus: 'buyable', order: 'phrase', desc: false, page: 1, size: 100 },
+    { ...baseScope, focus: 'buyable', order: 'phrase', desc: false, page: 1, size: 100 },
     mode === 'matrix' && canEdit,
   )
   const [lit, light] = useState<CellRange>()
@@ -253,17 +281,6 @@ function Contents({ base }: { base: Library }) {
     if (event.kind !== 'deleted') inform(t('klListSaved'))
   }
   const browse = (row: KeywordRow) => openSite(site, '/keyword', { term: row.id, origin: 'database' })
-  const quadrant: Quadrant | undefined = (() => {
-    const median = scatter.data?.median
-    if (!median) return undefined
-    return (['quick', 'big', 'niche', 'hold'] as const).find((q) => {
-      const r = quadrantRange(q, median)
-      return (
-        search.kbVolume === writeRange(r.volume[0], r.volume[1]) &&
-        search.kbDifficulty === writeRange(r.difficulty[0], r.difficulty[1])
-      )
-    })
-  })()
   const empty =
     filtered || filter.list ? (
       <div className="kl-empty state empty" role="status">
@@ -320,10 +337,8 @@ function Contents({ base }: { base: Library }) {
         ((row) => {
           const v = row.metrics?.value.volume
           const d = row.metrics?.value.difficulty ?? null
-          if (v == null || v < lit.volume[0] || v > lit.volume[1]) return false
-          return lit.difficulty === null
-            ? d === null
-            : d !== null && d >= lit.difficulty[0] && d <= lit.difficulty[1]
+          if (!plot || v == null || !inCell(v, plot.volume, lit.y)) return false
+          return lit.x === null ? d === null : d !== null && inCell(d, plot.difficulty, lit.x)
         })
       }
       everything={chosen.all && !chosen.except.length}
@@ -338,10 +353,10 @@ function Contents({ base }: { base: Library }) {
   )
   const pager = (size: number) => (
     <Pager
-      page={filter.page}
+      page={pageNumber}
       pageSize={size}
       total={total}
-      sizes={[...pageSizes]}
+      sizes={mode === 'matrix' ? [] : [...pageSizes]}
       auto={mode === 'table' ? { label: t('klAutoSize'), on: search.kbSize === undefined } : undefined}
       change={(next) =>
         navigate({
@@ -398,14 +413,8 @@ function Contents({ base }: { base: Library }) {
               data={plot}
               active={quadrant}
               pick={(q) => {
-                if (!q || !plot.median)
-                  return navigate({ kbVolume: undefined, kbDifficulty: undefined, page: undefined })
-                const r = quadrantRange(q, plot.median)
-                navigate({
-                  kbVolume: writeRange(r.volume[0], r.volume[1]),
-                  kbDifficulty: writeRange(r.difficulty[0], r.difficulty[1]),
-                  page: undefined,
-                })
+                pickArea(q)
+                navigate({ page: undefined })
               }}
               light={light}
               enrich={

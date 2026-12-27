@@ -44,6 +44,7 @@ import {
   KeywordInput,
   Intent,
   MatrixAxis,
+  ClickCurrency,
   ListRules,
   Filter,
   BulkFilter,
@@ -101,6 +102,7 @@ export {
   MatrixAxis,
   ListCondition,
   staleAfter,
+  ClickCurrency,
   ListRules,
   Filter,
   BulkFilter,
@@ -115,6 +117,28 @@ export {
   KeywordSpreadQuery,
 } from './keyword-filters.ts'
 
+// Link counts of a ranking page, or their average over the pages on a result
+// page. Ranks use the supplier's 0 to 1000 scale. Averages may be fractional.
+const amount = z.number().min(0).max(1e12)
+const scale = z.number().min(0).max(1000)
+export const LinkStrength = z.strictObject({
+  links: amount,
+  domains: amount,
+  follow: amount.optional(),
+  rank: scale.optional(),
+  domainRank: scale.optional(),
+})
+export type LinkStrength = z.infer<typeof LinkStrength>
+
+export const MetricDetails = {
+  serpLinks: LinkStrength.optional(),
+  additionalIntents: z
+    .array(Intent.or(z.literal('local')))
+    .min(1)
+    .max(4)
+    .optional(),
+}
+
 export const Statistics = z
   .strictObject({
     volume: count.nullable(),
@@ -123,10 +147,11 @@ export const Statistics = z
     cpc: z
       .strictObject({
         minor: z.int().min(0).max(100000000),
-        currency: z.enum(['EUR', 'USD', 'GBP', 'CHF', 'CAD', 'AUD']),
+        currency: ClickCurrency,
       })
       .nullable(),
     intent: Intent.nullable(),
+    ...MetricDetails,
     trend: z
       .array(z.strictObject({ month: date.refine((d) => d.endsWith('-01')), volume: count }))
       .max(24),
@@ -140,6 +165,12 @@ export const Statistics = z
   .refine((v) => Object.values(v).some((x) => (Array.isArray(x) ? x.length > 0 : x !== null)))
   .refine((v) => v.trend.every((p, i) => i === 0 || p.month > (v.trend[i - 1]?.month ?? '')))
 export type Statistics = z.infer<typeof Statistics>
+export function metricDetails(value?: Pick<Statistics, keyof typeof MetricDetails> | null) {
+  return {
+    ...(value?.serpLinks && { serpLinks: value.serpLinks }),
+    ...(value?.additionalIntents && { additionalIntents: value.additionalIntents }),
+  }
+}
 export function completeStatistics(value: Statistics) {
   return value.trend.length > 0 && !Object.values(value).includes(null)
 }
@@ -343,6 +374,7 @@ export const KeywordSelection = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('filter'),
     filter: BulkFilter,
+    expectedCount: z.int().min(0).max(bulkLimit).optional(),
     except: z
       .array(KeywordId)
       .max(bulkLimit)
@@ -671,7 +703,7 @@ export const KeywordTotals = z.strictObject({
   volume: z.int().nonnegative().nullable(),
   states: z.record(LocalVolumeState, count),
   // Twelve newest months, a shared value once.
-  demand: z.array(z.strictObject({ month: date, volume: count })).max(12),
+  demand: z.array(z.strictObject({ month: date, volume: count, counted: count })).max(12),
   since: time.nullable(),
 })
 export type KeywordTotals = z.infer<typeof KeywordTotals>
@@ -728,6 +760,12 @@ export const KeywordMatches = z.strictObject({
   // In the order of ids: which of them are observed in the rankings.
   tracked: z.array(z.boolean()).max(importLimit).optional(),
 })
+export const ContentRankingPeriod = z.strictObject({
+  since: z
+    .string()
+    .regex(/^\d{1,15}$/)
+    .optional(),
+})
 export const ContentRankings = z.strictObject({
   workspaceId: WorkspaceId,
   auditId: AuditId,
@@ -747,6 +785,8 @@ export const Library = z.strictObject({
     .strictObject({
       volume: z.int().nonnegative().nullable(),
       volumeCount: count,
+      // Only when all available prices in the selection share a currency.
+      cpcCurrency: ClickCurrency.optional(),
       difficulty: z.number().min(0).max(100).nullable(),
       difficultyCount: count,
       topThree: count,

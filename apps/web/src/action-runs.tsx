@@ -1,7 +1,7 @@
-import type { z } from 'zod'
+import { useState } from 'react'
 import { OperationState, jobsPerPage, type Operation, type JobPage } from '@crawlfoundry/contracts/audit'
-import { ComputerFailure } from '@crawlfoundry/contracts/computer'
 import type { ActionPackage } from '@crawlfoundry/contracts/evidence'
+import type { AnyTask } from '@crawlfoundry/contracts/task-work'
 import type { AgentRun, AgentRunState, AgentsView, RunsView } from '@crawlfoundry/contracts/agents'
 import {
   Badge,
@@ -21,6 +21,8 @@ import { useReadFailure } from './action-failure.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { WorkState } from './evidence.tsx'
 import { useAgentRuns, useAgents } from './action-api.ts'
+import { AgentProblem } from './agent-problem.tsx'
+import { stateTitle } from './agent-reasons.ts'
 import { agentName, euro, initials, when } from './agents-labels.ts'
 import { taskTitle } from './task-card.tsx'
 import type { Label } from './messages.ts'
@@ -215,22 +217,16 @@ const runLook = {
   expired: ['clock', 'quiet', 'expired'],
 } as const satisfies Record<AgentRunState, [SymbolName, string, Label]>
 
-const computerFailure = {
-  device_signed_out: 'pcRunSignedOut',
-  device_limit: 'pcRunLimit',
-  device_outdated: 'pcRunOutdated',
-  device_blocked: 'pcRunBlocked',
-  device_preview: 'pcRunPreview',
-  device_lost: 'pcRunLost',
-  device_error: 'pcRunError',
-} as const satisfies Record<z.infer<typeof ComputerFailure>, Label>
-
 // Colours of the cost bar, one per agent in order of cost.
 const palette = ['purple', 'blue', 'teal', 'orange', 'neutral', 'soft'] as const
 
 function CostBar({ view, agents }: { view: RunsView; agents: AgentsView['agents'] }) {
   const { t, locale } = usePage()
-  const total = view.week.reduce((sum, row) => sum + row.cents, 0)
+  // Older servers name one sum only. Then nothing is known to be reserved.
+  const reserved = (row: RunsView['week'][number]) => row.reservedCents ?? 0
+  const charged = (row: RunsView['week'][number]) => row.chargedCents ?? row.cents
+  const sum = (part: typeof charged) => view.week.reduce((total, row) => total + part(row), 0)
+  const held = sum(reserved)
   const rows = [...view.week].sort((a, b) => b.cents - a.cents)
   const name = (id: string) => {
     const agent = agents.find((row) => row.agentId === id)
@@ -240,7 +236,12 @@ function CostBar({ view, agents }: { view: RunsView; agents: AgentsView['agents'
     <Panel
       className="ac-cost"
       title={t('acCostWeek')}
-      tools={<strong className="ac-cost-total">{euro(locale, total)}</strong>}
+      tools={
+        <span className="ac-cost-total">
+          <strong>{euro(locale, sum(charged))}</strong>
+          {held > 0 && <span className="sub"> + {t('acReserved', { price: euro(locale, held) })}</span>}
+        </span>
+      }
     >
       <div className="feature-pad stack compact">
         <div className="ac-cost-bar" aria-hidden="true">
@@ -258,8 +259,11 @@ function CostBar({ view, agents }: { view: RunsView; agents: AgentsView['agents'
             <li key={row.agentId}>
               <span className={'ac-key ac-color-' + palette[Math.min(i, palette.length - 1)]} />
               <span>{name(row.agentId)}</span>
-              <strong>{euro(locale, row.cents)}</strong>
-              <span className="sub">{t('acRunCount', { count: row.runs })}</span>
+              <strong>{euro(locale, charged(row))}</strong>
+              <span className="sub">
+                {reserved(row) > 0 && t('acReserved', { price: euro(locale, reserved(row)) }) + ' · '}
+                {t('acRunCount', { count: row.runs })}
+              </span>
             </li>
           ))}
         </ul>
@@ -268,9 +272,43 @@ function CostBar({ view, agents }: { view: RunsView; agents: AgentsView['agents'
   )
 }
 
-function AgentRuns({ tasks }: { tasks: ActionPackage[] }) {
+// Accepted by the provider, but nobody knows whether it was charged. It is over, not running.
+const unsettled = (run: AgentRun) =>
+  run.reason === 'acceptance_unknown' || run.failure === 'acceptance_unknown'
+
+function RunResult({ run }: { run: AgentRun }) {
+  const { t } = usePage()
+  const unknown = unsettled(run)
+  const [icon, tone, text] = unknown
+    ? (['warning', 'warn', 'acRunUnknown'] as const)
+    : runLook[run.state]
+  return (
+    <span className="cell-label">
+      <span className={'ac-state ' + tone}>
+        <Icon name={icon} />
+        {t(text)}
+      </span>
+      {unknown ? (
+        <span className="sub">
+          {t('awUnknownHint')}
+          <code className="aw-run">{t('awRunId', { id: run.runId })}</code>
+        </span>
+      ) : (
+        (run.reason ?? run.state === 'failed') && (
+          <span className="sub">
+            {run.reason ? stateTitle(t, run.reason) : t('awNoReason')}
+            {!run.reason && <code className="aw-run">{t('awRunId', { id: run.runId })}</code>}
+          </span>
+        )
+      )}
+    </span>
+  )
+}
+
+function AgentRuns({ tasks }: { tasks: AnyTask[] }) {
   const { t, locale, site, openSite } = usePage()
-  const query = useAgentRuns()
+  const [parts, load] = useState(1)
+  const query = useAgentRuns(parts)
   const agents = useAgents().data?.view?.agents ?? []
   const view = query.data?.view
   const failure = useReadFailure(query.error, () => query.refetch().catch(() => undefined))
@@ -322,7 +360,7 @@ function AgentRuns({ tasks }: { tasks: ActionPackage[] }) {
               title: t('acWhen'),
               mobile: true,
               display: (run) =>
-                run.state === 'running' || run.state === 'claimed'
+                (run.state === 'running' || run.state === 'claimed') && !unsettled(run)
                   ? t('acNow')
                   : when(t, locale, run.startedAt ?? run.createdAt),
             },
@@ -362,19 +400,7 @@ function AgentRuns({ tasks }: { tasks: ActionPackage[] }) {
               id: 'result',
               title: t('acResult'),
               mobile: true,
-              display: (run) => {
-                const [icon, tone, text] = runLook[run.state]
-                const reason = ComputerFailure.safeParse(run.failure).data
-                return (
-                  <span className="cell-label">
-                    <span className={'ac-state ' + tone}>
-                      <Icon name={icon} />
-                      {t(text)}
-                    </span>
-                    {reason && <span className="sub">{t(computerFailure[reason])}</span>}
-                  </span>
-                )
-              },
+              display: (run) => <RunResult run={run} />,
             },
             ...(view.costs
               ? [
@@ -383,25 +409,44 @@ function AgentRuns({ tasks }: { tasks: ActionPackage[] }) {
                     title: t('acCost'),
                     numeric: true,
                     display: (run: AgentRun) =>
-                      run.chargedCents === null ? '–' : euro(locale, run.chargedCents),
+                      run.chargedCents !== null ? (
+                        euro(locale, run.chargedCents)
+                      ) : run.maximumCents ? (
+                        <span className="sub">
+                          {t('acReserved', { price: euro(locale, run.maximumCents) })}
+                        </span>
+                      ) : (
+                        '–'
+                      ),
                   },
                 ]
               : []),
           ]}
         />
-        <p className="data-summary sub">
-          {t('acRunsTotal', { count: view.runs.length })}
-          {view.costs && ' · ' + euro(locale, total)}
-        </p>
+        <div className="data-summary ac-runs-end sub">
+          <span>
+            {t('acRunsTotal', { count: view.runs.length })}
+            {view.costs && ' · ' + euro(locale, total)}
+          </span>
+          {query.data?.more && !query.data.failed && (
+            <Button variant="link" disabled={query.isFetching} onClick={() => load(parts + 1)}>
+              {t('acOlderRuns')}
+            </Button>
+          )}
+        </div>
+        <AgentProblem
+          error={query.data?.failed}
+          retry={() => void query.refetch().catch(() => undefined)}
+        />
       </Panel>
     </>
   )
 }
 
-export function Runs({ tasks }: { tasks: ActionPackage[] }) {
+export function Runs({ tasks, all }: { tasks: ActionPackage[]; all: AnyTask[] }) {
   return (
     <div className="stack">
-      <AgentRuns tasks={tasks} />
+      <AgentRuns tasks={all} />
       <CrawlRuns tasks={tasks} />
     </div>
   )

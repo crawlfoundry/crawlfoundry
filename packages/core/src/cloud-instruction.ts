@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import { OrganizationId, PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { AgentId, ModelName, WakeId } from '@crawlfoundry/contracts/agents'
-import { agents, type Database, type Principal } from '@crawlfoundry/database'
+import { agentModels, agents, type Database, type Principal } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
 import { moduleCommand } from './modules.ts'
+import { platformOrder, publishCatalog } from './platform-catalog.ts'
 import { platformPrice } from './providers/agent-models.ts'
 
 const hash = z.string().regex(/^[0-9a-f]{64}$/)
@@ -30,6 +31,8 @@ export const InstructionResult = z.union([
     briefVersion: z.int().positive(),
     model: ModelName,
     priceVersion: z.int().positive(),
+    tariff: hash.optional(),
+    fetchedAt: z.int().positive().optional(),
     currency: z.literal('EUR'),
     availableCents: z.int().positive(),
     freeReuse: z.literal(0),
@@ -57,20 +60,26 @@ export async function cloudInstruction(
   const parsed = InstructionRequest.parse(request)
   return moduleCommand('agents', db, actor, site, async (tx, s) => {
     const terms = await agents.instructionOffer(tx, s, task)
-    const price = terms && platformPrice(terms.model)
-    if (
-      !terms ||
-      terms.organization !== s.org ||
-      terms.workspace !== s.site ||
-      terms.task !== task ||
-      !price
-    )
+    if (!terms || terms.organization !== s.org || terms.workspace !== s.site || terms.task !== task)
       throw new Fault('conflict')
+    const desk = await agentModels.view(tx, s.org)
+    const offer = desk && publishCatalog(desk.catalog, terms.eurPerUsd, 'cloud', desk.rules)
+    const kept =
+      desk &&
+      offer &&
+      platformOrder(desk, offer, 'cloud', {
+        agentId: terms.agentId,
+        role: 'maker',
+        policy: { policy: 'fixed', fixedModel: { provider: 'crawlfoundry', model: terms.model } },
+        assignment: null,
+      })
+    const price = desk ? kept?.price : platformPrice(terms.model)
+    if (!price) throw new Fault('conflict')
     const rates = { inputUsdPer1M: price.inputUsdPer1M, outputUsdPer1M: price.outputUsdPer1M }
     const now = Date.now()
     const expiresAt = 'quote' in parsed ? Math.min(now + 300000, terms.validUntil) : parsed.expiresAt
     const { availableCents, ...binding } = terms
-    const approved = { ...binding, expiresAt, ...rates }
+    const approved = { ...binding, expiresAt, ...rates, ...(kept && { price: kept }) }
     const proof = digest(JSON.stringify(['maker_instruction/v1', actor.subject, approved]))
     const { maximumCents, modelHash, disclosureHash, agentId, model, priceVersion, eurPerUsd } = terms
     if ('quote' in parsed)
@@ -85,6 +94,7 @@ export async function cloudInstruction(
         briefVersion: terms.brief,
         model,
         priceVersion,
+        ...(kept && offer && { tariff: kept.tariff, fetchedAt: offer.fetchedAt }),
         eurPerUsd,
         ...rates,
         currency: 'EUR',

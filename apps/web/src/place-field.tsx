@@ -5,6 +5,7 @@ import type { Place, PlaceQuery, PlaceService } from '@crawlfoundry/contracts/ma
 import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
 import { placeName, placeSuggestion } from './place-names.ts'
+import { SupplierLink } from './provider-link.tsx'
 
 const failures = {
   unavailable: 'plNoAnswer',
@@ -101,11 +102,14 @@ export function PlaceField({
             </>
           }
           action={
-            state.data.canLoad ? (
-              <Button disabled={!!later || request.isPending} onClick={() => mutate()}>
-                {t('retry')}
-              </Button>
-            ) : undefined
+            <>
+              {list.reason === 'account' && <SupplierLink supplier="dataforseo" need="access" />}
+              {state.data.canLoad && (
+                <Button disabled={!!later || request.isPending} onClick={() => mutate()}>
+                  {t('retry')}
+                </Button>
+              )}
+            </>
           }
         />
       )

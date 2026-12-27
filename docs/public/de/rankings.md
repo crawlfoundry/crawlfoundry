@@ -2,6 +2,8 @@
 
 Rankings zeigt, wo deine Website bei Google für deine beobachteten Keywords steht. Keywords hinzuzufügen und Ergebnisse anzusehen, kostet nichts. Eine Messung wird beim [verbundenen Anbieter](market-supplier.md) gekauft, nachdem du den Preis bestätigt hast.
 
+Beobachtest du Keywords nur auf einem Gerät, öffnet Rankings dieses Gerät, sofern dein Link kein anderes vorgibt. Misst du aus der Ansicht der Suchergebnisse, gelten deine Filter für Anzahl, Preis und Auftrag. Die Karte zählt alle Änderungen in der Auswahl. Am Filter siehst du, wie viele Keywords betroffen sind.
+
 ## Einmal oder nach Zeitplan messen
 
 1. Markiere Keywords in **Rankings** und öffne **Messen**. Gemessen wird bis Position 100. Beim **Hinzufügen von Keywords** und im Zeitplan wählst du eine Tiefe von 10 bis 100 Positionen in Zehnerschritten und siehst zu jeder Stufe den Preis.
@@ -56,6 +58,8 @@ Schalte im Zeitplan **Schwellenwert erreicht** ein und wähle verlorene Plätze 
 Eine fehlende Messung belegt keinen verlorenen Platz. `>10` heißt, dass deine Website auf den zehn geprüften Positionen nicht vorkam. **Nicht gefunden** braucht eine Prüfung von 100 Positionen oder das belegte Ende der Ergebnisliste.
 
 Recherchiertes Suchvolumen und recherchierte Klickpreise gelten für das ganze Land, auch bei Keywords mit Ort. Selbst eingetragene Werte erscheinen so, wie sie eingetragen wurden. Zeige auf ein Suchvolumen oder einen Klickpreis, um zu sehen, wer den Wert wann gemessen hat. **Keyword-Recherche** heißt, dass eine Recherche dieser Website ihn gefunden hat. Ist die Herkunft nicht bekannt, erscheint kein Hinweis.
+
+**Sichtbarer Platz** in der Keyword-Tabelle zählt alles auf der Ergebnisseite mit, nicht nur die klassischen Treffer. Fahre darüber, dann siehst du, was über deinem Treffer steht. Ab vier Elementen dazwischen wird der Platz gelb, denn dort gehen Klicks verloren. Ältere Messungen zeigen einen Strich.
 
 Der Reiter **Suchergebnisse** zeigt, welche zusätzlichen Elemente Google angezeigt hat und ob sie deine Website nennen. Er umfasst AI Overviews, hervorgehobene Snippets und lokale Ergebnisse.
 

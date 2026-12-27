@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
-import { reviewStatements } from '@crawlfoundry/core/website-knowledge'
+import { listStatements, reviewStatements } from '@crawlfoundry/core/website-knowledge'
 import { sample } from '@crawlfoundry/contracts/agent/knowledge-api'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { deleteDocument, readNote, searchNotes, trashService } from '@crawlfoundry/core'
@@ -71,6 +71,22 @@ await test('a connection keeps the knowledge about a client', async (suite) => {
       (await server.rest(api, 'GET', '/api/v1/sites/' + b + '/knowledge/statements')).status,
       404,
     )
+    const offer = (await listStatements(db, owner, a, { area: 'locations' })).items.find(
+      (row) => row.text === 'Standort Köln',
+    )
+    assert.ok(offer)
+    const { id, version, field } = offer
+    await reviewStatements(db, owner, a, {
+      items: [{ id, version, field, action: 'confirm', text: 'Unser Standort ist Köln' }],
+    })
+    for (const result of [
+      await server.rest(api, 'GET', root + '/statements?area=locations'),
+      await call('knowledge_get', { view: 'statements', area: 'locations' }),
+    ]) {
+      const rows = dataOf<{ items: { text: string; edit?: string }[] }>(result).items
+      assert.equal(rows.find((row) => row.text === 'Unser Standort ist Köln')?.edit, 'other')
+      assert.doesNotMatch(result.text, /edited_by|editedBy/)
+    }
     const quote = await call('knowledge_preview', { language: 'de' })
     assert.equal(quote.status, 200, quote.text)
     assert.match(quote.text, /no_audit/)

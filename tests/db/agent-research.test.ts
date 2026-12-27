@@ -131,6 +131,56 @@ await test('ideas need no more than the right to read and store nothing', async 
   assert.deepEqual(reasons(await server.call(blind, 'research_ideas', { view: 'starts' })), ['no_right'])
 })
 
+await test('a free idea never discloses a restricted competitor placement or link figures', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const phrase = 'Kaffeemaschine Test'
+  const domain = 'other.example'
+  const url = 'https://other.example/kaffee'
+  await using w = await world(t, {
+    domainRows: 100,
+    dataforseo: (request, reply) => {
+      if (!request.url.includes('ranked_keywords')) return Promise.resolve(reply())
+      const raw = JSON.parse(overview(request, [phrase])) as {
+        tasks: { result: { items: { keyword_data: object }[] }[] }[]
+      }
+      const item = raw.tasks[0]!.result[0]!.items[0]!
+      Object.assign(item, { ranked_serp_element: { serp_item: { rank_group: 3, url } } })
+      Object.assign(item.keyword_data, { avg_backlinks_info: { backlinks: 44, referring_domains: 9 } })
+      return Promise.resolve(JSON.stringify(raw))
+    },
+  })
+  await w.start()
+  const quote = await w.discovery.quote(owner, a, 1, { kind: 'competitor', domain, limit: 30 })
+  await w.confirm(owner, a, 1, quote)
+  await w.drain()
+  const row = (await w.discovery.candidates(owner, a, 1, { exact: phrase })).rows[0]
+  assert.deepEqual(row?.metrics?.serpLinks, { links: 44, domains: 9 })
+  assert.partialDeepStrictEqual(
+    row?.provenance.find((p) => p.source === 'competitor'),
+    {
+      position: 3,
+      page: url,
+    },
+  )
+  await using server = await agentServer(t)
+  for (const channel of channels) {
+    const program = await server.connect(channel)
+    const result =
+      channel === 'mcp'
+        ? await server.call(program, 'research_get', { view: 'keyword', run: 1, phrase })
+        : await server.rest(
+            program,
+            'GET',
+            '/api/v1/sites/' + a + '/research-runs/1/keywords/' + encodeURIComponent(phrase),
+          )
+    const { keyword, origins } = data<{ keyword: Row; origins: Row[] }>(result)
+    assert.equal(keyword.serpLinks, undefined)
+    assert.ok(origins.length && origins.every((origin) => origin.source !== 'competitor'))
+    assert.ok(!result.text.includes(url))
+  }
+})
+
 await test('bought research reaches a program only on a way the agreement names', async (suite) => {
   await using t = await setup()
   const { a, owner, org } = t.fixture

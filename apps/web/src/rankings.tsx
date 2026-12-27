@@ -58,11 +58,39 @@ const tabOf = (view: string | undefined): Tab =>
 // measurements, whose jobs live under "All jobs".
 // The overview has no table, and the losses keep one height for list and detail.
 const unfitted: readonly Tab[] = ['overview', 'losses']
+function useDevices(r: Model) {
+  const { search, go, path } = usePage()
+  const summary = useSummary(r)
+  const ready = !!summary.data
+  const empty = summary.data?.keywords === 0
+  const alternate = r.device === 'desktop' ? 'mobile' : 'desktop'
+  const other = useSummary(r, alternate, empty)
+  const switchable = empty && !!other.data?.keywords
+  const auto = switchable && !search.device
+  useEffect(() => {
+    if (auto) go(path, { ...search, device: alternate, page: undefined }, true)
+  }, [auto, alternate, go, path, search])
+  const tools = summary.isError || (ready && !empty)
+  const next = alternate === 'desktop' && other.data?.keywords ? undefined : alternate
+  return {
+    summary,
+    compareDisabled: summary.data?.previous.measured === 0,
+    total: summary.data?.keywords,
+    empty,
+    tools,
+    alternate,
+    next,
+    switchable: switchable && !auto,
+    failed: empty && other.isError ? other : undefined,
+    loading: auto || (empty && !other.data),
+  } as const
+}
+
 export function Rankings() {
   const { t, search, go, path, site, locale, data } = usePage()
   const r = useRankings()
-  const summary = useSummary(r)
-  const total = summary.data?.keywords ?? 0
+  const { summary, compareDisabled, total, empty, tools, alternate, next, switchable, failed, loading } =
+    useDevices(r)
   const measure = useMeasure(r)
   // Without market data the area shows its empty state: the operator sets the
   // provider up in a modal, everyone else reads who can.
@@ -80,7 +108,7 @@ export function Rankings() {
   const query = tableQuery(r, search, tab === 'keywords' ? fit.rows : undefined)
   const table = useTable(r, query)
   const filtered = narrowed(search)
-  const matches = filtered ? table.data?.total : total
+  const matches = filtered ? (table.isPlaceholderData ? undefined : table.data?.total) : total
   const [adding, setAdding] = useState(false)
   const [runs, setRuns] = useState(false)
   // The address of the former measurements tab opens the overview with the
@@ -91,15 +119,11 @@ export function Rankings() {
     go(path, { ...search, ansicht: undefined, page: undefined, rkSize: undefined }, true)
   }, [search.ansicht])
   const set = (patch: Partial<typeof search>) => go(path, { ...search, ...patch, page: undefined })
-  const ready = !!summary.data
-  const empty = ready && total === 0
-  // Tabs and controls only once the summary says there are keywords: a head that
-  // guessed them would lose them again.
-  const tools = summary.isError || (ready && !empty)
+
   const output = useRankingExport(r, {
     query,
     filtered,
-    total,
+    total: total ?? 0,
     table: tab === 'keywords' ? table.data : undefined,
     // Without market data the page shows its empty state.
     blocked: !!provider && !summary.data?.current.measured,
@@ -117,22 +141,18 @@ export function Rankings() {
           aria-label={t(d === 'mobile' ? 'rkMobile' : 'rkDesktop')}
           title={t(d === 'mobile' ? 'rkMobile' : 'rkDesktop')}
           // In a tight head only the chosen device shows and switches to the other.
-          onClick={() =>
-            set({
-              device: (r.device === d ? d !== 'mobile' : d === 'mobile') ? 'mobile' : undefined,
-            })
-          }
+          onClick={() => set({ device: next })}
         />
       ))}
     </span>
   )
-  const compareAvailable = !!summary.data && summary.data.previous.measured > 0
   const price = useMeasurePrice(
     r,
     matches ? { selection: { query: exportQuery(query) } } : undefined,
     measure.allowed,
   )
   function measureButton() {
+    if (measure.orderError) return <LoadProblem error={measure.orderError} retry={measure.refresh} />
     if (!measure.known) return null
     if (!measure.enabled)
       return (
@@ -171,6 +191,13 @@ export function Rankings() {
           {t('rkRetry', { count: measure.missing })}
         </Button>
       )
+    if (filtered && table.isError) return <LoadProblem query={table} />
+    if (matches === undefined)
+      return (
+        <Button icon="loading" disabled>
+          {t('rkMeasure')}
+        </Button>
+      )
     return (
       <Button
         icon={measure.busy ? 'loading' : 'refresh'}
@@ -178,7 +205,7 @@ export function Rankings() {
         disabled={!measure.allowed || measure.busy || !matches}
         // A tight head hides name and price, the hint keeps both.
         title={[
-          filtered ? t('rkMeasureMatchesHint', { count: matches ?? 0 }) : t('rkMeasure'),
+          filtered ? t('rkMeasureMatchesHint', { count: matches }) : t('rkMeasure'),
           price !== undefined && priceText(price, locale, t),
         ]
           .filter(Boolean)
@@ -186,7 +213,7 @@ export function Rankings() {
         onClick={() => measure.start.query(exportQuery(query), measure.approve(price))}
       >
         <span className="rk-head-label">
-          {filtered ? t('rkMeasureMatches', { count: matches ?? 0 }) : t('rkMeasure')}
+          {filtered ? t('rkMeasureMatches', { count: matches }) : t('rkMeasure')}
         </span>
         {price !== undefined && <b className="rk-head-label">{priceText(price, locale, t)}</b>}
       </Button>
@@ -224,7 +251,11 @@ export function Rankings() {
               }
         }
         context={
-          !tools ? undefined : (
+          !tools ? (
+            switchable ? (
+              device
+            ) : undefined
+          ) : (
             <>
               {device}
               <PeriodPicker
@@ -236,7 +267,7 @@ export function Rankings() {
                 compare={{
                   label: t('prCompare'),
                   on: r.compare,
-                  disabled: ready && !compareAvailable,
+                  disabled: compareDisabled,
                   disabledLabel: t('prCompareNone'),
                   change: (on) => set({ compare: on ? '1' : undefined }),
                 }}
@@ -281,8 +312,20 @@ export function Rankings() {
         </>
       ) : summary.isError ? (
         <LoadProblem query={summary} />
-      ) : !summary.data ? (
+      ) : failed ? (
+        <LoadProblem query={failed} />
+      ) : !summary.data || loading ? (
         <Loading label={t('loading')} />
+      ) : switchable ? (
+        <RankingsEmpty
+          tab={tab}
+          title={t('rkDeviceEmpty')}
+          action={
+            <Button onClick={() => set({ device: alternate })}>
+              {t(alternate === 'mobile' ? 'rkToMobile' : 'rkToDesktop')}
+            </Button>
+          }
+        />
       ) : empty ? (
         <RankingsEmpty
           tab={tab}
@@ -298,7 +341,7 @@ export function Rankings() {
             <RankingsEmpty
               tab={tab}
               title={provider.title}
-              note={t('rkNoMarketText', { count: total })}
+              note={t('rkNoMarketText', { count: summary.data.keywords })}
               action={provider.action}
               ask={provider.ask}
             />
@@ -375,7 +418,6 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
   const [toast, setToast] = useState<Toast>()
   const [problem, setProblem] = useState<unknown>()
   const views = useSavedViews(r)
-  const query = tableQuery(r, search)
   const lists = useQuery({
     queryKey: ['rankings', generation, site.workspaceId, site.accessRevision, 'lists'],
     queryFn: ({ signal }) => client.keywordLists(signal),
@@ -405,22 +447,22 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
     }
   }
   const open = (rows: RankingRow[], index: number) => setDetail({ rows, index })
-  // A keyword from a chart: its row comes from the table page or a search for it.
+  // Charts and saved loss addresses can name rows outside the current filters.
   const openKeyword = (keyword: { id: string; phrase: string }) => {
-    const rows = table.data?.items ?? []
+    const rows = table.isPlaceholderData ? [] : (table.data?.items ?? [])
     const index = rows.findIndex((row) => row.id === keyword.id)
     if (index >= 0) return open(rows, index)
     r.api
       .keywords({
-        ...query,
-        filter: { ...r.filter, search: keyword.phrase },
-        page: 1,
-        pageSize: 25,
+        ...tableQuery(r, {}),
+        filter: { ids: [keyword.id as KeywordId] },
+        pageSize: 1,
         facets: false,
       })
       .then((found) => {
         const at = found.items.findIndex((row) => row.id === keyword.id)
         if (at >= 0) open(found.items, at)
+        else setToast({ text: t('rkKeywordMissing') })
       })
       .catch(setProblem)
   }
@@ -539,13 +581,7 @@ function OverviewTab({
   return (
     <>
       {work.notice}
-      <Overview
-        r={r}
-        summary={summary}
-        depth={measure.orders.find((o) => o.depth !== null)?.depth ?? 100}
-        open={work.open}
-        openKeyword={work.openKeyword}
-      />
+      <Overview r={r} summary={summary} open={work.open} openKeyword={work.openKeyword} />
       {work.elements}
     </>
   )

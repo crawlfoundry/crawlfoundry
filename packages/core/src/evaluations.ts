@@ -49,7 +49,7 @@ import { checkCandidates } from './check-sources.ts'
 import { dataOrders, type DataKind, type DataOffer } from './data-orders.ts'
 import type { DiscoveryDeps } from './keyword-discovery.ts'
 import { linkInsightService } from './link-insights.ts'
-import { openDays } from './listing-steps.ts'
+import { comparedAttributes, openDays, profileDetails } from './listing-steps.ts'
 import { moduleQuery } from './modules.ts'
 import { release } from './purchase-release.ts'
 import { sold } from './purchases/data.ts'
@@ -123,6 +123,7 @@ function described(task: keywordDiscovery.TaskRow): EvaluationOrder[] {
       acceptedAt: task.accepted_at,
       finishedAt: task.finished_at,
       issue: task.issue,
+      ...task.account_issue,
       canCancel: task.can_cancel,
     }),
   ]
@@ -132,14 +133,20 @@ const shown = ({ keywordId, ...row }: SearchTrend): Trend => ({
   keywordId: keywordId === null ? null : KeywordId.parse(keywordId),
 })
 const own = <T>() => z.custom<T>()
-const compared = ({ business, listing }: BusinessListing) => {
+const compared = ({ business, listing }: BusinessListing, history: BusinessBoard['history'] = []) => {
   const facts = listing?.facts
+  const rating = history.find((row) => row.rating !== null)
+  const votes = history.find((row) => row.votes !== null)
   const category = facts?.category ?? null
   return {
     ...{ id: LocalBusinessId.parse(business.id), name: business.name },
     ...{ measuredAt: listing?.at ?? null, known: !!facts },
-    ...{ rating: listing?.rating ?? null, votes: listing?.votes ?? null },
+    rating: rating?.rating ?? listing?.rating ?? null,
+    votes: votes?.votes ?? listing?.votes ?? null,
+    ratingAt: rating?.at ?? null,
+    votesAt: votes?.at ?? null,
     ...{ photos: facts?.photos ?? null, category, openDays: openDays(facts) },
+    ...profileDetails(facts),
     otherCategories: (facts?.categories ?? []).filter((name) => name !== category),
     ...{ described: !!facts?.description, website: facts?.website ?? null },
   }
@@ -209,10 +216,10 @@ export function evaluationService(db: Database, deps: DiscoveryDeps) {
       }
       const range = { limit: pageSize, offset: (page - 1) * pageSize }
       const found = await searchTrends(db, actor, site, filter, range)
-      const { total, all, soon, growing, measuredAt, through, places } = found
+      const { total, all, soon, growing, oldestAt, measuredAt, oldestThrough, through, places } = found
       return {
         ...{ month: found.month, total, counts: { all, soon, growing } },
-        ...{ measuredAt, through, places, rows: found.rows.map(shown) },
+        ...{ oldestAt, measuredAt, oldestThrough, through, places, rows: found.rows.map(shown) },
       }
     },
     async trend(actor: Principal, site: WorkspaceId, id: string): Promise<TrendCourse> {
@@ -280,7 +287,7 @@ export function evaluationService(db: Database, deps: DiscoveryDeps) {
           ...{ ...rest, id: LocalBusinessId.parse(id), own, measuredAt: listing?.at ?? null },
         })),
         chosen: chosen && {
-          ...compared(chosen),
+          ...compared(chosen, found.history),
           key: chosen.business.key,
           ours: chosen.own || !all.some((row) => row.own),
           stars: chosen.listing?.votesByStar ?? null,
@@ -291,7 +298,10 @@ export function evaluationService(db: Database, deps: DiscoveryDeps) {
             ...{ critical: reviews.critical, low: reviews.low },
           },
         },
-        against: found.against.map(compared),
+        comparedAttributes: comparedAttributes(
+          [chosen, ...found.against].map((row) => row?.listing?.facts),
+        ),
+        against: found.against.map((row) => compared(row)),
         steps: found.steps,
         measuredAt: times.length ? Math.max(...times) : null,
       }

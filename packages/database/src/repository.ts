@@ -170,7 +170,7 @@ export async function openInvite(tx: Tx, digest: string) {
 }
 export async function acceptInvite(tx: Tx, digest: string, row: GithubAccount) {
   const result = await tx.execute(sql`SELECT app.accept_github(${digest},${row.installationId}::bigint,
-    ${row.account},${row.kind},${JSON.stringify(row.projects)}::jsonb) AS value`)
+    ${row.account},${row.kind},${JSON.stringify(row.projects)}::jsonb,${row.all}) AS value`)
   return z
     .discriminatedUnion('state', [
       z.strictObject({

@@ -45,6 +45,7 @@ export function StepDialog({
   other,
   busy = false,
   settled = false,
+  firm = false,
   wide = false,
   start = 0,
   turned,
@@ -67,6 +68,8 @@ export function StepDialog({
   // While saving the fields are locked and the window stays.
   busy?: boolean
   settled?: boolean
+  // A click beside the window never closes it, for example after a sign-in elsewhere.
+  firm?: boolean
   wide?: boolean
   // The step the window opens with.
   start?: number
@@ -92,7 +95,13 @@ export function StepDialog({
     if (!busy) close()
   }
   return (
-    <Dialog title={title} close={leave} closeLabel={closeLabel} settled={settled} dismissible={!busy}>
+    <Dialog
+      title={title}
+      close={leave}
+      closeLabel={closeLabel}
+      settled={settled}
+      dismissible={!busy && !firm}
+    >
       <form
         className="step-form"
         data-wide={wide}

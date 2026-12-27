@@ -1,3 +1,5 @@
+import { RendererInactive } from '@crawlfoundry/contracts/provider-settings'
+import { serviceFileMatches } from './check-update.ts'
 import { AllowedOrigin } from '@crawlfoundry/core/connect-profile'
 import { randomBytes, randomUUID } from 'node:crypto'
 import {
@@ -11,8 +13,9 @@ import {
 } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { z } from 'zod'
+import { crawlTemplate } from './crawl-template.ts'
 import { stageWeb } from './assets.ts'
-import { atomicFile, localFile } from './files.ts'
+import { atomicFile, localFile, recordFile } from './files.ts'
 import { PreviewOrigin, Slot, previewNetwork } from '@crawlfoundry/contracts/fetch'
 import { buildImages, templates, release, execute, localTag } from './docker.ts'
 
@@ -20,7 +23,7 @@ import { ImageRef } from './attestation.ts'
 import { checkMarketFiles, prepareProviders, ProviderSet, providerTemplates } from './providers.ts'
 import { MapProfile } from '@crawlfoundry/contracts/documents'
 import { Tracking } from './tracking.ts'
-import { RendererImage, rendererReady, startRenderer } from './renderer.ts'
+import { RendererImage, rendererReady, launchRenderer } from './renderer.ts'
 import { optionalFiles } from './optional-services.ts'
 import { proxyDefinition } from './proxy.ts'
 import { derivedMailKey, derivedProviderKey } from './mail.ts'
@@ -50,8 +53,11 @@ export const Instance = z.strictObject({
   mapProfile: MapProfile.optional(),
   tracking: Tracking.optional(),
   renderer: RendererImage.optional(),
+  // A local ID waiting for activation after an update or kept after a failed launch.
+  rendererLocal: RendererImage.optional(),
+  rendererState: RendererInactive.or(z.literal('auto')).optional(),
   // Site crawls of every workspace website through site-crawl.yaml (ADR 0008).
-  siteCrawl: z.strictObject({ contact: z.email().max(254) }).optional(),
+  siteCrawl: z.strictObject({ contact: z.email().max(254).optional() }).optional(),
   // Website changes through GitHub. The keys live only in the volume of the service.
   github: z.literal(true).optional(),
   preview: z
@@ -132,8 +138,11 @@ export function environment(config: z.infer<typeof Instance>) {
         }
       : {}),
     ...config.images,
+    ...(config.rendererState && config.rendererState !== 'auto'
+      ? { CF_JAVASCRIPT_STATE: config.rendererState }
+      : {}),
     ...(config.renderer ? { CF_RENDER_IMAGE: config.renderer } : {}),
-    ...(config.siteCrawl ? { CF_CRAWL_CONTACT: config.siteCrawl.contact } : {}),
+    ...(config.siteCrawl?.contact ? { CF_CRAWL_CONTACT: config.siteCrawl.contact } : {}),
     CF_ORIGIN: origin,
     ...(config.mapProfile && { CF_MAP_PROVIDER: config.mapProfile.provider }),
     ...(config.mapProfile?.provider === 'google' && {
@@ -170,6 +179,8 @@ export function checkProviderFiles(
   // An expired agreement must prevent a restart, but never prevent removal.
   if (mode !== 'replace') checkMarketFiles(i)
   const prepare = mode === true
+  if (mode !== 'replace' && !crawlTemplate(i, templates))
+    throw new Error('Review changed service definitions before enabling website crawls')
   const overlays = optionalFiles(i)
   if (!i.providers && !overlays.length) {
     const file = join(i.home, '.env')
@@ -202,14 +213,13 @@ export function checkProviderFiles(
     'compose.yaml',
     i.mode + '.yaml',
     ...(i.preview ? ['preview.yaml'] : []),
-    ...(i.agentKeyMode && i.siteCrawl ? ['site-crawl.yaml'] : []),
     ...overlays,
   ]) {
     const file = join(i.home, name)
     const source = readFileSync(join(templates, name), 'utf8')
     if (prepare && overlays.includes(name) && !existsSync(file))
       localFile(file, source, name === 'tracking-runtime.mjs' ? 0o444 : 0o600)
-    if (!lstatSync(file).isFile() || readFileSync(file, 'utf8') !== source)
+    if (!lstatSync(file).isFile() || !serviceFileMatches(name, readFileSync(file, 'utf8'), source))
       throw new Error('Review changed service definitions before enabling optional services')
   }
   if (!prepare && mode !== 'staged' && readFileSync(join(i.home, '.env'), 'utf8') !== environment(i))
@@ -261,6 +271,7 @@ export function prepare(
     disconnected,
     cloud,
     connectTicket,
+    ...(initialize && !offline && !cloud && !disconnected && { siteCrawl: {} }),
     // Restores and offline installs need an explicit choice before contacting a tile service.
     ...((!initialize || offline || cloud) && { mapProfile: { provider: 'off' } }),
     images,
@@ -274,7 +285,13 @@ export function prepare(
   // A new installation can buy data as soon as the operator enters an account in
   // the app. Restores, Cloud and Connect select their providers explicitly.
   if (initialize && !cloud && !disconnected)
-    config.providers = prepareProviders({ home, epoch: config.epoch, origin }, { external: true })
+    config.providers = prepareProviders(
+      { home, epoch: config.epoch, origin },
+      {
+        external: true,
+        ...(!offline && !connectTicket && { autocomplete: { direct: 'google-web' as const } }),
+      },
+    )
   configure(home, config)
   for (const file of ['compose.yaml', 'start.yaml', 'preview.yaml', 'site-crawl.yaml', mode + '.yaml'])
     copyFileSync(join(templates, file), join(home, file))
@@ -298,7 +315,10 @@ export function prepare(
   if (config.mapProfile) copyFileSync(join(templates, 'maps.yaml'), join(home, 'maps.yaml'))
   if (config.agentKeyMode) copyFileSync(join(templates, 'agent.yaml'), join(home, 'agent.yaml'))
   if (config.providers) checkProviderFiles({ home, ...config }, true)
-  if (initialize) localFile(join(home, 'initializing'), config.id)
+  if (initialize) {
+    localFile(join(home, 'initializing'), config.id)
+    recordFile(join(home, 'database-pending'), config.epoch)
+  }
   if (existsSync(destination)) throw new Error('Installation directory already exists')
   renameSync(home, destination)
   return { home: destination, ...config }
@@ -348,9 +368,22 @@ export function compose(i: Installation, args: string[], input?: string) {
 // The final checkpoint can outlast the grace period of the other services on a
 // slow disk. A killed database has to replay its log at the next start.
 export const stopDatabase = (i: Installation) => compose(i, ['stop', '--timeout', '300', 'postgres'])
-// Drop only the runtime overlay on failure. A later explicit start retries the saved image.
+// A readiness check never changes the installation.
 export function rendererRuntime(i: Installation, start = false): Installation {
   if (!i.renderer) return i
-  const check = start ? startRenderer : rendererReady
-  return check(i.renderer, (args) => compose(i, args), execute) ? i : { ...i, renderer: undefined }
+  const check = start ? launchRenderer : rendererReady
+  const ready = check(
+    i.renderer,
+    (args) => execute([...composeArgs(i), ...args], { cwd: i.home, wait: 60_000 }),
+    (args) => execute(args, { wait: 10_000 }),
+  )
+  return ready ? i : { ...i, renderer: undefined }
 }
+
+export const inPostgres = ['exec', '-T', '-u', 'postgres', 'postgres']
+export const psql = (i: Installation, sql: string[]) =>
+  compose(
+    i,
+    [...inPostgres, 'psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', 'crawl'],
+    sql.join('\n') + '\n',
+  )

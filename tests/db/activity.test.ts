@@ -86,6 +86,31 @@ async function event(t: TestSystem, time: number, input: object = {}) {
   )
   return id
 }
+await test('operator issues are masked in activity, history and search without changing the event', async () => {
+  await using t = await setup()
+  const { owner, reader, org } = t.fixture
+  const target = 'provider_balance'
+  const id = await event(t, Date.now(), { action: 'operatorIssue', target })
+  const other = await event(t, Date.now(), { target: 'Unchanged' })
+  for (const operator of [reader, owner]) {
+    await t.admin.query('UPDATE app.installation SET operator_id=$1', [operator.subject])
+    const shown = operator === owner ? target : 'payer'
+    const changes = (await days(t)).days.flatMap((day) => day.changes)
+    assert.equal(changes.find((row) => row.id === id)?.target, shown)
+    assert.equal(changes.find((row) => row.id === other)?.target, 'Unchanged')
+    assert.equal((await days(t, { term: target })).days.length, operator === owner ? 1 : 0)
+    const history = await t.app.read(owner, (tx) => organizations.log(tx, org, 1))
+    assert.equal(history.events.find((row) => row.id === id)?.target, shown)
+    const timeline = await t.app.read(owner, (tx) =>
+      organizations.timeline(tx, org, { category: 'organization', term: shown }),
+    )
+    assert.equal(timeline.total, 1)
+    assert.partialDeepStrictEqual(timeline.rows[0], { id, target: shown })
+  }
+  const stored = await t.admin.query('SELECT target FROM app.organization_event WHERE id=$1', [id])
+  assert.deepEqual(stored.rows, [{ target }])
+})
+
 async function task(t: TestSystem, created: number, input: { by?: string; decided?: number } = {}) {
   const id = randomUUID()
   const { a, owner } = t.fixture

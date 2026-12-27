@@ -11,7 +11,7 @@ import type { Principal } from '@crawlfoundry/database'
 import { origin, type Program } from '../agent.ts'
 import { buying, selfHosted } from '../purchases.ts'
 
-// How a request of this program arrives in the services (apps/server/src/capabilities).
+// How a request of this program arrives in the services (packages/core/src/capabilities).
 const caller = ({ token, channel, address }: Program, right: 'buy' | 'write' | 'run' = 'buy') =>
   ({
     kind: channel,

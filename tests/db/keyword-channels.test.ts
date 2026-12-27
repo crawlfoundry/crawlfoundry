@@ -245,6 +245,65 @@ await test('channel rights follow the original purchase through cache, exports a
     },
   )
 
+  await suite.test('a ranking needs the report agreement of this website and customer', async () => {
+    const date = new Date(at).toISOString().slice(0, 10)
+    const allowed = async (customer: string | null, sections: object[] = [{ chapter: 'rankShare' }]) => {
+      const body = { period: { from: date, to: date }, language: 'en', sections }
+      const result = await db.query<{ ok: boolean }>(
+        "SELECT app.report_channel($1,$2,'report',$3) AS ok",
+        [b, body, customer],
+      )
+      return result.rows[0]?.ok
+    }
+    const metric = { label: 'Clicks', value: '12' }
+    const search = { chapter: 'search', metrics: [metric] }
+    const summary = { chapter: 'summary', heading: 'Summary', source: 'All sources', metrics: [metric] }
+    const prose = async (recipient: string | null, expected: boolean) => {
+      for (const fields of [
+        { intro: 'Position 2', sections: [search] },
+        { sections: [{ ...search, text: 'Position 2' }] },
+        { sections: [{ source: 'Own text', text: 'Position 2' }] },
+        { sections: [{ ...summary, text: 'Position 2' }, search] },
+      ]) {
+        const body = { kind: 'report', period: { from: date, to: date }, language: 'en', ...fields }
+        const result = await db.query<{ ok: boolean }>(
+          "SELECT app.report_channel($1,$2,'report',$3) AS ok",
+          [b, body, recipient],
+        )
+        assert.equal(result.rows[0]?.ok, expected)
+      }
+    }
+    assert.equal(await allowed(null, [summary, search]), true)
+    assert.equal(await allowed(customerB), false)
+    const wrongSite = await grant('report', customerB, 'organic')
+    assert.equal(await allowed(customerB), false)
+    await prose(customerB, false)
+    await wrongSite()
+    const revoke = await grant('report', customerB, 'organic', account, b)
+    assert.equal(await allowed(customerB), true)
+    assert.equal(await allowed(customerA), false)
+    assert.equal(await allowed(null), false)
+    assert.equal(await allowed(customerB, [{ text: 'Position 2' }]), false)
+    assert.equal(await allowed(customerB, [{ ...summary, text: 'Position 2' }, search]), false)
+    await prose(null, false)
+    await prose(customerA, false)
+    await prose(customerB, true)
+    const detached = {
+      kind: 'report',
+      period: { from: date, to: date },
+      language: 'en',
+      sections: [{ ...summary, text: 'Position 2', metrics: [{ ...metric, value: '99' }] }, search],
+    }
+    const result = await db.query<{ ok: boolean }>(
+      "SELECT app.report_channel($1,$2,'report',$3) AS ok",
+      [b, detached, customerB],
+    )
+    assert.equal(result.rows[0]?.ok, false)
+    await revoke()
+    await prose(customerB, false)
+    assert.equal(await allowed(customerB), false)
+  })
+
   await suite.test('a connection reads bought figures only on a way the agreement names', async () => {
     const profile = keywordOrders.withProfile(app, account, 'cloud')
     const permit = (channel: string, recipient: string, product = 'keywordMetrics') =>
@@ -371,6 +430,28 @@ await test('channel rights follow the original purchase through cache, exports a
           data.market_export(${a},jsonb_build_object('kind','discovery','run',${runId}::uuid,'keys','["hecke"]'::jsonb)) AS own_discovery`)
         assert.deepEqual(checks.rows[0], { free: true, own_discovery: true })
       })
+      // An imported volume cannot release supplier-only link figures.
+      await db.query(
+        `UPDATE data.discovery_metric SET serp_links='{"links":21,"domains":4}' WHERE workspace_id=$1 AND key='hecke'`,
+        [a],
+      )
+      await app.read(owner, async (tx) => {
+        const [scope] = await listScopes(tx, a)
+        assert.ok(scope)
+        await bind(tx, scope, 'read')
+        assert.deepEqual(
+          await keywords.discoveryExportKeys(tx, scope, runId, ['hecke', 'frei']),
+          new Set(['frei']),
+        )
+        const checks = await tx.execute(sql`SELECT
+          data.market_export(${a},jsonb_build_object('kind','discovery','run',${runId}::uuid,'keys','["frei"]'::jsonb)) AS free,
+          data.market_export(${a},jsonb_build_object('kind','discovery','run',${runId}::uuid,'keys','["hecke"]'::jsonb)) AS mixed`)
+        assert.deepEqual(checks.rows[0], { free: true, mixed: false })
+      })
+      await db.query(
+        "UPDATE data.discovery_metric SET serp_links=NULL WHERE workspace_id=$1 AND key='hecke'",
+        [a],
+      )
       await db.query(
         `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,observed_at,source,value)
        VALUES ($1,$2,'metrics',$3,'file','{"volume":90}')`,

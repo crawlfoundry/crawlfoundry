@@ -34,6 +34,14 @@ await test('local Google return only accepts the configured TLS host and a singl
     state,
     location: base + '&code=synthetic&iss=https%3A%2F%2Faccounts.google.com',
   })
+  for (const [error, safe] of [
+    ['access_denied&error_description=approved+test+users+only+private', 'not_tester'],
+    ['invalid_client&error_description=private', 'invalid_client'],
+    ['private-answer', 'server_error'],
+  ] as const) {
+    const result = redirect(host, path + '?state=' + state + '&error=' + error)
+    assert.equal(result?.location, base + '&error=' + safe)
+  }
   assert.deepEqual(redirect(host, path + '?state=' + state + '&error=access_denied'), {
     state,
     location: base + '&error=access_denied',

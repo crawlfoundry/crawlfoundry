@@ -1,7 +1,8 @@
 import type { ListingStep } from '@crawlfoundry/contracts/agent/local-profiles'
 import type { ComparedProfile, ProfileBoard } from '@crawlfoundry/contracts/evaluations'
 import type { LocalBusiness } from '@crawlfoundry/contracts/documents'
-import type { SymbolName } from '@crawlfoundry/ui'
+import type { SymbolName, ValueTip } from '@crawlfoundry/ui'
+import { attributeName } from './business-attributes.ts'
 import type { Label, Locale, Translate } from './messages.ts'
 
 export type Chosen = NonNullable<ProfileBoard['chosen']>
@@ -30,9 +31,9 @@ export const badRating = 4
 export const fewPhotos = 50
 export const enoughPhotos = 10
 export type Tone = 'good' | 'warn' | 'bad' | undefined
-export type Cell = { text: string; tone?: Tone; title?: string }
+export type Cell = { text: string; tone?: Tone; title?: string; tip?: ValueTip }
 
-const week = [
+export const week = [
   'monday',
   'tuesday',
   'wednesday',
@@ -42,8 +43,12 @@ const week = [
   'sunday',
 ] as const satisfies ComparedProfile['openDays']
 // 5 January 2026 was a Monday.
-const dayName = (day: (typeof week)[number], locale: Locale) =>
-  new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(
+export const dayName = (
+  day: (typeof week)[number],
+  locale: Locale,
+  weekday: 'short' | 'long' = 'short',
+) =>
+  new Intl.DateTimeFormat(locale, { weekday, timeZone: 'UTC' }).format(
     Date.UTC(2026, 0, 5 + week.indexOf(day)),
   )
 // "Mo bis Sa", "täglich" or the single days.
@@ -59,9 +64,30 @@ export function daysText(open: ComparedProfile['openDays'], t: Translate, locale
     : days.map((day) => dayName(day, locale)).join(', ')
 }
 
+// "9 bis 12:30 Uhr, 14 bis 18 Uhr" of one day, null on a closed one.
+export function openingText(
+  hours: NonNullable<ComparedProfile['hours']>,
+  day: (typeof week)[number],
+  t: Translate,
+  locale: Locale,
+) {
+  const clock = (value: string) =>
+    locale === 'de'
+      ? value.replace(/^0/u, '').replace(':00', '')
+      : new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone: 'UTC' }).format(
+          Date.parse('2026-01-05T' + (value === '24:00' ? '00:00' : value) + 'Z'),
+        )
+  const spans = hours
+    .filter((entry) => entry.day === day)
+    .toSorted((a, b) => a.open.localeCompare(b.open))
+    .map(({ open, close }) => t('lpOpenFrom', { from: clock(open), to: clock(close) }))
+  return spans.length ? spans.join(', ') : null
+}
+
 type Row = { id: string; label: Label; read: (profile: ComparedProfile) => Cell }
+const shownMissing = 8
 // One line per property of a listing. Red is what is missing or clearly behind.
-export function comparison(t: Translate, locale: Locale): Row[] {
+export function comparison(t: Translate, locale: Locale, all: readonly string[] = []): Row[] {
   const n = (value: number) => value.toLocaleString(locale)
   const missing = (label: Label): Cell => ({ text: t(label), tone: 'bad' })
   return [
@@ -69,7 +95,7 @@ export function comparison(t: Translate, locale: Locale): Row[] {
       ...{ id: 'rating', label: 'lpRating' },
       read: ({ rating }) =>
         rating === null
-          ? missing('lpNone')
+          ? { text: '–' }
           : {
               text: ratingText(rating, locale),
               tone: rating >= goodRating ? 'good' : rating < badRating ? 'bad' : undefined,
@@ -77,7 +103,7 @@ export function comparison(t: Translate, locale: Locale): Row[] {
     },
     {
       ...{ id: 'votes', label: 'lpVotes' },
-      read: ({ votes }) => (votes ? { text: n(votes) } : missing('lpNone')),
+      read: ({ votes }) => ({ text: votes === null ? '–' : n(votes) }),
     },
     {
       ...{ id: 'photos', label: 'lpPhotos' },
@@ -104,9 +130,41 @@ export function comparison(t: Translate, locale: Locale): Row[] {
     },
     {
       ...{ id: 'hours', label: 'lpHours' },
-      read: ({ openDays }) => {
+      read: ({ name, openDays, hours, weeklyHours }) => {
         const text = daysText(openDays, t, locale)
-        return text ? { text } : missing('lpMissingMany')
+        if (!text) return missing('lpMissingMany')
+        if (!hours || weeklyHours == null) return { text }
+        return {
+          text: t('lpWeekly', {
+            hours: weeklyHours.toLocaleString(locale, { maximumFractionDigits: 1 }),
+          }),
+          tip: {
+            title: name,
+            rows: week.map((day) => ({
+              name: dayName(day, locale, 'long'),
+              value: openingText(hours, day, t, locale) ?? t('lpShut'),
+            })),
+          },
+        }
+      },
+    },
+    {
+      ...{ id: 'attributes', label: 'lpAttributes' },
+      read: ({ attributes }) => {
+        if (!attributes || !all.length) return { text: '–', title: t('lpAttributesUnknown') }
+        const open = all.filter((code) => !attributes.includes(code))
+        const more = open.length - shownMissing
+        return {
+          text: t('lpAttributesOf', { count: n(all.length - open.length), total: n(all.length) }),
+          ...(open.length * 2 > all.length && { tone: 'warn' }),
+          tip: {
+            title: t(open.length ? 'lpAttributesMissing' : 'lpAttributesAll'),
+            rows: open
+              .slice(0, shownMissing)
+              .map((code) => ({ name: attributeName(code, locale), value: '' })),
+            ...(more > 0 && { note: t('lpAttributesMore', { count: more }) }),
+          },
+        }
       },
     },
     {
@@ -128,6 +186,8 @@ const steps = {
   no_description: ['document', 'lpStepDescription', 'lpWhyOne', 'bad'],
   no_website: ['link', 'lpStepWebsite', 'lpWhyOne', 'bad'],
   no_phone: ['phone', 'lpStepPhone', 'lpWhyOne', 'bad'],
+  saturday: ['clock', 'lpStepSaturday', 'lpWhySaturday', 'warn'],
+  attributes: ['list', 'lpStepAttributes', 'lpWhyAttributes', 'warn'],
   categories: ['tag', 'lpStepCategories', 'lpWhyCategories', 'warn'],
   photos: ['eye', 'lpStepPhotos', 'lpWhyPhotos', 'warn'],
   open_reviews: ['report', 'lpStepOpen', 'lpWhyOpen', 'warn'],
@@ -150,7 +210,10 @@ export function stepText(
       ? category
         ? t('lpWhyCategories', { name: category })
         : t('lpWhyMany')
-      : t(why, { count, average: average?.toLocaleString(locale) ?? '' }),
+      : t(why, {
+          ...{ count, average: average?.toLocaleString(locale) ?? '', having, compared },
+          name: examples[0] ? attributeName(examples[0], locale) : '',
+        }),
     step.startsWith('no_') && having > 0 && t('lpWhyHaving', { having, compared }),
     step === 'categories' && examples.length > 0 && t('lpWhyExamples', { names }),
   ]

@@ -19,7 +19,7 @@ export type LogFields = {
   workspaceId?: string
   // An ErrorCode or a stored failure reason, with the family of the reason.
   code?: string
-  family?: 'transient' | 'operator' | 'user' | 'site' | 'internal'
+  family?: 'transient' | 'operator' | 'user' | 'owner' | 'site' | 'internal'
   // A fixed name such as a task kind or a product, and a count.
   kind?: string
   count?: number

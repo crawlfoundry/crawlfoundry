@@ -5,6 +5,7 @@ import {
   type BusinessReviewRow,
   type ReviewShow,
 } from '@crawlfoundry/contracts/evaluations'
+import { collectPages } from './collect-pages.ts'
 import { atGoogle, starsText, type Chosen } from './business-profiles-data.ts'
 import { usePage, type Search } from './context.ts'
 import { dayText, useEvaluations } from './evaluations-api.ts'
@@ -72,13 +73,11 @@ export function Reviews({
       ? t('lpNoneWord', { word })
       : t(show === 'low' ? 'lpNoneLow' : 'lpAllAnswered')
   const everything = async (signal: AbortSignal, progress: (done: number) => void) => {
-    const all: BusinessReviewRow[] = []
-    for (let number = 1; ; number++) {
-      const part = await api.reviews({ ...filter, file: true, page: number, pageSize: 200 }, signal)
-      all.push(...part.rows)
-      progress(all.length)
-      if (!part.rows.length || all.length >= part.total) return all
-    }
+    return collectPages<BusinessReviewRow>(
+      (page) => api.reviews({ ...filter, file: true, page, pageSize: 200 }, signal),
+      (row) => row.id,
+      progress,
+    )
   }
   return (
     <Panel
@@ -128,7 +127,11 @@ export function Reviews({
               {data.rows.map((row) => (
                 <li key={row.id}>
                   <span className="lp-when">
-                    <Stars value={row.rating ?? 0} label={starsText(row.rating ?? 0, t, locale)} />
+                    {row.rating === null ? (
+                      '–'
+                    ) : (
+                      <Stars value={row.rating} label={starsText(row.rating, t, locale)} />
+                    )}
                     <span className="sub">{dayText(row.at, locale)}</span>
                   </span>
                   <div>
@@ -242,7 +245,11 @@ function AnswerDialog({
       <div className="lp-answer">
         <section aria-label={t('lpReviews')}>
           <header>
-            <Stars value={review.rating ?? 0} label={starsText(review.rating ?? 0, t, locale)} />
+            {review.rating === null ? (
+              '–'
+            ) : (
+              <Stars value={review.rating} label={starsText(review.rating, t, locale)} />
+            )}
             <span className="sub">
               {dayText(review.at, locale)}, <bdi>{chosen.name}</bdi>
             </span>

@@ -166,8 +166,7 @@ export async function claim(db: Database, call: string, accounts: readonly (stri
   return {
     ...data,
     ...held(db, call, token),
-    // empty: the supplier answered without a text. It was paid for with the order.
-    finish(answer: string, result: AppAnswer, issue: 'empty' | null) {
+    finish(answer: string, result: AppAnswer, issue: 'empty' | 'invalid' | null) {
       return db.process(async (tx) => {
         const r = await tx.execute(sql`SELECT jobs.visibility_app_finish(
           ${call},${token},${answer},${JSON.stringify(result)}::jsonb,${issue}) AS ok`)

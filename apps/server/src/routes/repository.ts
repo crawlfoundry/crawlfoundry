@@ -72,13 +72,13 @@ export function repositoryRoutes(
     const id = input(OrganizationId, c.req.param('organizationId'))
     const view = await readAccounts(db, principal, id)
     const service = await state(principal)
-    const ready = view.accounts.filter((row) => row.state === 'ready')
+    const ready = view.accounts.filter((row) => row.state === 'ready' || row.state === 'all')
     const ids = ready.map((row) => row.installationId)
     const lost = (await connect?.missing(id, ids)) ?? []
     const seen = await previews(id)
     const accounts = view.accounts.map((row) => ({
       ...row,
-      ...(row.state === 'ready' && lost.includes(row.installationId) && { state: 'lost' as const }),
+      ...(lost.includes(row.installationId) && { state: 'lost' as const }),
       sites: row.sites.map((site) => {
         const preview = site.access === 'merge' && seen.get(site.workspaceId + ' ' + site.repositoryId)
         return preview ? { ...site, preview } : site

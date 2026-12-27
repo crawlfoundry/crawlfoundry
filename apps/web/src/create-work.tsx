@@ -47,6 +47,9 @@ export function CreateDataWork() {
     <>
       <Button
         icon="list"
+        className="icon-only"
+        aria-label={t('acDataCreate')}
+        title={t('acDataCreate')}
         disabled={command.busy}
         onClick={() =>
           command.run(
@@ -54,9 +57,7 @@ export function CreateDataWork() {
             (result) => setCreated(result.created ?? 0),
           )
         }
-      >
-        {t('acDataCreate')}
-      </Button>
+      />
       <span role="status" className="sub">
         {created === undefined
           ? null

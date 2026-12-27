@@ -103,11 +103,19 @@ export function Sources({
   )
 }
 
-function Linked({ data, rivals, read }: { data: MeasuredSources; rivals: boolean; read: boolean }) {
+export function Linked({
+  data,
+  rivals,
+  read,
+}: {
+  data: MeasuredSources
+  rivals: boolean
+  read: boolean
+}) {
   const { t, locale, site } = usePage()
   const { groups, answers, points, comparison } = data
   const { own, rival } = groups
-  const tone = linkTone(own.percent)
+  const tone = read ? undefined : linkTone(own.percent)
   const several = points.length > 1
   const keys = pointKeys(points)
   const line = (group: Owner) => ({
@@ -125,11 +133,11 @@ function Linked({ data, rivals, read }: { data: MeasuredSources; rivals: boolean
           <p className="kv-big">
             <SourcedValue
               tip={{
-                title: t('kvCitedTip', { domain: site.domain }),
+                title: t(read ? 'kvReadTip' : 'kvCitedTip', { domain: site.domain }),
                 rows: [
                   { name: t('kvAnswers'), value: t('kvOf', { part: own.answers, whole: answers }) },
                 ],
-                note: t('kvCitedNote'),
+                note: t(read ? 'kvReadNote' : 'kvCitedNote'),
               }}
             >
               <strong>
@@ -144,9 +152,11 @@ function Linked({ data, rivals, read }: { data: MeasuredSources; rivals: boolean
                 <Rated tone={tone}>{t(toneWord(tone))}.</Rated>
               </strong>
             )}{' '}
-            {rivals && rival.percent !== null
-              ? t('kvRivalsLinked', { share: share(rival.percent, locale) })
-              : t('kvOthersLinked', { share: share(groups.other.percent, locale) })}
+            {read
+              ? t('kvReadNote')
+              : rivals && rival.percent !== null
+                ? t('kvRivalsLinked', { share: share(rival.percent, locale) })
+                : t('kvOthersLinked', { share: share(groups.other.percent, locale) })}
           </p>
           <dl className="kv-pair">
             {shown
@@ -503,7 +513,7 @@ function Rows({
           >
             <i className={looks[row.owner]} title={t(names[row.owner])} />
             <span>
-              <bdi>{pages ? path : row.item}</bdi>
+              <bdi>{pages ? (row.item.includes('/') ? path : t('tcUnknownPage')) : row.item}</bdi>
               {pages && (
                 <span className="sub">
                   <bdi>{host}</bdi>
@@ -612,7 +622,7 @@ function SourceDetail({
   const { path } = addressParts({ item, domain: item })
   return (
     <Detail
-      title={<bdi>{view === 'pages' ? path : item}</bdi>}
+      title={<bdi>{view === 'pages' ? (item.includes('/') ? path : t('tcUnknownPage')) : item}</bdi>}
       sub={data && data.domain + ' · ' + t('kvBelongsTo', { owner: t(names[data.owner]) })}
       close={close}
       tools={
@@ -627,7 +637,7 @@ function SourceDetail({
               onClick={() => pages(item)}
             />
           )}
-          {data && (
+          {data && (view === 'domains' || item.includes('/')) && (
             <a
               className="btn ghost icon-only"
               href={data.url ?? 'https://' + data.domain}

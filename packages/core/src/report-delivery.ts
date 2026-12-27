@@ -155,9 +155,8 @@ async function waitingFor(tx: Tx, s: Scope, list: string[], known?: string[]) {
 }
 
 // Now: one link, one outbox message per recipient and the delivery record commit together.
-// Later: the same mail is planned and the worker sends it. A repeated request creates a new
-// link. Nothing is sent without a mail server or while a recipient waits for a person.
-export function deliver(
+// Later, the worker sends the planned mail with the same delivery ID.
+export async function deliver(
   db: Database,
   actor: Principal,
   origin: string,
@@ -165,67 +164,81 @@ export function deliver(
   report: DocumentId,
   raw: DeliverReport,
   // The same ID never sends twice, the second request meets a conflict.
-  { delivery = randomUUID(), now = Date.now() }: { delivery?: string; now?: number } = {},
+  { delivery: operation, now = Date.now() }: { delivery?: string; now?: number } = {},
 ): Promise<DeliveredReport> {
   const input = DeliverReport.parse(raw)
+  const delivery = operation ?? input.delivery ?? randomUUID()
   const document = DocumentId.parse(report)
-  const link = newLink(input.expiry, now)
   const note = input.note ?? null
-  return moduleCommand('reports', db, actor, WorkspaceId.parse(id), async (tx, s, queue) => {
-    const waiting = await waitingFor(tx, s, input.recipients)
-    if (waiting.length) return DeliveredReport.parse({ state: 'waiting', recipients: waiting })
-    if (input.at !== undefined) {
+  const result = await moduleCommand(
+    'reports',
+    db,
+    actor,
+    WorkspaceId.parse(id),
+    async (tx, s, queue) => {
+      const waiting = await waitingFor(tx, s, input.recipients)
+      if (waiting.length) return DeliveredReport.parse({ state: 'waiting', recipients: waiting })
+      // Immediate mail uses the same recipient check and refusal record, without scheduling a job.
       const planned = await reportDelivery.planSend(tx, s, document, {
         id: delivery,
         recipients: input.recipients,
         note,
         expiry: input.expiry,
         origin: new URL(origin).origin,
-        at: input.at,
+        at: input.at ?? null,
       })
+      if (planned === 'not_shared') return planned
       if (planned !== 'ok') throw new Fault(planned)
-      return DeliveredReport.parse({ state: 'planned', id: delivery, at: input.at })
-    }
-    const stored = await reportLinks.create(tx, s, document, {
-      id: link.id,
-      digest: link.digest,
-      password: null,
-      expiresAt: link.expiresAt,
-    })
-    if ('error' in stored) throw new Fault(stored.error)
-    const content = (await reportLinks.lookup(tx, link.id))?.content
-    if (!content) throw new Fault('not_found')
-    const record = effectiveBrand(await reportDelivery.brand(tx, s))
-    const recipients = await mailReport(
-      tx,
-      queue,
-      {
-        key: delivery,
-        url: linkUrl(origin, link),
-        title: content.title,
-        language: content.language === 'en' ? 'en' : 'de',
-        agency: content.brand?.agency ?? null,
+      if (input.at !== undefined)
+        return DeliveredReport.parse({ state: 'planned', id: delivery, at: input.at })
+      const link = newLink(input.expiry, now)
+      const stored = await reportLinks.create(tx, s, document, {
+        id: link.id,
+        digest: link.digest,
+        password: null,
+        expiresAt: link.expiresAt,
+      })
+      if ('error' in stored) {
+        if (stored.error === 'not_shared') throw new Fault('not_shared', { reason: 'report_private' })
+        throw new Fault(stored.error)
+      }
+      const content = (await reportLinks.lookup(tx, link.id))?.content
+      if (!content) throw new Fault('not_found')
+      const record = effectiveBrand(await reportDelivery.brand(tx, s))
+      const recipients = await mailReport(
+        tx,
+        queue,
+        {
+          key: delivery,
+          url: linkUrl(origin, link),
+          title: content.title,
+          language: content.language === 'en' ? 'en' : 'de',
+          agency: content.brand?.agency ?? null,
+          note,
+          senderName: record?.senderName ?? null,
+          replyTo: record?.replyTo ?? null,
+        },
+        input.recipients,
+      )
+      if (!recipients) throw new Fault('unavailable')
+      const recorded = await reportDelivery.record(tx, s, {
+        document,
+        delivery,
+        link: link.id,
         note,
-        senderName: record?.senderName ?? null,
-        replyTo: record?.replyTo ?? null,
-      },
-      input.recipients,
-    )
-    if (!recipients) throw new Fault('unavailable')
-    const recorded = await reportDelivery.record(tx, s, {
-      document,
-      delivery,
-      link: link.id,
-      note,
-      recipients,
-    })
-    if (recorded !== 'ok') throw new Fault(recorded)
-    return DeliveredReport.parse({
-      state: 'sent',
-      link: { ...stored, secret: link.secret },
-      queued: recipients.length,
-    })
-  })
+        recipients,
+      })
+      if (recorded === 'not_shared') throw new Fault('not_shared', { reason: 'report_private' })
+      if (recorded !== 'ok') throw new Fault(recorded)
+      return DeliveredReport.parse({
+        state: 'sent',
+        link: { ...stored, secret: link.secret },
+        queued: recipients.length,
+      })
+    },
+  )
+  if (result === 'not_shared') throw new Fault('not_shared', { reason: 'report_private' })
+  return result
 }
 
 // The mail of the create dialog. A person allows an address by entering it.
@@ -323,34 +336,42 @@ export async function storePlan(
   if (result !== 'ok') throw new Fault(result)
 }
 
-// A finished edition goes to the allowed recipients of its schedule like a hand delivery: one
-// link, one message per recipient. Without a mail server the edition stays unsent.
-export async function deliverEdition(
-  tx: Tx,
-  queue: Database['queue'],
-  delivery: string,
-  now = Date.now(),
-) {
-  const target = await reportDelivery.editionPlan(tx, delivery)
-  if (!target) return 'same'
-  const link = newLink('90d', now)
-  const url = linkUrl(target.origin, link)
-  const mails = await mailReport(tx, queue, { key: delivery, url, ...target }, target.recipients)
-  return mails ? reportDelivery.deliverEdition(tx, delivery, link, mails) : 'unavailable'
+type Due = NonNullable<Awaited<ReturnType<typeof reportDelivery.claimSend>>>
+
+// Roll back every outbox entry and queue job before recording a refusal.
+async function dispatch(tx: Tx, queue: Database['queue'], { id, expiry, plan }: Due) {
+  const link = newLink(expiry, Date.now())
+  const url = linkUrl(plan.origin, link)
+  let failure: Parameters<typeof reportDelivery.failSend>[2] = 'report'
+  try {
+    await tx.transaction(async (inner) => {
+      const mails = await mailReport(inner, queue, { key: id, url, ...plan }, plan.recipients)
+      if (!mails) throw new Fault('unavailable')
+      const result = await reportDelivery.finishSend(inner, id, link, mails)
+      if (result === 'ok') return
+      if (result === 'not_shared' || result === 'recipients') failure = result
+      throw new Fault('conflict')
+    })
+  } catch (error) {
+    if (!(error instanceof Fault)) throw error
+    if (error.code === 'unavailable' || error.code === 'limit_reached') return false
+    if (error.code !== 'conflict') throw error
+    await reportDelivery.failSend(tx, id, failure)
+  }
+  return true
 }
 
-// Mails for later that are due, a few per minute. Each one commits on its own.
+export async function deliverEdition(tx: Tx, queue: Database['queue'], delivery: string) {
+  const due = await reportDelivery.editionPlan(tx, delivery)
+  if (due) await dispatch(tx, queue, due)
+}
+
+// A full outbox or missing mail server leaves the plan for the next minute.
 export async function sendDue(db: Database, signal?: AbortSignal, most = 20) {
   for (let i = 0; i < most && !signal?.aborted; i++) {
     const more = await db.process(async (tx) => {
       const due = await reportDelivery.claimSend(tx)
-      if (!due) return false
-      const { id, expiry, plan: target } = due
-      const link = newLink(expiry, Date.now())
-      const url = linkUrl(target.origin, link)
-      const mails = await mailReport(tx, db.queue, { key: id, url, ...target }, target.recipients)
-      // The mail server went away between claim and queue. The next minute tries again.
-      return !!mails && (await reportDelivery.finishSend(tx, id, link, mails)) === 'ok'
+      return due ? dispatch(tx, db.queue, due) : false
     })
     if (!more) return
   }

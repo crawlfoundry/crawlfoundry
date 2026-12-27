@@ -1,6 +1,7 @@
 // The administrator of a self-hosted installation confirms once that the contract with DataForSEO
 // lets programs read and buy its data. Nobody else can, and a withdrawal counts at once
 // (program_consent.sql, docs/adr/0020-agent-access.md).
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -51,7 +52,7 @@ async function installation(resources: AsyncDisposableStack, operator?: 'editor'
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [admin.subject])
   const key = randomBytes(32)
   const hub = providerHub(t.app, key)
-  const settings = providerSettingsService(t.app, key, hub, () => Promise.resolve('{}'))
+  const settings = providerSettingsService(t.app, key, hub, modelProbe)
   assert.ok((await settings.save(admin, account(0, login, password))).ok)
   const scope = (await hub.scopeOf(a)) ?? assert.fail()
   const supplier = hub.supplier(scope) ?? assert.fail()
@@ -464,7 +465,7 @@ await test('while Crawl Foundry supplies the data the consent rests', async () =
   const { owner, org } = own.fixture
   await own.admin.query("SELECT set_config('cf.epoch',$1,false)", [own.epoch])
   const key = randomBytes(32)
-  const settings = providerSettingsService(own.app, key, providerHub(own.app, key))
+  const settings = providerSettingsService(own.app, key, providerHub(own.app, key), modelProbe)
   const ask = (allowed: boolean, version = 1) =>
     settings.allowPrograms(owner, { version, allowed, language: 'en', confirmed: true })
   const choose = async (source: 'own_key' | 'connect') => {

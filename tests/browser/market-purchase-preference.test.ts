@@ -19,13 +19,13 @@ await test('small competitor purchases honor the current account preference', as
         import {useBuy} from './competitors-buy.tsx'
         const root = createRoot(document.body)
         const workspaceId = '${workspaceId}', domain = '${domain}'
-        const site = {workspaceId,domain,accessRevision:'one',organization:'Test'}
+        const site = {workspaceId,domain,accessRevision:'one',organization:'Test',canStart:true}
         const market = {engine:'google',market:'DE',language:'de',device:'desktop',location:null}
         const feed = {getSnapshot:()=>({generation:1}),refresh(){},restart(){}}
         function Competitors({parts}) {
           const prices={workspaceId,canManage:true,canBuy:true,items:parts}
           const buyer=useBuy({prices,market,period:{from:new Date().toISOString().slice(0,10)},
-            sides:[sideOf({host:domain,own:true,label:null},0)],gapDomain:domain,stored:()=>undefined,done(){}})
+            sides:[sideOf({host:domain,own:true,label:null},0)],gapDomain:domain,stored:()=>undefined,due:()=>true,done(){}})
           return <main data-busy={buyer.busy}>
             <button onClick={()=>buyer.start(parts)}>Buy</button>{buyer.notice}{buyer.dialog}
           </main>
@@ -44,7 +44,8 @@ await test('small competitor purchases honor the current account preference', as
           const quotes=new Map()
           const client={
             async quoteMarket(request) {
-              const {rows,maximumCents}=parts.find(p=>p.module===request.report.type)
+              const {rows,maximumCents,previewId}=parts.find(p=>p.module===request.report.type)
+              if(request.previewId!==previewId || request.refresh!==false) throw new Error('Unexpected price preview')
               const quote={id:crypto.randomUUID(),kind:'marketLinks',host:'supplier.example',domain,
                 report:request.report,simulated:true,rows,maximumCents,priceVersion:1,matchesPreview:true,
                 availableCents:100,expiresAt:Date.now()+60000,documentId:null,pending:false}

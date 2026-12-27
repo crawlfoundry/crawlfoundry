@@ -2,7 +2,7 @@ import { TimeChart } from '@crawlfoundry/ui'
 import { pointLabel } from './analytics-labels.ts'
 import { usePage } from './context.ts'
 import { brandOf, byShare, pointKeys, zone, type Names } from './visibility-figures.ts'
-import { share } from './visibility-parts.tsx'
+import { share, speakerKey, speakerName, type Speaker } from './visibility-parts.tsx'
 
 type Brand = { domain: string; own: boolean; mentionedPercent: number | null }
 
@@ -16,11 +16,31 @@ export function BrandCourse({
 }: {
   title: string
   names: Names
-  points: readonly { at: number; brands: readonly Brand[] }[]
+  points: readonly {
+    at: number
+    brands: readonly Brand[]
+    questionsChanged?: boolean | null
+    assistantsChanged?: boolean | null
+    assistants?: readonly Speaker[]
+  }[]
   brands: readonly Brand[]
 }) {
-  const { locale } = usePage()
+  const { locale, t } = usePage()
   const keys = pointKeys(points)
+  const byDay = new Map<string, string>()
+  points.forEach((point, index) => {
+    const changes: string[] = []
+    if (point.questionsChanged) changes.push(t('kvQuestionsChanged'))
+    if (point.assistantsChanged) changes.push(t('kvAssistantsChanged'))
+    for (const speaker of point.assistants ?? []) {
+      const earlier = points[index - 1]?.assistants?.find(
+        (row) => speakerKey(row) === speakerKey(speaker),
+      )
+      if (earlier && earlier.model !== speaker.model)
+        changes.push(t('kvModelChanged', { name: speakerName(speaker) }))
+    }
+    if (changes.length) byDay.set(keys[index]!, changes.join(' · '))
+  })
   const known = names.filter((row) => row.own || row.name)
   const line = ({ domain, own }: Pick<Brand, 'domain' | 'own'>) => ({
     label: brandOf(names, domain, own).name,
@@ -40,6 +60,7 @@ export function BrandCourse({
         height={236}
         legend={false}
         series={line(own)}
+        events={{ label: t('kvChanges'), byDay }}
         others={names.filter((row) => !row.own).map((row) => line(row))}
         display={(value) => share(value, locale)}
         tick={(key) => pointLabel(key, locale, zone(), false)}

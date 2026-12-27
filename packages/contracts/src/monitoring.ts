@@ -144,6 +144,7 @@ export const Goals = z.strictObject({
 })
 export type Goals = z.infer<typeof Goals>
 export const TrafficReport = z.strictObject({
+  subjectToThresholding: z.boolean().optional(),
   kind: z.literal('traffic'),
   measuredThrough: z.int().positive().optional(),
   current: Series,
@@ -309,6 +310,7 @@ export const PeriodSeries = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('traffic'),
     measuredThrough: TrafficReport.shape.measuredThrough,
+    subjectToThresholding: TrafficReport.shape.subjectToThresholding,
     breakdown: TrafficReport.omit({
       kind: true,
       current: true,
@@ -316,6 +318,7 @@ export const PeriodSeries = z.discriminatedUnion('kind', [
       live: true,
       vitals: true,
       measuredThrough: true,
+      subjectToThresholding: true,
     }).optional(),
     // Null: this read failed while the totals arrived. Missing in older records.
     ai: AiVisits.nullable().optional(),

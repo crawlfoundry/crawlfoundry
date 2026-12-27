@@ -696,6 +696,16 @@ export async function verifyLabBrowser(executable: string, signal = AbortSignal.
   }
 }
 
+export function labAgent(version: string, desktop: boolean, contact?: string) {
+  const platform = desktop ? 'X11; Linux x86_64' : 'Linux; Android 11; moto g power (2022)'
+  const purpose = contact ? '+mailto:' + contact : 'user-requested site audit'
+  return (
+    `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version}` +
+    (desktop ? '' : ' Mobile') +
+    ` Safari/537.36 CrawlFoundry/0.1 (${purpose})`
+  )
+}
+
 export type LabRunnerOptions = {
   executable: string
   resolve?: Resolve
@@ -819,17 +829,7 @@ export class LabBrowserRunner {
       }
     }
     const desktop = input.profile === desktopLabProfile
-    const agent =
-      (desktop
-        ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' +
-          session.productVersion +
-          ' Safari/537.36'
-        : 'Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' +
-          session.productVersion +
-          ' Mobile Safari/537.36') +
-      ' CrawlFoundry/0.1 (' +
-      (input.contact ? '+mailto:' + input.contact : 'owner-initiated site audit') +
-      ')'
+    const agent = labAgent(session.productVersion, desktop, input.contact)
     const result = await measurePage(
       session.cdp,
       url.origin,

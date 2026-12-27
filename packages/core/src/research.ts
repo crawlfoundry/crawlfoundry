@@ -2,7 +2,7 @@ import type { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { nextOffset, pageRows, sorted, type Gap } from '@crawlfoundry/contracts/keyword-answer'
 import { type CandidateSort, DiscoverySource } from '@crawlfoundry/contracts/keyword-discovery'
-import { Intent, normalize } from '@crawlfoundry/contracts/keywords'
+import { Intent, metricDetails, normalize } from '@crawlfoundry/contracts/keywords'
 import {
   askedModels,
   CompareRunsQuery,
@@ -266,6 +266,7 @@ export function storedFigures(
         cpc: value?.cpc ?? null,
         competition: value?.competition ?? null,
         intent: value?.intent ?? null,
+        ...metricDetails(value),
         trend: value?.trend ?? [],
         measuredAt: value ? hit.at : null,
         withheld: !value && held.has(fold(phrase)),

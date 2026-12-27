@@ -9,28 +9,22 @@ import {
   type ModelPolicy,
 } from '@crawlfoundry/contracts/agents'
 import { Button, ChoiceCard, Dialog, Field, Notice, TextArea } from '@crawlfoundry/ui'
-import { errorLabel } from './api.ts'
-import { OwnLimit } from './team-spending-request.tsx'
-import { usePage, useSessionPage } from './context.ts'
+import { usePage } from './context.ts'
+import { AgentProblem } from './agent-problem.tsx'
+import { AgentStateNotice, useAgentState } from './agent-state.tsx'
 import { useCommand } from './evidence.tsx'
-import { Missing, useAgentCommands } from './action-api.ts'
+import { useAgentCommands } from './action-api.ts'
 import { newAgent, type NewAgent } from './agents-draft.ts'
-import { agentName, agentRole, euro, providerLabel, rightLabel, rights } from './agents-labels.ts'
+import {
+  agentName,
+  agentRole,
+  displayName,
+  euro,
+  providerLabel,
+  rightLabel,
+  rights,
+} from './agents-labels.ts'
 import { useBinned } from './trash-api.ts'
-
-export function AgentProblem({ error }: { error: unknown }) {
-  const { t } = useSessionPage()
-  if (error === undefined) return null
-  return (
-    <OwnLimit error={error}>
-      <Notice
-        tone={error instanceof Missing ? 'amber' : 'red'}
-        alert
-        title={t(error instanceof Missing ? 'acNotReady' : errorLabel(error))}
-      />
-    </OwnLimit>
-  )
-}
 
 export function configureOf(agent: AgentRow): ConfigureAgent {
   return {
@@ -46,10 +40,6 @@ export function configureOf(agent: AgentRow): ConfigureAgent {
     model: agent.model,
     revision: agent.revision,
   }
-}
-
-export function displayName(t: ReturnType<typeof usePage>['t'], agent: Pick<AgentRow, 'name' | 'type'>) {
-  return agent.name ?? t(agentName[agent.type])
 }
 
 function Actions({ busy, close, children }: { busy: boolean; close: () => void; children: ReactNode }) {
@@ -120,19 +110,7 @@ export function AddAgent({
     !!type &&
     (!!add || cents !== null) &&
     (!custom || (named.length >= agentLimits.nameMin && named.length <= agentLimits.nameMax))
-  const fixed = view.models.find((model) => model.available)
-  // The strategist needs one fixed model. It takes the first available one.
-  const model: ModelPolicy | undefined =
-    type === 'strategist'
-      ? fixed && {
-          policy: 'fixed',
-          fixedModel: {
-            provider: fixed.provider,
-            model: fixed.model,
-            ...(fixed.connectionId ? { connectionId: fixed.connectionId } : {}),
-          },
-        }
-      : { policy: 'auto' }
+  const model: ModelPolicy = { policy: 'auto' }
   const option = (value: AgentType) => (
     <ChoiceCard
       key={value}
@@ -160,7 +138,7 @@ export function AddAgent({
             close()
             return
           }
-          if (!model || cents === null) return
+          if (cents === null) return
           command.run(
             () =>
               commands.configure({
@@ -212,15 +190,9 @@ export function AddAgent({
           />
         )}
         {type && !add && <BudgetField value={budget} change={setBudget} />}
-        {type === 'strategist' && !add && !fixed && <Notice tone="amber" title={t('agNeedsModel')} />}
         <AgentProblem error={command.error} />
         <Actions busy={command.busy} close={close}>
-          <Button
-            type="submit"
-            variant="primary"
-            icon="plus"
-            disabled={!valid || (!add && !model) || command.busy}
-          >
+          <Button type="submit" variant="primary" icon="plus" disabled={!valid || command.busy}>
             {t('agAdd')}
           </Button>
         </Actions>
@@ -238,7 +210,7 @@ export function ModelDialog({
   view: AgentsView
   close: () => void
 }) {
-  const { t } = usePage()
+  const { t, site, openSite } = usePage()
   const commands = useAgentCommands()
   const command = useCommand('model-' + agent.agentId)
   const current =
@@ -247,6 +219,33 @@ export function ModelDialog({
       : agent.model.fixedModel.provider + '/' + agent.model.fixedModel.model
   const [value, choose] = useState(current)
   const strategist = agent.type === 'strategist'
+  const { state } = useAgentState()
+  const here = view.environment.kind === 'crawlfoundry'
+  if (view.channel === 'selfhost')
+    return (
+      <Dialog
+        title={t('agModelOf', { agent: displayName(t, agent) })}
+        closeLabel={t('close')}
+        close={close}
+      >
+        <div className="stack">
+          {here ? (
+            // Without a list there is nothing to choose from. The state says why.
+            <AgentStateNotice state={state ?? { reason: 'catalog_missing' }} />
+          ) : (
+            <Notice
+              tone="blue"
+              title={t('amPlace')}
+              action={
+                <Button onClick={() => openSite(site, '/action', { action: 'einrichtung' })}>
+                  {t('agChangeTeam')}
+                </Button>
+              }
+            />
+          )}
+        </div>
+      </Dialog>
+    )
   const save = () => {
     const picked = view.models.find((model) => model.provider + '/' + model.model === value)
     const policy: ModelPolicy | undefined =
@@ -269,20 +268,19 @@ export function ModelDialog({
       close={() => !command.busy && close()}
     >
       <div className="stack">
-        <p className="sub">{t(strategist ? 'agModelStrategist' : 'agModelHint')}</p>
+        {!strategist && <p className="sub">{t('agModelHint')}</p>}
         <fieldset className="ac-models">
           <legend className="sr">{t('agModel')}</legend>
-          {!strategist && (
-            <ChoiceCard
-              name="model"
-              title={t('agAutoRecommended')}
-              description={t('agAutoHint')}
-              checked={value === 'auto'}
-              change={() => choose('auto')}
-            />
-          )}
-          {view.models.map((model) =>
-            model.available ? (
+          <ChoiceCard
+            name="model"
+            title={t('agAutoRecommended')}
+            description={t(strategist ? 'agModelStrategist' : 'agAutoHint')}
+            checked={value === 'auto'}
+            change={() => choose('auto')}
+          />
+          {view.models
+            .filter((model) => model.available)
+            .map((model) => (
               <ChoiceCard
                 key={model.provider + model.model}
                 name="model"
@@ -291,16 +289,11 @@ export function ModelDialog({
                 checked={value === model.provider + '/' + model.model}
                 change={() => choose(model.provider + '/' + model.model)}
               />
-            ) : (
-              <div key={model.provider + model.model} className="choice-card off" aria-disabled="true">
-                <span className="choice-card-text">
-                  <strong>{model.label}</strong>
-                  <span className="sub">{t('agNotConnected')}</span>
-                </span>
-              </div>
-            ),
-          )}
+            ))}
         </fieldset>
+        {view.models.some((model) => model.available === null) && (
+          <p className="sub">{t('agAvailabilityUnknown')}</p>
+        )}
         <p className="sub">{t('agModelFoot')}</p>
         <AgentProblem error={command.error} />
         <Actions busy={command.busy} close={close}>

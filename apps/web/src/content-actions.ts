@@ -1,6 +1,7 @@
 import type { UrlId } from '@crawlfoundry/contracts/access'
-import type { Opportunity, StepAction } from '@crawlfoundry/contracts/agent/content'
+import type { Opportunity } from '@crawlfoundry/contracts/agent/content'
 import type { TaskCreated } from '@crawlfoundry/contracts/task-work'
+import { RequestError } from './api.ts'
 import { announce } from './closure-api.ts'
 import { useContentApi, useContentChanged } from './content-api.ts'
 import { usePage } from './context.ts'
@@ -60,18 +61,45 @@ export function useContentActions() {
   return {
     command,
     decide,
-    // One task for each page, one after the other. The same steps stay the same task.
-    plan: (pages: { pageId: UrlId; actions?: StepAction[] }[], done?: () => void) =>
+    planMany: (rows: Opportunity[], done: (failed: Opportunity[]) => void) =>
       command.run(
         async () => {
+          const failed: Opportunity[] = []
           const tasks: TaskCreated[] = []
-          for (const page of pages) tasks.push(await api.stepTask(page))
-          return tasks
+          let skipped = 0
+          for (const row of rows) {
+            if (!row.pageId || !row.next) {
+              skipped++
+              continue
+            }
+            try {
+              tasks.push(await api.stepTask({ pageId: row.pageId }))
+            } catch (error) {
+              if (error instanceof RequestError && error.code === 'conflict') skipped++
+              else failed.push(row)
+            }
+          }
+          return { tasks, skipped, failed }
         },
-        (tasks) => {
-          done?.()
-          told(tasks)
+        ({ tasks, skipped, failed }) => {
+          done(failed)
+          const created = tasks.filter((task) => task.status === 'created').length
+          if (created === rows.length) return told(tasks)
+          announce({
+            text: t('coTaskSummary', {
+              created,
+              existing: tasks.length - created,
+              skipped,
+              failed: failed.length,
+            }),
+            ...(tasks.length && { act: { text: t('coShow'), run: () => openSite(site, '/action') } }),
+          })
         },
+      ),
+    plan: (pageId: UrlId) =>
+      command.run(
+        () => api.stepTask({ pageId }),
+        (task) => told([task]),
       ),
   }
 }

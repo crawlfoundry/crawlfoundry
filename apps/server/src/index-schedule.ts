@@ -36,21 +36,33 @@ export function indexSchedule(
   signal: AbortSignal,
   failed: (error: unknown) => void,
 ) {
-  const ready = options.connectionKey && options.providers?.external && options.providers.google
-  const stop = ready ? background(watch.work, { side: 4, every: 5000 }, signal, failed) : undefined
+  const ready = options.connectionKey && options.providers?.external
+  const stop = ready
+    ? background(
+        (signal) => (options.providers?.google ? watch.work(signal) : Promise.resolve(false)),
+        { side: 4, every: 5000 },
+        signal,
+        failed,
+      )
+    : undefined
   return { close: async () => void (await stop?.()) }
 }
 // Bing once a day and the loading times of Chrome users once a week, one website after the other.
 // The operator can store the keys while the server runs, so the services look for them each time.
 export function webmasterSchedule(
-  { bing, speed }: { bing: Pick<BingService, 'work'>; speed: Pick<SpeedService, 'work'> },
+  {
+    bing,
+    speed,
+    release,
+  }: { bing: Pick<BingService, 'work'>; speed: Pick<SpeedService, 'work'>; release: Work },
   options: Options,
   signal: AbortSignal,
   failed: (error: unknown) => void,
 ) {
-  const ready = options.connectionKey && options.providers?.external
-  const stops = ready
-    ? [bing, speed].map(({ work }) => background(work, { side: 1, every: 30000 }, signal, failed))
+  // Without outside connections the release only clears stored access that has expired.
+  const lanes = options.providers?.external ? [bing.work, speed.work, release] : [release]
+  const stops = options.connectionKey
+    ? lanes.map((work) => background(work, { side: 1, every: 30000 }, signal, failed))
     : []
   return { close: async () => void (await Promise.all(stops.map((stop) => stop()))) }
 }

@@ -128,19 +128,22 @@ export function usePrice(
     queryFn: ({ signal }) => api.preview(run?.number ?? 0, request ?? { kind: 'metrics' }, signal),
     enabled: !!run && run.state === 'ready' && !!request,
     retry: false,
+    refetchInterval: (query) => (query.state.data?.blocked === 'pending' ? 10000 : false),
     staleTime: 8 * 60000,
   })
-  return { ...query, data: query.isError || query.isFetching ? undefined : query.data }
+  const pending = query.data?.blocked === 'pending'
+  return { ...query, data: query.isError || (query.isFetching && !pending) ? undefined : query.data }
 }
 // The highest competitor price before a domain is chosen. Creates no offer.
 export function useCompetitorPrice(
   { api, scope }: Discovery,
   run: RunSummary | undefined,
   enabled: boolean,
+  gapOnly = false,
 ) {
   return useQuery({
-    queryKey: [...scope, 'competitor-price', run?.number],
-    queryFn: ({ signal }) => api.price(run?.number ?? 0, { kind: 'competitor' }, signal),
+    queryKey: [...scope, 'competitor-price', run?.number, run?.candidates, run?.hidden, gapOnly],
+    queryFn: ({ signal }) => api.price(run?.number ?? 0, { kind: 'competitor', gapOnly }, signal),
     enabled: !!run && run.state === 'ready' && enabled,
     retry: false,
     staleTime: 8 * 60000,

@@ -1,6 +1,7 @@
 # Isolating the app's OpenRouter key does not start a scheduler.
 services:
   app:
+    volumes: [agent-catalog:/run/cf-catalog]
     environment:
       CF_AGENT_KEY_MODE: isolated
   agent:
@@ -21,6 +22,7 @@ services:
       CF_EPOCH: ${CF_EPOCH:?}
       CF_SERVICE_MODE: ${CF_SERVICE_MODE:-selfhost}
       CF_DB_HOST: postgres
+    volumes: [agent-catalog:/run/cf-catalog:ro]
     secrets: [agent, agent-key]
     networks: [state, agent-outbound]
     depends_on:
@@ -37,6 +39,8 @@ services:
 secrets:
   agent: { file: ./secrets/agent }
   agent-key: { file: ./secrets/agent-key }
+volumes:
+  agent-catalog:
 networks:
   agent-outbound:
     driver: bridge

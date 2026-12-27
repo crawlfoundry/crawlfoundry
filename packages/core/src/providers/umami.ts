@@ -196,8 +196,13 @@ export function umami(auth: Account, send: Transport) {
     try {
       site = await request(query, Site)
     } catch (e) {
-      if (!managed || !create || !(e instanceof ProviderResponse) || ![401, 403, 404].includes(e.status))
-        throw e
+      if (!(e instanceof ProviderResponse) || ![401, 403, 404].includes(e.status)) throw e
+      if (!managed) {
+        // Umami refuses a deleted website like a wrong key. Its own list tells them apart.
+        const known = await sites().catch(() => undefined)
+        throw known && !known.some((item) => item.id === id) ? new ProviderError('mismatch') : e
+      }
+      if (!create) throw e
       const created = await request('/websites', Site, { id, domain, name: domain.slice(0, 100) })
       if (created.id !== id || created.domain !== domain) throw new ProviderError('mismatch')
       site = await request(query, Site)

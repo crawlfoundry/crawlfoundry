@@ -143,6 +143,16 @@ function positionBucket(position: number | null) {
 
 const share = (part: number, whole: number) => (whole ? Math.round((part / whole) * 10000) / 100 : 0)
 
+function elementChanges(day: number, now: bigint, before: bigint) {
+  return SerpType.options.flatMap((type, i) => {
+    const bit = 1n << BigInt(i)
+    if (!((now ^ before) & bit)) return []
+    return [
+      { day: rankings.isoDay(day), type, change: now & bit ? ('added' as const) : ('removed' as const) },
+    ]
+  })
+}
+
 type Overview = Awaited<ReturnType<typeof rankingDepth.serpOverview>>
 // Elements of the result pages with their share. The rankings page and reports show the same ones.
 export function serpFeatures(data: Overview) {
@@ -470,7 +480,15 @@ export function depthQueries(query: Query) {
           unknown: data.unknown,
           ownAiCitations: data.own_ai,
           ownSnippets: data.own_snippets,
+          keywords: data.keywords,
+          changed: data.changed,
           changes: data.changes,
+          added: data.added,
+          latest: data.latest
+            .flatMap(([id, phrase, day, now, before]) =>
+              elementChanges(day, now, before).map((event) => ({ id, phrase, ...event })),
+            )
+            .slice(0, 8),
           features: serpFeatures(data),
         }
       })
@@ -487,12 +505,7 @@ export function depthQueries(query: Query) {
         const span = new Map<string, { start: bigint; end: bigint }>()
         for (const [keyword, day, now, before] of data.changes) {
           const list = changes.get(keyword) ?? []
-          SerpType.options.forEach((type, i) => {
-            const was = (before >> BigInt(i)) & 1n
-            const is = (now >> BigInt(i)) & 1n
-            if (was !== is && list.length < 50)
-              list.push({ day: rankings.isoDay(day), type, change: is ? 'added' : 'removed' })
-          })
+          if (list.length < 50) list.push(...elementChanges(day, now, before).slice(0, 50 - list.length))
           changes.set(keyword, list)
           // Changes arrive newest first: the first sets the end, the last the start.
           const net = span.get(keyword)

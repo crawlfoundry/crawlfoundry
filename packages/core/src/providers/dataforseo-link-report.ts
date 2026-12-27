@@ -94,10 +94,11 @@ const metrics = z.object({
   referring_domains_nofollow: count.nullish(),
   referring_pages: count.nullish(),
 })
+const attributes = z.object({ nofollow: count.nullish() })
 const live = metrics.extend({
   first_seen: date.nullish(),
   broken_backlinks: count.nullish(),
-  referring_links_attributes: z.object({ nofollow: count.nullish() }).nullish(),
+  referring_links_attributes: attributes.nullish(),
 })
 const groups = z.record(z.string(), count).nullish()
 const spamScore = z.int().min(0).max(100).nullish().catch(null)
@@ -105,7 +106,7 @@ const summary = live.extend({
   broken_pages: count.nullish(),
   referring_links_tld: groups,
   referring_links_platform_types: groups,
-  referring_links_attributes: groups,
+  referring_links_attributes: attributes.catchall(count).nullish(),
   referring_links_types: groups.catch(null),
   referring_links_semantic_locations: groups.catch(null),
   referring_links_countries: groups.catch(null),
@@ -151,7 +152,13 @@ const list = z.object({
 // The supplier counts nofollow links and domains apart from the totals. On small
 // domains a nofollow count can exceed its total. Such a count is unknown, never a reason
 // to drop the whole paid report.
-function values(row: z.infer<typeof live>, given = row.referring_links_attributes?.nofollow) {
+function values(
+  row: z.infer<typeof live>,
+  given: number | null | undefined = row.referring_links_attributes &&
+  row.referring_links_attributes.nofollow === undefined
+    ? 0
+    : row.referring_links_attributes?.nofollow,
+) {
   const nofollow = given != null && given <= row.backlinks ? given : null
   const nofollowDomains =
     row.referring_domains_nofollow != null &&
@@ -190,13 +197,12 @@ export function readLinkReport(
     return { report, total, partial: partial || rows.length < total }
   }
   // The ten largest named groups. Unnamed or cut groups mark the report partial.
-  function distribution(raw: Record<string, number>) {
-    const entries = Object.entries(raw).filter(([name]) => name !== '' && name.length <= 64)
+  function distribution(raw: Record<string, number | null | undefined>) {
+    const entries = Object.entries(raw).flatMap(([name, count]) =>
+      name !== '' && name.length <= 64 && count != null ? [{ name, count }] : [],
+    )
     partial ||= entries.length >= 10 || Object.keys(raw).length > entries.length
-    return entries
-      .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 10)
-      .map(([name, count]) => ({ name, count }))
+    return entries.toSorted((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 10)
   }
   if (type === 'linkTotals') {
     const row = summary.parse(value)

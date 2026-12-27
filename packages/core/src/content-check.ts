@@ -40,8 +40,8 @@ const names = {
   ctLinks: { check: 'link_texts', limit: null },
 } as const satisfies Record<string, { check: Check; limit: number | null }>
 
-async function confirmed(tx: Tx, s: Scope) {
-  const rows = await optional(tx, s, 'knowledge', (part) => knowledge.facts(part, s))
+async function confirmed(tx: Tx, s: Scope, keyword: string) {
+  const rows = await optional(tx, s, 'knowledge', (part) => knowledge.facts(part, s, 100, keyword))
   if (!rows) return undefined
   let brand: string | undefined
   const facts = rows.value.flatMap(({ id, title, updatedAt, body }): Fact[] => {
@@ -64,7 +64,7 @@ function assess(
     const locale = language ?? ((await content.place(tx, s)).language === 'de' ? 'de' : 'en')
     const result = assessText(text, title, keyword, locale)
     const blocks = textBlocks(text)
-    const known = await confirmed(tx, s)
+    const known = await confirmed(tx, s, keyword)
     const checks: TextCheck[] = []
     const unmeasured: Check[] = []
     for (const { label, value, pass } of result.checks) {

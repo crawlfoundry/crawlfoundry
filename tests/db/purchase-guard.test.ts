@@ -2,14 +2,19 @@
 // orders. How real orders reach the balance is covered by the wallet-*.test.ts files,
 // single approvals of keyword orders by cloud-metrics*.test.ts.
 import assert from 'node:assert/strict'
+import { releaseTexts } from './connect-link-fixture.ts'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import type { Client } from 'pg'
+import type { KeywordQuote, Measurement } from '@crawlfoundry/contracts/keyword-orders'
+import { importKeywords, keyword, keywordOrderService } from '@crawlfoundry/core'
+import { confirmation } from '../keyword-orders.ts'
 import { VisibilityProvider } from '@crawlfoundry/contracts/visibility'
 import { routedModels } from '../../packages/core/src/providers/visibility-models.ts'
 import { supplierOf } from '../../packages/core/src/visibility-terms.ts'
 import {
+  limitConnect,
   purchaseProducts,
   revokeAgreement,
   setPurchaseChannel,
@@ -31,8 +36,122 @@ async function insert(db: Client, table: string, row: Record<string, unknown>) {
   )
 }
 
+const connectTerms: Pick<SupplierAgreement, 'channel' | 'uses'> = {
+  channel: 'connect',
+  uses: ['connect', 'wallet', 'app', 'export'],
+}
+
+async function connectTexts({ cash, org, owner, epoch, profile }: Cloud, now: number) {
+  await releaseTexts(cash)
+  await cash.query(
+    "SELECT set_config('cf.epoch',$1,true),set_config('cf.policy',policy,true) FROM app.installation",
+    [epoch],
+  )
+  await limitConnect(cash, 100, 'operator')
+  await setPurchaseChannel(cash, {
+    channel: 'connect',
+    supplier: 'openrouter',
+    open: true,
+    by: 'operator',
+  })
+  const grant = randomUUID()
+  await cash.query(
+    `INSERT INTO billing.connect_grant(id,side,organization_id,approver,incarnation,epoch,installation,
+       key_hash,price_version,issued_at,redeemed_at,term,monthly_limit,label,origin,peer_epoch)
+     SELECT $1,'cloud',organization_id,user_id,incarnation,$2,gen_random_uuid(),$3,2,$4,$4,2,100,
+       'Test','https://site.example',gen_random_uuid()
+     FROM app.membership WHERE organization_id=$5 AND user_id=$6`,
+    [grant, epoch, digest, now, org, owner.subject],
+  )
+  // Both sales reserve the same product. Only the part names the kind of text.
+  const sale = async (path: 'text/brief' | 'text/review') => {
+    const id = randomUUID()
+    await insert(cash, 'billing.connect_sale', {
+      id,
+      grant_id: grant,
+      operation_id: randomUUID(),
+      fingerprint: fingerprint(id),
+      maximum: 10,
+      exposure: 8,
+      sent_at: now,
+      touched_at: now,
+      state: 'sent',
+      product: 'text',
+      supplier: 'openrouter',
+      account_hash: profile,
+      offer: { externalUsd: '0.08' },
+    })
+    await cash.query(
+      `INSERT INTO billing.connect_part(sale_id,n,request_hash,path,tags,maximum_usd,state,sent_at,review_at)
+       VALUES($1,1,$2,$3,'{}',0.08,'sent',$4,$5)`,
+      [id, fingerprint(path), path, now, now + 240000],
+    )
+    return id
+  }
+  return { brief: await sale('text/brief'), review: await sale('text/review') }
+}
+
+// Both the offer and the reservation require the authenticated application session.
+async function keywordPurchases(cloud: Cloud) {
+  const { app, owner, a, rates, cash, epoch } = cloud
+  const service = keywordOrderService(app, rates)
+  const { ids } = await importKeywords(service.db, owner, a, {
+    market: 'DE',
+    language: 'de',
+    device: 'mobile',
+    engine: 'google',
+    location: null,
+    source: 'manual',
+    list: null,
+    maximumCents: 0,
+    tracked: true,
+    entries: ['garden', 'orchard', 'flower', 'tree'].map((phrase) => ({ phrase, topic: null })),
+  })
+  const quotes = new Map<string, KeywordQuote>()
+  const quote = async (kind: Measurement) => {
+    const id = ids[quotes.size]!
+    const version = (await keyword(service.db, owner, a, id)).entry.version
+    const offer = await service.quote(owner, a, {
+      kind,
+      depth: kind === 'metrics' ? null : 10,
+      targets: [{ id, version }],
+      fresh: true,
+    })
+    assert.ok(offer.maximumCents > 0)
+    quotes.set(offer.id, offer)
+    return offer.id
+  }
+  const agreement = await cloud.agree({ products: ['keywordMetrics', 'organic'] })
+  const metrics = await quote('metrics')
+  const serp = await quote('serp')
+  const tracking = await quote('tracking')
+  assert.ok(await revokeAgreement(cash, epoch, agreement))
+
+  // Roll back the reservation and its queue entry together, just like the ledger probes.
+  const rollback = new Error('Rollback keyword reservation')
+  const reserve = async (id: string) => {
+    const offer = quotes.get(id)
+    assert.ok(offer)
+    try {
+      await app.write(owner, async (tx, queue) => {
+        const orders = keywordOrderService({ ...app, write: (_, run) => run(tx, queue) }, rates)
+        const order = await orders.admit(owner, a, randomUUID(), confirmation(offer))
+        assert.equal(order.state, 'queued')
+        throw rollback
+      })
+    } catch (error) {
+      if (error === rollback) return true
+      assert.equal((error as { code?: string }).code, 'forbidden')
+      return false
+    }
+    assert.fail('Reservation committed')
+  }
+  return { metrics, serp, tracking, quote, reserve, quotes }
+}
+
 // One order of every kind that reserves money, with the one product it buys.
-async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }: Cloud) {
+async function everyOrder(cloud: Cloud, keywords: Keywords) {
+  const { cash, org, a, owner, epoch, profile, rates, scope } = cloud
   const now = Date.now()
   const actor = owner.subject
   const place = { workspace_id: a, organization_id: org, customer_id: scope.customer }
@@ -54,11 +173,6 @@ async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }:
     const id = randomUUID()
     const row = { ...order, id, organization_id, kind, purchase_key: fingerprint(id), plan: {} }
     await insert(cash, 'jobs.market_order', row)
-    return id
-  }
-  const keyword = async (kind: string) => {
-    const id = randomUUID()
-    await insert(cash, 'jobs.keyword_order', { ...order, id, exposure: 1, plan: { quote: { kind } } })
     return id
   }
   const run = randomUUID()
@@ -316,12 +430,13 @@ async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }:
     ordered: 1,
     plan: { simulated: false },
   })
-  const orders: [source: string, id: string, product: (typeof purchaseProducts)[number]][] = [
+  const texts = await connectTexts(cloud, now)
+  const orders: [source: string, id: string, product: Product][] = [
     ['market', await market('domainSnapshot'), 'domainSnapshot'],
     ['market', await market('marketLinks'), 'marketLinks'],
-    ['keyword', await keyword('metrics'), 'keywordMetrics'],
-    ['keyword', await keyword('serp'), 'organic'],
-    ['keyword', await keyword('tracking'), 'organic'],
+    ['keyword', keywords.metrics, 'keywordMetrics'],
+    ['keyword', keywords.serp, 'organic'],
+    ['keyword', keywords.tracking, 'organic'],
     ['discovery', await discovery('metrics'), 'keywordDiscovery'],
     ['discovery', await discovery('search_trends'), 'keywordDiscovery'],
     ['discovery', await discovery('target_check', ['bulkTraffic']), 'domainSnapshot'],
@@ -338,14 +453,57 @@ async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }:
     ['visibility', appBatch, 'visibility_app'],
     ['agent', await work(null), 'agent'],
     ['local_volume', volume, 'localKeywordMetrics'],
+    ['connect', texts.brief, 'text'],
+    ['connect', texts.review, 'text'],
   ]
-  return { orders, market, keyword, discovery, answer, exploration, approvedWork }
+  return { orders, market, discovery, answer, exploration, approvedWork }
 }
 
-async function fixture(resources: AsyncDisposableStack) {
+type Product = (typeof purchaseProducts)[number]
+function termsFor(product: Product): Partial<SupplierAgreement> {
+  return {
+    products: [product],
+    ...(['agent', 'visibility', 'text'].includes(product) && { supplier: 'openrouter' as const }),
+    ...(product === 'text' && connectTerms),
+  }
+}
+
+type Keywords = Awaited<ReturnType<typeof keywordPurchases>>
+
+// Admission locks the website. Run it before the other rows hold foreign key locks on it.
+async function keywordChecks(cloud: Cloud, keywords: Keywords) {
+  const { cash, epoch } = cloud
+  const allowed = async () => {
+    const ids = new Set<string>()
+    for (const id of keywords.quotes.keys()) if (await keywords.reserve(id)) ids.add(id)
+    return ids
+  }
+  const results = new Map<Product | undefined, Set<string>>()
+  results.set(undefined, await allowed())
+  for (const product of purchaseProducts) {
+    const id = await cloud.agree(termsFor(product))
+    results.set(product, await allowed())
+    assert.ok(await revokeAgreement(cash, epoch, id))
+  }
+  // A follow-up order for the same product and account, after the first one ended.
+  const agreement = await cloud.agree(termsFor('keywordMetrics'))
+  assert.equal(await keywords.reserve(keywords.metrics), true)
+  await cash.query(
+    "UPDATE jobs.keyword_order SET state='completed',settled_at=$2,charged=0 WHERE id=$1",
+    [keywords.metrics, Date.now()],
+  )
+  assert.equal(await keywords.reserve(await keywords.quote('metrics')), true)
+  assert.ok(await revokeAgreement(cash, epoch, agreement))
+  return results
+}
+
+async function fixture(resources: AsyncDisposableStack, inspect?: typeof keywordChecks) {
   const cloud = await agreedCloud(resources)
   const { cash, org, owner, epoch, sell } = cloud
-  // Everything stays in one transaction, so the deferred checks of complete
+  await sell(true)
+  const keywords = await keywordPurchases(cloud)
+  const checked = await inspect?.(cloud, keywords)
+  // The remaining rows stay in one transaction, so the deferred checks of complete
   // orders and postings never run on these minimal rows.
   await cash.query('BEGIN')
   resources.defer(async () => {
@@ -379,10 +537,9 @@ async function fixture(resources: AsyncDisposableStack) {
         return false
       }
     })
-  // One agreement for these products. OpenRouter sells agent work and AI answers, DataForSEO the rest.
+  // One agreement for these products.
   const during = (override: Partial<SupplierAgreement>, work: (id: string) => Promise<void>) =>
     attempt(async () => work(await cloud.agree(override)))
-  await sell(true)
   await setPurchaseChannel(cash, {
     channel: 'cloud',
     supplier: 'openrouter',
@@ -390,16 +547,24 @@ async function fixture(resources: AsyncDisposableStack) {
     by: 'operator',
   })
   const revoke = (id: string) => revokeAgreement(cash, epoch, id)
-  return { cloud, attempt, reserve, during, revoke, ...(await everyOrder(cloud)) }
+  return { cloud, attempt, reserve, during, revoke, checked, ...(await everyOrder(cloud, keywords)) }
 }
 
 await test('a reservation needs an agreement for exactly the product its order buys', async () => {
   await using resources = new AsyncDisposableStack()
-  const { cloud, reserve, during, revoke, orders, market, keyword, discovery } = await fixture(resources)
+  const { cloud, reserve, during, revoke, orders, market, discovery, checked } = await fixture(
+    resources,
+    keywordChecks,
+  )
   const { sell, foreignOrg } = cloud
-  const allowed = async () => {
+  assert.ok(checked)
+  const allowed = async (product?: Product) => {
     const open: string[] = []
-    for (const [source, id] of orders) if (await reserve(source, id)) open.push(id)
+    const admitted = checked.get(product)
+    assert.ok(admitted)
+    for (const [source, id] of orders) {
+      if (source === 'keyword' ? admitted.has(id) : await reserve(source, id)) open.push(id)
+    }
     return open
   }
   const buying = (product: string) => orders.filter((o) => o[2] === product).map((o) => o[1])
@@ -408,16 +573,22 @@ await test('a reservation needs an agreement for exactly the product its order b
   // Our own servers need no supplier.
   assert.equal(await reserve('audit', randomUUID()), true)
   for (const product of purchaseProducts)
-    await during(
-      {
-        products: [product],
-        ...(['agent', 'visibility'].includes(product) && { supplier: 'openrouter' }),
-      },
-      async () => {
-        assert.notEqual(buying(product).length, 0, product)
-        assert.deepEqual(await allowed(), buying(product), product)
-      },
-    )
+    await during(termsFor(product), async () => {
+      assert.notEqual(buying(product).length, 0, product)
+      assert.deepEqual(await allowed(product), buying(product), product)
+    })
+
+  const text = { ...connectTerms, products: ['text' as const], supplier: 'openrouter' as const }
+  const refused = async () => {
+    for (const id of buying('text')) assert.equal(await reserve('connect', id), false)
+  }
+  await during({ ...text, products: ['agent'] }, refused)
+  await during({ ...text, supplier: 'dataforseo' }, refused)
+  await during({ ...text, accountHash: fingerprint(randomUUID()) }, refused)
+  await during(text, async (id) => {
+    assert.ok(await revoke(id))
+    await refused()
+  })
 
   const snapshot = buying('domainSnapshot')[0]!
   const only = { products: ['domainSnapshot' as const] }
@@ -458,16 +629,6 @@ await test('a reservation needs an agreement for exactly the product its order b
   await during({ products: ['domainSnapshot', 'marketLinks'] }, async () =>
     assert.equal(await reserve('discovery', both), true),
   )
-  // A follow-up order for the same product and account, after the first one ended.
-  await during({ products: ['keywordMetrics'] }, async () => {
-    const first = buying('keywordMetrics')[0]!
-    assert.equal(await reserve('keyword', first), true)
-    await cloud.cash.query(
-      "UPDATE jobs.keyword_order SET state='completed',settled_at=$2,charged=0 WHERE id=$1",
-      [first, Date.now()],
-    )
-    assert.equal(await reserve('keyword', await keyword('metrics')), true)
-  })
 })
 
 await test('every source of the ledger is known and an unknown one is refused', async () => {
@@ -650,7 +811,9 @@ await test('each service mode sells through its own channel', async () => {
   // The own account pays there. An order must still exist.
   for (const mode of ['selfhost', 'connect-local'])
     await inMode(mode, async () => {
-      for (const [source, id] of orders) assert.equal(await reserve(source, id), true, mode + source)
+      // Only a seller with an agreement may reserve a Connect sale.
+      for (const [source, id] of orders)
+        assert.equal(await reserve(source, id), source !== 'connect', mode + source)
       assert.equal(await reserve('audit', randomUUID()), true)
       assert.equal(await reserve('market', randomUUID()), false)
       assert.equal(await reserve('unknown', randomUUID()), false)

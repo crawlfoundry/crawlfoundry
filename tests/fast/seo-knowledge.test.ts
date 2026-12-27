@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { RuleHint, TextCheck } from '@crawlfoundry/contracts/agent/content'
-import {
-  checkRules,
-  findRules,
-  findSkills,
-  rulesForChecks,
-} from '../../apps/server/src/seo-knowledge.ts'
+import { checkRules } from '@crawlfoundry/core/capabilities/seo-knowledge'
+import { knowledge } from '../../apps/server/src/seo-knowledge.ts'
+
+const { findRules, findSkills, rulesForChecks } = knowledge
 
 await test('rules are found by words, topic and tier, the best proven first', () => {
   const all = findRules({})

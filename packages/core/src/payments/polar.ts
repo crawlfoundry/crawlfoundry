@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { ProviderError } from '../fault.ts'
 import { asJson, ProviderResponse, result, type Transport } from '../providers/provider-http.ts'
-import type { Account, Order, PaymentProvider, Snapshot } from './provider.ts'
+import { failure, outcome, refundFailure, type ReadRight } from './provider.ts'
+import type { Account, Inspection, Order, PaymentProvider, Snapshot } from './provider.ts'
 import { bodyDigest, openStandard } from './webhook.ts'
 
 // Polar sells to the customer: it sets the tax, takes the money and writes the
@@ -11,7 +12,15 @@ export const hosts = { live: 'https://api.polar.sh', test: 'https://sandbox-api.
 const id = z.uuid()
 const instant = z.iso.datetime({ offset: true }).transform((value) => Date.parse(value))
 const cents = z.int().nonnegative()
-const Organization = z.object({ id, status: z.string() })
+const Organization = z.object({
+  id,
+  status: z.string(),
+  default_presentment_currency: z
+    .string()
+    .regex(/^[a-z]{3}$/i)
+    .toLowerCase()
+    .optional(),
+})
 const Product = z.object({
   id,
   organization_id: id,
@@ -70,20 +79,40 @@ const request = 'crawl_foundry_refund'
 const missing = (error: unknown) => error instanceof ProviderResponse && error.status === 404
 const refusedInput = (error: unknown) => error instanceof ProviderResponse && error.status === 422
 
+export const polarLists = ['checkouts', 'orders', 'refunds', 'disputes'] as const
+const MarkedProduct = Product.extend({ metadata: z.record(z.string(), z.unknown()).nullish() })
+const EndpointSecret = z.object({ secret: z.string().nullish() })
+const Endpoint = EndpointSecret.extend({
+  id,
+  url: z.string(),
+  format: z.string(),
+  events: z.array(z.string()),
+  enabled: z.boolean(),
+})
+const Choice = Product.extend({ name: z.string() })
+// Foreign text: one line without control or direction characters.
+const plain = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Z}]+/gu, ' ').trim()
 export function polar(transport: Transport): PaymentProvider {
   const call = <T>(
-    account: Pick<Account, 'mode' | 'secret'>,
+    account: Pick<Account, 'mode' | 'secret' | 'signal'>,
     path: string,
     schema: { parse: (value: unknown) => T },
     body?: unknown,
+    method?: 'PATCH',
   ) => {
     const json = body === undefined ? undefined : asJson(body)
     return result(
       transport,
       {
         url: hosts[account.mode] + path,
+        signal: account.signal,
         ...(json && { body: json.body }),
-        headers: { ...json?.headers, authorization: 'Bearer ' + account.secret },
+        ...(method && { method }),
+        headers: {
+          ...json?.headers,
+          authorization: 'Bearer ' + account.secret,
+          'polar-version': '2026-10',
+        },
       },
       schema,
     )
@@ -98,6 +127,82 @@ export function polar(transport: Transport): PaymentProvider {
     }
     throw new ProviderError('invalid')
   }
+  const ensureProduct: NonNullable<PaymentProvider['ensureProduct']> = async (
+    account,
+    name,
+    currency,
+  ) => {
+    let writing = false
+    try {
+      const query = new URLSearchParams({
+        organization_id: account.reference,
+        is_archived: 'false',
+        is_recurring: 'false',
+      })
+      const all = await every(account, '/v1/products/?' + query.toString(), MarkedProduct)
+      const ours = (p: z.infer<typeof MarkedProduct>) =>
+        p.organization_id === account.reference &&
+        !p.is_archived &&
+        !p.is_recurring &&
+        p.metadata?.crawl_foundry_product === account.id
+      const found = all.find(ours)
+      if (found) return { value: found.id, reason: null }
+      if (!currency) throw new ProviderError('invalid')
+      // Only the catalog needs the default currency. Every checkout overrides the price in EUR.
+      const currencies = currency === 'eur' ? ['eur'] : ['eur', currency]
+      writing = true
+      const made = await call(account, '/v1/products/', MarkedProduct, {
+        name,
+        prices: currencies.map((price_currency) => ({
+          amount_type: 'fixed',
+          price_amount: 1000,
+          price_currency,
+        })),
+        recurring_interval: null,
+        metadata: { crawl_foundry_product: account.id },
+      })
+      if (!ours(made)) throw new ProviderError('invalid')
+      return { value: made.id, reason: null }
+    } catch (error) {
+      return {
+        value: null,
+        reason: failure(error, writing ? 'missing_products_write' : 'missing_products_read'),
+      }
+    }
+  }
+  const ensureHook: PaymentProvider['ensureHook'] = async (account, url, events) => {
+    const path = '/v1/webhooks/endpoints'
+    let writing = false
+    try {
+      const all = await every(account, path + '?organization_id=' + account.reference, Endpoint)
+      writing = true
+      const found = all.find((item) => item.url === url)
+      const required = [...new Set([...(found?.events ?? []), ...events])]
+      const settings = { format: 'raw', events: required }
+      const hook = found
+        ? await call(account, path + '/' + found.id, Endpoint, { ...settings, enabled: true }, 'PATCH')
+        : await call(account, path, Endpoint, { url, ...settings })
+      if (
+        (found && hook.id !== found.id) ||
+        hook.url !== url ||
+        !hook.enabled ||
+        hook.format !== 'raw' ||
+        !required.every((event) => hook.events.includes(event))
+      )
+        throw new ProviderError('invalid')
+      // Polar reveals the secret only on creation and reset.
+      const { secret } = found
+        ? await call(account, path + '/' + hook.id + '/secret', EndpointSecret, undefined, 'PATCH')
+        : hook
+      if (!secret || !/^[!-~]{8,1024}$/.test(secret)) throw new ProviderError('invalid')
+      return { value: secret, reason: null }
+    } catch (error) {
+      return {
+        value: null,
+        reason: failure(error, writing ? 'missing_webhooks_write' : 'missing_webhooks_read'),
+      }
+    }
+  }
   const refunds = async (account: Account, order: string) =>
     (await every(account, '/v1/refunds/?order_id=' + order, Refund)).sort(
       (a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1),
@@ -106,6 +211,14 @@ export function polar(transport: Transport): PaymentProvider {
     (await refunds(account, id.parse(order))).some((r) =>
       requestIds.some((asked) => r.metadata?.[request] === asked),
     )
+  // Whether nothing is left to return, for example after a refund by hand.
+  async function spent(account: Account, payment: string) {
+    const order = await call(account, '/v1/orders/' + id.parse(payment), PolarOrder)
+    const live = (await refunds(account, order.id)).filter(
+      (r) => r.status === 'succeeded' || r.status === 'pending',
+    )
+    return live.reduce((sum, r) => sum + r.amount, 0) >= order.net_amount
+  }
 
   function form(account: Account, order: Order, details: boolean) {
     const { buyer } = order
@@ -144,31 +257,79 @@ export function polar(transport: Transport): PaymentProvider {
       }),
     }
   }
+  const organizations = (account: Pick<Account, 'mode' | 'secret'>) =>
+    call(account, '/v1/organizations/?limit=2', page(Organization))
+  const inspect: PaymentProvider['inspect'] = async (account) => {
+    let right: ReadRight = 'missing_organizations_read'
+    try {
+      const { items } = await organizations(account)
+      const reference = items[0]?.id
+      if (items.length !== 1 || !reference || (account.reference && account.reference !== reference))
+        return { reason: 'wrong_organization', reference: null, products: [] }
+      for (const list of polarLists) {
+        right = `missing_${list}_read`
+        await call(account, `/v1/${list}/?limit=1`, z.object({ items: z.array(z.unknown()) }))
+      }
+      right = 'missing_products_read'
+      const choices = async (reason?: 'product_archived' | 'product_not_found'): Promise<Inspection> => {
+        const query = new URLSearchParams({
+          organization_id: reference,
+          is_archived: 'false',
+          is_recurring: 'false',
+          limit: '50',
+        })
+        const found = await call(account, '/v1/products/?' + query.toString(), page(Choice))
+        const products = found.items
+          .filter(
+            (p) =>
+              p.organization_id === reference &&
+              p.id !== account.product?.toLowerCase() &&
+              !p.is_archived &&
+              !p.is_recurring,
+          )
+          .slice(0, 50)
+          .map(({ id, name }) => ({ id, name: plain(name) || id }))
+        if (products.some((p) => p.name.includes(account.secret))) throw new ProviderError('invalid')
+        return {
+          reference,
+          defaultCurrency: items[0]!.default_presentment_currency,
+          reason: reason ?? (products.length ? 'product_required' : 'no_products'),
+          products: products.map(({ id, name }) => ({ id, name: [...name].slice(0, 200).join('') })),
+        }
+      }
+      if (!account.product) return await choices()
+      const product = await call(account, '/v1/products/' + account.product, Product).catch(
+        (error: unknown) => {
+          if (missing(error)) return null
+          throw error
+        },
+      )
+      const reason =
+        !product || product.id !== account.product.toLowerCase()
+          ? 'product_not_found'
+          : product.organization_id !== reference
+            ? 'wrong_organization'
+            : product.is_archived
+              ? 'product_archived'
+              : product.is_recurring
+                ? 'product_subscription'
+                : null
+      if (reason === 'product_not_found' || reason === 'product_archived') return await choices(reason)
+      return { reference, reason, products: [] }
+    } catch (error) {
+      return { reason: failure(error, right), reference: null, products: [] }
+    }
+  }
   return {
     async identify(account) {
-      const { items } = await call(account, '/v1/organizations/?limit=2', page(Organization))
-      // An organization token sees exactly one. A personal token could act elsewhere.
+      const { items } = await organizations(account)
       if (items.length !== 1) throw new ProviderError('invalid')
       return items[0]!.id
     },
-    async probe(account) {
-      try {
-        const { items } = await call(account, '/v1/organizations/?limit=2', page(Organization))
-        if (items.length !== 1 || items[0]!.id !== account.reference || !account.product)
-          return 'invalid'
-        const product = await call(account, '/v1/products/' + account.product, Product)
-        if (product.organization_id !== account.reference || product.is_recurring || product.is_archived)
-          return 'invalid'
-        // Every right the later reads need, so a missing one shows up here.
-        for (const list of ['checkouts', 'orders', 'refunds', 'disputes'])
-          await call(account, `/v1/${list}/?limit=1`, z.object({ items: z.array(z.unknown()) }))
-        return 'ok'
-      } catch (error) {
-        if (!(error instanceof ProviderError)) throw error
-        if (error instanceof ProviderResponse && [401, 403].includes(error.status)) return 'auth'
-        return error.issue === 'access' ? 'auth' : error.issue === 'invalid' ? 'invalid' : 'unavailable'
-      }
-    },
+    inspect,
+    ensureProduct,
+    ensureHook,
+    probe: async (account) => outcome((await inspect(account)).reason),
     async open(account, order) {
       if (!account.product) throw new ProviderError('setup')
       const start = (details: boolean) =>
@@ -309,14 +470,23 @@ export function polar(transport: Transport): PaymentProvider {
       // Polar documents no idempotency key. The marker finds an earlier attempt
       // whose answer was lost, and claim_delivery leaves minutes between two attempts.
       if (await refunded(account, paymentId, [requestId])) return 'found'
-      await call(account, '/v1/refunds/', Refund, {
-        order_id: paymentId,
-        reason: 'customer_request',
-        amount: netCents,
-        revoke_benefits: false,
-        metadata: { [request]: requestId },
-      })
-      return 'found'
+      try {
+        await call(account, '/v1/refunds/', Refund, {
+          order_id: paymentId,
+          reason: 'customer_request',
+          amount: netCents,
+          revoke_benefits: false,
+          metadata: { [request]: requestId },
+        })
+        return 'created'
+      } catch (error) {
+        const refusal = refundFailure(error)
+        // Polar uses 403 for both, a missing right and an order without a rest.
+        return refusal === 'missing_refunds_write' &&
+          (await spent(account, paymentId).catch(() => false))
+          ? 'refused'
+          : refusal
+      }
     },
     async document(account, paymentId) {
       const path = `/v1/orders/${id.parse(paymentId)}/invoice`

@@ -1,3 +1,4 @@
+import type { AgentStartReason } from '@crawlfoundry/contracts/reasons'
 import { z } from 'zod'
 import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { canWork } from '@crawlfoundry/contracts/organization'
@@ -32,8 +33,10 @@ import * as starts from './agent-starts.ts'
 import { moduleCommand } from './modules.ts'
 import { organizationReach } from './organizations.ts'
 import { computerBlock, computerState } from './computer-state.ts'
-import { deskModels } from './agent-model-catalog.ts'
-import { connectModels, platformAvailability } from './providers/agent-models.ts'
+import { acceptedBy, modelOptions, modelBlock, orderModel } from './agent-model-catalog.ts'
+import type { ReadPlatformCatalog } from '@crawlfoundry/contracts/agent-model-catalog'
+import { grantOf, platformDesk, publishCatalog, readOffer } from './platform-catalog.ts'
+import { fallbackConnectModels, platformAvailability } from './providers/agent-models.ts'
 import type { AiProfile, ProviderHub } from './provider-settings.ts'
 
 // Agents of an organization (ADR 0012, decisions 11 to 14). SQL checks the role again
@@ -86,21 +89,44 @@ async function reached(tx: Tx, actor: Principal, raw: OrganizationId) {
   await organizationReach(tx, actor, id)
   return id
 }
+// Capabilities use the same installation as the browser.
+const readers = new WeakMap<Database, ReadPlatformCatalog>()
+export function offerAgentCatalog(db: Database, read: ReadPlatformCatalog) {
+  readers.set(db, read)
+}
+
 // The team as programs read it, without the offers of the installation.
 export function agentTeam(db: Database, actor: Principal, id: OrganizationId) {
   return db.read(actor, async (tx) => {
     const org = await reached(tx, actor, id)
-    const records = await agents.overview(tx, org)
-    const schedule = await starts.agentSchedule(tx, org)
-    const desk = await agentModels.view(tx, org)
-    const chosen = desk?.selection.policy === 'chosen' ? desk.selection.models : null
-    const offered = desk
-      ? desk.catalog.models.filter(
+    return {
+      ...(await agents.overview(tx, org)),
+      schedule: await starts.agentSchedule(tx, org),
+    }
+  })
+}
+// The models it may use. Only this question reaches the relay.
+export async function teamModels(db: Database, actor: Principal, id: OrganizationId) {
+  return (await teamModelList(db, actor, id)).items
+}
+export async function teamModelList(db: Database, actor: Principal, id: OrganizationId) {
+  const desk = await db.read(actor, async (tx) => agentModels.source(tx, await reached(tx, actor, id)))
+  if (desk && 'connectGrant' in desk) {
+    const { models, checkedAt } = await relayModelsFor(desk, readers.get(db), true)
+    return { checkedAt, items: models.map(({ model, label }) => ({ model, name: label })) }
+  }
+  const chosen = desk?.selection.policy === 'chosen' ? desk.selection.models : null
+  if (desk)
+    return {
+      checkedAt: desk.catalog.fetchedAt,
+      items: desk.catalog.models
+        .filter(
           ({ model }) => !desk.rules.blocked.includes(model) && (!chosen || chosen.includes(model)),
         )
-      : platformAvailability().map(({ model, label }) => ({ model, name: label }))
-    return { ...records, schedule, models: offered.map(({ model, name }) => ({ model, name })) }
-  })
+        .map(({ model, name }) => ({ model, name })),
+    }
+  const available = (db.serviceMode ?? 'selfhost') === 'selfhost' ? [] : platformAvailability()
+  return { checkedAt: null, items: available.map(({ model, label }) => ({ model, name: label })) }
 }
 
 export function agentRows(
@@ -110,10 +136,13 @@ export function agentRows(
   entry?: AiProfile,
   // The earliest planned start per agent, once a person confirmed a schedule.
   planned?: ReadonlyMap<AgentId, number>,
-  models = platformAvailability(records.environment.kind === 'crawlfoundry' ? entry : undefined),
+  models: AgentsView['models'] = channel === 'selfhost'
+    ? []
+    : platformAvailability(records.environment.kind === 'crawlfoundry' ? entry : undefined),
 ): AgentsView {
   return AgentsView.parse({
     organizationId: records.organizationId,
+    ...(records.siteCaps.length > 0 && { siteCaps: records.siteCaps }),
     channel,
     canManage: records.canManage,
     environment: records.environment,
@@ -125,18 +154,63 @@ export function agentRows(
   })
 }
 
+function listedModels(
+  desk: NonNullable<Awaited<ReturnType<typeof agentModels.view>>>,
+  eurPerUsd: string,
+  channel: InstallationChannel,
+  available: boolean | null,
+  preferred: string | null,
+) {
+  const sale = { rules: desk.rules, eurPerUsd, channel }
+  const stored = acceptedBy(desk.selection)
+  return modelOptions(desk.catalog, sale, desk.used, desk.selection)
+    .filter(
+      (o) =>
+        o.state === 'offered' &&
+        (channel === 'selfhost' ||
+          desk.selection.policy === 'auto' ||
+          desk.selection.models.includes(o.model)) &&
+        (channel === 'selfhost' || o.storage.kind === 'none' || stored.includes(o.model)),
+    )
+    .sort((a, b) => Number(b.model === preferred) - Number(a.model === preferred))
+    .map(({ model, name }) => ({ provider: 'crawlfoundry' as const, model, label: name, available }))
+}
+
+type Source = Awaited<ReturnType<typeof agentModels.source>>
+type Remote = Extract<Source, { connectGrant: unknown }>
+// Nothing is offered without a connection. An older relay sells the built-in models.
+async function relayModelsFor(
+  desk: Remote,
+  read: ReadPlatformCatalog | undefined,
+  available: boolean | null,
+  waitMs?: number,
+) {
+  if (!grantOf(desk)) return { checkedAt: null, models: [] }
+  const offer = await readOffer(read, grantOf(desk), waitMs)
+  if (!offer) return { checkedAt: null, models: fallbackConnectModels.map((m) => ({ ...m, available })) }
+  const { eurPerUsd, defaultModel } = offer
+  return {
+    checkedAt: offer.fetchedAt,
+    models: listedModels(platformDesk(desk, offer), eurPerUsd, 'connect', available, defaultModel),
+  }
+}
+
+// The team stays on screen when the relay is slow or silent, only without its models.
+const viewWaitMs = 3000
 export async function agentsView(
   db: Database,
   actor: Principal,
   id: OrganizationId,
   hub: Pick<ProviderHub, 'refresh' | 'profile'>,
+  read?: ReadPlatformCatalog,
 ) {
   session(actor)
   const mode = db.serviceMode ?? 'selfhost'
   const channel = mode === 'connect-local' || mode === 'connect-cloud' ? 'connect' : mode
   await hub.refresh()
   const entry = hub.profile().ai.openrouter
-  return db.read(actor, async (tx) => {
+  type Page = { view: AgentsView; desk?: Source; available?: boolean | null }
+  const page = await db.read(actor, async (tx): Promise<Page> => {
     const org = await team(tx, actor, id)
     const records = await agents.overview(tx, org)
     const now = Date.now()
@@ -146,41 +220,83 @@ export async function agentsView(
       if (nextStartAt) planned.set(agentId, Math.min(nextStartAt, planned.get(agentId) ?? Infinity))
     const next = schedule.active ? planned : undefined
     // Models follow the selected source, never a silent fallback to another one.
-    const { source } = await agents.readiness(tx, org)
+    const { source, place } = await agents.readiness(tx, org)
     if (source.kind === 'connect') {
       const open = source.options.some((o) => o.kind === 'connect' && !o.blockedBy.length)
-      return {
-        ...agentRows(records, now, 'connect', undefined, next),
-        ...(open && records.environment.kind === 'crawlfoundry' && { models: connectModels }),
-      }
+      const available = open && records.environment.kind === 'crawlfoundry' && place.keyReady
+      const view = agentRows(records, now, 'connect', undefined, next, [])
+      return { view, available, desk: await agentModels.source(tx, org) }
     }
     const ready = entry?.agentReady && (await agents.modelsReady(tx, org, entry.grantId, entry.version))
     const desk = entry && (await agentModels.view(tx, org))
-    if (!desk) return agentRows(records, now, channel, ready ? entry : undefined, next)
-    const listed = deskModels(desk, { eurPerUsd: entry.settings.eurPerUsd, channel })
-    const own = ready && records.environment.kind === 'crawlfoundry'
-    return agentRows(
-      records,
-      now,
-      channel,
-      undefined,
-      next,
-      listed.map((m) => ({ ...m, available: !!own })),
-    )
+    if (!entry || !desk)
+      return { view: agentRows(records, now, channel, ready ? entry : undefined, next) }
+    const rate = entry.settings.eurPerUsd
+    const available = !!ready && records.environment.kind === 'crawlfoundry'
+    const preferred =
+      channel === 'cloud' ? publishCatalog(desk.catalog, rate, channel, desk.rules).defaultModel : null
+    const listed = listedModels(desk, rate, channel, available, preferred)
+    return { view: agentRows(records, now, channel, undefined, next, listed) }
   })
+  const { view, desk, available = false } = page
+  if (!desk || !('connectGrant' in desk)) return view
+  const { models } = await relayModelsFor(desk, read, available, viewWaitMs).catch((error: unknown) => {
+    if (error instanceof Fault) return { models: [] }
+    throw error
+  })
+  return { ...view, models }
 }
 
 // Whether an agent can work right now, with the first thing to fix. A block of
 // an option that is not selected never blocks the organization.
 async function readiness(tx: Tx, org: OrganizationId, subscription: boolean): Promise<AgentReadiness> {
-  const facts = await agents.readiness(tx, org)
+  const denied = await agents.accessReason(tx, org)
+  if (denied && ['installation_disabled', 'installation_paused', 'module_disabled'].includes(denied))
+    throw new Fault('forbidden', { reason: denied })
+  const { modelRate, ...facts } = await agents.readiness(tx, org)
+  if (
+    facts.place.kind === 'crawlfoundry' &&
+    modelRate &&
+    facts.checks?.length &&
+    !facts.source.options.find((item) => item.kind === 'own_key')?.blockedBy.length
+  ) {
+    const desk = await agentModels.view(tx, org)
+    const { agents: team } = await agents.overview(tx, org)
+    const sale = { channel: 'selfhost' as const, eurPerUsd: modelRate }
+    for (const check of facts.checks) {
+      if (check.reason) continue
+      const member = team.find((agent) => agent.agentId === check.agentId)
+      if (!member || !desk) {
+        check.reason = member ? 'catalog_missing' : 'no_match'
+        continue
+      }
+      const { role, agentId, model: policy } = member
+      const picked = orderModel({ desk, sale, role, agentId, policy, assignment: null })
+      if (typeof picked === 'string') check.reason = modelBlock(desk, sale, policy, role, picked)
+    }
+  }
   // An own external client is known there. The connected computer reports itself.
-  if (facts.place.kind !== 'own_computer' || facts.place.state === 'running') return ready(facts)
+  if (facts.place.kind !== 'own_computer') return ready(facts)
   const { computer } = await computers.view(tx, org)
   if (!computer) return ready(facts)
-  const block = computerBlock(computerState(computer, subscription, Date.now()))
+  const status = computerState(computer, subscription, Date.now())
+  const block = computerBlock(status)
   const state = block === 'device_lost' ? ('silent' as const) : ('running' as const)
-  return ready({ ...facts, place: { ...facts.place, lastSeenAt: computer.lastSeenAt, state } }, block)
+  return ready(
+    {
+      ...facts,
+      reason: facts.reason ?? (status === 'loading' ? 'device_loading' : null),
+      place: { ...facts.place, lastSeenAt: computer.lastSeenAt, state },
+    },
+    block,
+  )
+}
+export function sourceReason(
+  kind: agents.Readiness['source']['kind'],
+  block?: agents.Readiness['source']['options'][number]['blockedBy'][number],
+): AgentStartReason | null {
+  if (block === 'not_released') return kind === 'cloud' ? 'cloud_unreleased' : 'connect_unreleased'
+  return block ?? null
 }
 function ready(
   facts: agents.Readiness,
@@ -197,15 +313,24 @@ function ready(
     ? [device]
     : state !== 'running'
       ? [waiting[state]]
-      : own && selected?.kind === 'own_key' && !selected.blockedBy.includes('key_missing') && !keyReady
+      : own &&
+          keyReady === false &&
+          ((selected?.kind === 'own_key' && !selected.blockedBy.includes('key_missing')) ||
+            (selected?.kind === 'connect' && selected.ready))
         ? ['service_key']
         : []
   const placed = !blockedBy.length
+  const teamBlock = facts.checks?.every((check) => check.reason) ? facts.checks[0]?.reason : null
+  const reason =
+    facts.reason ??
+    (own ? sourceReason(facts.source.kind, selected?.blockedBy[0]) : null) ??
+    (blockedBy[0] === 'device_lost' ? 'device_silent' : (blockedBy[0] ?? teamBlock ?? null))
   return AgentReadiness.parse({
     ...facts,
     source: { ...facts.source, options },
     place: { ...place, state, ready: placed, blockedBy },
-    ready: placed && (!own || !!selected?.ready),
+    reason,
+    ready: !reason && placed && (!own || !!selected?.ready),
   })
 }
 export function agentReadiness(
@@ -259,10 +384,16 @@ function settled(change: agents.AgentChange): AgentResult {
   return AgentResult.parse(change)
 }
 
-export function configureAgent(db: Database, actor: Principal, id: OrganizationId, raw: ConfigureAgent) {
+export function configureAgent(
+  db: Database,
+  actor: Principal,
+  id: OrganizationId,
+  raw: ConfigureAgent,
+  pause = false,
+) {
   const input = ConfigureAgent.parse(raw)
   return db.write(actor, async (tx) =>
-    settled(await agents.configureAgent(tx, await reached(tx, actor, id), input)),
+    settled(await agents.configureAgent(tx, await reached(tx, actor, id), input, pause)),
   )
 }
 
@@ -288,19 +419,24 @@ export function setAgentState(
     if (!agent) throw new Fault('not_found')
     if (agent.revision !== input.revision) throw new Fault('conflict')
     return settled(
-      await agents.configureAgent(tx, org, {
-        agentId: agent.agentId,
-        type: agent.type,
-        workspaceId: agent.workspaceId,
-        name: agent.name,
-        instructions: agent.instructions,
-        workTypes: agent.workTypes,
-        pace: agent.pace,
-        state: input.state,
-        budgetCents: agent.budgetCents,
-        model: agent.model,
-        revision: agent.revision,
-      }),
+      await agents.configureAgent(
+        tx,
+        org,
+        {
+          agentId: agent.agentId,
+          type: agent.type,
+          workspaceId: agent.workspaceId,
+          name: agent.name,
+          instructions: agent.instructions,
+          workTypes: agent.workTypes,
+          pace: agent.pace,
+          state: input.state,
+          budgetCents: agent.budgetCents,
+          model: agent.model,
+          revision: agent.revision,
+        },
+        input.state === 'paused',
+      ),
     )
   })
 }

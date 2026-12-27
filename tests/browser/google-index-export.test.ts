@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { googleFixture } from '../google.ts'
+import { googled } from './guide.ts'
 import { product } from './product.ts'
 import { periodPicker } from './period.ts'
 
 await test('changing periods discards a failed or pending index history export without losing the URL filter', async () => {
   const { providers, url, calls } = googleFixture()
   await using p = await product(providers, () => 'fixture-gsc')
-  const { page, site, click, accept, visible } = p
+  const { page, site, click, visible } = p
   await page.goto(site.origin + '/#/uebersicht?tab=google&site=' + site.fixture.a)
-  await click('Search Console verbinden')
-  await accept('Mit Google anmelden')
-  await accept('Verbinden')
+  await googled(page)
   await visible('rosen pflegen')
   await page.getByLabel('Öffentliche URLs, eine pro Zeile').fill(url + '\n' + url + '/rot')
   await page.getByRole('checkbox', { name: 'Im Prüfverlauf dieser Website speichern' }).check()

@@ -5,6 +5,7 @@ import { checkServerIdentity, rootCertificates } from 'node:tls'
 import type { Transform } from 'node:stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 import {
+  HttpsOrigin,
   ImageType,
   imagePreviewBytes,
   pageHtmlBytes,
@@ -46,14 +47,12 @@ export type Send = (
   // Rule set 13. The desktop version of a page. Every other request is mobile.
   device?: 'desktop',
 ) => Promise<Reply>
-// Rule set 13. The crawler asks like a smartphone, as Google indexes pages mobile
-// first, and names itself and the operator's contact. It never claims to be Googlebot,
-// so robots.txt groups for Googlebot and bot checks for Google's addresses stay apart.
+// Rule set 13. Identify the crawler on both device profiles, never as Googlebot.
 const chrome = 'Chrome/131.0.0.0'
 export function crawlerAgent(contact?: string, device?: 'desktop') {
   const self =
     '(compatible; CrawlFoundry/0.1; ' +
-    (contact ? '+mailto:' + contact : 'owner-initiated site audit') +
+    (contact ? '+mailto:' + contact : 'user-requested site audit') +
     ')'
   return device === 'desktop'
     ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
@@ -496,7 +495,8 @@ export const pinnedRequest: Send = (target, address, policy, signal, contact, re
           ? {
               servername: target.hostname,
               rejectUnauthorized: true,
-              ...(contact ? { ca: [...rootCertificates], minVersion: 'TLSv1.2' as const } : {}),
+              ...(!HttpsOrigin.safeParse(target.origin).success && { ca: [...rootCertificates] }),
+              minVersion: 'TLSv1.2' as const,
               checkServerIdentity: (
                 _host: string,
                 certificate: Parameters<typeof checkServerIdentity>[1],

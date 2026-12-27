@@ -24,6 +24,7 @@ export type LinkOverviewQuery = z.input<typeof LinkOverviewQuery>
 // The overview of the backlinks page without its map of single domains, its list of linked
 // addresses and its course. The strongest and the newest domains stand for the map.
 const Shown = z.strictObject({
+  broken: count.nullable().optional(),
   domain: WebsiteDomain,
   authority: score.nullable(),
   links: count,

@@ -18,14 +18,20 @@ export function bingCallback(
       )
         throw new Fault('invalid_request')
       const person = await signedIn(c.req.raw.headers)
-      const { site, outcome } = await bing.finish(person, args.get('state') ?? '', args.get('code'))
+      const { site, outcome, reason } = await bing.finish(
+        person,
+        args.get('state') ?? '',
+        args.get('code'),
+        args.get('error'),
+      )
       // The first figures arrive while the person is already back. A failure is stored.
       if (outcome === 'connected') void bing.refresh(person, site).catch(() => undefined)
       const { sitePaths, workspacePath } = addresses
-      const query = '?' + new URLSearchParams({ bing: outcome }).toString()
-      return c.redirect(await workspacePath(db, person, site, sitePaths.connections + query), 303)
+      const target = addresses.signInReturn(sitePaths.connections, 'bing', outcome, reason)
+      return c.redirect(await workspacePath(db, person, site, target), 303)
     } catch (error) {
-      if (c.req.header('sec-fetch-mode') === 'navigate') return c.redirect('/?bing=failed', 303)
+      if (c.req.header('sec-fetch-mode') === 'navigate')
+        return c.redirect(addresses.signInReturn(addresses.appPaths.dashboard(), 'bing', 'failed'), 303)
       throw error
     }
   })

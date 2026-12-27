@@ -8,7 +8,7 @@ import { metrics, range } from './analytics-labels.ts'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
-import { comparison, measuredWindow } from './monitor-report-data.ts'
+import { comparison, deliveredWindow } from './monitor-report-data.ts'
 import { Difference } from './monitor-report-trends.tsx'
 import { MeasurementHistory } from './measurement-history.tsx'
 import { BesideDetail } from './search-beside-detail.tsx'
@@ -256,12 +256,12 @@ export function SearchDetail({
           {row.query && row.page && <bdi>{row.page}</bdi>}
           {!beside && (
             <div className="sub">
-              {t('msCurrent')} · {range(t, locale, measuredWindow(data.current))}
+              {t('msCurrent')} · {range(t, locale, deliveredWindow(data.current))}
             </div>
           )}
           {!beside && prior && (
             <div className="sub">
-              {t('msPrevious')} · {range(t, locale, prior.period)}
+              {t('msPrevious')} · {range(t, locale, deliveredWindow(prior))}
             </div>
           )}
         </div>

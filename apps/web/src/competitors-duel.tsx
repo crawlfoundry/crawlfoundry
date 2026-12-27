@@ -21,6 +21,7 @@ import {
   FetchButton,
   latestOf,
   usePriceText,
+  useGapSummary,
   useSpan,
   type Shared,
 } from './competitors-parts.tsx'
@@ -40,6 +41,8 @@ import {
 
 // Two domains of the pool against each other. The pair lives in the address and
 // the own website always stands on the left.
+const fieldLimit = 600
+
 export function Duel({ shared, a, b }: { shared: Shared; a: string; b: string }) {
   const { t, search, go, path } = usePage()
   const span = useSpan()
@@ -52,8 +55,9 @@ export function Duel({ shared, a, b }: { shared: Shared; a: string; b: string })
   const B = valid ? shared.sides[ib]! : undefined
   const lines: Line[] = valid
     ? [
+        ...shared.renewals,
         ...shared.marketLines.filter(
-          (l) => l.module === 'history' && (l.domain === a || l.domain === b),
+          (l) => !shared.stored(l) && l.module === 'history' && (l.domain === a || l.domain === b),
         ),
         ...[a, b].flatMap((domain) =>
           missing(shared.figures.get(domain), ['linkTotals', 'pages']).map((module) => ({
@@ -61,8 +65,9 @@ export function Duel({ shared, a, b }: { shared: Shared; a: string; b: string })
             module,
           })),
         ),
-        ...(shared.gaps.has(b) ? [] : [{ domain: a, module: 'linkGap' as const, rival: b }]),
-        ...(shared.keywordGaps.has(b) ? [] : [{ domain: a, module: 'gap' as const, rival: b }]),
+        ...(['gap', 'linkGap'] as const)
+          .map((module) => ({ domain: a, module, rival: b }))
+          .filter((l) => !shared.stored(l)),
       ]
     : []
   const price = usePriceText(shared, lines)
@@ -242,10 +247,11 @@ function DuelBody({
   // Keywords of both: the own measurement and the keyword gap of the market,
   // where B ranks and A does not. Each keyword once, the measurement first.
   const gap = A.host === shared.gapDomain ? shared.keywordGaps.get(B.host) : undefined
+  const gapSummary = useGapSummary(shared)
   const seen = new Set(data.points.map((p) => p.phrase.toLowerCase()))
   const points = [
     ...data.points,
-    ...(gap?.report.rows ?? [])
+    ...(data.points.length < data.total ? [] : (gap?.report.rows ?? []))
       .filter((row) => !seen.has(row.phrase.toLowerCase()))
       .map((row) => ({
         phrase: row.phrase,
@@ -255,9 +261,8 @@ function DuelBody({
         b: row.position,
       })),
   ]
-  const winsA = points.filter((p) => (p.a ?? 999) < (p.b ?? 999)).length
-  const winsB = points.filter((p) => (p.b ?? 999) < (p.a ?? 999)).length
-  const both = points.filter((p) => p.a !== null && p.b !== null)
+  const winsA = data.winsA
+  const winsB = data.winsB + (points.length - data.points.length)
   const beating = points
     .filter((p) => p.b !== null && (p.a ?? 999) > p.b)
     .toSorted((x, y) => (y.volume ?? 0) - (x.volume ?? 0))
@@ -274,7 +279,7 @@ function DuelBody({
       <div className="ca-duel-top">
         <Card
           title={t('caPair')}
-          note={t('caPairNote')}
+          note={t(shared.measured ? 'caPairNote' : 'caOwnNone')}
           tools={
             points.length > 0 && (
               <span className="ca-pair-score">
@@ -304,12 +309,18 @@ function DuelBody({
           <Card
             title={t('caField')}
             note={
-              gap
-                ? t('caFieldGapNote', {
-                    shared: fmt.int(both.length),
-                    gap: fmt.int(points.length - data.points.length),
+              data.points.length < data.total || points.length > fieldLimit
+                ? t('caFieldShown', {
+                    shown: fmt.int(Math.min(points.length, fieldLimit)),
+                    total: fmt.int(data.total + points.length - data.points.length),
+                    shared: fmt.int(data.shared),
                   })
-                : t('caShared', { count: fmt.int(both.length) })
+                : gap
+                  ? t('caFieldGapNote', {
+                      shared: fmt.int(data.shared),
+                      gap: gap.partial ? gapSummary(gap) : fmt.int(points.length - data.points.length),
+                    })
+                  : t('caShared', { count: fmt.int(data.shared) })
             }
             foot={
               <span className="ca-legend">
@@ -320,6 +331,7 @@ function DuelBody({
                   <Mark side={B} /> {t('caLeadTo', { domain: nameB })}
                 </span>
                 <span className="ca-grow" />
+                <span>○ {t('caTied')}</span>
                 <span>{t('caFieldMissing')}</span>
               </span>
             }
@@ -354,7 +366,7 @@ function DuelBody({
         ) : (
           <MarketMirror shared={shared} A={A} B={B} nameA={nameA} nameB={nameB} />
         )}
-        {data.recent.length ? (
+        {data.recent.length && !shared.gapProblem ? (
           <Card
             title={t('caLeads')}
             note={`${nameA} · ${nameB} · ${t('caIn', { span })}`}
@@ -480,7 +492,7 @@ function DuelBody({
                 })}
               </span>
               <span className="ca-grow" />
-              {!gap && A.host === shared.gapDomain && (
+              {!shared.gapProblem && !gap && A.host === shared.gapDomain && (
                 <FetchButton
                   shared={shared}
                   lines={[{ domain: A.host, module: 'gap', rival: B.host }]}
@@ -689,6 +701,8 @@ function DuelGap({
 }) {
   const { t, locale } = usePage()
   const { fmt } = shared
+  const summary = useGapSummary(shared)
+  if (shared.linkProblem) return <Card title={t('caLinkGap')}>{shared.linkProblem}</Card>
   const gap = shared.gaps.get(B.host)
   const rows = (gap?.report.rows ?? [])
     .toSorted((x, y) => (y.rank ?? 0) - (x.rank ?? 0) || y.links - x.links)
@@ -706,7 +720,7 @@ function DuelGap({
         <span className="ca-legend">
           {gap && (
             <span>
-              {t('caLinkGapDuelFoot', { count: fmt.int(gap.report.rows.length), name: nameA })}
+              {gap.partial ? summary(gap) : t('caLinkGapDuelFoot', { count: summary(gap), name: nameA })}
             </span>
           )}
           <span className="ca-grow" />
@@ -777,7 +791,7 @@ function Field({
   // Logarithmic: the first page gets most of the room, a missing side sits on the edge.
   const scale = (v: number | null) =>
     pad + (Math.log(Math.min(v ?? 101, 101)) / Math.log(101)) * (end - pad)
-  const shown = points.slice(0, 600)
+  const shown = points.slice(0, fieldLimit)
   const p = hover === undefined ? undefined : shown[hover]
   return (
     <div className="ca-field">
@@ -802,12 +816,12 @@ function Field({
           </g>
         ))}
         {shown.map((point, i) => {
-          const lead = (point.a ?? 999) < (point.b ?? 999) ? A : B
+          const lead = point.a === point.b ? undefined : (point.a ?? 999) < (point.b ?? 999) ? A : B
           return (
             <g key={point.phrase} onPointerEnter={() => setHover(i)} className="ca-dot">
               <Glyph
-                shape={lead.shape}
-                color={lead.color}
+                shape={lead?.shape ?? 'ring'}
+                color={lead?.color ?? 'currentColor'}
                 x={scale(point.a)}
                 y={scale(point.b)}
                 r={hover === i ? 5.5 : 3.8}

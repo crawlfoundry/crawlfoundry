@@ -22,7 +22,7 @@ import {
   providerHub,
   providerSettingsService,
 } from '@crawlfoundry/core/provider-settings'
-import type { ProviderRequest, Transport } from '@crawlfoundry/core/providers'
+import type { Transport } from '@crawlfoundry/core/providers'
 import type { Principal } from '@crawlfoundry/database'
 import { origin, type Program, type Reply } from '../agent.ts'
 import { metrics } from '../keyword-supplier.ts'
@@ -62,13 +62,12 @@ async function world(resources: AsyncDisposableStack, both = true) {
   const { a, owner } = t.fixture
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   const stub = seRankingStub()
-  const send = (request: ProviderRequest) =>
-    request.url.startsWith('https://api.seranking.com') ? stub.send(request) : Promise.resolve('{}')
   const key = randomBytes(32)
   const hub = providerHub(t.app, key)
-  const settings = providerSettingsService(t.app, key, hub, send)
+  const settings = providerSettingsService(t.app, key, hub, stub.check)
   assert.ok((await settings.save(owner, first)).ok)
   if (both) assert.ok((await settings.save(owner, second)).ok)
+  assert.deepEqual(stub.checks, both ? ['dataforseo', 'seranking'] : ['dataforseo'])
   const scope = (await hub.scopeOf(a)) ?? assert.fail()
   const supplier = hub.supplier(scope) ?? assert.fail()
   const source = (transport: Transport) => keywordSource(supplier, transport) ?? assert.fail()
@@ -216,8 +215,10 @@ await test('one consent for each supplier, off at first and ended by a new key',
   const { secret, ...plain } = second
   const price = { ...plain, version: 1, settings: { ...second.settings, eurPer1000Units: '0.19' } }
   assert.ok((await w.settings.save(w.owner, price)).ok)
+  assert.deepEqual(w.stub.checks, ['dataforseo', 'seranking'])
   assert.deepEqual(await w.consent(), [true, true])
   assert.ok((await w.settings.save(w.owner, { ...second, version: 2, secret: secret + '1' })).ok)
+  assert.deepEqual(w.stub.checks, ['dataforseo', 'seranking', 'seranking'])
   assert.deepEqual(await w.consent(), [true, false])
   // Neither does the other supplier end it, nor does it come back with the account.
   assert.ok((await w.allow('seranking', true, 3)).ok)

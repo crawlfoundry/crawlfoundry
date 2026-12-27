@@ -191,6 +191,19 @@ await test('the measurement of an implemented task', async (suite) => {
     const late = await step(due + 28 * day, 28, 27)
     assert.deepEqual([late.outcome, late.m?.reason], ['not_measurable', 'missing_days'])
     assert.equal(late.m?.failure, null)
+    const pending = await one<object[]>('SELECT data.report_impact($1,$2,$3) AS value', [
+      a,
+      live,
+      live + day,
+    ])
+    assert.partialDeepStrictEqual(pending?.[0], {
+      reason: 'missing_days',
+      days: { before: 28, after: 27 },
+      before: null,
+      after: null,
+      dueAt: due,
+    })
+    assert.doesNotMatch(JSON.stringify(pending), /rosen|packageId|terms|context/)
   })
 
   await suite.test('without a page there is no measurement until a person names one', async () => {

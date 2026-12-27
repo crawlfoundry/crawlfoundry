@@ -617,6 +617,7 @@ await test('purchased discovery metrics become a free imported reading, partial 
     intent: null,
     trend: [{ month: '2026-11-01', volume: 170 }],
     measured_at: Date.parse('2026-12-17T15:47:34Z'),
+    fetched_at: null,
   }
   assert.deepEqual(purchasedReading(row), {
     kind: 'metrics',

@@ -64,6 +64,7 @@ const Raw = z.strictObject({
     .nullable(),
   rival: z
     .strictObject({
+      id: z.uuid(),
       domain: z.string(),
       market: z.string(),
       language: z.string(),
@@ -104,9 +105,12 @@ const Raw = z.strictObject({
       ),
     })
     .nullable(),
-  areas: readings.shape.local,
+  areas: z.union([
+    z.tuple([]),
+    readings.shape.localTotals.unwrap().extend({ rows: readings.shape.local }),
+  ]),
   impact: readings.shape.impact.shape.measurements,
-  work: z.array(Task).max(100),
+  work: z.array(Task).max(5000),
 })
 export type RawReadings = z.infer<typeof Raw>
 

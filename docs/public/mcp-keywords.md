@@ -2,6 +2,8 @@
 
 A [connected program](mcp.md) reads the saved keywords of a website, finds what is worth work and keeps lists, status and notes up to date. Reading and changing cost nothing. For missing figures `keyword_data_preview` names the price before anything is bought.
 
+In `keywords_list`, the `rows` and `details` views can show `serpLinks`, averages for the top ten results. `links` counts links and `domains` referring domains. When available, `follow` counts follow links and `rank` and `domainRank` give page and domain strength on a scale from 0 to 1,000. `additionalIntents` lists other search intents, including `local`. Filters still use the main `intent`. Missing fields mean unknown.
+
 ## Ask like this
 
 - "Which pages should I revise first?"

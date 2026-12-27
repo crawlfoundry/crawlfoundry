@@ -62,3 +62,17 @@ export const ArrangeOverview = z
 export type ArrangeOverview = z.infer<typeof ArrangeOverview>
 export const ArrangedOverview = z.strictObject({ workspaceId: WorkspaceId, hidden: OverviewAreas })
 export type ArrangedOverview = z.infer<typeof ArrangedOverview>
+
+const Selection = z
+  .array(Feature)
+  .max(Feature.options.length)
+  .refine((items) => new Set(items).size === items.length)
+export const ModuleDefaults = z.strictObject({
+  version: Revision.max(2147483647),
+  enabled: Selection,
+  available: Selection,
+})
+export const SetModuleDefaults = ModuleDefaults.omit({ available: true }).extend({
+  applyExisting: z.boolean().optional(),
+})
+export type SetModuleDefaults = z.infer<typeof SetModuleDefaults>

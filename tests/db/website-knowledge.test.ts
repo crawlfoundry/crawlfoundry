@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { StatementKey } from '@crawlfoundry/contracts/website-knowledge'
-import { readNote, saveProfile, startAudit } from '@crawlfoundry/core'
+import { readNote, storeDocument, saveProfile, startAudit } from '@crawlfoundry/core'
 import {
   analysisService,
   analysisStatus,
@@ -32,7 +32,7 @@ await test('profile and notes stay authoritative, a batch needs a person and cur
   assert.ok(before.every((r) => r.id === profile.profile?.id && r.state === 'confirmed'))
   const items = [
     { area: 'offer' as const, text: 'Rosen und Tulpen', page: '/shop', quote: 'Tulpen' },
-    { area: 'locations' as const, text: 'Berlin', page: null, quote: null },
+    { area: 'locations' as const, text: 'Berlin', page: '/alt', quote: 'Berlin' },
   ]
   assert.equal((await proposeStatements(db, owner, a, { items })).added, 2)
   const claims = (await list()).filter((r) => r.state === 'proposed')
@@ -59,6 +59,11 @@ await test('profile and notes stay authoritative, a batch needs a person and cur
   assert.equal((await reviewStatements(db, owner, a, decisions)).changed, 2)
   const after = await list()
   assert.equal(after.find((r) => r.field === 'offer')?.text, 'Tulpen')
+  assert.equal(after.find((r) => r.field === 'offer')?.edit, 'mine')
+  assert.equal(after.find((r) => r.id === place.id)?.edit, null)
+  const shared = await listStatements(db, reader, a, {})
+  assert.equal(shared.items.find((r) => r.field === 'offer')?.edit, 'other')
+  assert.ok(shared.items.every((r) => !('editedBy' in r) && !('edited_by' in r)))
   assert.equal(after.filter((r) => r.state === 'confirmed').length, 3)
   assert.equal(after.find((r) => r.id === place.id)?.state, 'rejected')
   assert.equal((await proposeStatements(db, owner, a, { items: [items[1]!] })).added, 0)
@@ -86,6 +91,28 @@ await test('profile and notes stay authoritative, a batch needs a person and cur
     [['Kein Versand nach Berlin', 'confirmed']],
   )
   assert.equal((await readNote(db, owner, a, taboos[0]!.id)).category, 'rule')
+  const note = taboos[0]!
+  await storeDocument(db, owner, a, {
+    id: note.id,
+    version: note.version,
+    title: 'Versand',
+    maximumCents: 0,
+    body: {
+      kind: 'note',
+      category: 'rule',
+      chamber: 'client',
+      tags: [],
+      reviewed: true,
+      origin: '/aktuell',
+      validUntil: '2021-01-01',
+      content: note.text,
+    },
+  })
+  const expired = await listStatements(db, owner, a, { area: 'taboos' })
+  assert.equal(expired.items[0]?.validUntil, '2021-01-01')
+  assert.equal(expired.counts.find((r) => r.area === 'taboos')?.expired, 1)
+  assert.partialDeepStrictEqual(expired.items[0], { page: '/aktuell', quote: null })
+  assert.ok((await listStatements(db, owner, a, { limit: 3 })).items.every((r) => r.field))
   assert.deepEqual(
     counts.map(({ area, state, count }) => [area, state, count]),
     [

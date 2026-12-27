@@ -5,6 +5,8 @@ import { z } from 'zod'
 import { OrganizationId, type Problem } from '@crawlfoundry/contracts/access'
 import {
   BankTransfer,
+  CheckPaymentAccount,
+  PaymentSetups,
   PaymentAccountResult,
   PaymentBoard,
   PaymentCommand,
@@ -109,6 +111,20 @@ export function paymentRoutes({ actor }: Services, payments: PaymentService) {
   const operator = new Hono()
     .basePath('/api/v1/operator/payments')
     .get('/', async (c) => respond(c, PaymentBoard, await payments.board(await session(c.req.raw)), 200))
+    .get('/setup', async (c) =>
+      respond(c, PaymentSetups, await payments.setup(await session(c.req.raw)), 200),
+    )
+    .post(
+      '/check',
+      validator('json', (raw) => input(CheckPaymentAccount, raw)),
+      async (c) =>
+        respond(
+          c,
+          PaymentAccountResult,
+          await payments.check(await session(c.req.raw), c.req.valid('json')),
+          200,
+        ),
+    )
     .post(
       '/account',
       validator('json', (raw) => input(SavePaymentAccount, raw)),

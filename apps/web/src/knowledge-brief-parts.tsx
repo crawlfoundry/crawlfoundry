@@ -13,7 +13,9 @@ import {
   replaced,
   rowsOf,
   type Row,
+  expired,
   type Suggested,
+  editLabel,
   originOf,
 } from './knowledge-brief-view.ts'
 
@@ -132,7 +134,8 @@ export type Hands = {
   confirm: (row: Row, text?: string) => void
   reject: (row: Row) => void
   reopen: (row: Row) => void
-  write: (row: Row, text: string) => void
+  saving: boolean
+  write: (row: Row, text: string, saved: () => void) => void
   move: (row: Row, area: StatementArea) => void
   // A long text or a long field of the company profile is edited where it has room.
   elsewhere: (row: Row) => void
@@ -173,7 +176,7 @@ export function StatementRow({
 }) {
   const { t } = usePage()
   const source = useSource()
-  const [editing, edit] = useState(false)
+  const [editing, edit] = useState<Row>()
   const { previous } = row
   const named = (label: string) => label + ': ' + (row.title ?? row.text).slice(0, 80)
   const locked = hands.waits(row)
@@ -183,13 +186,11 @@ export function StatementRow({
       <li className={tone}>
         <StatementForm
           label={t('kxEditText')}
-          text={row.text}
-          most={mostOf(row)}
-          cancel={() => edit(false)}
-          save={(text) => {
-            edit(false)
-            hands.write(row, text)
-          }}
+          text={editing.text}
+          most={mostOf(editing)}
+          busy={hands.saving}
+          cancel={() => edit(undefined)}
+          save={(text) => hands.write(editing, text, () => edit(undefined))}
         />
       </li>
     )
@@ -199,6 +200,8 @@ export function StatementRow({
         {row.title && <strong>{row.title}</strong>}
         {previous && <del>{previous.text}</del>}
         <span>{row.text}</span>
+        {row.edit && <small>{t(editLabel(row))}</small>}
+        {expired(row) && <small>{t('kxExpiredEntry')}</small>}
       </Tap>
       <span className="kx-act">
         <span
@@ -227,7 +230,7 @@ export function StatementRow({
             title={t('kxEdit')}
             aria-label={named(t('kxEdit'))}
             disabled={locked}
-            onClick={() => (isLong(row) ? hands.elsewhere(row) : edit(true))}
+            onClick={() => (isLong(row) ? hands.elsewhere(row) : edit(row))}
           />
         )}
         {row.state === 'proposed' && hands.canEdit && (

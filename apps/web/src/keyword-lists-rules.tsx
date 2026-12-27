@@ -1,6 +1,7 @@
 import { useStages } from './keyword-library-stages.ts'
 import { Button, Check, Field, Segments, Select } from '@crawlfoundry/ui'
 import {
+  ClickCurrency,
   Intent,
   ListRules,
   Origin,
@@ -27,6 +28,7 @@ export type DraftCondition = {
   key: number
   field: RuleField
   operator: string
+  currency?: (typeof ClickCurrency.options)[number] | undefined
   text: string
   values: string[]
 }
@@ -63,6 +65,7 @@ export function toDraftRules(rules: ListRules | null | undefined): DraftRules {
       key: nextKey++,
       field: c.field,
       operator: c.operator,
+      currency: 'currency' in c ? c.currency : undefined,
       text: 'value' in c ? (c.field === 'cpc' ? String(c.value / 100) : String(c.value)) : '',
       values: 'values' in c ? [...c.values] : [],
     })),
@@ -75,8 +78,13 @@ export function compileDraftRules(draft: DraftRules): ListRules | null {
     if (choices.has(field)) return { field, operator, values: row.values }
     const text = row.text.trim()
     if (field === 'cpc') {
-      const euros = Number(text.replace(',', '.'))
-      return { field, operator, value: Number.isFinite(euros) && text ? Math.round(euros * 100) : -1 }
+      const amount = Number(text.replace(',', '.'))
+      return {
+        field,
+        operator,
+        ...(row.currency && { currency: row.currency }),
+        value: Number.isFinite(amount) && text ? Math.round(amount * 100) : -1,
+      }
     }
     if (numeric.has(field)) return { field, operator, value: /^\d+$/.test(text) ? Number(text) : -1 }
     return { field, operator, value: text }
@@ -210,10 +218,23 @@ export function RuleBuilder({
               options={operatorsFor(row.field, t)}
               change={(operator) => patchRow(row.key, { ...row, operator })}
             />
+            {!valueless && row.field === 'cpc' && (
+              <Select
+                label={t('kwCurrency')}
+                value={row.currency ?? ''}
+                options={[
+                  { value: '', label: t('klQuickAll') },
+                  ...ClickCurrency.options.map((value) => ({ value, label: value })),
+                ]}
+                change={(currency) =>
+                  patchRow(row.key, { ...row, currency: ClickCurrency.safeParse(currency).data })
+                }
+              />
+            )}
             {!valueless && !picks && (
               <Field
                 type="text"
-                label={row.field === 'cpc' ? t('klRuleEuro') : t('klRuleValue')}
+                label={t('klRuleValue')}
                 value={row.text}
                 disabled={disabled}
                 maxLength={row.field === 'phrase' || row.field === 'topic' ? 180 : 12}

@@ -54,7 +54,9 @@ export const backlinksMessages = {
     'Zielseite · Eingehende Links · Verweisende Websites',
     'Target page · Incoming links · Linking sites',
   ],
-  b3Rows: ['{count} Zeilen', '{count} rows'],
+  b3Rows: ['{count} übernommen', '{count} accepted'],
+  b3Skipped: [' · {count} ausgelassen', ' · {count} skipped'],
+  b3Oversized: ['Größer als 4 MB – {names}', 'Larger than 4 MB – {names}'],
   b3Missing: ['fehlt', 'missing'],
   b3ChooseFile: ['Datei wählen oder hierher ziehen', 'Choose a file or drag it here'],
   b3RemoveFile: ['{name} entfernen', 'Remove {name}'],
@@ -88,6 +90,10 @@ export const backlinksMessages = {
   b3NewDomain: ['Neue Domain', 'New domain'],
   b3Renewed: ['Stand erneuert', 'Data renewed'],
   b3MarkAdded: ['Marke S ergänzt', 'Mark S added'],
+  b3Trashed: [
+    'Prüfe den Papierkorb. Stelle den Import dieses Tages wieder her oder wähle einen anderen Tag.',
+    'Check the trash. Restore the import for this day or choose another day.',
+  ],
   b3PreviewFailed: ['Die Vorschau konnte nicht geladen werden.', 'The preview could not be loaded.'],
   b3ImportNote: [
     'CSV oder ZIP aus der Search Console · Stand {day} · startet keinen Abruf',

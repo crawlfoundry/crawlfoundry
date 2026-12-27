@@ -1,10 +1,10 @@
 import { z } from 'zod'
 import { Cents, Identity } from './access.ts'
-import { Credentials, Setup } from './session.ts'
+import { Credentials, Setup, Theme } from './session.ts'
 
 export const Appearance = z.strictObject({
   locale: z.enum(['de', 'en']),
-  theme: z.enum(['light', 'dark']),
+  theme: Theme,
 })
 export type Appearance = z.infer<typeof Appearance>
 export const StoredAppearance = z.strictObject({ version: z.uuid(), choice: Appearance.optional() })

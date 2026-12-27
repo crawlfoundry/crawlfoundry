@@ -7,17 +7,13 @@ import { localTime } from './delimited.ts'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import type { Label } from './messages.ts'
 import { deliveryApi, reportApi } from './reports-api.ts'
-import { Recipients } from './reports-create.tsx'
+import { Recipients, mailState, useReportMail } from './reports-create.tsx'
+import { mailLabels } from './reports-library-messages.ts'
 import { RowPages } from './reports-preview.tsx'
 
 type Mail = ReportDeliveries['items'][number]
-const failures: Record<NonNullable<Mail['failure']>, Label> = {
-  access: 'rlFailAccess',
-  report: 'rlFailReport',
-  recipients: 'rlFailRecipients',
-  unavailable: 'rlFailUnavailable',
-}
-const states: Record<Mail['state'], Label> = {
+const states: Record<Mail['state'] | 'pending', Label> = {
+  pending: 'rlStatePending',
   planned: 'rlStatePlanned',
   sent: 'rlStateSent',
   failed: 'rlStateFailed',
@@ -34,11 +30,12 @@ export function SendDialog({ record, close }: { record: DocumentInfo; close: () 
     api.deliveries(record.id, signal),
   )
   const { run, pending, problem } = useCommand('report-send')
+  const submitMail = useReportMail()
   const [list, setList] = useState<string[]>([])
   const [note, setNote] = useState('')
   const [when, setWhen] = useState<'now' | 'later'>('now')
   const [at, setAt] = useState(() => localTime(Date.now() + 3_600_000))
-  const [result, setResult] = useState<DeliveredReport>()
+  const [result, setResult] = useState<DeliveredReport | { state: 'existing'; label: Label }>()
   const due = when === 'later' ? new Date(at).getTime() : undefined
   const ready = list.length > 0 && (due === undefined || due > Date.now())
   const refresh = () => {
@@ -72,7 +69,11 @@ export function SendDialog({ record, close }: { record: DocumentInfo; close: () 
         {result?.state === 'waiting' && <Notice icon="warning" tone="amber" title={t('rlHeld')} />}
         {result && result.state !== 'waiting' && (
           <p role="status">
-            {result.state === 'sent' ? t('rsSentTo', { count: result.queued }) : t('rlPlanned')}
+            {result.state === 'existing'
+              ? t(result.label)
+              : result.state === 'sent'
+                ? t('rsSentTo', { count: result.queued })
+                : t('rlPlanned')}
           </p>
         )}
         <div className="actions">
@@ -84,15 +85,19 @@ export function SendDialog({ record, close }: { record: DocumentInfo; close: () 
             onClick={() =>
               run(
                 () =>
-                  api.deliver(record.id, {
-                    recipients: list,
-                    expiry: '90d',
-                    confirmed: true,
-                    ...(note.trim() && { note: note.trim() }),
-                    ...(due !== undefined && { at: due }),
-                  }),
-                (answer) => {
-                  setResult(answer)
+                  submitMail(
+                    record.id,
+                    {
+                      recipients: list,
+                      expiry: '90d',
+                      confirmed: true,
+                      ...(note.trim() && { note: note.trim() }),
+                      ...(due !== undefined && { at: due }),
+                    },
+                    (input) => api.deliver(record.id, input),
+                  ),
+                ({ answer, previous }) => {
+                  setResult(previous ? { state: 'existing', label: previous } : answer)
                   setList([])
                   refresh()
                 },
@@ -113,10 +118,21 @@ export function SendDialog({ record, close }: { record: DocumentInfo; close: () 
                 {(mail) => (
                   <li key={mail.id}>
                     <span>
-                      <strong>{t(states[mail.state], { date: displayDate(mail.at, locale) })}</strong>
+                      <strong>
+                        {t(states[mailState(mail)], { date: displayDate(mail.at, locale) })}
+                      </strong>
                       <small>
-                        {mail.recipients.map((r) => r.address).join(', ')}
-                        {mail.failure && ' · ' + t(failures[mail.failure])}
+                        {mail.recipients
+                          .map((r) =>
+                            mail.state === 'sent' && r.state !== 'sent'
+                              ? r.address +
+                                ' (' +
+                                t(r.state === 'failed' ? 'rsFailed' : 'rsQueued') +
+                                ')'
+                              : r.address,
+                          )
+                          .join(', ')}
+                        {mail.failure && ' · ' + t(mailLabels[mail.failure])}
                       </small>
                     </span>
                     {mail.state === 'planned' && (

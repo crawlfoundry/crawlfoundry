@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Button, CardEmpty, Loading, Segments, TimeChart } from '@crawlfoundry/ui'
-import type { SourceState } from '@crawlfoundry/contracts/sources'
 import type {
   LocalClicks,
   LocalDay,
@@ -9,16 +8,22 @@ import type {
   LocalOverviewPlace,
   LocalSurface,
 } from '@crawlfoundry/contracts/documents'
-import { averageLevel, courseDays, dayOf, type CourseDay, type Device } from './area-view.ts'
+import {
+  averageLevel,
+  comparableStart,
+  courseDays,
+  dayOf,
+  type CourseDay,
+  type Device,
+} from './area-view.ts'
 import { Change, placeTitle, shortDay } from './area-places.tsx'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
-import { InstallScript } from './source-install.tsx'
 import { useSource } from './overview-sources.ts'
 import { periodStart } from './period.ts'
 import { dayLabel } from './rankings-cards.tsx'
-import { SourcePicker } from './source-picker.tsx'
+import { useConnect } from './connect-visit.ts'
 
 const foundShare = ({ figures: { found, measured } }: LocalDay) =>
   measured ? (100 * found) / measured : null
@@ -142,7 +147,7 @@ function useEvents(items: readonly LocalDay[]) {
   )
   return changed.size ? { events: { label: t('lrChangedDay'), byDay: changed } } : {}
 }
-// The change since the first measured day of the window, never while one day is pointed at.
+// Compare only days with the same keywords and grids.
 function Since({
   items,
   read,
@@ -155,7 +160,7 @@ function Since({
   digits?: number
 }) {
   const { t, locale } = usePage()
-  const [first, last] = [items[0], items.at(-1)]
+  const [first, last] = [comparableStart(items), items.at(-1)]
   const [was, is] = [first && read(first), last && read(last)]
   if (!first || first === last || was == null || is == null) return null
   const hint = t('lrSince', { date: shortDay(first.day, locale) })
@@ -307,37 +312,45 @@ function Clicks({
 }) {
   const { t, locale } = usePage()
   const number = (value: number) => value.toLocaleString(locale)
+  const failed = loading.state === 'failed' || (!!clicks?.issue && loading.state !== 'loading')
+  const loadedAt = clicks?.loadedAt
+  const stale = failed && loadedAt != null && !clicks?.reason
+  const retry = (clicks?.canLoad || loading.state === 'failed') && (
+    <Button icon="refresh" onClick={loading.again}>
+      {t('reload')}
+    </Button>
+  )
   const partly = clicks && !clicks.reason && clicks.loaded < clicks.keywords
   const scope = partly
     ? 'lrClicksPartly'
     : clicks?.scope === 'country'
       ? 'lrClicksCountry'
       : 'lrClicksScope'
-  const sum = clicks && !clicks.reason ? clicks.days.reduce((all, day) => all + day.clicks, 0) : null
+  const sum =
+    clicks && !clicks.reason && clicks.days.length
+      ? clicks.days.reduce((all, day) => all + day.clicks, 0)
+      : null
   const value = shown ? shown.clicks : sum
   return (
     <History
       name={t('lrClicks')}
       sub={
-        shown
-          ? dayLabel(locale)(shown.day)
-          : t(scope, { loaded: clicks?.loaded ?? 0, total: clicks?.keywords ?? 0 })
+        stale
+          ? t('lrClicksStale', { date: shortDay(loadedAt, locale) })
+          : shown
+            ? dayLabel(locale)(shown.day)
+            : clicks
+              ? t(scope, { loaded: clicks.loaded, total: clicks.keywords })
+              : t('loading')
       }
+      change={stale && retry}
       hint={t('lrClicksHint')}
       value={<b className="rk-num">{value === null ? '–' : number(value)}</b>}
     >
       {!clicks || (loading.state === 'loading' && clicks.reason === 'not_loaded') ? (
         <Loading label={t(loading.state ? 'lrClicksLoading' : 'loading')} />
-      ) : loading.state === 'failed' && clicks.reason === 'not_loaded' ? (
-        <CardEmpty
-          shape="line"
-          text={t('lrClicksFailed')}
-          action={
-            <Button icon="refresh" onClick={loading.again}>
-              {t('reload')}
-            </Button>
-          }
-        />
+      ) : failed && !stale ? (
+        <CardEmpty shape="line" text={t('lrClicksFailed')} action={retry} />
       ) : clicks.reason ? (
         <CardEmpty
           shape="line"
@@ -360,33 +373,14 @@ function Clicks({
   )
 }
 
-// Connects Search Console right here.
 function ConnectSearch() {
   const { t } = usePage()
-  const source = useSource('googleSearch')
-  const [open, show] = useState<{ kind: 'choose' | 'install'; state: SourceState }>()
-  const { data } = source
-  const close = () => {
-    show(undefined)
-    source.refetch().catch(() => undefined)
-  }
+  const { data } = useSource('googleSearch')
+  const connect = useConnect()
   if (!data?.canManage) return null
   return (
-    <>
-      <Button icon="link" onClick={() => show({ kind: 'choose', state: data })}>
-        {t('lrConnect')}
-      </Button>
-      {open?.kind === 'choose' && (
-        <SourcePicker
-          state={open.state}
-          close={close}
-          complete={(next) => {
-            if (next.install) show({ kind: 'install', state: next })
-            else close()
-          }}
-        />
-      )}
-      {open?.kind === 'install' && <InstallScript initial={open.state} close={close} />}
-    </>
+    <Button icon="link" onClick={() => connect('google')}>
+      {t('gcConnect')}
+    </Button>
   )
 }

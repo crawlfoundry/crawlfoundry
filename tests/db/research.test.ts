@@ -16,8 +16,99 @@ import {
 } from '@crawlfoundry/core'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
 import { orderTopics, trendChange } from '@crawlfoundry/contracts/research'
+import { keywordDiscovery as store } from '@crawlfoundry/database'
+import { moduleCommand } from '../../packages/core/src/modules.ts'
 import { setup } from '../setup.ts'
 import { code, denied, fanout, world } from './keyword-discovery-fixture.ts'
+
+await test('trend sorting and filters use the same prior-year month before paging', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { a, owner } = t.fixture
+  const { id } = await w.discovery.create(owner, a, {
+    seeds: ['Rosen'],
+    market: 'DE',
+    language: 'de',
+    groups: ['base'],
+  })
+  const at = Date.now()
+  const metrics = ['kurz', 'hoch', 'tief', 'nullwert', 'lücke'].map((key) => {
+    const trend = Array.from({ length: 14 }, (_, i) => ({
+      month: new Date(Date.UTC(2024, i, 1)).toISOString().slice(0, 10),
+      volume: i === 1 ? (key === 'nullwert' ? 0 : 200) : i === 13 && key === 'hoch' ? 300 : 100,
+    }))
+    return {
+      key,
+      phrase: key,
+      volume: 100,
+      difficulty: null,
+      competition: null,
+      cpc: null,
+      intent: null,
+      measuredAt: at,
+      trend: key === 'kurz' ? trend.slice(2) : key === 'lücke' ? trend.toSpliced(1, 2) : trend,
+    }
+  })
+  // Own clicks and places. The place of nullwert is no quick win.
+  const own: Record<string, { clicks: number; position: number }> = {
+    hoch: { clicks: 9, position: 5 },
+    kurz: { clicks: 3, position: 12 },
+    tief: { clicks: 20, position: 8 },
+    nullwert: { clicks: 50, position: 2 },
+  }
+  await moduleCommand('keywords', t.app, owner, a, async (tx) => {
+    const rows = metrics.map(({ key, phrase }) => ({
+      key,
+      phrase,
+      words: 1,
+      question: null,
+      sources: ['seed', ...(own[key] ? ['search_console'] : [])],
+      provenance: [
+        { source: 'seed' },
+        ...(own[key] ? [{ source: 'search_console', impressions: 100, ...own[key] }] : []),
+      ],
+    }))
+    await store.upsertCandidates(tx, a, id, rows, at, 5000)
+    await store.upsertMetrics(tx, a, 'DE', 'de', metrics)
+    const places = rows.map(({ key }) => {
+      const position = own[key]?.position ?? null
+      const origin = position ? ('search_console' as const) : null
+      return { key, saved: false, position, url: null, origin, topic: null, terms: [] }
+    })
+    await store.storeEnrichment(tx, a, id, at, places, [])
+  })
+  const sorted = await researchKeywords(t.app, owner, a, { run: 1, sort: '-trend', limit: 2 })
+  assert.deepEqual(
+    sorted.rows.map((row) => row.key),
+    ['hoch', 'kurz'],
+  )
+  assert.deepEqual(
+    sorted.rows.map((row) => row.change),
+    [50, 0],
+  )
+  const down = await w.discovery.candidates(owner, a, 1, { sort: 'trend', trend: { max: 0 } })
+  assert.deepEqual(
+    down.rows.map((row) => row.key),
+    ['kurz', 'tief'],
+  )
+  // The trend works together with the quick wins and the order by own clicks.
+  const wins = { tab: 'chances', desc: true } as const
+  const falling = await w.discovery.candidates(owner, a, 1, {
+    ...wins,
+    sort: 'clicks',
+    trend: { max: 0 },
+  })
+  assert.deepEqual(
+    falling.rows.map((row) => row.key),
+    ['tief', 'kurz'],
+  )
+  const rising = await w.discovery.candidates(owner, a, 1, { ...wins, sort: 'trend' })
+  assert.deepEqual(
+    rising.rows.map((row) => row.key),
+    ['hoch', 'kurz', 'tief'],
+  )
+  assert.equal(rising.counts.tabs.chances, 3)
+})
 
 const minus = (left: Set<string>, right: Set<string>) =>
   new Set([...left].filter((key) => !right.has(key)))

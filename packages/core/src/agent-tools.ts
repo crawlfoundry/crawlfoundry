@@ -21,7 +21,13 @@ import {
 import type { agents } from '@crawlfoundry/database'
 import { CompanyProposal, CompanyProposalId } from '@crawlfoundry/contracts/company'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
-import { analysisTask, needsProfile, type SeenEvidence, type CompanyPort } from './agent-company.ts'
+import {
+  analysisTask,
+  hasCompany,
+  needsProfile,
+  type SeenEvidence,
+  type CompanyPort,
+} from './agent-company.ts'
 import {
   activeTasks,
   agentLabel,
@@ -31,6 +37,7 @@ import {
   taskProgress,
   type ToolName,
 } from './agent-roles.ts'
+import { catalogTools } from './agent-catalog.ts'
 import { digest } from './digest.ts'
 import { SandboxProgram, type SandboxResult } from './agent-sandbox.ts'
 import { modelLabel, platformProvider, type ToolCall, type ToolSpec } from './providers/agent-models.ts'
@@ -126,22 +133,35 @@ export type ToolContext = {
   now: () => number
 }
 
-export type ToolOutput = { ok: true; data: unknown; finish?: string } | { ok: false; error: string }
+type ReadTrace = {
+  capability: string
+  generation: number
+  callId: string
+  milliseconds: number
+  outcome: string
+}
+// help goes to the model as foreign text, like data.
+export type ToolOutput = (
+  { ok: true; data: unknown; finish?: string } | { ok: false; error: string; help?: object | undefined }
+) & {
+  trace?: ReadTrace
+}
+export const defaultToolChars = 16_000
 type Tool<S extends z.ZodType> = {
   description: string
   input: S
   effect: Effect
   // Results of these tools are foreign text and reach the model marked.
   untrusted?: boolean
-  run(ctx: ToolContext, input: z.output<S>): Promise<ToolOutput>
+  run(ctx: ToolContext, input: z.output<S>, maxChars: number): Promise<ToolOutput>
 }
-export type AgentTool = {
-  name: ToolName
+export type AgentTool<Name extends string = ToolName> = {
+  name: Name
   description: string
   effect: Effect
   untrusted: boolean
   parameters: Record<string, unknown>
-  run(ctx: ToolContext, raw: unknown): Promise<ToolOutput>
+  run(ctx: ToolContext, raw: unknown, maxChars?: number): Promise<ToolOutput>
 }
 function tool<S extends z.ZodType>(name: ToolName, spec: Tool<S>): AgentTool {
   const parameters: Record<string, unknown> = { ...z.toJSONSchema(spec.input, { io: 'input' }) }
@@ -152,11 +172,11 @@ function tool<S extends z.ZodType>(name: ToolName, spec: Tool<S>): AgentTool {
     effect: spec.effect,
     untrusted: spec.untrusted ?? false,
     parameters,
-    async run(ctx, raw) {
+    async run(ctx, raw, maxChars = defaultToolChars) {
       const parsed = spec.input.safeParse(raw)
       if (!parsed.success)
         return { ok: false, error: 'Invalid arguments: ' + z.prettifyError(parsed.error).slice(0, 600) }
-      return spec.run(ctx, parsed.data)
+      return spec.run(ctx, parsed.data, maxChars)
     },
   }
 }
@@ -331,6 +351,7 @@ const planInput = z.strictObject({
   verify: WorkBrief.shape.verify,
 })
 
+const maxNoteOffset = 2_147_483_647
 const tools: AgentTool[] = [
   tool('read_task', {
     description: 'Read one open task: its current brief, latest steps and handbacks.',
@@ -366,21 +387,39 @@ const tools: AgentTool[] = [
   ),
   tool('company_profile', {
     description:
-      'What people confirmed about the company: profile, goals and reviewed notes with their IDs. Pass id to read one note in full, part by part. Notes marked competitor or industry are not about the company.',
+      'Without arguments: confirmed profile, goals and reviewed notes, rules first. Use query to search notes. When notesTruncated, pass nextOffset (even 0) as offset for notes only. Pass id to read one note in full, part by part. Notes marked competitor or industry are not about the company.',
     input: z.strictObject({
       id: DocumentId.optional().describe('Note ID from the list'),
+      query: z.string().trim().min(1).max(200).optional(),
+      offset: z.int().min(0).max(maxNoteOffset).optional(),
       part: z.int().min(1).max(20).default(1),
     }),
     effect: 'read',
     untrusted: true,
-    async run(ctx, input) {
+    async run(ctx, input, maxChars) {
       if (!ctx.company?.state.available) return fail('This data is not available.')
       if (input.id) {
         const note = await ctx.company.note(input.id, input.part)
         return note ? { ok: true, data: note } : fail('Unknown note or part.')
       }
-      const { profile, goals, notes, noteTotal } = ctx.company.state
-      return { ok: true, data: { profile, goals, notes, noteTotal } }
+      const { profile, goals } = ctx.company.state
+      const offset = input.offset ?? 0
+      const paging = input.query !== undefined || input.offset !== undefined
+      const page = paging ? await ctx.company.notes?.(input.query, offset) : ctx.company.state
+      if (!page) return fail('This data is not available.')
+      const header = { ...(!paging && { profile, goals }), noteTotal: page.noteTotal }
+      // Reserve the entire envelope and advance only past complete notes.
+      const empty = { ...header, nextOffset: maxNoteOffset, notesTruncated: false, notes: [] }
+      let remaining = maxChars - untrusted('company_profile', empty).length
+      const notes: typeof page.notes = []
+      for (const note of page.notes) {
+        remaining -= untrustedJson(note).length + (notes.length ? 1 : 0)
+        if (remaining < 0) break
+        notes.push(note)
+      }
+      const end = offset + notes.length
+      const nextOffset = end < page.noteTotal ? end : null
+      return { ok: true, data: { ...header, nextOffset, notesTruncated: nextOffset !== null, notes } }
     },
   }),
   tool('site_pages', {
@@ -816,16 +855,41 @@ export function toolsFor(
     return [found]
   })
 }
-export function toolSpecs(list: readonly AgentTool[]): ToolSpec[] {
+export type CatalogReads = (lease: agents.Lease) => Promise<AgentTool<string>[] | null>
+export async function platformTools(
+  ctx: ToolContext,
+  info: agents.RunInfo,
+  lease: agents.Lease,
+  catalog?: CatalogReads,
+) {
+  const offered: AgentTool<string>[] = toolsFor(ctx.agent.role, {
+    evidence: ctx.evidence,
+    knowledge: !!ctx.knowledge,
+    company: hasCompany(ctx.company),
+    sandbox: !!ctx.sandbox,
+    direct: !!ctx.directTask,
+  })
+  const extra = !info.connect && !info.cloud ? await catalog?.(lease) : undefined
+  for (const name of Object.values(catalogTools)) {
+    const tool = extra?.find((entry) => entry.name === name)
+    if (tool?.effect === 'read' && tool.untrusted) offered.push(tool)
+  }
+  return { offered, notice: extra === null ? '\nCatalog: unavailable' : '' }
+}
+
+export function toolSpecs(list: readonly AgentTool<string>[]): ToolSpec[] {
   return list.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }))
 }
 
 // Foreign text reaches the model only inside a marked block. Angle brackets
 // are escaped so the text cannot close the block.
-export function untrusted(source: string, data: unknown, max = 200_000) {
-  const json = JSON.stringify(data ?? null)
+function untrustedJson(data: unknown) {
+  return JSON.stringify(data ?? null)
     .replaceAll('<', '\\u003c')
     .replaceAll('>', '\\u003e')
+}
+export function untrusted(source: string, data: unknown, max = 200_000) {
+  const json = untrustedJson(data)
   return `<untrusted source="${source}">\n${bounded(json, max)}\n</untrusted>`
 }
 // Bounds a result for the model. A cut result says so.
@@ -836,14 +900,14 @@ export function bounded(content: string, max: number) {
 export type ToolRun = {
   content: string
   finish?: string | undefined
-  event: { name: string; ok: boolean; error?: string; chars: number }
+  event: { name: string; ok: boolean; error?: string; chars: number } & Partial<ReadTrace>
   policy?: string
 }
 // Runs one tool call of the model. Unknown tools and calls outside the role
 // are refused and reported as a policy event.
 export async function runToolCall(
   ctx: ToolContext,
-  offered: readonly AgentTool[],
+  offered: readonly AgentTool<string>[],
   call: ToolCall,
   maxChars: number,
 ): Promise<ToolRun> {
@@ -867,14 +931,20 @@ export async function runToolCall(
       event: { name, ok: false, error: 'arguments', chars: 0 },
     }
   }
-  const out = await found.run(ctx, raw)
+  const out = await found.run(ctx, raw, maxChars)
   if (!out.ok) {
-    const content = JSON.stringify({ error: out.error })
-    return { content, event: { name, ok: false, error: out.error.slice(0, 120), chars: content.length } }
+    const { error, help } = out
+    const content = help
+      ? untrusted(found.name, { error, ...help }, maxChars)
+      : JSON.stringify({ error })
+    return {
+      content,
+      event: { ...out.trace, name, ok: false, error: error.slice(0, 120), chars: content.length },
+    }
   }
   if (found.effect === 'read') ctx.seen?.add(found.name, out.data)
   const content = found.untrusted
     ? untrusted(found.name, out.data, maxChars)
     : bounded(JSON.stringify(out.data ?? null), maxChars)
-  return { content, finish: out.finish, event: { name, ok: true, chars: content.length } }
+  return { content, finish: out.finish, event: { ...out.trace, name, ok: true, chars: content.length } }
 }

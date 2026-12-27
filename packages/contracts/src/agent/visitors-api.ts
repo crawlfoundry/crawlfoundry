@@ -58,6 +58,7 @@ export const VisitorSummaryInput = z.strictObject({
   ...intervalInput,
 })
 export const VisitorSummary = z.strictObject({
+  subjectToThresholding: z.boolean().optional(),
   figures: Figures.nullable(),
   before: Figures.nullable(),
   // Percent, points for the bounce rate, seconds for the length.
@@ -90,7 +91,11 @@ export const PartsInput = z.strictObject({
   ),
   search: SearchTerm.optional().describe('Only names that contain this text.'),
 })
-export const Parts = z.strictObject({ items: z.array(Part), unit: Unit.nullable() })
+export const Parts = z.strictObject({
+  items: z.array(Part),
+  unit: Unit.nullable(),
+  subjectToThresholding: z.boolean().optional(),
+})
 export const EventsInput = PartsInput.omit({ by: true })
 export const PageInput = z.strictObject({ ...readPeriod, url: page })
 const Small = Part.omit({ name: true })

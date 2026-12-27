@@ -89,7 +89,7 @@ export function resultPages(
   site: WorkspaceId,
   { search, page }: ResultPagesQuery,
 ): Promise<ResultPages> {
-  const range = { limit: resultPageRows, offset: (page - 1) * resultPageRows }
+  const range = { saved: true, limit: resultPageRows, offset: (page - 1) * resultPageRows }
   return moduleQuery('keywords', db, actor, site, own<ResultPages>(), async (tx, s) => {
     const q = normalize(search)
     const { total, rows } = await store.list(tx, s, { newest: true, ...(q && { q }) }, range)
@@ -100,9 +100,18 @@ export function resultPages(
       total,
       rows: await withTowns(
         tx,
-        rows.map(({ phrase, at, position, depth, ...row }) => ({
-          ...{ phrase, ...placed(row), measuredAt: at, position, depth },
-        })),
+        rows.map(({ phrase, at, position, depth, unreadable, saved_at, value, ...row }) => {
+          const reading = saved_at == null ? null : savedPage(s.domain, saved_at, value)
+          const unknown = reading ? reading.unknown : unreadable
+          return {
+            phrase,
+            ...placed(row),
+            measuredAt: reading?.at ?? at,
+            position: reading ? reading.position : position,
+            depth: reading?.depth ?? depth,
+            ...(unknown && { unknown }),
+          }
+        }),
       ),
       running: await withTowns(
         tx,
@@ -114,7 +123,19 @@ export function resultPages(
   })
 }
 
-const nothing = { hits: [], questions: [] as string[], related: [] as string[] }
+function savedPage(domain: string, at: number, raw: unknown) {
+  const value = Results.parse(raw)
+  const found = resultHits(domain, value)
+  const best = found.hits.find((hit) => hit.own)
+  return { ...found, at, position: best?.position ?? null, depth: value.depth, types: value.types ?? [] }
+}
+const nothing = {
+  hits: [],
+  questions: [] as string[],
+  related: [] as string[],
+  unknown: undefined,
+  searched: undefined,
+}
 // The newest stored page: looked up, or measured as a saved keyword.
 export async function newestPage(tx: Tx, s: Scope, subject: store.Subject, id: KeywordId | undefined) {
   const { rows } = await store.list(
@@ -127,24 +148,17 @@ export async function newestPage(tx: Tx, s: Scope, subject: store.Subject, id: K
   const reading = id && (await keywordInsights.page(tx, s, id))
   if (looked && !(reading && reading.at > looked.at)) {
     const { compacted, ...found } = await lookupHits(tx, s, looked.id)
-    return { ...found, lookup: looked.id, expired: compacted }
+    return { ...found, source: 'serp_lookup', lookup: looked.id, expired: compacted }
   }
   if (reading) {
-    const value = Results.parse(reading.value)
-    const found = resultHits(s.domain, value)
-    const best = found.hits.find((hit) => hit.own)
-    const { depth, types = [] } = value
-    return {
-      ...found,
-      ...{ at: reading.at, position: best?.position ?? null, depth, types },
-      ...{ lookup: null, expired: false },
-    }
+    const page = savedPage(s.domain, reading.at, reading.value)
+    return { ...page, source: reading.source, lookup: null, expired: false as const }
   }
   // The full page of a keyword is deleted after a while, its place stays.
   const [point] = id ? await keywordInsights.positions(tx, s, id, { limit: 1 }) : []
   if (!point) return null
   const { at, position, depth } = point
-  return { ...nothing, at, position, depth, types: [], lookup: null, expired: true }
+  return { ...nothing, at, position, depth, types: [], lookup: null, expired: true as const }
 }
 export function resultPage(
   db: Database,
@@ -176,6 +190,8 @@ export function resultPage(
       expired: found?.expired ?? false,
       types: z.array(SerpType).parse(found?.types ?? []),
       results: found?.hits ?? [],
+      ...(found?.unknown && { unknown: found.unknown }),
+      ...(found?.searched && { searched: found.searched }),
       questions: found?.questions ?? [],
       related: found?.related ?? [],
       course: course.map(({ at, position }) => ({ at, position })).toReversed(),
@@ -343,6 +359,7 @@ export function resultOrders(db: Database, deps: DiscoveryDeps) {
         delivered: Delivered.parse(progress).delivered,
         chargedCents: canBuy && plan.channel === 'cloud' ? charged : null,
         issue: DiscoveryIssue.nullable().parse(issue),
+        ...task.account_issue,
       }
     })
   }

@@ -1,13 +1,17 @@
 import { useContext } from 'react'
+import { hc } from 'hono/client'
 import { z } from 'zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { PackageId, Site } from '@crawlfoundry/contracts/access'
 import type { Organization } from '@crawlfoundry/contracts/organization'
+import { GithubSetup } from '@crawlfoundry/contracts/provider-settings'
+import type { ProvidersApi } from '@crawlfoundry/server/providers'
 import {
   GithubAccounts,
   GithubInviteLink,
   GithubManifest,
   GithubRemoved,
+  type GithubRegistration,
   RepositoryProbe,
   RepositoryPublications,
   RepositoryResult,
@@ -88,6 +92,50 @@ export function useRepositoryOf(place: Place) {
   })
 }
 
+// The app of the installation belongs to its operator and to no website.
+const githubSetupApi = hc<ProvidersApi>('/').api.v1.operator.github.setup
+// How far GitHub is, as its own service says.
+export function useGithubSetup() {
+  const { data } = useSessionPage()
+  const { session } = data.identity
+  const queries = useQueryClient()
+  const queryKey = ['operator-github-setup', session]
+  const load = () =>
+    read(githubSetupApi.$get({}, { headers: { 'X-Crawl-Session': session } }), GithubSetup)
+  const query = useQuery({ queryKey, queryFn: load, retry: false, gcTime: 0 })
+  return {
+    data: query.data,
+    waits: query.isPending,
+    on: !!query.data?.steps.some(({ id, state }) => id === 'app' && state === 'done'),
+    load,
+    put: (next: GithubSetup) => queries.setQueryData(queryKey, next),
+  }
+}
+// GitHub takes the description of the app only as a form of the browser.
+export async function registerGithubApp(session: string, body: z.input<typeof GithubRegistration>) {
+  const request = fetch('/api/v1/operator/github', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'X-Crawl-Session': session },
+    body: JSON.stringify(body),
+  })
+  const prepared = await read(request, GithubManifest)
+  // A page that is older than the service may not post to GitHub yet. Loaded again it may.
+  document.addEventListener('securitypolicyviolation', ({ effectiveDirective }) => {
+    if (effectiveDirective === 'form-action') location.reload()
+  })
+  const form = document.createElement('form')
+  form.method = 'post'
+  form.action = prepared.url
+  const field = document.createElement('input')
+  field.type = 'hidden'
+  field.name = 'manifest'
+  field.value = prepared.manifest
+  form.append(field)
+  document.body.append(form)
+  form.submit()
+  form.remove()
+}
+
 type Team = Pick<Organization, 'organizationId' | 'accessRevision'>
 function useTeamRoute(team: Team | undefined) {
   const { data } = useSessionPage()
@@ -160,7 +208,7 @@ export type LiveAccess = Exclude<RepositoryConnection['access'], 'read'>
 
 export function useRepositoryCommands(place?: Place, from?: 'settings') {
   const cache = useQueryClient()
-  const { send, base, own, post, site } = useRepositoryRoute(place)
+  const { send, base, own, post } = useRepositoryRoute(place)
   const refresh = () => cache.invalidateQueries({ queryKey: ['feature'] })
   // Never waits for the refresh: it changes the open dialog, which first has to close.
   const change = async (body: unknown) => {
@@ -201,27 +249,6 @@ export function useRepositoryCommands(place?: Place, from?: 'settings') {
       const { url } = await read(post('/repository/invite', { action: 'create' }), GithubInviteLink)
       refresh().catch(() => undefined)
       return url
-    },
-    // GitHub takes the description of the app only as a form of the browser.
-    register: async (account?: string, customer = false) => {
-      const body = {
-        workspaceId: site.workspaceId,
-        ...(account && { account }),
-        ...(from && { from }),
-        ...(customer && { customer }),
-      }
-      const prepared = await read(send('/operator/github', { method: 'POST', body }), GithubManifest)
-      const form = document.createElement('form')
-      form.method = 'post'
-      form.action = prepared.url
-      const field = document.createElement('input')
-      field.type = 'hidden'
-      field.name = 'manifest'
-      field.value = prepared.manifest
-      form.append(field)
-      document.body.append(form)
-      form.submit()
-      form.remove()
     },
   }
 }

@@ -24,11 +24,20 @@ await test('pinned HTTPS checks both trust and hostname before sending static re
     assert.equal(req.method, 'GET')
     assert.equal(req.headers.authorization, undefined)
     assert.equal(req.headers.cookie, undefined)
-    if (req.headers.host === 'garden.auditfixture')
+    if (req.headers.host === 'garden.auditfixture' && req.url !== '/anonymous') {
       assert.equal(
         req.headers['user-agent'],
         'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 (compatible; CrawlFoundry/0.1; +mailto:crawler@garden.auditfixture)',
       )
+    } else {
+      assert.equal(
+        req.headers['user-agent'],
+        req.url === '/desktop'
+          ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 (compatible; CrawlFoundry/0.1; user-requested site audit)'
+          : 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 (compatible; CrawlFoundry/0.1; user-requested site audit)',
+      )
+    }
+    assert.equal(req.headers['sec-ch-ua-mobile'], undefined)
     assert.equal(req.headers['accept-encoding'], 'identity')
     if (req.url === '/robots.txt' || req.url === verificationPath) {
       assert.equal(req.headers.accept, 'text/plain')
@@ -51,24 +60,27 @@ await test('pinned HTTPS checks both trust and hostname before sending static re
     assert.equal(options.host, '127.0.0.1')
     assert.equal(options.port, 443)
     assert.equal(options.rejectUnauthorized, true)
-    if (options.servername?.endsWith('.auditfixture')) {
-      assert.equal(options.minVersion, 'TLSv1.2')
-      assert.deepEqual(options.ca, rootCertificates)
-    }
+    assert.equal(options.minVersion, 'TLSv1.2')
+    if (options.servername?.match(/\.(example|test)$/)) assert.equal(Object.hasOwn(options, 'ca'), false)
+    else assert.deepEqual(options.ca, rootCertificates)
     return connect({ ...options, port: address.port, ca: trusted ? [cert] : [] })
   })
-  const send = (host: string, path = '/news') =>
+  const send = (host: string, path = '/news', device?: 'desktop') =>
     pinnedRequest(
       new URL('https://' + host + path),
       '127.0.0.1',
       false,
       AbortSignal.timeout(3000),
-      host.endsWith('.auditfixture') ? 'crawler@' + host : undefined,
+      host.endsWith('.auditfixture') && path !== '/anonymous' ? 'crawler@' + host : undefined,
+      undefined,
+      undefined,
+      device,
     )
   await assert.rejects(send('garden.example'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' })
   await assert.rejects(send('garden.auditfixture'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' })
   trusted = true
   await assert.rejects(send('foreign.example'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' })
+  await assert.rejects(send('foreign.test'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' })
   await assert.rejects(send('foreign.auditfixture'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' })
   assert.deepEqual(requests, [])
   for (const host of ['garden.example', 'garden.auditfixture']) {
@@ -79,6 +91,8 @@ await test('pinned HTTPS checks both trust and hostname before sending static re
     assert.deepEqual(response, { ttfb, transferred, type: 'text/html; charset=utf-8' })
   }
   assert.deepEqual(requests, ['garden.example/news', 'garden.auditfixture/news'])
+  assert.equal((await send('garden.example', '/desktop', 'desktop')).status, 200)
+  assert.equal((await send('garden.auditfixture', '/anonymous')).status, 200)
   await assert.rejects(send('garden.auditfixture', '/large'), { reason: 'oversize' })
   await assert.rejects(send('garden.auditfixture', '/encoded'), { reason: 'unsupported' })
   const profile = PublicHttpsProfile.parse({

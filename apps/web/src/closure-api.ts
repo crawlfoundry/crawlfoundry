@@ -142,39 +142,38 @@ export function useClosureChange(org: Team) {
     setBusy(true)
     setProblem(undefined)
     try {
-      const result = await closureApi.change(data.identity.session, org, change)
-      if (!result.ok) {
-        setProblem(issues[result.issue])
-        return
-      }
-      const { action } = result
-      const closes = action === 'archive' || action === 'delete'
-      announce({
-        text: t(action === 'delete' && !result.dueAt ? 'arcDoneTrash' : done[action], {
-          name: target.name,
-          date: day(result.dueAt ?? Date.now(), locale),
-        }),
-        ...(closes && { org: org.organizationId, undo: target }),
-        // An organization in the trash has no settings any more.
-        ...(closes &&
-          !(action === 'delete' && target.kind === 'organization') && {
-            place: action === 'delete' ? ('trash' as const) : ('archive' as const),
-          }),
-      })
-      after?.()
-      queries.invalidateQueries({ queryKey: ['closures'] }).catch(() => undefined)
-      queries.invalidateQueries({ queryKey: ['own-closures'] }).catch(() => undefined)
-      feed.refresh()
+      await feed.own(() => send(change, target, after))
     } catch (error) {
       if (error instanceof RequestError && error.code === 'unauthorized') feed.fail(error)
-      else {
-        setProblem(errorLabel(error))
-        // The next attempt needs the state that came in between.
-        feed.refresh()
-      }
+      else setProblem(errorLabel(error))
     } finally {
       setBusy(false)
     }
+  }
+  // The page moves on (`after`) before what was closed disappears from it.
+  async function send(change: ClosureChange, target: Target, after?: () => void) {
+    const result = await closureApi.change(data.identity.session, org, change)
+    if (!result.ok) {
+      setProblem(issues[result.issue])
+      return
+    }
+    const { action } = result
+    const closes = action === 'archive' || action === 'delete'
+    announce({
+      text: t(action === 'delete' && !result.dueAt ? 'arcDoneTrash' : done[action], {
+        name: target.name,
+        date: day(result.dueAt ?? Date.now(), locale),
+      }),
+      ...(closes && { org: org.organizationId, undo: target }),
+      // An organization in the trash has no settings any more.
+      ...(closes &&
+        !(action === 'delete' && target.kind === 'organization') && {
+          place: action === 'delete' ? ('trash' as const) : ('archive' as const),
+        }),
+    })
+    after?.()
+    queries.invalidateQueries({ queryKey: ['closures'] }).catch(() => undefined)
+    queries.invalidateQueries({ queryKey: ['own-closures'] }).catch(() => undefined)
   }
   return { busy, problem, run }
 }

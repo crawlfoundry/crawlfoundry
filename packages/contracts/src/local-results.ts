@@ -251,6 +251,7 @@ export const localHoldDays = 35
 // The state at the end of a measured day: the newest reading of every keyword, place and device.
 export const LocalDay = z.strictObject({
   day: Day,
+  validThrough: Day.optional(),
   keywords: count,
   // One for every keyword, place and device, and how many of them were measured on this very day.
   series: count,

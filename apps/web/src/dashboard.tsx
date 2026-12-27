@@ -4,6 +4,7 @@ import { useOrders, OrderRows, OrderFilters } from './order-list.tsx'
 import { OrderAttentionPanel } from './order-attention.tsx'
 import { JobNavigation } from './job-list.tsx'
 import { NewSite } from './new-site.tsx'
+import { SetupResume, useOpenSetup } from './setup-resume.tsx'
 import { NoWebsite } from './closure-archive.tsx'
 import { RefreshReports } from './report-refresh.tsx'
 import { AutomationCreateButton, AutomationPlannedView } from './automation-calendar.tsx'
@@ -145,6 +146,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
   const view = listView(search)
   const jobs = view === 'jobs'
   const planned = view === 'planned'
+  const setup = useOpenSetup()
   const websites = view === 'websites'
   const area = jobsArea(view) ? 'allJobs' : 'dashboard'
   const plannedQuery = useOrganizationSchedules(organization ? site.organizationId : undefined, true)
@@ -400,7 +402,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
             sites={visible.flatMap((row) => row.site ?? [])}
           />
         )}
-        {websites && <NewSite quiet={preview} />}
+        {websites && <NewSite quiet={preview || !!setup.progress} />}
         {filtered && (
           <Button icon="refresh" variant="ghost" onClick={reset}>
             {t('dbReset')}
@@ -485,6 +487,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
   return (
     <div className="db-board">
       {dashboardHeader()}
+      {websites && !organization && <SetupResume open={setup} />}
       {planned ? (
         <AutomationPlannedView organization={organization} organizationId={site.organizationId} />
       ) : (

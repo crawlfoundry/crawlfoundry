@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Client } from 'pg'
+import { ReportDeliveries } from '@crawlfoundry/contracts/shared-reports'
 import { ConnectResult } from '@crawlfoundry/contracts/sources'
 import { featureClient, ok } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
@@ -147,10 +148,54 @@ await test('a report starts from a template, becomes a file and comes back from 
   assert.match(download.suggestedFilename(), /\.html$/)
   assert.match(await readFile(await download.path(), 'utf8'), /^<!doctype html><html lang="de">/)
 
+  await page.route(
+    '**/report-builder/deliveries/*',
+    async (route) => {
+      const response = await route.fetch()
+      const history = ReportDeliveries.parse(await response.json())
+      const mail: ReportDeliveries['items'][number] = {
+        id: randomUUID(),
+        state: 'sent',
+        at: Date.now(),
+        note: null,
+        linkId: null,
+        failure: null,
+        recipients: [
+          { address: 'failed@kunde.example', state: 'failed' },
+          { address: 'waiting@kunde.example', state: 'pending' },
+        ],
+      }
+      await route.fulfill({ response, json: { ...history, items: [mail] } })
+    },
+    { times: 1 },
+  )
+  await menu('Per E-Mail senden')
+  await dialog.getByText(/^Nicht gesendet am /).waitFor()
+  assert.match(
+    await dialog.innerText(),
+    /failed@kunde.example \(Nicht zugestellt\).*waiting@kunde.example \(Im Versand\)/,
+  )
+  await dialog.getByRole('button', { name: 'Schließen' }).last().click()
+  await dialog.waitFor({ state: 'detached' })
   await menu('Per E-Mail senden')
   await dialog.getByLabel('E-Mail-Adresse').fill('neu@kunde.example')
   await dialog.getByLabel('E-Mail-Adresse').press('Enter')
   await button('Später').click()
+  // Only the response is lost. Retrying must find the committed mail.
+  await page.route(
+    '**/report-builder/deliveries/*',
+    async (route) => {
+      assert.equal(route.request().method(), 'POST')
+      assert.ok((await route.fetch()).ok())
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  const failed = page.waitForEvent('requestfailed', {
+    predicate: (r) => r.method() === 'POST' && r.url().includes('/report-builder/deliveries/'),
+  })
+  await button('Versand planen').click()
+  await failed
   await button('Versand planen').click()
   await dialog.getByText('Der Versand ist geplant.').waitFor()
   await dialog.getByText(/^Geplant für /).waitFor()
@@ -181,7 +226,16 @@ await test('a report starts from a template, becomes a file and comes back from 
     ['Öffentliche Links', 'links'],
     ['Versand an Kunden', 'plan'],
   ] as const) {
+    if (name === 'plan')
+      await page.route('**/report-delivery/plan/*', (route) => route.abort(), { times: 1 })
     await page.getByRole('main').getByRole('button', { name: open, exact: true }).click()
+    if (name === 'plan') {
+      const retry = button('Erneut versuchen')
+      await retry.waitFor()
+      assert.equal(await button('Weiter zum Zeitplan').count(), 0)
+      await retry.click()
+      await button('Weiter zum Zeitplan').waitFor()
+    }
     await seen(name)
     if (name === 'plan') {
       // The schedule belongs to every area and has its own window.

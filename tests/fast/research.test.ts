@@ -41,9 +41,17 @@ await test('seeds, countries, bands and changes', () => {
     { market: 'FR', language: 'en' },
   ])
   assert.deepEqual([0, 29, 30, 59, 60].map(difficultyBand), ['easy', 'easy', 'medium', 'medium', 'hard'])
-  assert.equal(trendChange([{ volume: 200 }, { volume: 90 }, { volume: 300 }]), 50)
-  assert.equal(trendChange([{ volume: 0 }, { volume: 300 }]), null)
-  assert.equal(trendChange([{ volume: 5 }]), null)
+  const months = Array.from({ length: 14 }, (_, i) => ({
+    month: new Date(Date.UTC(2024, i, 1)).toISOString().slice(0, 10),
+    volume: i === 1 ? 200 : i === 13 ? 300 : 90,
+  }))
+  assert.equal(trendChange(months), 50)
+  assert.equal(trendChange(months.slice(1)), 50)
+  assert.equal(trendChange(months.slice(2)), 233)
+  assert.equal(trendChange(months.slice(3)), null)
+  assert.equal(trendChange(months.slice(0, 1)), null)
+  assert.equal(trendChange(months.toSpliced(1, 2)), null)
+  assert.equal(trendChange(months.with(1, { ...months[1]!, volume: 0 })), null)
   assert.equal(
     monthChange([
       { month: '2026-10-01', volume: 100 },

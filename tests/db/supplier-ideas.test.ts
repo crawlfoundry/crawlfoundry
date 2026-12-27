@@ -65,7 +65,7 @@ const dataforseo = {
 }
 const idea = (phrase: string, volume: number | null) => ({
   ...{ keyword: phrase, volume, cpc: 1.2, competition: 0.41, difficulty: 35 },
-  ...{ intents: ['C'], serp_features: [], history_trend: null },
+  ...{ intents: ['C', 'I', 'L'], serp_features: [], history_trend: null },
 })
 const related = {
   kind: 'related' as const,
@@ -97,7 +97,7 @@ async function world(t: System) {
   }
   const key = randomBytes(32)
   const hub = providerHub(t.app, key)
-  const settings = providerSettingsService(t.app, key, hub, stub.send)
+  const settings = providerSettingsService(t.app, key, hub, stub.check)
   const worker = await t.worker()
   const workerHub = providerHub(worker, key)
   const runner = discoveryRunner(worker, {
@@ -255,6 +255,7 @@ await test('the leading supplier delivers related keywords for the price shown b
   const row = rows.get('kaffeemaschine test')
   assert.equal(row?.metrics?.volume, 900)
   assert.deepEqual([row.metrics.supplier, row.metrics.cpc], ['seranking', null])
+  assert.deepEqual(row.metrics.additionalIntents, ['informational', 'local'])
   assert.deepEqual(row.sources, ['related'])
   assert.deepEqual(
     row.provenance.map((p) => [p.source, p.seed, p.order, p.supplier]),
@@ -487,13 +488,25 @@ await test('programs see nothing of the second supplier before an agreement', as
   await w.buy()
   await using server = await agentServer(t)
   const program = await server.connect('api')
-  const seen = async (path: string) => {
-    const reply = await server.rest(program, 'GET', `/api/v1/sites/${a}/${path}`)
+  const seen = async (path: string, all = false) => {
+    const reply = await server.rest(
+      program,
+      'GET',
+      `/api/v1/sites/${a}/${path}${all ? '?fields=all' : ''}`,
+    )
     assert.equal(reply.status, 200, reply.text)
     return reply.text
   }
   const ideas = 'research-runs/1/keywords'
   for (const path of [ideas, 'keywords']) assert.ok(!(await seen(path)).includes('"volume":700'), path)
+  for (const path of [ideas, 'keywords']) {
+    const full = await seen(path, true)
+    assert.ok(full.includes('"reason":"not_shared"'), path)
+    assert.ok(!full.includes('"volume":700'), path)
+    assert.ok(!full.includes('additionalIntents'), path)
+    assert.ok(!full.includes('kaffeemaschine selten'), path)
+    assert.ok(!(await seen(path)).includes('additionalIntents'), path)
+  }
   // A figure that stays in the app does not leave its source behind either.
   for (const path of ['rankings/keywords', 'rankings/movers']) {
     const text = await seen(path)
@@ -566,6 +579,10 @@ await test('programs see nothing of the second supplier before an agreement', as
   }
   await recordAgreement(t.admin, agreement, 'a'.repeat(64))
   assert.ok((await seen(ideas)).includes('"volume":700'))
+  for (const path of [ideas, 'keywords']) {
+    assert.ok(!(await seen(path)).includes('additionalIntents'), path)
+    assert.ok((await seen(path, true)).includes('"additionalIntents":["informational","local"]'), path)
+  }
   assert.ok((await seen('keywords')).includes('"volume":700'))
   assert.deepEqual(await counted(), {
     ...{ clicks: true, byVolume: true, demand: true, days: true },

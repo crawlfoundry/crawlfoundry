@@ -198,7 +198,8 @@ export function businessBoard(
   return moduleQuery('keywords', db, actor, site, own<BusinessBoard>(), async (tx, s) => {
     const all = await everyListing(tx, s)
     const usual = mostVotes(all.filter((row) => row.own))[0] ?? all[0]
-    const chosen = (isChosen && all.find(isChosen)) ?? usual ?? null
+    const chosen = (isChosen ? all.find(isChosen) : usual) ?? null
+    if (isChosen && !chosen) throw new Fault('not_found')
     if (!chosen) return { all, chosen, against: [], steps: [], history: [], reviews: null }
     const others = all.filter((row) => row !== chosen)
     // Another branch of the own company is no competitor.

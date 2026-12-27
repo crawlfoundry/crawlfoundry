@@ -2,9 +2,10 @@ import './repository.css'
 import { useEffect, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { GithubGuest, GithubGuestTicket } from '@crawlfoundry/contracts/repository'
-import { Brand, Button, Icon, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { Brand, Button, Field, Icon, Loading, Notice, Panel, Radio } from '@crawlfoundry/ui'
 import { read } from './api-response.ts'
 import { RequestError } from './api.ts'
+import { projectOrder } from './github-projects.ts'
 import { language, loadAnyLanguage } from './language.ts'
 import { LanguageMissing } from './language-missing.tsx'
 import type { Locale } from './messages.ts'
@@ -48,7 +49,58 @@ const open = (): Promise<State> => {
   )
 }
 
-// The page of a customer. It names the organization and the website, nothing else.
+function GuestChoice({
+  guest,
+  locale,
+  done,
+}: {
+  guest: GithubGuest
+  locale: Locale
+  done: (guest: GithubGuest) => void
+}) {
+  const t = language(locale)
+  const { rows, suggested } = projectOrder(guest.domain, guest.projects ?? [])
+  const [chosen, choose] = useState(suggested?.repositoryId)
+  const [text, search] = useState('')
+  const [busy, setBusy] = useState(false)
+  const term = text.trim().toLowerCase()
+  const visible = rows.filter(({ owner, repo }) => (owner + '/' + repo).toLowerCase().includes(term))
+  const confirm = () => {
+    setBusy(true)
+    read(post('', { repositoryId: chosen }), GithubGuest)
+      .then(done)
+      .catch(() => done({ ...guest, state: 'failed' }))
+  }
+  return (
+    <>
+      <Field label={t('ghPickSearch')} value={text} change={search} maxLength={140} />
+      <div className="gk-list" role="group" aria-label={t('ghProject')}>
+        <fieldset className="gk-group">
+          <legend>{guest.account}</legend>
+          {visible.map(({ repositoryId, repo }) => (
+            <Radio
+              key={repositoryId}
+              name="project"
+              label={repo}
+              checked={repositoryId === chosen}
+              change={() => choose(repositoryId)}
+            />
+          ))}
+          {!visible.length && <p className="gk-none">{t('ghPickEmpty')}</p>}
+        </fieldset>
+      </div>
+      <Button
+        variant="primary"
+        disabled={busy || !visible.some((row) => row.repositoryId === chosen)}
+        onClick={confirm}
+      >
+        {t('gkGuestConfirm')}
+      </Button>
+    </>
+  )
+}
+
+// Only the customer sees the projects before confirming one.
 export function GithubShare() {
   // null: neither language could be loaded.
   const [locale, setLocale] = useState<Locale | null>()
@@ -125,11 +177,12 @@ export function GithubShare() {
         )
       case 'all':
         return box(
-          t('gkGuestAll'),
-          <>
-            <p>{t('gkGuestAllText', { domain })}</p>
-            {button('gkAtGithub')}
-          </>,
+          t('ghPickTitle', { domain }),
+          <GuestChoice
+            guest={state.guest}
+            locale={locale}
+            done={(guest) => setState({ phase: 'ready', guest })}
+          />,
         )
       case 'empty':
         return box(

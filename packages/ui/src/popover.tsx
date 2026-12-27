@@ -31,7 +31,9 @@ export function Popover({
       const below = innerHeight - face.bottom - 12
       const top = below >= height || below >= face.top ? face.bottom + 6 : face.top - height - 6
       node.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + 'px'
-      node.style.left = Math.max(8, Math.min(face.left, innerWidth - width - 8)) + 'px'
+      // Without the scroll bar of the page, which would cover the edge.
+      const right = document.body.clientWidth - 8
+      node.style.left = Math.max(8, Math.min(face.left, right - width)) + 'px'
     }
     place()
     const watch = new ResizeObserver(place)

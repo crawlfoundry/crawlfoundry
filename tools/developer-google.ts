@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { parseEnv } from 'node:util'
 import { z } from 'zod'
-import { GoogleConfig } from '@crawlfoundry/core/providers'
+import { GoogleConfig, authorizationError } from '@crawlfoundry/core/providers'
 
 export const LocalGoogleFiles = z.strictObject({
   env: z.string().min(1),
@@ -45,7 +45,11 @@ export function googleReturn(raw: string, port: number) {
     const next = new URL(target)
     for (const name of ['state', 'code', 'error', 'iss']) {
       const v = params.get(name)
-      if (v !== null) next.searchParams.set(name, v)
+      if (v === null) continue
+      if (name === 'error') {
+        const detail = params.get('error_subtype') ?? params.get('error_description')
+        next.searchParams.set(name, authorizationError(v, detail) ?? 'server_error')
+      } else next.searchParams.set(name, v)
     }
     return { state, location: next.href }
   }

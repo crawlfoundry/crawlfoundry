@@ -88,10 +88,16 @@ export function aiVisits(
 }
 
 // An addition to the totals. Its failure must not cost the whole measurement.
-export async function optional<T>(read: () => Promise<T>) {
+export async function optional<T>(read: () => Promise<T>, preserveAccess = false) {
   try {
     return await read()
   } catch (error) {
+    if (
+      preserveAccess &&
+      error instanceof ProviderError &&
+      (error.issue === 'access' || error.issue === 'quota')
+    )
+      throw error
     if (error instanceof ProviderError || error instanceof z.ZodError) return null
     throw error
   }

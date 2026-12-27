@@ -1,3 +1,5 @@
+import { ProviderResult } from '@crawlfoundry/contracts/provider-settings'
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -9,7 +11,7 @@ import { Client } from 'pg'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { policy } from '@crawlfoundry/core'
 import { buildCatalog, type CatalogData } from '@crawlfoundry/core/agent-model-catalog-source'
-import { agentModels, openDatabase, providerSettings } from '@crawlfoundry/database'
+import { agentModels, openDatabase } from '@crawlfoundry/database'
 import { serveBridge } from '@crawlfoundry/worker/bridge'
 import { siteGateway } from '@crawlfoundry/worker/gateway'
 import { startWorker } from '../../tools/local-worker.ts'
@@ -25,6 +27,7 @@ await test('an address is read by the worker when the server has no fetch servic
   const asked: { url: string; body: string }[] = []
   await using p = await product({
     externalSend: ({ url, body = '' }) => {
+      if (url.startsWith('https://openrouter.ai/api/v1/') && !body) return modelProbe({ url })
       asked.push({ url, body })
       const call = { name: 'describe_company', arguments: JSON.stringify({ enough: true, offer }) }
       const message = { content: null, tool_calls: [{ id: '1', function: call }] }
@@ -52,17 +55,21 @@ await test('an address is read by the worker when the server has no fetch servic
       kind: 'openrouter',
       version: 0,
       secret: 'local-synthetic-key',
-      settings: { models: ['older/model'], eurPerUsd: '1', monthlyLimitCents: 10_000 },
+      settings: { models: ['openai/gpt-5.2'], eurPerUsd: '1', monthlyLimitCents: 10_000 },
     },
   })
   assert.equal(saved.status(), 200)
-  await providerSettings.recordTest(site.db, owner, 'openrouter', 1, 'ok')
-  const db = await openDatabase({ url: site.urls.worker, role: 'worker', epoch: site.epoch, policy })
-  handles.defer(() => db.close())
-  const probes = buildCatalog(data, [], null, 1)!.untested.map(({ release }) => {
-    return { release, passed: true as const, costUsd: '0.001', testedAt: 5 }
+  const result = ProviderResult.parse(await saved.json())
+  assert.ok(result.ok)
+  assert.equal(result.settings.items.find((item) => item.kind === 'openrouter')?.testOutcome, 'ok')
+  const db = await openDatabase({
+    url: site.urls.worker,
+    role: 'worker',
+    epoch: site.epoch,
+    policy,
   })
-  const { catalog } = buildCatalog(data, probes, null, Date.now())!
+  handles.defer(() => db.close())
+  const { catalog } = buildCatalog(data, [], null, Date.now())!
   assert.equal(await db.process((tx) => agentModels.save(tx, catalog, null)), true)
 
   // Without that worker the choice has no address.

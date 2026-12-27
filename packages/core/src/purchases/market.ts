@@ -245,7 +245,11 @@ const priceOf = ({
   running: !!order,
   failure:
     last?.state === 'failed' && (!copy || copy.fetched_at < last.created_at)
-      ? { reason: MarketFailure.safeParse(last.failure).data ?? null, at: last.created_at }
+      ? {
+          reason: MarketFailure.safeParse(last.failure).data ?? null,
+          ...(last.supplier && { supplier: last.supplier }),
+          at: last.created_at,
+        }
       : null,
   rows: price?.rows ?? null,
   maximumCents: fresh || withheld || order ? 0 : (price?.maximumCents ?? null),

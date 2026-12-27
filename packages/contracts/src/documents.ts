@@ -233,14 +233,19 @@ export const ReportBrand = z
   .refine((b) => contrastOnWhite(b.primary) >= textContrast, { path: ['primary'] })
 export type ReportBrand = z.infer<typeof ReportBrand>
 export const reportSectionLimit = 20
+export const ReportComparison = z.enum(['previous', 'year', 'none'])
 export const Report = z.strictObject({
   ...reportStyle,
+  rival: DocumentId.optional(),
   brand: ReportBrand.optional(),
   language: z.enum(['de', 'en']).optional(),
   kind: z.literal('report'),
   depth: z.enum(['changes', 'full']).optional(),
+  compare: z.union([ReportComparison, Window]).optional(),
   period: Window,
   intro: plainText(2000),
+  // Absent only before the server has classified an older report.
+  generatedText: z.boolean().optional(),
   sections: z
     .array(
       z.strictObject({

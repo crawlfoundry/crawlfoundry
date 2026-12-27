@@ -81,10 +81,14 @@ export function trendArea({ t, locale }: { t: Translate; locale: Locale }): Expo
     content(given, limit) {
       // The next step first, then by searches.
       const rows = [...given].sort(
-        (a, b) => Number(b.soon) - Number(a.soon) || (b.average ?? 0) - (a.average ?? 0),
+        (a, b) => Number(b.soon) - Number(a.soon) || (b.average ?? -1) - (a.average ?? -1),
       )
       const soon = rows.filter((row) => row.soon)
-      const most = [...rows].sort((a, b) => (b.average ?? 0) - (a.average ?? 0))
+      const most = rows
+        .flatMap(({ phrase, average }) =>
+          average === null ? [] : [{ label: cut(phrase), value: average }],
+        )
+        .sort((a, b) => b.value - a.value)
       const statements = soon.slice(0, 3).map((row): Statement => ({
         title: t('trExportLead', { phrase: cut(row.phrase) }),
         text: t('trExportLeadText', { start: month(row.startsIn), online: month(row.onlineBy) }),
@@ -109,9 +113,7 @@ export function trendArea({ t, locale }: { t: Translate; locale: Locale }): Expo
                 title: t('trExportMost'),
                 unit: t('trFactSearches'),
                 kind: 'bars',
-                items: most
-                  .slice(0, 8)
-                  .map((row) => ({ label: cut(row.phrase), value: row.average ?? 0 })),
+                items: most.slice(0, 8),
               },
             ]
           : [],

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { TrafficReport } from '@crawlfoundry/contracts/monitoring'
-import { adapters } from '@crawlfoundry/core/providers'
+import { adapters, ProviderResponse } from '@crawlfoundry/core/providers'
 import { analyticsServices } from '../analytics-services.ts'
 
 const identity = {
@@ -31,6 +31,28 @@ await test('external visitor reports cover each of the 30 days and an equally lo
       assert.equal(previous?.period.to, previousEnd)
       assert.equal(current.days.at(-1)?.views, current.values.views)
     }
+  }
+})
+
+await test('live failures preserve the period, access and quota failures remain visible', async () => {
+  const { providers, configurations } = analyticsServices()
+  for (const { login, target } of configurations) {
+    if (login.provider === 'matomo') continue
+    const read = (status: number) =>
+      adapters({
+        ...providers,
+        now: () => Date.parse('2026-04-01T12:00:00Z'),
+        externalSend: (request) => {
+          if (request.body?.includes('recent:') || request.body?.includes('T11:55:00Z'))
+            throw new ProviderResponse(status)
+          return providers.externalSend(request)
+        },
+      }).read({ identity, login, target })
+    const saved = TrafficReport.parse(await read(503))
+    assert.equal(saved.live, null)
+    assert.equal(saved.current.days.length, 30)
+    await assert.rejects(read(401), { issue: 'access' })
+    await assert.rejects(read(429), { issue: 'quota' })
   }
 })
 

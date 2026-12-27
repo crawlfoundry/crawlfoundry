@@ -66,6 +66,7 @@ export function rankings(
 ) {
   const fake = {
     total: 1240,
+    mobileOnly: false,
     // Cents left in the balance of the organization.
     balance: 100000,
     beforePrice: undefined as (() => Promise<void>) | undefined,
@@ -194,7 +195,7 @@ export function rankings(
     })
   }
   const lift = (period: { from: string }) => (Date.parse(period.from) % (7 * day)) / (7 * day) / 4
-  async function handle(route: Route) {
+  function requestData(route: Route) {
     const request = route.request()
     const path = new URL(request.url()).pathname.replace(/^.*\/rankings\//, '')
     const body = (request.postDataJSON() ?? {}) as Body
@@ -202,8 +203,42 @@ export function rankings(
     const json = (data: unknown) =>
       route.fulfill({ headers: { 'X-Crawl-Release': release }, json: data })
     const period = body.period!
-    const n = fake.total
+    const n = fake.mobileOnly && body.filter?.device === 'desktop' ? 0 : fake.total
     const method = request.method()
+    // Data depth: the same selection as the table, computed from the fake rows.
+    const paged = <T>(list: T[]) => {
+      const page = Number(body.page ?? 1)
+      const pageSize = Number(body.pageSize ?? 50)
+      return {
+        page,
+        pageSize,
+        total: list.length,
+        slice: list.slice((page - 1) * pageSize, page * pageSize),
+      }
+    }
+    const heat = (position: number | null, depth = 100) =>
+      position === null
+        ? { position: null, depth, class: 'notFound' as const }
+        : {
+            position,
+            depth,
+            class:
+              position <= 3
+                ? ('top3' as const)
+                : position <= 10
+                  ? ('top10' as const)
+                  : position <= 20
+                    ? ('top20' as const)
+                    : position <= 50
+                      ? ('top50' as const)
+                      : ('top100' as const),
+          }
+    return { path, body, json, period, n, method, paged, heat }
+  }
+  type Input = ReturnType<typeof requestData>
+  function handle(route: Route) {
+    const input = requestData(route)
+    const { path, method, body, json, period, n } = input
     if (path === 'views/rankings') return json(views(fake.views))
     if (path === 'views' && method === 'PUT') {
       const old = fake.views.find((v) => v.id === body.id)
@@ -251,17 +286,6 @@ export function rankings(
           pendingDays: 0,
         }),
       )
-    // Data depth: the same selection as the table, computed from the fake rows.
-    const paged = <T>(list: T[]) => {
-      const page = Number(body.page ?? 1)
-      const pageSize = Number(body.pageSize ?? 50)
-      return {
-        page,
-        pageSize,
-        total: list.length,
-        slice: list.slice((page - 1) * pageSize, page * pageSize),
-      }
-    }
     // Every request of the data depth client must pass the real request schema.
     const queries: Record<string, z.ZodType> = {
       heatmap: HeatmapQuery,
@@ -275,29 +299,15 @@ export function rankings(
     }
     const schema = queries[path]
     if (schema) {
-      const checked = schema.safeParse(request.postDataJSON())
+      const checked = schema.safeParse(route.request().postDataJSON())
       if (!checked.success) {
         fake.rejected.push(path + ': ' + checked.error.message)
         return route.fulfill({ status: 400, json: { error: { code: 'invalid_request' } } })
       }
     }
-    const heat = (position: number | null, depth = 100) =>
-      position === null
-        ? { position: null, depth, class: 'notFound' as const }
-        : {
-            position,
-            depth,
-            class:
-              position <= 3
-                ? ('top3' as const)
-                : position <= 10
-                  ? ('top10' as const)
-                  : position <= 20
-                    ? ('top20' as const)
-                    : position <= 50
-                      ? ('top50' as const)
-                      : ('top100' as const),
-          }
+    return charts(input) ?? results(input) ?? overview(input) ?? orders(input, route)
+  }
+  function charts({ path, body, json, period, n, paged, heat }: Input) {
     if (path === 'heatmap') {
       const all = days(period)
       const count = Math.min(body.columns ?? 30, all.length)
@@ -547,6 +557,9 @@ export function rankings(
         }),
       )
     }
+    return undefined
+  }
+  function results({ path, body, json, period, paged }: Input) {
     if (path === 'serp') {
       const list = select(body).filter((r) => r.measurement === 'measured')
       const known = fake.bare ? [] : list.filter((r) => r.serp !== null)
@@ -561,7 +574,21 @@ export function rankings(
           unknown: list.length - known.length,
           ownAiCitations: 12,
           ownSnippets: 3,
-          changes: known.filter((r) => serpChanges(r).length).length,
+          keywords: select(body).length,
+          changed: known.filter((r) => serpChanges(r).length).length,
+          changes: known.flatMap(serpChanges).length,
+          added: known.flatMap(serpChanges).length,
+          latest: known
+            .flatMap((r) =>
+              serpChanges(r).map((type) => ({
+                id: r.id,
+                phrase: r.phrase,
+                type,
+                change: 'added',
+                day: days(period).at(-2)!,
+              })),
+            )
+            .slice(0, 8),
           features: (fake.bare ? [] : types).map((type) => ({
             type,
             keywords: count(type),
@@ -635,6 +662,9 @@ export function rankings(
         }),
       )
     }
+    return undefined
+  }
+  async function orders({ path, body, json, period }: Input, route: Route) {
     const orderKeywords = /^orders\/([0-9a-f-]{36})\/keywords$/.exec(path)
     if (orderKeywords)
       return json(
@@ -734,6 +764,17 @@ export function rankings(
             .map((r) => r.id),
         ),
       )
+    if (path === 'export')
+      return route.fulfill({
+        headers: { 'X-Crawl-Release': release, 'content-type': 'text/csv' },
+        body: 'keyword\n',
+      })
+    return route.fulfill({
+      status: 404,
+      json: { type: 'about:blank', title: 'not_found', status: 404, code: 'not_found' },
+    })
+  }
+  function overview({ path, body, json, period, n }: Input) {
     if (path === 'summary') {
       const length = days(period).length
       const previousPeriod = {
@@ -906,7 +947,7 @@ export function rankings(
             // The first ten organic results, the own page at 4 to 10 swapping in.
             top10: Array.from({ length: 10 }, (_, slot) => {
               const own = slot + 1 === 4 + (k % 7)
-              const rival = rivals[(slot + k) % rivals.length]!
+              const rival = slot < 2 ? rivals[0]! : rivals[(slot + k) % rivals.length]!
               return {
                 position: slot + 1,
                 host: own ? domain : slot < 4 ? rival : `shop${slot}.example`,
@@ -938,15 +979,7 @@ export function rankings(
         }),
       )
     }
-    if (path === 'export')
-      return route.fulfill({
-        headers: { 'X-Crawl-Release': release, 'content-type': 'text/csv' },
-        body: 'keyword\n',
-      })
-    return route.fulfill({
-      status: 404,
-      json: { type: 'about:blank', title: 'not_found', status: 404, code: 'not_found' },
-    })
+    return undefined
   }
   return { fake, handle }
 }

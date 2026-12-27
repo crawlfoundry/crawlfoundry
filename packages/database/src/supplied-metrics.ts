@@ -26,6 +26,8 @@ export function secondMetrics(s: Scope, ids: SQL, { history = false, places = fa
    UNION ALL
    SELECT k.id,i.measured_at,i.supplier,jsonb_build_object('volume',i.volume,'difficulty',i.difficulty,
      'competition',i.competition,'cpc',NULL,'intent',i.intent,'trend',i.trend)
+     || CASE WHEN i.additional_intents IS NULL THEN '{}'::jsonb
+       ELSE jsonb_build_object('additionalIntents',i.additional_intents) END
    FROM data.keyword k JOIN data.supplier_idea i ON i.workspace_id=k.workspace_id AND i.market=k.market
      AND i.language=k.language AND i.key=data.rank_fold(k.normalized) AND i.volume IS NOT NULL
    WHERE ${wanted}) answers
@@ -112,16 +114,18 @@ export function knownMetrics(s: Scope, ids: SQL, supplier?: DataSupplier) {
   const research = sql`SELECT k.id AS keyword_id,d.measured_at AS observed_at,'file'::text AS source,jsonb_build_object(
      'volume',d.volume,'difficulty',d.difficulty,'competition',d.competition,
      'cpc',CASE WHEN d.cpc_minor IS NULL THEN NULL ELSE jsonb_build_object('minor',d.cpc_minor,'currency',d.cpc_currency) END,
-     'intent',d.intent,'trend',d.trend) AS value
+     'intent',d.intent,'trend',d.trend)
+     || CASE WHEN d.serp_links IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('serpLinks',d.serp_links) END AS value
    FROM data.keyword k JOIN data.discovery_metric d ON d.workspace_id=k.workspace_id AND d.market=k.market
      AND d.language=k.language AND d.key=data.rank_fold(k.normalized)
    WHERE k.workspace_id=${s.site} AND k.location='' AND (${ids} IS NULL OR k.id=ANY(${ids}))
      AND (d.volume IS NOT NULL OR d.difficulty IS NOT NULL OR d.competition IS NOT NULL
-       OR d.cpc_minor IS NOT NULL OR d.intent IS NOT NULL OR jsonb_array_length(d.trend)>0)`
+       OR d.cpc_minor IS NOT NULL OR d.intent IS NOT NULL OR d.serp_links IS NOT NULL OR jsonb_array_length(d.trend)>0)`
   const domain = sql`SELECT keyword_id::uuid AS keyword_id,observed_at,'provider'::text AS source,
      jsonb_build_object('volume',value->'volume','difficulty',value->'difficulty','competition',value->'competition',
        'cpc',value->'cpc','intent',value->'intent','trend',coalesce(value->'trend','[]'::jsonb))
-     || CASE WHEN jsonb_typeof(value->'serpTypes')='array' THEN jsonb_build_object('serpTypes',value->'serpTypes') ELSE '{}'::jsonb END AS value
+     || CASE WHEN jsonb_typeof(value->'serpTypes')='array' THEN jsonb_build_object('serpTypes',value->'serpTypes') ELSE '{}'::jsonb END
+     || CASE WHEN jsonb_typeof(value->'serpLinks')='object' THEN jsonb_build_object('serpLinks',value->'serpLinks') ELSE '{}'::jsonb END AS value
    FROM data.domain_keyword_stats(${s.site},${ids})`
   const first = fillMetrics(fillMetrics(ownMetrics(s, ids), research), domain)
   return supplier === 'dataforseo'

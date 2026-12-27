@@ -142,6 +142,7 @@ export type ReportReadings = {
   linkStock?: LinkStock | undefined
   rival?:
     | {
+        id?: string | undefined
         domain: string
         market: string
         language: string
@@ -153,6 +154,7 @@ export type ReportReadings = {
     | undefined
   ranks?: RankReadings | undefined
   // Stored area measurements of Local Tracking, newest first.
+  localTotals?: { total: number; points: number; top: number } | undefined
   local?: readonly ReportArea[] | undefined
 }
 // period narrows every part, measure only the measured traffic and search figures.
@@ -389,15 +391,22 @@ export function reportMeasurement(
       : '')
   const fetched = calendarDay(connection.fetchedAt)
   const date = selection.period ? earlier(fetched, selection.period.to) : fetched
+  const days = calendar.days(period)
+  const viewsOnly =
+    snapshot.kind === 'traffic' && !days.some((row) => 'visits' in row && row.visits !== null)
+  const values = new Map(
+    days.map((row) => [row.date, 'clicks' in row ? row.clicks : viewsOnly ? row.views : row.visits]),
+  )
   if (rows.length)
     result.push({
       key: state.feature,
       period,
       uncompared: data.uncompared,
-      days: calendar.days(period).map((row) => ({
-        date: row.date,
-        value: 'clicks' in row ? row.clicks : (row.visits ?? row.views),
-      })),
+      ...(viewsOnly && { viewsOnly }),
+      days: Array.from({ length: windowDays(period) }, (_, i) => {
+        const date = shiftDay(period.from, i)
+        return { date, value: values.get(date) ?? null }
+      }),
       section: {
         part: reportPartTypes[state.feature],
         heading: t(state.feature === 'monitoring' ? 'rpHeadMonitoring' : 'rpHeadSearch'),

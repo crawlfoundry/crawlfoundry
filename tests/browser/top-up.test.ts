@@ -18,6 +18,7 @@ import { account } from '../checkout.ts'
 import { expectProblem } from '../client.ts'
 import { ok } from '../features.ts'
 import { serveBundle } from './bundle.ts'
+import { guided } from './guide.ts'
 import { product } from './product.ts'
 
 async function sql(site: Local, query: string) {
@@ -288,7 +289,15 @@ await test('a refund the provider refuses comes back to the operator, who return
     headers: { origin: site.origin, 'X-Crawl-Session': identity.session },
     data: { id: randomUUID(), provider: 'stripe', mode: 'test', version: 0, enable: true, key: sim.key },
   })
-  assert.equal(PaymentAccountResult.parse(await saved.json()).result, 'ok')
+  const stored = PaymentAccountResult.parse(await saved.json())
+  assert.equal(stored.result, 'ok')
+  const account = stored.board.accounts[0]!
+  assert.equal(account.enabled, false)
+  const enabled = await page.request.post(site.origin + '/api/v1/operator/payments/command', {
+    headers: { origin: site.origin, 'X-Crawl-Session': identity.session },
+    data: { action: 'enable', id: account.id, version: account.version },
+  })
+  assert.equal(PaymentAccountResult.parse(await enabled.json()).result, 'ok')
   const shop = await buyer(site, sim.pay)
   await shop.buy(5000)
   const { state, open, operate, ask, decide, available } = refunds(p, '10,00')
@@ -374,35 +383,33 @@ await test('our own sale asks for the seller and the buyer in place and leaves a
   await t.test('Stripe stays off until the seller is entered', async () => {
     await page.goto(site.origin + '/admin/payments')
     await click('Einrichten: Stripe, Test')
-    await dialog.getByText(/fehlen noch die Verkäuferangaben/).waitFor()
-    await dialog.locator('input[name=payment-key]').fill(sim.key)
-    await accept('Speichern')
-    await dialog.waitFor({ state: 'hidden' })
-    await page.getByText('Verkäuferangaben fehlen', { exact: true }).waitFor()
-    await p.screens('admin-seller-missing')
-    await click('Eintragen')
-    const save = dialog.getByRole('button', { name: 'Speichern', exact: true })
+    const guide = guided(page, 'stripe')
+    await guide.title('Wer verkauft?')
     await fill({
       'Name mit Rechtsform': 'Test Verkauf',
       'Straße und Hausnummer': 'Testweg 1',
       PLZ: '10115',
       Ort: 'Berlin',
-      'E-Mail für Rückfragen': 'rechnung@seller.example',
-      Steuernummer: '12/345/67890',
-      'Kürzel vor der Rechnungsnummer': 're',
     })
-    // The taxation is a decision of the operator and never assumed.
-    assert.ok(await save.isDisabled())
+    await guide.next()
+    await guide.title('Wie versteuerst du?')
+    await fill({ Steuernummer: '12/345/67890' })
     await dialog.getByRole('combobox', { name: 'Besteuerung' }).selectOption('regular')
     await fill({ 'Steuersatz in Prozent': '19' })
-    await p.screens('admin-seller')
-    await save.click()
-    await dialog.waitFor({ state: 'hidden' })
-    await visible('Eigener Verkauf ist erlaubt')
-    await click('Bearbeiten: Stripe, Test')
-    await accept('Prüfen und einschalten')
-    await dialog.waitFor({ state: 'hidden' })
+    await guide.next()
+    await fill({ Kürzel: 're', 'E-Mail für Rückfragen': 'rechnung@seller.example' })
+    await guide.next()
+    await guide.title('Schlüssel im Testkonto anlegen')
+    await guide.next()
+    await guide.paste('key', sim.key)
+    await guide.says('Der Schlüssel gehört zum Testkonto.')
+    await guide.next()
+    await guide.says('Alles gilt.')
+    await guide.press('Einschalten')
+    await guide.title('Stripe läuft im Testkonto')
+    await guide.press('Fertig')
     await visible('Eingeschaltet')
+    await p.screens('admin-seller')
   })
 
   await t.test('the buyer enters the invoice details inside the purchase', async () => {

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { Client } from 'pg'
+import { buildCatalog, type CatalogData } from '@crawlfoundry/core/agent-model-catalog-source'
 import { platformModels } from '@crawlfoundry/core/agent-loop'
 import { maintain, Maintenance } from '@crawlfoundry/database/operator'
 import { seed } from '@crawlfoundry/database/testing'
@@ -25,6 +26,12 @@ await test('only an exact Cloud model and three distinct private originals can f
   assert.equal(result.safeParse({ status: 'approved', email: command.email }).success, false)
   const raw = JSON.stringify(scope)
   for (const { model } of platformModels) files.approve(JSON.stringify({ ...scope, model }))
+  const model = 'anthropic/claude-opus-5.6'
+  const release = model + '-20261201'
+  const current = files.approve(JSON.stringify({ ...scope, model, release }))
+  assert.equal(current.command.action, 'approve-agent-seller')
+  assert.equal(current.command.terms.release, release)
+  assert.throws(() => files.approve(JSON.stringify({ ...scope, model })))
   for (const mismatch of [
     { epoch: randomUUID() },
     { workspace: randomUUID() },
@@ -119,4 +126,16 @@ await test('the installation operator can grant and revoke one scoped Cloud sell
   assert.deepEqual(await revoke(), { revoked: true })
   assert.deepEqual(await revoke(), { revoked: false })
   await assert.rejects(send())
+
+  const file = new URL('../fast/agent-model-catalog-fixture.json', import.meta.url)
+  const data = JSON.parse(readFileSync(file, 'utf8')) as CatalogData
+  const { catalog } = buildCatalog(data, [], null, Date.now())!
+  await admin.query('INSERT INTO app.agent_model_catalog(fetched_at,value) VALUES($1,$2)', [
+    catalog.fetchedAt,
+    catalog,
+  ])
+  const { model, release } = catalog.models.find((m) => m.model === 'anthropic/claude-opus-5.6')!
+  const current = { ...approve, terms: { ...approve.terms, id: randomUUID(), model, release } }
+  await assert.rejects(send({ ...current, terms: { ...current.terms, release: 'other' } }))
+  assert.deepEqual(await send(current), { status: 'approved' })
 })

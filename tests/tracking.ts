@@ -45,12 +45,14 @@ export function analyticsFixture() {
   const now = Date.now()
   const calls: string[] = []
   const stats = { visitors: 1, visits: 2, pageviews: 6, bounces: 1, totaltime: 150 }
-  const state: { down: boolean; hold?: () => Promise<void> } = { down: false }
+  // refuse: the login no longer works.
+  const state: { down: boolean; refuse?: boolean; hold?: () => Promise<void> } = { down: false }
   const send: Transport = async ({ url, body }) => {
     const parsed = new URL(url)
     const path = parsed.pathname.replace(/^\/(api|v1)\//, '')
     calls.push(path)
     if (state.down) throw new ProviderResponse(503)
+    if (path === 'auth/login' && state.refuse) throw new ProviderResponse(401)
     if (path === 'auth/login') return JSON.stringify({ token: 'private-token' })
     if (path === 'send')
       return JSON.stringify({ cache: 'example', sessionId: 'private-id', visitId: 'another' })

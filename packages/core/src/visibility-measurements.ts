@@ -119,7 +119,7 @@ export function reference(spans: readonly stored.Span[]) {
   const earlier = spans
     .slice(0, Math.max(at, 0))
     .reverse()
-    .filter((line) => line.pairs)
+    .filter((line) => line.pairs && !line.changed)
     .map((line) => ({
       line,
       found: comparison({

@@ -11,10 +11,11 @@ import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { usePurchasePreference, type QuietPurchase } from './purchase-preference.ts'
 import { formatDay } from './analytics-labels.ts'
-import { euro } from './order-money.tsx'
+import { QuoteTerms } from './domain-view-buy.tsx'
+import { euro, shortPrice, usdCeiling } from './order-money.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import { marketWindow, priceOf, shortHost, type Line, type Side } from './competitors-data.ts'
-import { buyAnalysis, keyOf, type PurchaseBlock } from './competitors-purchase.ts'
+import { acceptAnalysis, buyAnalysis, keyOf, type PurchaseBlock } from './competitors-purchase.ts'
 import { Mark } from './competitors-chart.tsx'
 import { accessLost, useCutOrder } from './backlinks-purchase.tsx'
 
@@ -75,6 +76,7 @@ export function useBuy({
   sides,
   gapDomain,
   stored,
+  due,
   done,
   before,
 }: {
@@ -85,15 +87,21 @@ export function useBuy({
   // The domain whose gaps against the others are bought.
   gapDomain: string | undefined
   stored: Stored
+  due: (line: Line) => boolean
   done: (lines: Line[]) => void
   // Runs once before the first quote, such as marking the analysis opened.
   before?: (() => Promise<unknown>) | undefined
 }) {
-  const { t, locale, client, site, feed, generation } = usePage()
+  const { t, locale, client, site, feed, generation, linked } = usePage()
   const queries = useQueryClient()
   const { run, pending, problem, clear } = useCommand('competitor-market')
   const preference = usePurchasePreference()
   const [matrix, setMatrix] = useState<{ scope: string; selected: Set<string>; ordered?: Line[] }>()
+  const [preview, setPreview] = useState<{
+    scope: string
+    lines: Line[]
+    review: NonNullable<Awaited<ReturnType<typeof buyAnalysis>>['review']>
+  }>()
   const [blocked, setBlocked] = useState<PurchaseBlock>()
   const [short, setShort] = useState<{ needed: number; available: number }>()
   const { from, to } = marketWindow(period)
@@ -114,6 +122,7 @@ export function useBuy({
     sides.map((s) => s.host),
   ])
   const open = matrix?.scope === scope ? matrix.selected : undefined
+  const consent = open && preview?.scope === scope ? preview : undefined
   const ordered = open ? matrix?.ordered : undefined
   const ticket = useRef(0)
   useLayoutEffect(
@@ -128,6 +137,7 @@ export function useBuy({
     ticket.current++
     clear()
     setMatrix(undefined)
+    setPreview(undefined)
   }
 
   // The cell of a domain and a column: its line, or undefined where it does not apply.
@@ -139,15 +149,19 @@ export function useBuy({
     }
     return { domain: side.host, module: column.module }
   }
-  const price = (line: Line) =>
-    ordered?.some((l) => keyOf(l) === keyOf(line)) ? undefined : priceOf(prices, [line])
+  const price = (line: Line) => {
+    if (ordered?.some((l) => keyOf(l) === keyOf(line))) return undefined
+    if (stored(line) && !prices?.items.some((item) => item.refresh && keyOf(item) === keyOf(line)))
+      return undefined
+    return priceOf(prices, [line])
+  }
   const cells = sides.flatMap((side) =>
     columns.flatMap((column) => {
       const line = lineOf(side, column)
       return line ? [{ side, column, line }] : []
     }),
   )
-  const buyable = cells.filter((c) => !stored(c.line) && price(c.line) !== undefined)
+  const buyable = cells.filter((c) => due(c.line) && price(c.line) !== undefined)
   const shown = columns.filter((column) =>
     cells.some((c) => c.column === column && (stored(c.line) || price(c.line) !== undefined)),
   )
@@ -167,6 +181,7 @@ export function useBuy({
       async () => {
         if (!active()) return
         try {
+          if (consent) return await acceptAnalysis(consent.lines, consent.review, client, active)
           await before?.()
           const result = await buyAnalysis(
             { workspaceId: site.workspaceId, prices, lines, market, from, to },
@@ -185,6 +200,11 @@ export function useBuy({
       },
       (result) => {
         if (!active() || !result) return
+        if (result.review) {
+          setPreview({ scope, lines, review: result.review })
+          return
+        }
+        setPreview(undefined)
         if (result.declined)
           setMatrix({ scope, selected: new Set(lines.map(keyOf)), ordered: result.ordered })
         else setMatrix(undefined)
@@ -202,11 +222,12 @@ export function useBuy({
   // Small purchases start at once. A changed offer always needs a new review.
   function start(lines: Line[]) {
     if (pending || open || !prices?.canBuy) return
-    const wanted = lines.filter((l) => !stored(l) && price(l) !== undefined)
+    const wanted = lines.filter((l) => due(l) && price(l) !== undefined)
     const cents = priceOf(prices, wanted)
     if (cents === undefined || !wanted.length) return
     const quiet = preference.quietPurchase(cents)
-    if (cents < directPurchaseCents && !blocked && quiet) buy(wanted, quiet)
+    setPreview(undefined)
+    if (!wanted.some(stored) && cents < directPurchaseCents && !blocked && quiet) buy(wanted, quiet)
     else setMatrix({ scope, selected: new Set(wanted.map(keyOf)) })
   }
 
@@ -225,111 +246,191 @@ export function useBuy({
     setMatrix({ ...matrix, scope, selected })
   }
 
-  const dialog = open && (
-    <Dialog title={t('caConfirmTitle')} close={close} closeLabel={t('close')} dismissible={!pending}>
-      <div className="ca-buy">
-        <p className="sub">{t('caBuyText')}</p>
-        <div className="ca-buy-grid">
-          <Table caption={t('caConfirmTitle')}>
-            <thead>
-              <tr>
-                <th scope="col">{t('caDomain')}</th>
-                {shown.map((column) => {
-                  const lines = buyable.filter((c) => c.column === column).map((c) => c.line)
-                  const all = lines.length > 0 && lines.every((l) => checked.has(keyOf(l)))
-                  return (
-                    <th key={column.module} scope="col">
-                      <span className="ca-buy-head">
-                        {lines.length > 0 && (
-                          <Check
-                            hiddenLabel
-                            label={t('caBuyColumn', { module: t(column.label) })}
-                            checked={all}
-                            disabled={pending}
-                            change={(on) => toggle(lines, on)}
-                          />
-                        )}
-                        <span>{t(column.label)}</span>
-                      </span>
-                    </th>
-                  )
-                })}
-              </tr>
-            </thead>
+  const renewal = chosen.some(stored)
+  const total =
+    consent &&
+    (consent.review.externalUsd === null || linked
+      ? euro(consent.review.maximumCents, locale)
+      : usdCeiling(consent.review.externalUsd, locale))
+  const dialog =
+    consent && total ? (
+      <Dialog title={t('caRefresh')} close={close} closeLabel={t('close')} dismissible={!pending}>
+        <div className="ca-buy">
+          <Table caption={t('caRefresh')}>
             <tbody>
-              {sides.map((side) => (
-                <tr key={side.host} className={side.own ? 'ca-own' : undefined}>
-                  <th scope="row">
-                    <span className={'ca-domain' + (side.own ? ' own' : '')}>
-                      <Mark side={side} />
-                      <bdi className="ca-truncate" title={side.host}>
-                        {shortHost(side.host)}
-                      </bdi>
-                      {side.own && <span className="ca-you">{t('caYou')}</span>}
-                    </span>
-                  </th>
-                  {shown.map((column) => {
-                    const line = lineOf(side, column)
-                    const date = line && stored(line)
-                    const cents = line && price(line)
-                    return (
-                      <td key={column.module}>
-                        {!line ? (
-                          <span className="ca-buy-none">–</span>
-                        ) : date ? (
-                          <span className="ca-buy-have" title={t('caBuyHaveHint')}>
-                            {t('caBuyHave', { date: formatDay(date, locale, false) })}
-                          </span>
-                        ) : cents === undefined ? (
-                          <span className="ca-buy-none">–</span>
-                        ) : (
-                          <span className="ca-buy-cell">
-                            <Check
-                              hiddenLabel
-                              label={t('caBuyCell', {
-                                domain: side.host,
-                                module: t(moduleNames[column.module]),
-                              })}
-                              checked={checked.has(keyOf(line))}
-                              disabled={pending}
-                              change={(on) => toggle([line], on)}
-                            />
-                            <span>{euro(cents, locale)}</span>
-                          </span>
-                        )}
-                      </td>
-                    )
-                  })}
-                </tr>
-              ))}
+              {consent.review.offers.map(({ request, quote }, index) => {
+                const line = consent.lines[index]!
+                const rate = linked || !quote.maximumCents ? undefined : quote.pricing
+                return (
+                  <tr key={quote.id}>
+                    <th scope="row">
+                      {line.domain} · {t(moduleNames[line.module])} {line.rival}
+                      {request.refresh && ' · ' + t('caRefresh')}
+                    </th>
+                    <td>
+                      {rate ? (
+                        <>
+                          {t('ppBaseFee')} {shortPrice(rate.baseUsd, locale, 'USD')} + {quote.rows} ×{' '}
+                          {shortPrice(rate.rowUsd, locale, 'USD')} ·{' '}
+                          {usdCeiling(rate.externalUsd, locale)}
+                        </>
+                      ) : (
+                        quote.rows
+                      )}
+                    </td>
+                    <td>
+                      {quote.pending
+                        ? t('caRunning')
+                        : quote.documentId
+                          ? t('ppFree')
+                          : euro(quote.maximumCents, locale)}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </Table>
+          <QuoteTerms review={consent.review} />
+          {problem}
+          <div className="ca-buy-foot">
+            <span>
+              {t('caConfirmTotal')} {total}
+            </span>
+            <Button disabled={pending} onClick={close}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={pending || consent.review.short}
+              onClick={() => buy(consent.lines)}
+            >
+              {consent.review.short
+                ? t('mlOverBudget')
+                : !consent.review.maximumCents
+                  ? t('dvOpenView')
+                  : t('caConfirmBuy', { price: total })}
+            </Button>
+          </div>
         </div>
-        {problem}
-        <div className="ca-buy-foot">
-          <span className="sub">
-            {[market.market, market.language, t('kwDesktop')].join(' · ')} · {formatDay(from, locale)} –{' '}
-            {formatDay(to, locale)}
-          </span>
-          <span className="ca-grow" />
-          <span className="ca-buy-sum">
-            {t('caConfirmTotal')} <strong>{euro(sum, locale)}</strong>
-          </span>
-          <Button disabled={pending} onClick={close}>
-            {t('cancel')}
-          </Button>
-          <Button
-            variant="primary"
-            icon={pending ? 'loading' : 'wallet'}
-            disabled={pending || !chosen.length}
-            onClick={() => buy(chosen)}
-          >
-            {t('caConfirmBuy', { price: euro(sum, locale) })}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
-  )
+      </Dialog>
+    ) : (
+      open && (
+        <Dialog title={t('caConfirmTitle')} close={close} closeLabel={t('close')} dismissible={!pending}>
+          <div className="ca-buy">
+            <p className="sub">{t('caBuyText')}</p>
+            <div className="ca-buy-grid">
+              <Table caption={t('caConfirmTitle')}>
+                <thead>
+                  <tr>
+                    <th scope="col">{t('caDomain')}</th>
+                    {shown.map((column) => {
+                      const lines = buyable.filter((c) => c.column === column).map((c) => c.line)
+                      const all = lines.length > 0 && lines.every((l) => checked.has(keyOf(l)))
+                      return (
+                        <th key={column.module} scope="col">
+                          <span className="ca-buy-head">
+                            {lines.length > 0 && (
+                              <Check
+                                hiddenLabel
+                                label={t('caBuyColumn', { module: t(column.label) })}
+                                checked={all}
+                                disabled={pending}
+                                change={(on) => toggle(lines, on)}
+                              />
+                            )}
+                            <span>{t(column.label)}</span>
+                          </span>
+                        </th>
+                      )
+                    })}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sides.map((side) => (
+                    <tr key={side.host} className={side.own ? 'ca-own' : undefined}>
+                      <th scope="row">
+                        <span className={'ca-domain' + (side.own ? ' own' : '')}>
+                          <Mark side={side} />
+                          <bdi className="ca-truncate" title={side.host}>
+                            {shortHost(side.host)}
+                          </bdi>
+                          {side.own && <span className="ca-you">{t('caYou')}</span>}
+                        </span>
+                      </th>
+                      {shown.map((column) => {
+                        const line = lineOf(side, column)
+                        const date = line && stored(line)
+                        const cents = line && price(line)
+                        return (
+                          <td key={column.module}>
+                            {!line ? (
+                              <span className="ca-buy-none">–</span>
+                            ) : date && (!due(line) || cents === undefined) ? (
+                              <span className="ca-buy-have" title={t('caBuyHaveHint')}>
+                                {t('caBuyHave', { date: formatDay(date, locale, false) })}
+                              </span>
+                            ) : cents === undefined ? (
+                              <span className="ca-buy-none">–</span>
+                            ) : (
+                              <span className="ca-buy-cell">
+                                <Check
+                                  hiddenLabel
+                                  label={t('caBuyCell', {
+                                    domain: side.host,
+                                    module: t(moduleNames[column.module]),
+                                  })}
+                                  checked={checked.has(keyOf(line))}
+                                  disabled={pending}
+                                  change={(on) => toggle([line], on)}
+                                />
+                                {date && (
+                                  <span>
+                                    {t('caRenewAge', {
+                                      days: Math.floor((Date.parse(to) - Date.parse(date)) / 86400000),
+                                    })}
+                                  </span>
+                                )}
+                                <span>{euro(cents, locale)}</span>
+                              </span>
+                            )}
+                          </td>
+                        )
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </div>
+            {problem}
+            <div className="ca-buy-foot">
+              <span className="sub">
+                {[
+                  market.market,
+                  market.language,
+                  t(market.device === 'mobile' ? 'kwMobile' : 'kwDesktop'),
+                ].join(' · ')}{' '}
+                · {formatDay(from, locale)} – {formatDay(to, locale)}
+              </span>
+              <span className="ca-grow" />
+              <span className="ca-buy-sum">
+                {t('caConfirmTotal')} <strong>{euro(sum, locale)}</strong>
+              </span>
+              <Button disabled={pending} onClick={close}>
+                {t('cancel')}
+              </Button>
+              <Button
+                variant="primary"
+                icon={pending ? 'loading' : 'wallet'}
+                disabled={pending || !chosen.length}
+                onClick={() => buy(chosen)}
+              >
+                {renewal ? t('caReviewRefresh') : t('caConfirmBuy', { price: euro(sum, locale) })}
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )
+    )
   // A running fetch shows on the button of the page, a failure here.
   const notice = (
     <>

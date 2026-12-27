@@ -680,7 +680,7 @@ export function Layout({ children }: { children: ReactNode }) {
   return (
     <div className={'shell ' + (collapsed ? 'collapsed' : '')}>
       <Button className="skip" onClick={() => document.getElementById('main')?.focus()}>
-        {t('content')}
+        {t('skipToContent')}
       </Button>
       <aside>
         <Brand home={() => go('/dashboard')} href={href('/dashboard')} />

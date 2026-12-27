@@ -34,6 +34,7 @@ export async function buyAnalysis(
   active: () => boolean,
   quiet?: QuietPurchase,
 ): Promise<{
+  review?: ReturnType<typeof reviewOffers>
   ordered: Line[]
   blocked?: PurchaseBlock
   declined?: boolean
@@ -57,7 +58,7 @@ export async function buyAnalysis(
     if (quiet && !quiet.allowed()) return { ordered: [], declined: true }
     const request: QuoteMarket = {
       selection: { kind: reportKind(line.module), domain: line.domain, market, from, to, page: 1 },
-      refresh: false,
+      refresh: item.refresh === true,
       report: { type: line.module, ...(line.rival && { rival: line.rival }) },
       previewId: item.previewId,
     }
@@ -81,6 +82,18 @@ export async function buyAnalysis(
   }
   const review = reviewOffers(offers)
   if (review.invalid) return changed
+  if (offers.some((o) => o.request.refresh)) return { ordered: [], review }
+  return acceptAnalysis(lines, review, client, active, quiet)
+}
+
+export async function acceptAnalysis(
+  lines: Line[],
+  review: ReturnType<typeof reviewOffers>,
+  client: Pick<Page['client'], 'buyMarket'>,
+  active: () => boolean,
+  quiet?: QuietPurchase,
+): ReturnType<typeof buyAnalysis> {
+  const { offers } = review
   const { outcome, running, declined } = await buyTracked(
     review,
     active,
@@ -89,7 +102,10 @@ export async function buyAnalysis(
     quiet,
   )
   return {
-    ordered: lines.filter((_, i) => offers[i]!.quote.documentId || running.has(offers[i]!.quote.id)),
+    ordered: lines.flatMap((line, i) => {
+      const quote = offers[i]!.quote
+      return quote.documentId || running.has(quote.id) ? [{ ...line, orderId: quote.id }] : []
+    }),
     ...(outcome === 'budget' &&
       review.short &&
       review.availableCents !== null && {

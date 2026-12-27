@@ -22,6 +22,7 @@ import { RunLines } from './visibility-run-lines.tsx'
 import { JobScheduleBackrefButton } from './automation-job-backref.tsx'
 import { refusalHints, visibilityRunHint } from './visibility-run-hint.ts'
 import { volumeHint } from './local-volume-hint.ts'
+import { AnswerLink, MarketLink, SupplierLink } from './provider-link.tsx'
 
 const kinds = {
   audit: 'audit',
@@ -506,6 +507,24 @@ function Result({ order, site, openAudit }: Props) {
   )
 }
 
+// Only where the order names whose account it needs.
+function AccountLink({ detail: d }: { detail: Detail }) {
+  if ('supplier' in d) return <MarketLink issue={d} />
+  if (d.channel === 'localVolume' && d.externalUsd !== null)
+    return d.failure === 'balance' ? (
+      <SupplierLink supplier="dataforseo" need="credits" />
+    ) : (
+      d.failure === 'account' && <SupplierLink supplier="dataforseo" need="access" />
+    )
+  if (d.channel !== 'visibilityRun' || d.payer !== 'operator') return null
+  const missing = d.lines.filter((line) => line.missing > 0)
+  const reason = (['balance', 'access', 'provider_limit', 'busy'] as const).find((known) =>
+    missing.some((line) => line.reason === known),
+  )
+  const refused = missing.filter((line) => line.reason === reason)
+  return <AnswerLink providers={refused.map((line) => line.provider)} reason={reason} />
+}
+
 export function OrderDetails(props: Props) {
   const { order, site, close } = props
   const { t, locale } = usePage()
@@ -546,7 +565,12 @@ export function OrderDetails(props: Props) {
             {order.agent ? <bdi>{order.agent.client}</bdi> : t('odPerson')}
           </div>
         </div>
-        {note && <p>{t(note)}</p>}
+        {note && (
+          <div className="linked-pair">
+            <p>{t(note)}</p>
+            <AccountLink detail={d} />
+          </div>
+        )}
         <Charges order={order} />
         <dl className="confirmation">
           <Scope detail={d} />

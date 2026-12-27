@@ -830,17 +830,21 @@ await test('long Search Console ranges stop at the current Pacific history bound
 })
 
 await test('GSC streamRows paginates with rowLimit 25000 and startRow up to 50000 in bounded batches', async () => {
-  const windows = searchRowWindows(30, now)
-  assert.deepEqual(windows.period, { from: '2026-02-11', to: '2026-03-12' })
+  const { delivered: windows } = searchRowWindows(30, now)
+  assert.deepEqual(windows.period, { from: '2026-02-14', to: '2026-03-12' })
   // The previous window has the same length as the current one (rangeEnding).
-  assert.deepEqual(windows.previous, { from: '2026-01-12', to: '2026-02-10' })
-  assert.equal(windows.clipped, false)
+  assert.deepEqual(windows.previous, { from: '2026-01-15', to: '2026-02-10' })
+  const report = searchRowWindows(30, now)
+  assert.equal(report.clipped, false)
+  assert.deepEqual(report.period, { from: '2026-02-14', to: '2026-03-15' })
+  assert.deepEqual(report.previous, { from: '2026-01-15', to: '2026-02-13' })
 
   // 480 days up to the last final day stay inside Google's 16 months.
   const horizon = searchRowWindows(480, now)
   assert.equal(horizon.clipped, false)
   assert.equal(horizon.previous, null)
-  assert.equal(horizon.period.to, '2026-03-12')
+  assert.equal(horizon.period.to, '2026-03-15')
+  assert.equal(horizon.delivered.period.to, '2026-03-12')
 
   const seenCurrent = { query: 0, page: 0, queryPage: 0 }
   const seenPrev = { query: 0, page: 0, queryPage: 0 }
@@ -916,7 +920,7 @@ await test('GSC streamRows paginates with rowLimit 25000 and startRow up to 5000
 })
 
 await test('GSC streamRows sanitizes PII, marks partial limits and unavailable sections, and preserves fatal failures', async () => {
-  const windows = searchRowWindows(30, now)
+  const { delivered: windows } = searchRowWindows(30, now)
   const overlongPage = prefix + 'x'.repeat(1030)
   const { provider } = stub((item) => {
     if (item.url === sites) return catalog(grant)

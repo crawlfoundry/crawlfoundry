@@ -135,21 +135,11 @@
   min-height: 46px;
   padding-inline-start: calc(var(--pad) + 19px);
 }
-.ad-fold .facts,
-.ad-fold .ad-say,
 .ad-fold .ad-more > * {
   padding-inline-start: calc(var(--pad) + 19px);
 }
 .ad-fold .ad-more {
   background: var(--inset);
-}
-.ad-say {
-  padding: 14px var(--pad);
-  line-height: 1.6;
-}
-:where(.site-settings-main).operator-blue .ad-say + .facts {
-  border-top: 0;
-  padding-top: 0;
 }
 .ad-choice .notice {
   flex: 1;
@@ -157,15 +147,6 @@
 .ad-list .col-act {
   width: 190px;
   text-align: right;
-}
-.ad-system > li:not(.ad-fold, .ad-choice) {
-  padding-inline-start: calc(var(--pad) + 20px);
-}
-.ad-form {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
 .ad-rows.ad-framed {
   border: 1px solid var(--line);
@@ -211,6 +192,7 @@
     flex-basis: 0;
   }
   .ad-problems .ad-end {
+    flex-wrap: wrap;
     width: 100%;
   }
   .ad-problems .ad-end .btn {

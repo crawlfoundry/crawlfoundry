@@ -20,6 +20,8 @@ import {
   Inspect,
   Forget,
   GoogleChange,
+  GoogleChoices,
+  GoogleChoicesRequest,
   GoogleFind,
   GoogleFound,
 } from '@crawlfoundry/contracts/google'
@@ -56,6 +58,21 @@ export function googleRoutes({ actor }: Services, google: GoogleAccounts, finder
           c,
           OAuthStart,
           await google.begin(
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/choices',
+      validator('json', (raw) => input(GoogleChoicesRequest, raw)),
+      async (c) =>
+        respond(
+          c,
+          GoogleChoices,
+          await finder.choices(
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
             c.req.valid('json'),

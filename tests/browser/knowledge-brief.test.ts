@@ -123,7 +123,7 @@ await test('ten areas show what is confirmed and suggested, each statement with 
   await main.getByRole('textbox', { name: 'Aussage ändern' }).fill('Stauden dreimal im Jahr im Abo')
   await button('Speichern').click()
   await says('3 Aussagen offen')
-  await button('Stauden dreimal im Jahr im Abo').click()
+  await main.getByRole('button', { name: /^Stauden dreimal im Jahr im Abo von dir geändert$/ }).click()
   // Its area can change without a new text.
   await pane('Angebot').getByLabel('Bereich').selectOption('products_prices')
   await pane('Produkte und Preise').waitFor()
@@ -241,4 +241,29 @@ await test('everything is confirmed in the background, what changed meanwhile st
   await says('Alles bestätigt')
   assert.deepEqual(await open(), [])
   p.clean()
+})
+
+await test('a concurrent edit leaves the original draft in the form', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false })
+  const { site, page } = p
+  const { owner, a } = site.fixture
+  const { main, button } = parts(page)
+  await gardenShop(site)
+  await page.goto(site.origin + '/#/wissen?site=' + a)
+  await button('Ändern: Stauden auch im Abo').click()
+  const field = main.getByRole('textbox', { name: 'Aussage ändern' })
+  await field.fill('Mein Entwurf')
+  const row = (await listStatements(site.db, owner, a, {})).items.find(
+    (r) => r.text === 'Stauden auch im Abo',
+  )
+  assert.ok(row)
+  const reloaded = page.waitForResponse('**/company/statements')
+  await reviewStatements(site.db, owner, a, {
+    items: [{ ...key(row), action: 'edit', text: 'Neue Fassung' }],
+  })
+  await reloaded
+  await button('Speichern').click()
+  await page.getByText(/Jemand war schneller/).waitFor()
+  assert.equal(await field.inputValue(), 'Mein Entwurf')
+  assert.ok((await listStatements(site.db, owner, a, {})).items.some((r) => r.text === 'Neue Fassung'))
 })

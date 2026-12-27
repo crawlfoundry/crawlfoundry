@@ -37,6 +37,7 @@ await test('a check of a brand shows its price first and starts only after the c
   assert.equal(await brand.inputValue(), '')
   assert.ok(await submit.isDisabled())
   assert.doesNotMatch(await page.locator('main').innerText(), /Alpenrad|Nordlicht/)
+  assert.equal(await page.getByLabel('Richtige Angaben').inputValue(), 'Angebot: ')
   await screens('brand-start')
 
   await brand.fill('Nordlicht Studio')

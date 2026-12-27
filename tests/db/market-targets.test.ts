@@ -7,7 +7,8 @@ import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { SaveDocument } from '@crawlfoundry/contracts/documents'
 import { backlinkService } from '@crawlfoundry/core/backlinks'
 import { domainProfileService } from '@crawlfoundry/core/domain-profile'
-import type { Principal } from '@crawlfoundry/database'
+import { work, type Principal } from '@crawlfoundry/database'
+import { linkCheckService } from '@crawlfoundry/core/link-checks'
 import { setup } from '../setup.ts'
 import { market } from './market-channel-fixture.ts'
 import {
@@ -167,6 +168,26 @@ await test('a page has no list of pages', async () => {
     modules.map((m) => m.module),
     ['targetKeywords'],
   )
+})
+
+await test('a free check accepts a stored folder link only for the matching scope', async () => {
+  await using t = await system()
+  const { owner, a } = t.fixture
+  const target = folder('/blog')
+  await saveTarget(t, 'targetLinks', target)
+  const worker = await t.worker()
+  try {
+    await work.markSiteCrawl(worker, true)
+    const checks = linkCheckService(t.app)
+    const links = [{ from: 'https://quelle.example/', to: 'https://garten.example/blog/a' }]
+    const request = { domain, selection: { kind: 'links' as const, links } }
+    await assert.rejects(checks.start(owner, a, { ...request, target: folder('/shop') }), {
+      code: 'not_found',
+    })
+    assert.equal((await checks.start(owner, a, { ...request, target })).check.counts.total, 1)
+  } finally {
+    await worker.close()
+  }
 })
 
 await test('deleting a day takes its parts along, a named part goes alone', async () => {

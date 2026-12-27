@@ -68,11 +68,11 @@ export function keywordBatches(orders: ReturnType<typeof keywordOrderService>) {
         part.map((term) => purchaseKey(s.site, kind, term)),
       )
       for (const term of part) {
-        const at = measured.get(term.id)
+        const known = measured.get(term.id)
         const key = purchaseKey(s.site, kind, term)
-        if (reuse && at && currentReading(kind, at, now)) {
+        if (reuse && known && currentReading(kind, known.fetchedAt ?? known.at, now)) {
           count.reused++
-          times.push(at)
+          times.push(known.at)
         } else if (pending.has(key)) {
           count.pending++
           waiting.push(key)

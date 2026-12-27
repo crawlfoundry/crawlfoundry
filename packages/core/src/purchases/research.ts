@@ -7,6 +7,7 @@ import {
   type DiscoveryKind,
   type DiscoveryQuote,
   RunNumber,
+  metricAge,
   runLimits,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
@@ -27,7 +28,6 @@ import { suppliesIdeas } from '../supplier-ideas.ts'
 import { usualPayer } from './payer.ts'
 import { purchaseSource, shortPrice, type Offered, type PurchaseDeps } from './source.ts'
 
-const currentMs = 30 * 86_400_000
 type Wish = ResearchDataOrder['wish']
 type Line = Offered<unknown>['items'][number]
 
@@ -141,17 +141,19 @@ function pending(open: store.OpenOrder[], run: store.RunRow, wish: Wish, own: st
 // When the free part was measured, as far as the research knows.
 async function measuredAt(tx: Tx, s: Scope, run: store.RunRow, wish: Wish) {
   const { site } = s
-  const since = Date.now() - currentMs
+  const since = Date.now() - metricAge
+  if (wish.kind === 'metrics') {
+    const keys = wish.keys ?? []
+    const rows = await store.candidatesByKey(tx, site, run, keys)
+    return rows.flatMap(({ fetched_at, measured_at }) =>
+      measured_at !== null && fetched_at !== null && fetched_at >= since ? [measured_at] : [],
+    )
+  }
+  if (wish.kind !== 'related') return []
   const ideas = (await suppliesIdeas(tx, s)) ? 'supplier_ideas' : 'related'
-  const times =
-    wish.kind === 'metrics'
-      ? (await store.candidatesByKey(tx, site, run, wish.keys ?? [])).map((row) => row.measured_at)
-      : wish.kind === 'related'
-        ? (await store.tasks(tx, site, run.id))
-            .filter(({ kind }) => kind === ideas)
-            .map((task) => task.finished_at)
-        : []
-  return times.filter((at): at is number => at !== null && at >= since)
+  return (await store.tasks(tx, site, run.id)).flatMap(({ kind, finished_at }) =>
+    kind === ideas && finished_at !== null && finished_at >= since ? [finished_at] : [],
+  )
 }
 
 // Figures and more keywords for one research, each as in the dialogs of the app.
@@ -246,8 +248,8 @@ export function researchKeys(
       return wanted
     }
     const rows = await store.candidateList(tx, s.site, run, candidateFilter(filter ?? {}))
-    const since = Date.now() - currentMs
-    const current = (row: store.CandidateRow) => row.measured_at !== null && row.measured_at >= since
+    const since = Date.now() - metricAge
+    const current = (row: store.CandidateRow) => row.fetched_at !== null && row.fetched_at >= since
     return [...rows.filter((row) => !current(row)), ...rows.filter(current)]
       .slice(0, Math.min(most, runLimits.metricsPerOrder))
       .map((row) => row.key)

@@ -91,6 +91,9 @@
 @import './workspace-tasks.css';
 @import './page-header.css';
 @import './step-dialog.css';
+@import './guide-dialog.css';
+@import './guide-list.css';
+@import './guide-sketch.css';
 @import './switch.css';
 @import './tools.css';
 @import './tool-results.css';

@@ -17,12 +17,12 @@ import {
 } from '@crawlfoundry/contracts/agent/connections'
 import { OAuthDecisionResult, OAuthRequestTicket } from '@crawlfoundry/contracts/oauth'
 import { agentConnections } from '@crawlfoundry/core'
-import { titleOf } from '../capabilities/index.ts'
+import { titleOf } from '@crawlfoundry/core/capabilities'
 import type { Services } from '../services.ts'
 import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
 
 // The page of the owner for connected programs. The programs themselves use
-// capabilities/rest.ts and never reach these routes.
+// rest.ts and never reach these routes.
 const team = '/organizations/:organizationId/connections'
 export function connectionRoutes({ db, actor }: Services, origin: string) {
   const session = sessionOnly(actor)

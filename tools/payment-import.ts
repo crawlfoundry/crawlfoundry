@@ -6,7 +6,7 @@ import type { Transport } from '@crawlfoundry/core/providers'
 import { developerTarget, ImportError, productionTarget, type Target } from './provider-import.ts'
 
 // Takes POLAR_ACCESS_TOKEN and POLAR_WEBHOOK_SECRET from KEY=VALUE lines on stdin and
-// stores them sealed, as Admin area → Payments does. The account stays switched off.
+// stores them sealed, as Admin area → Payments does. It never switches an account on.
 // The output names rights and results, never a value. See docs/public/payments.md.
 const form = {
   POLAR_ACCESS_TOKEN: /^polar_oat_[A-Za-z0-9_-]{16,200}$/,
@@ -62,7 +62,11 @@ export async function runPaymentImport(
   })
   const stored = {
     ok: 'stored, switched off',
-    exists: 'already set, kept (use --replace)',
+    active: 'stored, still switched on',
+    failed: 'not stored, check the selected product',
+    exists: options.replace
+      ? 'not replaced, the new token lacks rights'
+      : 'already set, kept (use --replace)',
     other_account: 'not stored, another Polar organization is set up',
   }[result]
   return {
@@ -71,7 +75,7 @@ export async function runPaymentImport(
       missing.length ? 'Missing rights: ' + missing.join(', ') : 'Rights to read: complete',
       'Cannot be tried without a change at Polar: ' + polarWriteRights.join(', '),
     ],
-    failed: result === 'other_account' || missing.length > 0,
+    failed: result === 'failed' || result === 'other_account' || missing.length > 0,
   }
 }
 

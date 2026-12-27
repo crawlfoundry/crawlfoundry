@@ -30,6 +30,11 @@ function shortOf({ quote, payer, cents }: Extract<CheckOffer, { state: 'offer' }
   if (quote.affordable) return null
   return payer === 'wallet' ? 'balance' : 'limit'
 }
+const Question = CheckWish.omit({ fresh: true })
+function subject({ check, place }: z.infer<typeof Question>, site: string) {
+  const scope = aiScope(check, aiSteps(check, place, 'price'))
+  return { domain: check.domain, market: placeKey(place), scope, site }
+}
 // The lines carry the names that saved questions use for the same assistants.
 const providers = {
   ...{ chatgpt: 'openai', gemini: 'gemini', perplexity: 'perplexity', claude: 'anthropic' },
@@ -40,7 +45,7 @@ export const questionCheck = ({ checkAccounts = () => undefined }: PurchaseDeps)
   purchaseSource({
     kind: 'ai_visibility.check',
     input: CheckWish,
-    order: CheckPurchase,
+    order: CheckPurchase.extend({ asked: Question.optional() }),
     async offer(call, { fresh, ...asked }) {
       const { db, site } = call
       const { team, by } = await buyer(call)
@@ -52,11 +57,8 @@ export const questionCheck = ({ checkAccounts = () => undefined }: PurchaseDeps)
       }
       const { running, room } = await db.read(by, async (tx) => {
         await organizationReach(tx, by, team)
-        const { check, place } = asked
-        const scope = aiScope(check, aiSteps(check, place, 'price'))
-        const wanted = { domain: check.domain, market: placeKey(place), scope, site }
         return {
-          running: await visibilityQuestions.checksRunning(tx, team, wanted),
+          running: await visibilityQuestions.checksRunning(tx, team, subject(asked, site)),
           room: await visibilityQuestions.checkRoom(tx, team, site),
         }
       })
@@ -102,12 +104,20 @@ export const questionCheck = ({ checkAccounts = () => undefined }: PurchaseDeps)
         expiresAt: quote.expiresAt,
         quotes: [{ source: 'visibility', id: quote.id }],
         order: {
+          asked,
           ...{ id: quote.id, maximumCents: quote.maximumCents, priceVersion: quote.priceVersion },
         },
       }
     },
-    async accept(call, consent) {
+    async accept(call, { asked, ...consent }) {
       const { team, by } = await buyer(call)
+      if (asked) {
+        const running = await call.db.read(by, async (tx) => {
+          await organizationReach(tx, by, team)
+          return visibilityQuestions.checksRunning(tx, team, subject(asked, call.site))
+        })
+        if (running.length) throw new Fault('conflict', { reason: 'already_bought' })
+      }
       await domainCheckService(call.db, checkAccounts).buy(by, team, consent)
     },
   })

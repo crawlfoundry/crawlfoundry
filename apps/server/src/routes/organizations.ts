@@ -1,3 +1,4 @@
+import { requestLanguage } from '../language.ts'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
@@ -47,7 +48,7 @@ import {
   type headerBalanceService,
 } from '@crawlfoundry/core'
 import { hashPassword, type Sessions } from '../auth.ts'
-import { titleOf } from '../capabilities/index.ts'
+import { titleOf } from '@crawlfoundry/core/capabilities'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 import { visitorAddress } from '../visitor.ts'
@@ -134,6 +135,7 @@ export function organizationRoutes(
             id(c.req.param('organizationId')),
             c.req.valid('json'),
             visitor(c),
+            requestLanguage(c.req.raw),
           ),
           200,
         ),
@@ -328,6 +330,7 @@ export function organizationRoutes(
             await session(c.req.raw),
             id(c.req.param('organizationId')),
             c.req.valid('json'),
+            requestLanguage(c.req.raw),
           ),
           200,
         ),

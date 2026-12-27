@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { CompanyProposalId, RunCompany, type CompanyProposal } from '@crawlfoundry/contracts/company'
-import { playbook, runAgent, type RunStore } from '@crawlfoundry/core/agent-loop'
+import { loopLimits, playbook, runAgent, type RunStore } from '@crawlfoundry/core/agent-loop'
 import { companySummary, type CompanyPort } from '../../packages/core/src/agent-company.ts'
 import { agentCard, at, brief, call, fakeModels, fakeStore, reply, task } from './agent-loop-fixture.ts'
 
@@ -271,6 +271,99 @@ await test('a changed state asks the strategist to replan and the summary stays 
     notes: Array.from({ length: 50 }, () => ({ ...note, id: randomUUID(), title: 'n'.repeat(200) })),
     noteTotal: 400,
   })
+  assert.equal(companySummary(long.port.state).moreNotes, 392)
   const size = JSON.stringify(companySummary(long.port.state)).length
   assert.ok(size < 6000, `${size} characters`)
+})
+
+await test('company_profile keeps the full profile and goals and resumes at the first unread rule', async () => {
+  const agent = agentCard('maker', 'technical_maker')
+  const { store, runId } = fakeStore({ agent, team: [agent], tasks: [task(brief(agent))] })
+  const known = company({
+    profile: {
+      ...profile,
+      brand: 'b'.repeat(120),
+      audience: 'a'.repeat(2400),
+      offer: 'o'.repeat(5000),
+      tone: 't'.repeat(1600),
+    },
+    goals: Array.from({ length: 3 }, (_, i) => ({
+      id: randomUUID(),
+      version: 0,
+      title: 'Z'.repeat(200),
+      content: String(i).repeat(1500),
+    })),
+    notes: ['<>'.repeat(250), 'r'.repeat(7000)].map((content) => ({
+      ...note,
+      id: randomUUID(),
+      category: 'rule',
+      content,
+    })),
+    noteTotal: 2,
+  })
+  const { state } = known.port
+  known.port.notes = (_, offset) => Promise.resolve({ notes: state.notes.slice(offset), noteTotal: 2 })
+  const { deps, requests } = fakeModels((_request, round) =>
+    reply(
+      round <= 2
+        ? [call('company_profile', round === 1 ? {} : { offset: 0 })]
+        : [call('finish', { summary: 'Done' })],
+    ),
+  )
+  await runAgent(runId, { ...deps, store: known.attach(store) })
+  const pages = requests[2]!.messages
+    .filter((m) => m.role === 'tool')
+    .map(({ content }) => {
+      assert.ok(content.length <= loopLimits.toolChars)
+      assert.equal(content.split('</untrusted>').length, 2)
+      return JSON.parse(content.split('\n')[1]!) as unknown
+    })
+  assert.deepEqual(pages, [
+    {
+      profile: state.profile,
+      goals: state.goals,
+      noteTotal: 2,
+      nextOffset: 0,
+      notesTruncated: true,
+      notes: [],
+    },
+    { noteTotal: 2, nextOffset: null, notesTruncated: false, notes: state.notes },
+  ])
+})
+
+await test('company_profile continues a search and keeps rule text inside the untrusted block', async () => {
+  const agent = agentCard('maker', 'technical_maker')
+  const { store, runId } = fakeStore({ agent, team: [agent], tasks: [task(brief(agent))] })
+  const known = company({ profile })
+  const reads: [string | undefined, number][] = []
+  known.port.notes = (query, offset) => {
+    reads.push([query, offset])
+    return Promise.resolve({
+      noteTotal: 2,
+      notes: [
+        { ...known.port.state.notes[0]!, category: 'rule', content: 'Rule ' + offset + ' ' + evil },
+      ],
+    })
+  }
+  const { deps, requests } = fakeModels((_request, round) =>
+    reply(
+      round <= 2
+        ? [call('company_profile', { query: 'Rule', offset: round - 1 })]
+        : [call('finish', { summary: 'Done' })],
+    ),
+  )
+  await runAgent(runId, { ...deps, store: known.attach(store) })
+  assert.deepEqual(reads, [
+    ['Rule', 0],
+    ['Rule', 1],
+  ])
+  for (const offset of [0, 1]) {
+    const result = requests[offset + 1]!.messages.find(
+      (m) => m.role === 'tool' && m.content.includes('Rule ' + offset),
+    )
+    assert.ok(result)
+    assert.match(result.content, /^<untrusted source="company_profile">/)
+    assert.equal(result.content.split('</untrusted>').length, 2)
+    assert.ok(result.content.includes('"nextOffset":' + (offset === 0 ? '1' : 'null')))
+  }
 })

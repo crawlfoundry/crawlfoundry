@@ -265,6 +265,7 @@ export const performancePageSize = 100
 const device = z.literal('desktop').optional()
 export const AuditPerformanceQuery = z.discriminatedUnion('part', [
   z.strictObject({ part: z.literal('summary'), device }),
+  z.strictObject({ part: z.literal('sample'), device }),
   z.strictObject({
     part: z.literal('pages'),
     sort: PerformanceSort.optional(),
@@ -279,9 +280,17 @@ export const AuditPerformanceQuery = z.discriminatedUnion('part', [
 ])
 export type AuditPerformanceQuery = z.infer<typeof AuditPerformanceQuery>
 
-const Base = z.strictObject({ workspaceId: WorkspaceId, auditId: AuditId })
+const Base = z.strictObject({
+  workspaceId: WorkspaceId,
+  auditId: AuditId,
+  labState: LabState.optional(),
+})
 export const AuditPerformance = z.discriminatedUnion('part', [
   Base.extend({ part: z.literal('summary'), summary: PerformanceSummary }),
+  Base.extend({
+    part: z.literal('sample'),
+    measured: z.array(z.strictObject({ urlId: UrlId, detail: LabMeasurement })).max(labPages.maximum),
+  }),
   Base.extend({
     part: z.literal('pages'),
     page: z.int().min(1),
@@ -299,3 +308,40 @@ export type AuditPerformance = z.infer<typeof AuditPerformance>
 export const PerformanceSettings = z.strictObject({ workspaceId: WorkspaceId, labPages: LabPages })
 export type PerformanceSettings = z.infer<typeof PerformanceSettings>
 export const PerformanceSettingsInput = z.strictObject({ labPages: LabPages })
+
+export function labWorking(state: LabState | undefined) {
+  return state === 'pending' || state === 'queued' || state === 'running'
+}
+
+export function blockingFiles(sample: { urlId: UrlId; detail: Pick<LabMeasurement, 'diagnostics'> }[]) {
+  const files = new Map<
+    string,
+    {
+      type: string
+      bytes: number
+      first: UrlId
+      delays: Map<UrlId, number>
+    }
+  >()
+  for (const { urlId, detail } of sample) {
+    for (const item of detail.diagnostics.renderBlocking) {
+      const key = item.path ?? ''
+      const entry = files.get(key) ?? {
+        type: item.type,
+        bytes: item.bytes,
+        first: urlId,
+        delays: new Map<UrlId, number>(),
+      }
+      entry.delays.set(urlId, Math.max(item.ms, entry.delays.get(urlId) ?? 0))
+      files.set(key, entry)
+    }
+  }
+  const rows = [...files]
+    .map(([path, { delays, ...file }]) => {
+      const ms = [...delays.values()].sort((a, b) => a - b)
+      return { ...file, path, pages: ms.length, median: ms[Math.floor((ms.length - 1) / 2)]! }
+    })
+    .sort((a, b) => b.pages - a.pages || b.median - a.median)
+  const hidden = rows.find((row) => !row.path)
+  return hidden && rows.indexOf(hidden) >= 6 ? [...rows.slice(0, 5), hidden] : rows.slice(0, 6)
+}

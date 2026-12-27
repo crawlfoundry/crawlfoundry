@@ -1,3 +1,5 @@
+import type { PlatformCatalog } from '@crawlfoundry/contracts/agent-model-catalog'
+import { textLine, type TextLine } from './texts.ts'
 import { z } from 'zod'
 import type { CreditPrice } from '@crawlfoundry/contracts/supplier-contract'
 import { ExportRequest, exportPath, exportUnits } from '../ranking-sale.ts'
@@ -24,6 +26,8 @@ export const sold = {
   domainSnapshot: ['dataforseo'],
   marketLinks: ['dataforseo'],
   visibility: ['dataforseo', 'openrouter'],
+  text: ['openrouter'],
+  agent: ['openrouter'],
 } as const satisfies Record<string, readonly Supplier[]>
 export type Product = keyof typeof sold
 export const isSold = (product: string, supplier: Supplier): product is Product =>
@@ -156,7 +160,7 @@ function touched({
     : (to.getUTCFullYear() - from.getUTCFullYear()) * 12 + to.getUTCMonth() - from.getUTCMonth() + 1
 }
 
-type Line = { tags: string[]; maximumUsd: string }
+type Line = { text?: TextLine; tags: string[]; maximumUsd: string }
 type Entry = {
   supplier: Supplier
   products: readonly Product[]
@@ -472,7 +476,10 @@ export function checkRequest(
   path: string,
   body: unknown,
   price?: CreditPrice,
+  catalog?: PlatformCatalog | null,
 ): Line | null {
+  if (product === 'agent') return null
+  if (product === 'text') return supplier === 'openrouter' ? textLine(path, body, catalog ?? null) : null
   if (supplier === 'seranking') {
     const request = ExportRequest.safeParse(body).data
     if (!request || !price || product !== 'keywordMetrics' || path !== exportPath) return null

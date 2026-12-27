@@ -253,6 +253,17 @@ await test('installation checks the signed actor, scope, revision, app, selected
     '/app/installations/23',
     '/app/installations/23/access_tokens',
   ])
+  for (const selection of ['selected', 'all']) {
+    const many = fixture((path, data) => {
+      if (path === '/app/installations/23')
+        return { ...appInstallation, repository_selection: selection }
+      if (path === '/user/installations/23/repositories')
+        return { total_count: 2, repositories: [{ id: 46, full_name: 'demo/shop' }, repository] }
+      return data
+    })
+    await many.forge.verifyInstallation(connection, grant)
+    assert.deepEqual(many.grants, [{ repository_ids: [45], permissions: { contents: 'read' } }])
+  }
   for (const jwt of jwts) {
     const [alg, claims, sig] = jwt.split('.')
     assert.ok(alg && claims && sig)
@@ -267,6 +278,11 @@ await test('installation checks the signed actor, scope, revision, app, selected
   }
   for (const [route, result] of [
     ['/user/installations', { installations: [] }],
+    [
+      '/user/installations/23/repositories',
+      { total_count: 1, repositories: [{ ...repository, id: 46 }] },
+    ],
+    ['/user/installations/23/repositories', { total_count: 2, repositories: [repository, repository] }],
     [
       '/user/installations/23/repositories',
       { total_count: 1, repositories: [{ ...repository, permissions: { admin: false } }] },
@@ -286,6 +302,7 @@ await test('an oversized grant, expired token, or extra repository is refused be
     { permissions: { contents: 'write' } },
     { expires_at: new Date(now + 3600001).toISOString() },
     { expires_at: new Date(now).toISOString() },
+    { repository_selection: 'all' },
     { repositories: [repository, repository] },
     { repositories: [{ ...repository, id: 46 }] },
   ]) {

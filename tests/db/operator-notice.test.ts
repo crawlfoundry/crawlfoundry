@@ -2,6 +2,8 @@
 // every SQL check list of a stored reason equals the enum derived from its family
 // map, and a purchase that failed for an operator reason leaves one activity entry
 // and one mail per reason and day. Other reasons notify nobody.
+import { BackupFailure } from '@crawlfoundry/contracts/session'
+import { PaymentFailure, RefundFailure } from '@crawlfoundry/contracts/payments'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -13,7 +15,7 @@ import { MailFailure } from '@crawlfoundry/contracts/mail'
 import { PlaceFailure } from '@crawlfoundry/contracts/market-places'
 import { VisibilityFailure } from '@crawlfoundry/contracts/orders'
 import { ReportSendFailure } from '@crawlfoundry/contracts/shared-reports'
-import { operatorReasons } from '@crawlfoundry/contracts/reasons'
+import { AgentStartReason, operatorReasons } from '@crawlfoundry/contracts/reasons'
 import { SourceFailure } from '@crawlfoundry/contracts/sources'
 import { PingIssue } from '@crawlfoundry/contracts/index-ping'
 import { LinkCheckReason } from '@crawlfoundry/contracts/link-checks'
@@ -22,6 +24,11 @@ import { setup, type TestSystem } from '../setup.ts'
 
 const hex = () => createHash('sha256').update(randomUUID()).digest('hex')
 const checks = [
+  { table: 'jobs.task_wake', name: 'task_wake_start_reason', values: AgentStartReason.options },
+  { table: 'jobs.agent_start', name: 'agent_start_reason', values: AgentStartReason.options },
+  { table: 'app.installation', name: 'backup_reason_bound', values: BackupFailure.options },
+  { table: 'billing.payment_account', name: 'payment_check_reason', values: PaymentFailure.options },
+  { table: 'billing.payment_delivery', name: 'payment_refund_reason', values: RefundFailure.options },
   { table: 'jobs.market_order', name: 'market_failure', values: MarketFailure.options },
   { table: 'jobs.keyword_order', name: 'keyword_failure', values: KeywordFailure.options },
   { table: 'jobs.local_volume_order', name: 'local_volume_failure', values: LocalVolumeFailure.options },
@@ -99,6 +106,9 @@ await test('an operator reason leaves one activity entry and one mail per reason
       [Date.now()],
     )
     await t.admin.query('UPDATE app.installation SET operator_id=$1', [t.fixture.owner.subject])
+    await t.admin.query("INSERT INTO app.appearance(user_id,locale,theme) VALUES($1,'en','light')", [
+      t.fixture.owner.subject,
+    ])
     const first = await failedOrder(t, 'balance')
     const second = await failedOrder(t, 'balance')
     assert.equal(await noticeOperator(worker, first, 'balance'), true)
@@ -130,6 +140,8 @@ await test('an operator reason leaves one activity entry and one mail per reason
     assert.match(mail?.idempotency ?? '', /^operator:market:balance:\d{4}-\d{2}-\d{2}$/)
     assert.match(mail?.recipient ?? '', /@demo\.example$/)
     assert.match(mail?.text_body ?? '', /DataForSEO/)
+    assert.match(mail?.text_body ?? '', /Data provider balance too low/)
+    assert.doesNotMatch(mail?.text_body ?? '', /Guthaben/)
 
     // Another operator reason on the same day is its own notice.
     assert.equal(await noticeOperator(worker, await failedOrder(t, 'account'), 'account'), true)
@@ -201,6 +213,7 @@ await test('an AI provider that refuses for the operator leaves one entry and on
     const day = new Date(now).toISOString().slice(0, 10)
     assert.equal(mails.rows[1]?.idempotency, 'operator:visibility:openai:balance:' + day)
     assert.match(mails.rows[1]?.text_body ?? '', /ChatGPT: Guthaben aufgebraucht/)
+    assert.match(mails.rows[1]?.text_body ?? '', /ChatGPT: balance used up/)
     await assert.rejects(noticeVisibility(t.app))
   } finally {
     await worker.close()

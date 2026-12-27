@@ -1,6 +1,14 @@
 # Backlinks über MCP und API
 
+Beim Blättern in der App bleiben die bisherigen Backlinks sichtbar, bis die nächste Seite eintrifft.
+
 Ein [verbundenes Programm](mcp.md) liest, wer eine Domain verlinkt, was dazukam und wegfiel, und prüft kostenlos, ob gespeicherte Links noch stehen. Es liest auch Linkberichte der Search Console ein und übernimmt Prüfungen anderer Domains.
+
+Importierst du für denselben Tag erneut Dateien aus der Search Console, ersetzt du nur die mitgelieferten Dateiarten. Enthält eine Datei nur deine eigene Domain, kannst du für denselben Tag weitere Dateien importieren. Liegt der Import im Papierkorb, stelle ihn zuerst wieder her.
+
+Unter **Backlinks** vergleicht die App bis zu 5.000 Seiten aus dem gespeicherten Suchbericht für den gewählten Zeitraum mit bekannten Linkzielen. Nur Seiten mit Klicks zählen. Ist die Liste unvollständig, kann eine Seite auch ohne bekannten Backlink verlinkt sein.
+
+Startest du die Prüfung in einer Domainzeile, werden bis zu 100 Links dieser Domain geprüft. Du kannst für bis zu 20 verlorene Domains auf einmal Aufgaben anlegen. Die übrigen Domains bleiben ausgewählt.
 
 ## So fragst du
 
@@ -9,6 +17,8 @@ Ein [verbundenes Programm](mcp.md) liest, wer eine Domain verlinkt, was dazukam 
 - „Übernimm die Prüfung von example.com in diese Website.“
 
 ## Werkzeuge
+
+In den Listen der Domains und Zielseiten zählt `broken` die defekten Links. Übersicht und Filter berücksichtigen gemeldete defekte Links auch dann, wenn der Seitenstatus fehlt. Fehlt die Zahl, steht dort `null`. Für eine fehlende eigene Seite schlägt `redirectTo` eine erreichbare Seite mit ähnlichem Pfad aus der letzten Prüfung vor. Die genaue Domain einschließlich der Subdomain, kurze Ordner und Sprachkürzel wie `de-AT` müssen übereinstimmen. Bei Gleichstand gibt es keinen Vorschlag. Ohne Zugriff auf die Prüfung steht in `missing` für `items.redirectTo` der Grund `no_right`. Du kannst die Aufgabe „Weiterleitung anlegen“ verwenden.
 
 | Werkzeug            | Was es tut                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Recht   |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |

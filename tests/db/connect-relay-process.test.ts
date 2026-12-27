@@ -190,6 +190,14 @@ await test('the relay as a process', async (suite) => {
     assert.equal((await client.status()).state, 'active')
   })
   await suite.test('ends cleanly', async () => {
+    // A client that never finishes its headers must not hold shutdown open.
+    const idle = dial(8360, '127.0.0.1')
+    stack.defer(() => {
+      idle.destroy()
+    })
+    await once(idle, 'connect')
+    idle.on('error', () => undefined)
+    idle.write('GET /health HTTP/1.1\r\n')
     const at = Date.now()
     relay.kill('SIGTERM')
     assert.equal(await ended(relay), 0)

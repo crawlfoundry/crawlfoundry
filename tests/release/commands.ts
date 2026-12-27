@@ -1,7 +1,10 @@
+import { AutomaticBackup } from '@crawlfoundry/contracts/session'
+import { setTimeout as wait } from 'node:timers/promises'
+import { archiveName } from '../../deploy/backup-files.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, statSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 export function call(
@@ -75,4 +78,73 @@ export function checkOperatorSlot(
         docker('container', 'rm', handle)
     }
   }
+}
+
+export async function verifiedAutomaticArchive(
+  id: string,
+  home: string,
+  read: () => Promise<unknown>,
+  request: () => Promise<void>,
+  cli: (action: string, args: string[]) => string,
+) {
+  const container = id + '-backup-1'
+  assert.equal(docker('inspect', '--format', '{{.HostConfig.ReadonlyRootfs}}', container), 'true')
+  assert.equal(
+    docker(
+      'inspect',
+      '--format',
+      '{{range $name, $network := .NetworkSettings.Networks}}{{$name}}{{end}}',
+      container,
+    ),
+    id + '_state',
+  )
+  assert.doesNotMatch(
+    docker('inspect', '--format', '{{range .Mounts}}{{println .Destination}}{{end}}', container),
+    /docker\.sock|secrets\/postgres|var\/lib\/postgresql/,
+  )
+  assert.equal(
+    docker(
+      'exec',
+      '-u',
+      'postgres',
+      id + '-postgres-1',
+      'psql',
+      '-XAt',
+      '-d',
+      'crawl',
+      '-c',
+      "SELECT rolbypassrls AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication) AND has_table_privilege('cf_backup','auth.user','SELECT') AND NOT has_table_privilege('cf_backup','app.installation','UPDATE,INSERT,DELETE') FROM pg_roles WHERE rolname='cf_backup'",
+    ),
+    't',
+  )
+  const second = join(home, 'second')
+  mkdirSync(second, { mode: 0o700 })
+  cli('backup-auto', ['--disable'])
+  assert.equal(AutomaticBackup.parse(await read()).state, 'off')
+  cli('backup-auto', ['--directory', second])
+  assert.equal(AutomaticBackup.parse(await read()).second, true)
+  const before = Date.now()
+  await request()
+  for (let n = 0; n < 180; n++) {
+    await wait(2000)
+    const status = AutomaticBackup.parse(await read())
+    if (status.state === 'failed' && !status.requested) throw new Error('Automatic backup failed')
+    if (status.state !== 'ok' || !status.backupAt || status.backupAt < before) continue
+    assert.ok(
+      status.verifiedAt && status.verifiedAt >= status.backupAt && status.count > 0 && status.bytes > 0,
+    )
+    if (status.copyState === 'waiting') continue
+    assert.equal(status.copyState, 'ok')
+    assert.equal(status.copyReason, null)
+    const dir = join(home, 'automatic')
+    mkdirSync(dir, { mode: 0o700 })
+    cli('backup-export', ['--directory', dir])
+    cli('backup-export', ['--directory', dir])
+    const file = join(dir, archiveName(id, status.backupAt))
+    assert.ok(statSync(file).size > 0)
+    assert.deepEqual(readFileSync(file), readFileSync(join(second, archiveName(id, status.backupAt))))
+    cli('verify-backup', ['--archive', file])
+    return file
+  }
+  throw new Error('Automatic backup did not finish')
 }

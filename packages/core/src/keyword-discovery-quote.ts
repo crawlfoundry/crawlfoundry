@@ -8,10 +8,11 @@ import {
   DiscoveryQuote,
   PriceDiscovery,
   QuoteDiscovery,
+  metricAge,
   runLimits,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
-import { DomainKeyword } from '@crawlfoundry/contracts/market-snapshots'
+import { bestHit, DomainKeyword } from '@crawlfoundry/contracts/market-snapshots'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import {
   dataSuppliers,
@@ -28,18 +29,23 @@ import { moduleCommand, moduleQuery } from './modules.ts'
 import { ceilingCents, quotePrice, type PriceInput } from './pricing.ts'
 import { decimal, units } from './amount.ts'
 import { products } from './providers/dataforseo-products.ts'
-import { maximumUsd, type DiscoveryRequest } from './providers/dataforseo-discovery.ts'
+import { discoveryStats, maximumUsd, type DiscoveryRequest } from './providers/dataforseo-discovery.ts'
 import { fanoutModels } from './keyword-discovery-fanout.ts'
 import { fanoutPrompts, fold } from './keyword-discovery-text.ts'
 import { candidateFilter } from './keyword-discovery-enrich.ts'
-import { storeDiscoveryRows } from './keyword-discovery-rows.ts'
-import { relatedPurchase } from './keyword-discovery-related.ts'
+import { storeDiscoveryRows, type DiscoveryRow } from './keyword-discovery-rows.ts'
+import { competitorReuse, relatedPurchase } from './keyword-discovery-related.ts'
 import { secondUnconfirmed } from './purchases/consent.ts'
 import { ideasOffer, suppliesIdeas } from './supplier-ideas.ts'
-import { discoveryAccount, discoveryBinding, hostedBinding } from './keyword-discovery-grant.ts'
+import {
+  discoveryAccount,
+  discoveryBinding,
+  expansionNames,
+  hostedBinding,
+  metricKeys,
+} from './keyword-discovery-grant.ts'
 import type { DiscoveryDeps } from './keyword-discovery.ts'
 
-const day = 86400000
 const quoteMinutes = 10
 // Quotes per person and minute.
 const quotesPerMinute = 20
@@ -64,6 +70,51 @@ async function metricSelection(
   const selected = await store.candidatesByKey(tx, s.site, run, [...wanted])
   if (selected.length !== wanted.size) throw new Fault('not_found')
   return selected
+}
+
+async function metricsOrder(
+  tx: Tx,
+  s: Scope,
+  run: store.RunRow,
+  request: Purchase<'metrics'>,
+  at: number,
+) {
+  const selected = await metricSelection(tx, s, run, request)
+  const pending = new Set(
+    (await store.openOrders(tx, s.site, 'metrics'))
+      .filter((order) => order.market === run.market && order.language === run.language)
+      .flatMap(({ plan }) => metricKeys(plan)),
+  )
+  const times = await store.metricTimes(
+    tx,
+    s.site,
+    run,
+    selected.map((r) => r.key),
+  )
+  const status = (key: string) => {
+    const time = times.get(key)
+    return time === undefined ? 'missing' : time < at - metricAge ? 'outdated' : 'current'
+  }
+  const needed = selected.filter((r) => request.fresh || status(r.key) !== 'current')
+  const wanted = needed.filter((r) => !pending.has(r.key))
+  const buy = wanted.slice(0, runLimits.metricsPerOrder)
+  const metrics = { missing: 0, outdated: 0, current: 0 }
+  for (const row of buy) metrics[status(row.key)]++
+  const rest = wanted.slice(buy.length)
+  const omitted = rest.length
+    ? {
+        count: rest.length,
+        phrases: rest.slice(0, runLimits.selection).map((r) => r.phrase),
+        reason: 'purchase' as const,
+      }
+    : null
+  return {
+    buy,
+    metrics,
+    reused: selected.length - needed.length,
+    pending: needed.length > wanted.length,
+    omitted,
+  }
 }
 
 type Purchase<K> = Extract<z.output<typeof QuoteDiscovery>, { kind: K }>
@@ -141,16 +192,43 @@ export function blockingOf(budget: DiscoveryBudget, maximumCents: number) {
   return over[0] ?? null
 }
 
+async function storedCompetitor(
+  tx: Tx,
+  site: string,
+  run: store.RunRow,
+  request: Purchase<'competitor'>,
+  ownDomain: string,
+  at: number,
+) {
+  const { language, market } = run
+  if (language !== 'de' && language !== 'en') return null
+  const since = new Date(at - metricAge).toISOString().slice(0, 10)
+  const snapshot = (domain: string) => store.storedSnapshot(tx, site, domain, market, language, since)
+  const stored = await snapshot(request.domain)
+  if (!stored) return null
+  const own = request.gapOnly ? await snapshot(ownDomain) : null
+  if (request.gapOnly && own?.partial !== false) return null
+  const ownKeys = new Set(
+    (own?.rows ?? []).flatMap((r) => DomainKeyword.safeParse(r).data?.phrase ?? []).map(fold),
+  )
+  const rows = stored.rows
+    .flatMap((r) => DomainKeyword.safeParse(r).data ?? [])
+    .filter((r) => !ownKeys.has(fold(r.phrase)))
+    .slice(0, request.limit ?? competitorRows)
+  return { rows, measuredAt: stored.measuredAt }
+}
+
 // Applies supplier or reused rows: candidates with provenance and metrics.
 export async function applyRows(
   tx: Tx,
   s: Pick<Scope, 'site'>,
   run: store.RunRow,
-  rows: { phrase: string; stats: unknown }[],
+  rows: DiscoveryRow[],
   provenance: Record<string, unknown> & { source: string },
   at: number,
+  measuredAt: number,
 ) {
-  const result = await storeDiscoveryRows(tx, s.site, run, rows, provenance, at)
+  const result = await storeDiscoveryRows(tx, s.site, run, rows, provenance, at, measuredAt)
   return result.merged
 }
 
@@ -176,12 +254,19 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
     return versions.length ? { priceVersion: Math.max(...versions), eurPerUsd: null } : null
   }
 
+  async function roomFor(tx: Tx, s: Scope, run: store.RunRow) {
+    const used = await store.discoverySize(tx, run.id)
+    return runLimits.candidates - used - (await store.plannedRows(tx, s.site, run.id))
+  }
+
   // Rows of a competitor order: the wish, or as many as the operator allows.
   // null: the operator has not enabled domain data. SQL checks the wish again.
-  function rowLimit(wish: number | undefined, s: Scope) {
+  function rowLimit(wish: number | undefined, s: Scope, room: number) {
     const allowed =
       channelOf(s) === 'cloud' ? hostedRows : (deps.profile().dataforseo?.settings.domainRows ?? 0)
-    return allowed < fewestRows ? null : (wish ?? Math.min(competitorRows, allowed))
+    if (allowed < fewestRows) return null
+    if (room < (wish ?? fewestRows)) throw new Fault('limit_reached')
+    return wish ?? Math.min(competitorRows, allowed, room)
   }
 
   function usdLines(requests: DiscoveryRequest[]) {
@@ -217,6 +302,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         fields: {
           reused: number
           purchased: number
+          metrics?: DiscoveryPreview['metrics']
           subjects?: string[]
           omitted?: DiscoveryPreview['omitted']
           estimatedCents?: number | null
@@ -229,7 +315,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         },
         plan?: object,
         apply?: () => Promise<number>,
-        blocked?: 'unavailable',
+        blocked?: 'unavailable' | 'pending',
       ) => ({
         run: run.id,
         plan,
@@ -269,8 +355,13 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           blocking: blockingOf(budget, fields.maximumCents),
         }),
       })
-      const free = (reused: number, apply?: () => Promise<number>) =>
-        result({ reused, purchased: 0, ...empty, maximumCents: 0, priceVersion: 1 }, undefined, apply)
+      const free = (reused: number, apply?: () => Promise<number>, blocked?: 'pending') =>
+        result(
+          { reused, purchased: 0, ...empty, maximumCents: 0, priceVersion: 1 },
+          undefined,
+          apply,
+          blocked,
+        )
       // Supplier purchases: exact USD lines converted once with the stored rate.
       // Phrases of selected candidates. Every key must belong to the run.
       const selected = async (keys: readonly string[]) => {
@@ -285,7 +376,14 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         reused: number,
         subjects: string[] = [],
         omitted: DiscoveryPreview['omitted'] = null,
+        metrics?: DiscoveryPreview['metrics'],
       ) => {
+        if (request.kind === 'related' || request.kind === 'competitor') {
+          const names = new Set(expansionNames({ ...selection, requests }))
+          const open = await store.openOrders(tx, s.site, request.kind)
+          if (open.some(({ plan }) => expansionNames(plan).some((name) => names.has(name))))
+            return free(reused, undefined, 'pending')
+        }
         const t = tariff('dataforseo', s)
         if (!t?.eurPerUsd) throw new Fault('not_configured')
         const domainRows = requests.reduce(
@@ -321,6 +419,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
             reused,
             subjects,
             omitted,
+            ...(metrics && { metrics }),
             purchased: requests.reduce(
               (n, r) => n + (r.product === 'metrics' ? r.keywords.length : r.limit),
               0,
@@ -338,24 +437,15 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
 
       switch (request.kind) {
         case 'metrics': {
-          const selected = await metricSelection(tx, s, run, request)
-          // Fresh readings of this market are reused at no cost.
-          const fresh = request.fresh
-            ? new Set<string>()
-            : await store.measuredSince(
-                tx,
-                s.site,
-                run.market,
-                run.language,
-                selected.map((r) => r.key),
-                at - 30 * day,
-              )
-          const buy = selected.filter((r) => !fresh.has(r.key)).slice(0, runLimits.metricsPerOrder)
-          if (!buy.length) return free(selected.length)
+          const { buy, metrics, reused, omitted, pending } = await metricsOrder(tx, s, run, request, at)
+          if (!buy.length) return free(reused, undefined, pending ? 'pending' : undefined)
           return dataforseo(
             [{ product: 'metrics', keywords: buy.map((r) => r.phrase) }],
             { keys: buy.map((r) => r.key), market: run.market, language: run.language },
-            fresh.size,
+            reused,
+            [],
+            omitted,
+            metrics,
           )
         }
         case 'related': {
@@ -369,12 +459,14 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
             !(await dataSuppliers.shared(tx, s, 'keywordDiscovery'))
           )
             throw secondUnconfirmed()
+          const since = at - metricAge
+          const kind = second ? 'supplier_ideas' : 'related'
           const { requests, subjects, reused, omitted } = relatedPurchase(
             request,
             wanted,
-            await store.tasks(tx, s.site, run.id),
-            runLimits.candidates - (run.candidates ?? 0),
-            at - 30 * day,
+            await store.researchOrders(tx, s.site, kind, since, { run: run.id }),
+            await roomFor(tx, s, run),
+            since,
             second,
           )
           if (!requests.length) {
@@ -411,38 +503,36 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           const { domain } = request
           const ownDomain = marketDomain(s.domain)
           if (domain === ownDomain && request.gapOnly) throw new Fault('invalid_request')
-          const language = run.language === 'de' || run.language === 'en' ? run.language : null
-          const since = new Date(at - 30 * day).toISOString().slice(0, 10)
-          const stored = language
-            ? await store.storedSnapshot(tx, s.site, domain, run.market, language, since)
-            : null
-          const own =
-            language && request.gapOnly
-              ? await store.storedSnapshot(tx, s.site, ownDomain, run.market, language, since)
-              : null
-          if (stored && (!request.gapOnly || own)) {
-            // The domain analysis already bought these rows. Reuse them at no cost.
-            const ownKeys = new Set(
-              (own ?? []).flatMap((r) => DomainKeyword.safeParse(r).data?.phrase ?? []).map(fold),
-            )
-            const rows = stored
-              .flatMap((r) => DomainKeyword.safeParse(r).data ?? [])
-              .filter((r) => !ownKeys.has(fold(r.phrase)))
-              .slice(0, request.limit ?? competitorRows)
+          const stored = await storedCompetitor(tx, s.site, run, request, ownDomain, at)
+          if (stored) {
+            const { rows } = stored
             return free(rows.length, () =>
               applyRows(
                 tx,
                 s,
                 run,
-                rows.map((r) => ({ phrase: r.phrase, stats: r.stats ?? null })),
+                rows.map((row) => {
+                  const hit = bestHit(row, domain, 'organic')
+                  return {
+                    phrase: row.phrase,
+                    stats: discoveryStats(row.stats, row.serpLinks),
+                    ...(hit && { rank: hit.position, ...(!hit.cut && { page: hit.url }) }),
+                  }
+                }),
                 { source: 'competitor', domain },
                 at,
+                stored.measuredAt,
               ),
             )
           }
+          const reused = competitorReuse(
+            await store.researchOrders(tx, s.site, 'competitor', at - metricAge, { run: run.id }),
+            request,
+          )
+          if (reused !== undefined) return free(reused)
           const t = tariff('dataforseo', s)
           if (!t) throw new Fault('not_configured')
-          const limit = rowLimit(request.limit, s)
+          const limit = rowLimit(request.limit, s, await roomFor(tx, s, run))
           if (limit === null)
             return result(
               { reused: 0, purchased: 0, ...empty, maximumCents: 0, priceVersion: t.priceVersion },
@@ -538,6 +628,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
       const { run, preview, plan, apply } = await load(tx, s)
       const { previewId, ...value } = preview
       if (value.blocked === 'unavailable') throw new Fault('not_configured')
+      if (value.blocked === 'pending') throw new Fault('conflict')
       if (plan) await requireMarketService(db, tx)
       const id = randomUUID()
       if (plan) {
@@ -564,7 +655,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
       if (channel === 'connect') throw new Fault('not_configured')
       const wallet = channel === 'cloud'
       const t = tariff('dataforseo', s)
-      const limit = rowLimit(request.limit, s)
+      const limit = rowLimit(request.limit, s, await roomFor(tx, s, run))
       if (!t?.eurPerUsd || !(await store.discoveryEpoch(tx, t, limit ?? 0)))
         throw new Fault('not_configured')
       const budget = await budgetOf(tx, s)

@@ -495,6 +495,14 @@ async function resumeInstallation(
 
 async function drainForUpdate(db: Client, paused: boolean) {
   if (
+    !(
+      await db.query<{ idle: boolean }>(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended('cf.automatic_backup',0)) AS idle",
+      )
+    ).rows[0]?.idle
+  )
+    throw new OperatorRefusal('recovery', 'Wait for the automatic backup')
+  if (
     (await db.query('SELECT FROM app.installation WHERE enabled AND operator_id IS NOT NULL'))
       .rowCount !== 1
   )

@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { mail, type Principal } from '@crawlfoundry/database'
 import { mailKey, saveMailSettings } from '@crawlfoundry/core/mail'
 import { reportProblem, supportLimit, supportStatus } from '@crawlfoundry/core/support'
+import { fakeSmtp } from '../smtp.ts'
 import { setup } from '../setup.ts'
 
 const recipient = 'support@operator.example'
@@ -39,14 +40,21 @@ await test('a problem report reaches the operator outbox, scoped and limited per
   assert.equal((await outbox()).length, 0)
 
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  const saved = await saveMailSettings(t.app, owner, mailKey(randomBytes(32)), {
-    version: 0,
-    host: 'smtp.operator.example',
-    port: 587,
-    security: 'starttls',
-    username: null,
-    sender: 'noreply@operator.example',
-  })
+  await using smtp = await fakeSmtp()
+  const saved = await saveMailSettings(
+    t.app,
+    owner,
+    mailKey(randomBytes(32)),
+    {
+      version: 0,
+      host: 'smtp.operator.example',
+      port: smtp.port,
+      security: 'starttls',
+      username: null,
+      sender: 'noreply@operator.example',
+    },
+    { resolve: () => Promise.resolve('127.0.0.1'), plaintext: true },
+  )
   assert.ok(saved.ok)
 
   // Machine credentials, foreign workspaces and forged fields are refused.
@@ -120,14 +128,21 @@ await test('without a support address reports go to the operator, and only a per
     available: false,
     contact: recipient,
   })
-  const saved = await saveMailSettings(t.app, owner, mailKey(randomBytes(32)), {
-    version: 0,
-    host: 'smtp.operator.example',
-    port: 587,
-    security: 'starttls',
-    username: null,
-    sender: 'noreply@operator.example',
-  })
+  await using smtp = await fakeSmtp()
+  const saved = await saveMailSettings(
+    t.app,
+    owner,
+    mailKey(randomBytes(32)),
+    {
+      version: 0,
+      host: 'smtp.operator.example',
+      port: smtp.port,
+      security: 'starttls',
+      username: null,
+      sender: 'noreply@operator.example',
+    },
+    { resolve: () => Promise.resolve('127.0.0.1'), plaintext: true },
+  )
   assert.ok(saved.ok)
   assert.deepEqual(await supportStatus(t.app, reader), { available: true })
   await assert.rejects(supportStatus(t.app, api), { code: 'forbidden' })

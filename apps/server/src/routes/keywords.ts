@@ -30,6 +30,7 @@ import {
   BulkResult,
   Comparison,
   ComparisonQuery,
+  ContentRankingPeriod,
   ContentRankings,
   CreateListInput,
   DeleteListResult,
@@ -129,9 +130,27 @@ export function keywordRoutes(
     new Hono()
       .basePath('/api/v1/workspaces/:workspaceId/keywords')
       .use('*', async (c, next) => {
-        if (new URL(c.req.url).search) throw new Fault('invalid_request')
         if (!c.req.header('X-Crawl-Session') || !c.req.header('X-Crawl-Access'))
           throw new Fault('forbidden')
+        await next()
+      })
+      .get(
+        '/content/:auditId/:urlId',
+        validator('query', (raw) => input(ContentRankingPeriod, raw)),
+        async (c) => {
+          const { since } = c.req.valid('query')
+          const target = input(UrlInput, c.req.param())
+          const rows = await contentRankings(
+            db,
+            await actor(c.req.raw),
+            target,
+            since === undefined ? undefined : Number(since),
+          )
+          return respond(c, ContentRankings, rows, 200)
+        },
+      )
+      .use('*', async (c, next) => {
+        if (new URL(c.req.url).search) throw new Fault('invalid_request')
         await next()
       })
       .get('/orders', async (c) =>
@@ -284,14 +303,6 @@ export function keywordRoutes(
             'discovery',
             input(z.uuid(), c.req.param('orderId')),
           ),
-          200,
-        ),
-      )
-      .get('/content/:auditId/:urlId', async (c) =>
-        respond(
-          c,
-          ContentRankings,
-          await contentRankings(db, await actor(c.req.raw), input(UrlInput, c.req.param())),
           200,
         ),
       )

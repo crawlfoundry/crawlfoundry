@@ -186,11 +186,21 @@ export function plausible(login: Extract<Login, { provider: 'plausible' }>, send
         if (!(error instanceof ProviderResponse) || error.status !== 400) throw error
       }
     })
-    const active = await query(target, [timestamp(now - 300000), timestamp(now)], ['visitors'])
-    // The running day is no part of the report. Its own tile reads it separately.
-    const day = dayName(now)
-    const { visitors, visits, views, bounce, duration } = (await series(target, { from: day, to: day }))
-      .values
+    const live = await optional(async () => {
+      const active = await query(target, [timestamp(now - 300000), timestamp(now)], ['visitors'])
+      // The running day is no part of the report. Its own tile reads it separately.
+      const day = dayName(now)
+      const { visitors, visits, views, bounce, duration } = (
+        await series(target, { from: day, to: day })
+      ).values
+      return {
+        active: active[0] ? count.parse(active[0].metrics[0]) : 0,
+        today: { visitors, visits, views, bounce, duration },
+        last30: null,
+        topPage: null,
+        latest: [],
+      }
+    }, true)
     return {
       kind: 'traffic',
       current,
@@ -198,13 +208,7 @@ export function plausible(login: Extract<Login, { provider: 'plausible' }>, send
       groups,
       groupMetric: 'visitors',
       vitals: null,
-      live: {
-        active: active[0] ? count.parse(active[0].metrics[0]) : 0,
-        today: { visitors, visits, views, bounce, duration },
-        last30: null,
-        topPage: null,
-        latest: [],
-      },
+      live,
     }
   }
   return { sites, report, history }

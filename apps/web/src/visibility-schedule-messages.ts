@@ -166,6 +166,16 @@ export const visibilityScheduleMessages = {
     'Bestellte Antworten aus den Apps werden auch berechnet, wenn die App keinen Text liefert.',
     'Ordered answers from the apps are charged even if the app returns no text.',
   ],
+  vsPriceChanged: [
+    'Preis, Modell oder Konto hat sich geändert. Prüfe den Zeitplan und bestätige ihn neu.',
+    'The price, model or account changed. Review and confirm the schedule again.',
+  ],
+  vsAnswerMaximum: ['{model} höchstens {amount} je Antwort', '{model} at most {amount} per answer'],
+  vsNewMaximum: [
+    '{models}. Zusammen höchstens {amount} je Lauf.',
+    '{models}. At most {amount} per run in total.',
+  ],
+  vsPlanUnavailable: ['Pausiert, bis wieder ein Preis vorliegt.', 'Paused until a price is available.'],
   vsReconfirmTitle: ['Antworten aus den Apps pausieren', 'Answers from the apps are on hold'],
   vsReconfirmText: [
     'Sie kämen jetzt aus einem anderen Konto als bei deiner Zustimmung. Die übrigen Assistenten laufen weiter.',

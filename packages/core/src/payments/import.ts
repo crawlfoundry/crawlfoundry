@@ -1,11 +1,11 @@
 import { mailKey } from '../mail.ts'
 import { providerHttp, ProviderResponse, type Transport } from '../providers/provider-http.ts'
 import { paymentKey, sealSecret } from './account.ts'
-import { hosts, polar } from './polar.ts'
+import { hosts, polar, polarLists } from './polar.ts'
 
 // Each list the later work reads, with the right Polar asks for. Rights to write
 // cannot be tried without changing something at Polar.
-const reads = ['products', 'checkouts', 'orders', 'refunds', 'disputes'] as const
+const reads = ['products', ...polarLists] as const
 export const polarWriteRights = ['checkouts:write', 'refunds:write'] as const
 
 // Takes over an organization token and the secret of its webhook. Only reading
@@ -48,7 +48,8 @@ export async function importPolar(
       hint: key.slice(-4),
       hookSealed: hookSecret && sealSecret(sealing, bound, 'hook', hookSecret),
     },
-    replace,
+    replace && missing.length === 0,
+    async (product) => (await polar(send).probe({ ...account, reference, product })) === 'ok',
   )
   return { result, missing }
 }

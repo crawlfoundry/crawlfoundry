@@ -1,6 +1,7 @@
 import { BlockList, isIP } from 'node:net'
 import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 import { Answer, shortText, type Prompt } from '@crawlfoundry/contracts/documents'
+import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { PublicPage } from '@crawlfoundry/contracts/keywords'
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
 import { mentions, type VisibilityProvider } from '@crawlfoundry/contracts/visibility'
@@ -72,11 +73,34 @@ export function cleanPublicUrl(raw: unknown): string | null {
   return checked.success ? checked.data : null
 }
 
+// An origin without a slash denotes a known website with no known page.
+export function googleSource(entry: {
+  url?: string | null | undefined
+  domain?: string | null | undefined
+}) {
+  const outer = URL.parse(entry.url ?? '')
+  if (!outer) return null
+  const wrapper =
+    /(^|\.)google\.com$/i.test(outer.hostname) && /^\/(?:goto|url)\/?$/i.test(outer.pathname)
+  if (!wrapper) return cleanPublicUrl(entry.url)
+  if (outer.protocol !== 'https:' || outer.username || outer.password || outer.port) return null
+  const target = cleanPublicUrl(outer.searchParams.get('url') ?? outer.searchParams.get('q'))
+  if (target) return target
+  const host = WebsiteDomain.safeParse(entry.domain?.toLowerCase().replace(/^www\./u, ''))
+  return host.success && host.data !== 'google.com' ? 'https://' + host.data : null
+}
+
 export function partitionLinks(rawCitations: readonly unknown[], rawSources: readonly unknown[]) {
   const citations: string[] = []
   const seenCitations = new Set<string>()
   for (const entry of rawCitations) {
-    const cleaned = cleanPublicUrl(entry)
+    const cleaned =
+      typeof entry === 'object' && entry && 'url' in entry
+        ? googleSource({
+            url: typeof entry.url === 'string' ? entry.url : null,
+            domain: 'domain' in entry && typeof entry.domain === 'string' ? entry.domain : null,
+          })
+        : cleanPublicUrl(entry)
     if (cleaned && !seenCitations.has(cleaned)) {
       seenCitations.add(cleaned)
       citations.push(cleaned)
@@ -319,7 +343,7 @@ const statuses: Partial<Record<number, AiRefusal>> = {
   403: 'access',
   429: 'busy',
 }
-const aiRefusal = ({ status, diagnostic }: ProviderResponse) =>
+export const aiRefusal = ({ status, diagnostic }: ProviderResponse) =>
   refusals[diagnostic.errorCode ?? ''] ?? statuses[status]
 
 export async function dispatchJsonPost(

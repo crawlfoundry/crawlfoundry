@@ -17,6 +17,7 @@ import { sourceDigest } from '../../deploy/hash.ts'
 import { Release } from '../../deploy/manifest.ts'
 import { updateEvidence } from '../../deploy/update-index.ts'
 import { readUpdateSource } from '../../deploy/update-source.ts'
+import { agentInput } from '../../tools/external-agent-package.ts'
 import { verifiedPublication, writePublication } from '../../tools/release-notes.ts'
 import { verifyPackage } from '../../tools/release-package.ts'
 import { operatorPackage } from '../../tools/release-operator.ts'
@@ -157,6 +158,16 @@ await test('updates require the exact place list and its credit even before sign
     )
     assert.throws(() => prepareUpdate(input), /Unexpected packaged places/)
   }
+})
+
+await test('only the resolved Zod package may supply external client dependencies', () => {
+  const zod = join(import.meta.dirname, '../../../shared/node_modules/zod')
+  assert.equal(agentInput(join(zod, 'v4/index.js'), zod), true)
+  assert.equal(agentInput(join(zod + '-other', 'v4/index.js'), zod), false)
+  assert.equal(agentInput(join(zod, '../other/index.js'), zod), false)
+  assert.equal(agentInput('node_modules/other/node_modules/zod/index.js', zod), false)
+  assert.equal(agentInput('packages/contracts/src/agents.ts', zod), true)
+  assert.equal(agentInput('packages/contracts/src/../../core/src/index.ts', zod), false)
 })
 
 await test('a signed release still needs the exact standalone client built from this checkout', (t) => {

@@ -5,7 +5,8 @@ import { z } from 'zod'
 import { frame } from '../../packages/contracts/src/agent/common.ts'
 import { ConflictReason } from '../../packages/contracts/src/errors.ts'
 import { guides, listSkills, origins, readSkill } from '../../packages/knowledge/src/index.ts'
-import { capabilities } from '../../apps/server/src/capabilities/index.ts'
+import { capabilities } from '@crawlfoundry/core/capabilities'
+import { knowledge } from '../../apps/server/src/seo-knowledge.ts'
 import { packed } from '../../tools/pack-guides.mjs'
 
 const all = Object.entries(guides)
@@ -55,7 +56,7 @@ await test('own guides name Crawl Foundry and its license, copied texts their co
   assert.match(origins.collection.repository, /seo-evidence-skills$/)
 
   const { uses } = capabilities.tools.find(({ name }) => name === 'seo_knowledge')
-  const call = { page: { limit: 100, after: null } }
+  const call = { knowledge, page: { limit: 100, after: null } }
   const ask = async (view, input) => {
     const { run, output } = uses.get(view)
     return output.parse((await run(call, input)).data)

@@ -43,7 +43,8 @@ export function monthChange(months: readonly { month: string; volume: number }[]
   const [latest, prior] = [months.at(-1), months.at(-2)]
   if (!latest || !prior?.volume || monthNumber(latest.month) - monthNumber(prior.month) !== 1)
     return null
-  return Math.round(((latest.volume - prior.volume) * 100) / prior.volume)
+  const change = ((latest.volume - prior.volume) * 100) / prior.volume
+  return Math.sign(change) * Math.round(Math.abs(change)) || 0
 }
 
 export const KeywordOverviewQuery = z.strictObject(filter)

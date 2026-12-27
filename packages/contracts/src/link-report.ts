@@ -27,6 +27,16 @@ const metrics = z
   )
 const live = metrics.safeExtend({ first: Day.optional(), broken: count.optional() })
 const distribution = z.array(z.strictObject({ name: Description, count })).max(10)
+export function followShare(row: { links: number; nofollow?: number | undefined }) {
+  return row.links && row.nofollow !== undefined ? (100 * (row.links - row.nofollow)) / row.links : null
+}
+export function linkOrigins(rows: z.infer<typeof distribution>, total: number) {
+  const shown = rows.slice(0, 8)
+  let rest = total - shown.reduce((sum, r) => sum + r.count, 0)
+  if (rest > 0 && shown.length === 8) rest += shown.pop()!.count
+  return [...shown, ...(rest > 0 && shown.length ? [{ name: null, count: rest }] : [])]
+}
+
 // 0 to 100, higher reads as more likely spam. The supplier's own scale.
 const spam = z.int().min(0).max(100)
 const summary = live.safeExtend({
@@ -34,7 +44,7 @@ const summary = live.safeExtend({
   tlds: distribution.optional(),
   platforms: distribution.optional(),
   // Link attributes (nofollow, ugc, sponsored …), link types (anchor, image,
-  // redirect …), places in the document and countries of the referring domains.
+  // redirect …), places in the document and countries of the links.
   attributes: distribution.optional(),
   types: distribution.optional(),
   locations: distribution.optional(),

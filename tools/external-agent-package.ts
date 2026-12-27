@@ -1,16 +1,36 @@
 import { buildSync } from 'esbuild'
-import { lstatSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
 import { atomicFile } from '../deploy/files.ts'
 import { Upstream } from '../deploy/manifest.ts'
 
 const root = resolve(import.meta.dirname, '..')
 let client: string | undefined
 
+// esbuild reports real paths, including a shared pnpm store outside this checkout.
+export function agentInput(path: string, zod: string) {
+  const file = resolve(root, path)
+  return [join(root, 'apps/external-agent/src'), join(root, 'packages/contracts/src'), zod].some(
+    (source) => file.startsWith(source + sep),
+  )
+}
+
 // The sources do not change while one program runs, so one build serves every check.
 function agentClient() {
   if (client !== undefined) return client
+  // Shared node_modules may link to another checkout. Bind the local public exports.
+  const contracts = join(root, 'packages/contracts')
+  const manifest = JSON.parse(readFileSync(join(contracts, 'package.json'), 'utf8')) as {
+    name: string
+    exports: Record<string, string>
+  }
   const result = buildSync({
+    alias: Object.fromEntries(
+      Object.entries(manifest.exports).map(([name, file]) => [
+        manifest.name + name.slice(1),
+        resolve(contracts, file),
+      ]),
+    ),
     absWorkingDir: root,
     entryPoints: [join(root, 'apps/external-agent/src/main.ts')],
     platform: 'node',
@@ -21,11 +41,9 @@ function agentClient() {
     metafile: true,
     legalComments: 'eof',
   })
+  const zod = realpathSync(join(root, 'node_modules/zod'))
   if (
-    Object.keys(result.metafile.inputs).some(
-      (path) =>
-        !/^(apps\/external-agent\/src|packages\/contracts\/src|node_modules\/(.*\/)?zod)\//.test(path),
-    ) ||
+    Object.keys(result.metafile.inputs).some((path) => !agentInput(path, zod)) ||
     Object.values(result.metafile.outputs).some((file) =>
       file.imports.some((entry) => !entry.path.startsWith('node:')),
     )

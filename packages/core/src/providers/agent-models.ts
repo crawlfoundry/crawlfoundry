@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { platformModels } from '@crawlfoundry/contracts/agent-contract'
+import { fallbackPlatformModels } from '@crawlfoundry/contracts/agent-contract'
 import type { AgentModelPrice } from '@crawlfoundry/contracts/agent-model-catalog'
 import type {
   AgentId,
@@ -9,6 +9,7 @@ import type {
   ModelPolicy,
   ModelProvider,
 } from '@crawlfoundry/contracts/agents'
+import type { AgentStartReason } from '@crawlfoundry/contracts/reasons'
 import { ratesAt, usedRequestUsd } from '../agent-model-catalog.ts'
 import { quotePrice, usdCostCents } from '../pricing.ts'
 import type { InstallationProfile } from '../provider-settings.ts'
@@ -16,7 +17,7 @@ import { aiReceipt, reportedCost } from './receipt.ts'
 import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 import type { Transport } from './provider-http.ts'
 import { computeUsageUsd, hasTokenRates } from './visibility-models.ts'
-import { dispatchJsonPost } from './visibility-normalize.ts'
+import { dispatchJsonPost, type AiRefusal } from './visibility-normalize.ts'
 
 // Chat with tools for the Crawl Foundry agent (ADR 0012, decision 6). Our own
 // agent calls models through the installation's OpenRouter setting only. The
@@ -24,10 +25,10 @@ import { dispatchJsonPost } from './visibility-normalize.ts'
 // Anthropic, Perplexity and Gemini keys are never used here. AI plans of
 // users run only inside the vendor CLIs (phase C) and are never reachable.
 
-export { platformModels }
-export const defaultAgentModel = platformModels[0].model
+export { fallbackPlatformModels as platformModels }
+export const defaultAgentModel = fallbackPlatformModels[0].model
 export const platformProvider = 'crawlfoundry' as const satisfies ModelProvider
-const platform = (model: string) => platformModels.find((m) => m.model === model)
+const platform = (model: string) => fallbackPlatformModels.find((m) => m.model === model)
 export function modelLabel(model: string) {
   return platform(model)?.label ?? model.split('/').pop() ?? model
 }
@@ -51,15 +52,26 @@ export type ChatUsage = {
   cacheWriteTokens?: number | undefined
   costUsd: string | null
 }
+const refusals = {
+  access: 'provider_access',
+  balance: 'provider_balance',
+  provider_limit: 'provider_limit',
+  busy: 'provider_busy',
+  invalid: 'model_unavailable',
+  unavailable: 'model_unavailable',
+} as const satisfies Record<AiRefusal | 'invalid' | 'unavailable', AgentStartReason>
+export type ChatRefusal = (typeof refusals)[keyof typeof refusals]
 export type ChatOutcome = { receipt?: ProviderReceipt } & (
   | { ok: true; text: string; toolCalls: ToolCall[]; usage: ChatUsage | null }
   // busy: the supplier turned the request away for now and charged nothing.
-  | { ok: false; confirmedUnbilled: boolean; busy?: boolean }
+  | { ok: false; confirmedUnbilled: boolean; busy?: boolean; reason?: ChatRefusal }
 )
 // authorize runs right before the request leaves. False keeps it unsent.
 export type ChatModel = {
   chat(request: ChatRequest, authorize: () => Promise<boolean>): Promise<ChatOutcome>
 }
+
+export const modelTimeoutMs = 180_000
 
 const Reply = z.object({
   choices: z
@@ -161,6 +173,7 @@ export function openRouterChat(config: OpenRouterChatConfig, send?: Transport): 
       const rates = ratesAt(config.price, estimateTokens(size))
       const { route } = config.price
       const res = await dispatchJsonPost({
+        directAi: true,
         url: `${origin}/api/v1/chat/completions`,
         // The key travels only in this header, never in a prompt or a log.
         headers: { authorization: `Bearer ${config.apiKey}`, 'x-title': 'Crawl Foundry' },
@@ -187,11 +200,16 @@ export function openRouterChat(config: OpenRouterChatConfig, send?: Transport): 
         },
         authorize,
         send,
-        timeoutMs: 180_000,
+        timeoutMs: modelTimeoutMs,
       })
       if (!res.ok) {
         const busy = res.confirmedUnbilled && res.receipt?.httpStatus === 429
-        return { ok: false, confirmedUnbilled: res.confirmedUnbilled, busy }
+        return {
+          ok: false,
+          confirmedUnbilled: res.confirmedUnbilled,
+          busy,
+          ...(res.confirmedUnbilled && { reason: refusals[res.issue] }),
+        }
       }
       return readChat(res.json)
     },
@@ -300,7 +318,7 @@ export function resolveModel(input: {
   available: readonly AvailableModel[]
 }): ModelChoice | null {
   const { policy, assignment, available } = input
-  const fallback = available.find((m) => m.available && m.provider === platformProvider)
+  const base = available.find((m) => m.available && m.provider === platformProvider)
   const wanted =
     policy.policy === 'fixed'
       ? { ...policy.fixedModel, chosenBy: 'fixed' as const, reason: 'Fixed model of the agent' }
@@ -330,10 +348,6 @@ export function resolveModel(input: {
       fellBack: false,
       wanted: { provider: wanted.provider, model: wanted.model },
     }
-  const base =
-    available.find(
-      (m) => m.available && m.provider === platformProvider && m.model === defaultAgentModel,
-    ) ?? fallback
   if (!base) return null
   return {
     provider: platformProvider,
@@ -355,44 +369,45 @@ export type ModelGateway = {
   // Exchange rate of the paying account. Without it no listed model is ordered.
   eurPerUsd?(): string | null
   // The price kept with the run. Without one only a platform model opens.
-  open(choice: { provider: ModelProvider; model: string; price?: AgentModelPrice | undefined }): {
+  open(choice: {
+    provider: ModelProvider
+    model: string
+    price?: AgentModelPrice | undefined
+    eurPerUsd?: string | undefined
+  }): {
     client: ChatModel
     price: AgentModelPrice
     eurPerUsd: string
     account?: { grantId: string; version: number }
   } | null
 }
-// Models of the list carry their own price and were tested before. Only the
-// built-in ones still need the operator's older model setting.
-function enabled(entry: InstallationProfile['ai']['openrouter'], model: string, listed = false) {
-  return (
-    !!entry?.apiKey &&
-    entry.agentReady === true &&
-    entry.settings.monthlyLimitCents > 0 &&
-    (listed || entry.settings.models.includes(model))
-  )
+// Visibility settings never select an agent model. SQL checks the account and limit again.
+function enabled(entry: InstallationProfile['ai']['openrouter']) {
+  return !!entry?.apiKey && entry.agentReady === true && entry.settings.monthlyLimitCents > 0
 }
 export function platformAvailability(entry?: InstallationProfile['ai']['openrouter']): AvailableModel[] {
-  return platformModels.map(({ model, label }) => ({
+  return fallbackPlatformModels.map(({ model, label }) => ({
     provider: platformProvider,
     model,
     label,
-    available: enabled(entry, model),
+    available: enabled(entry),
   }))
 }
-// Crawl Foundry Connect offers the same catalogue. Its relay checks the choice.
-export const connectModels: AvailableModel[] = platformModels.map(({ model, label }) => ({
-  provider: platformProvider,
-  model,
-  label,
-  available: true,
-}))
+// A peer without a catalog understands only the original identifiers.
+export const fallbackConnectModels: AvailableModel[] = fallbackPlatformModels.map(
+  ({ model, label }) => ({
+    provider: platformProvider,
+    model,
+    label,
+    available: true,
+  }),
+)
 export function platformGateway(profile: () => InstallationProfile, send?: Transport): ModelGateway {
   return {
     available: () => platformAvailability(profile().ai.openrouter),
     eurPerUsd() {
       const entry = profile().ai.openrouter
-      return entry && enabled(entry, '', true) ? entry.settings.eurPerUsd : null
+      return entry && enabled(entry) ? entry.settings.eurPerUsd : null
     },
     open(choice) {
       const entry = profile().ai.openrouter
@@ -402,7 +417,7 @@ export function platformGateway(profile: () => InstallationProfile, send?: Trans
         !price ||
         price.model !== choice.model ||
         choice.provider !== platformProvider ||
-        !enabled(entry, choice.model, !!choice.price)
+        !enabled(entry)
       )
         return null
       const client = openRouterChat({ apiKey: entry.apiKey, price }, send)
@@ -415,7 +430,7 @@ export function platformGateway(profile: () => InstallationProfile, send?: Trans
               request.model !== selected ||
               current?.grantId !== entry.grantId ||
               current.version !== entry.version ||
-              !enabled(current, selected, !!choice.price)
+              !enabled(current)
             )
               return Promise.resolve({ ok: false, confirmedUnbilled: true })
             return client.chat(request, authorize)

@@ -160,6 +160,32 @@ await test('joint visibility from the counted answers', async (suite) => {
   })
 })
 
+await test('a Google citation across the counting change is not a win', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const rows = visibilityRows(t)
+  const prompt = await rows.question(a, 'Wer liefert Hochbeete?')
+  const counted = await t.admin.query<{ at: string }>('SELECT data.google_citation_start() AS at')
+  const start = Number(counted.rows[0]!.at)
+  const text = { response: 'Ein Händler.', sources: [], citations: [] }
+  await measured(rows, a, start - 1000, [[prompt, 'google_ai_mode', text]])
+  await measured(rows, a, start, [
+    [prompt, 'google_ai_mode', { ...text, citations: ['https://garten.example'] }],
+  ])
+  await rows.count()
+  const report = await readMeasurements(t.app, owner, a, {})
+  assert.equal(report.points.length, 2)
+  assert.equal(report.change, null)
+  assert.equal(report.won.rows.length, 0)
+  assert.equal(report.pages.rows[0]?.key, 'garten.example')
+  assert.equal(report.domains.rows[0]?.cited, 1)
+  await measured(rows, a, start + 1, [[prompt, 'google_ai_mode', text]])
+  await rows.count()
+  const next = await readMeasurements(t.app, owner, a, {})
+  assert.equal(next.comparison.state, 'ready')
+  assert.equal(next.lost.rows.length, 1)
+})
+
 await test('only whole measurements are compared', async (suite) => {
   await using t = await setup()
   const { a, b, owner } = t.fixture

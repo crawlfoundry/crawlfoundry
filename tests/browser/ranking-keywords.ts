@@ -151,6 +151,18 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   assert.match((await link.getAttribute('title')) ?? '', /^https:\/\/garten\.example\/rosen\//)
   assert.match((await link.innerText()).trim(), /^\/rosen\//)
   assert.ok((await table.locator('.rk-flag').count()) > 0, 'rows that need a look carry a dot')
+  // Beside the position stands the place on the result page. Four or more elements above cost
+  // clicks, and a reading from before says that nobody knows it.
+  const visible = table.locator('td.col-visible')
+  await table.getByRole('columnheader', { name: 'Sichtbarer Platz' }).waitFor()
+  assert.match(
+    (await visible.locator('b.low[title*="Darüber"]').first().getAttribute('title')) ?? '',
+    /^Auf der Ergebnisseite steht dein Treffer an Stelle \d+\. Darüber: .*2 × .+\. Das kostet Klicks\. /,
+  )
+  assert.equal(
+    await visible.locator('.rk-nil[title]').first().getAttribute('title'),
+    'Den sichtbaren Platz zeigt erst die nächste Messung.',
+  )
   // The head measures what the filters select, also beyond 100 keywords.
   await page.goto(base + '?view=keywords&show=flagged&size=100')
   await table.locator('tbody tr').first().waitFor()
@@ -224,6 +236,7 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   // Top ten of any measurement from the history, no second source.
   const top = dialog.locator('.rk-top li')
   assert.equal(await top.count(), 10)
+  assert.equal(await top.first().locator('.rk-delta').innerText(), '±0')
   assert.equal(await dialog.locator('.rk-top li.own').count(), 1)
   const rivalLink = top.first().locator('a.url-link')
   assert.equal(await rivalLink.getAttribute('target'), '_blank')

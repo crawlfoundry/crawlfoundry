@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, realpathSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -7,6 +8,8 @@ import { Notes, StableNotes, type updateBlock } from '@crawlfoundry/contracts/up
 import { signedRelease } from './attestation.ts'
 import type { Installation } from './config.ts'
 import { Release, upgradeFrom } from './manifest.ts'
+import { crawlTemplate } from './crawl-template.ts'
+import { atomicFile } from './files.ts'
 import { updateEvidence } from './update-index.ts'
 import { capturing, stopFirst } from './wal-session.ts'
 
@@ -64,14 +67,52 @@ export function updateBlocker(status: Record<string, unknown>, schema: number) {
 }
 
 type Services = OptionalServices & Pick<Installation, 'home' | 'mode' | 'siteCrawl'>
+const serviceDigest = (content: string) =>
+  createHash('sha256').update(content.replaceAll('\r\n', '\n')).digest('hex')
+
+// Pin both ends of each supported template change.
+export function serviceFileMatches(name: string, installed: string, template: string) {
+  if (installed === template) return true
+  const hash = serviceDigest(installed)
+  const target = serviceDigest(template)
+  if (name === 'agent.yaml')
+    return (
+      target === '1cc6b9523f7ac09a3da653f4369aa121d4dced624ea9a59b905294ea184e1b5f' &&
+      hash === '70ff56f5d4a893633eed775013bd6f5b8901575f333a28c169ca2faf7c1acf6f'
+    )
+  if (name === 'renderer.yaml')
+    return (
+      target === '24ad7cc2d985ac190f89c43d31b0e826fd56044659b8408179ecda2d074bbde6' &&
+      (hash === '2b0505dc484a136e56678ee6a4b5b93e827410d6a051e674677d0ddd5155bc7d' || hash === target)
+    )
+  return (
+    name === 'compose.yaml' &&
+    target === '53ce2045c66ad02f57d52ec4f7adca65125f435280183008ab0f04a07f892cd7' &&
+    // Schema 641, then backups before the renderer state.
+    (hash === 'ea56743ffbb69da2d51e6d74748e70b15fb0a4ede4b23e9d6dac8f4774feee0f' ||
+      hash === 'ec4b4d2f9f5585f11ee372a6006536918330a0eb005df86e46848cf60092e6b1')
+  )
+}
 export function sameServices(i: Services, templates: string) {
-  return [
-    'compose.yaml',
-    'preview.yaml',
-    i.mode + '.yaml',
-    ...(i.siteCrawl ? ['site-crawl.yaml'] : []),
-    ...optionalFiles(i),
-  ].every((name) => readFileSync(join(templates, name)).equals(readFileSync(join(i.home, name))))
+  if (!crawlTemplate(i, templates)) return false
+  return ['compose.yaml', 'preview.yaml', i.mode + '.yaml', ...optionalFiles(i)].every((name) =>
+    serviceFileMatches(
+      name,
+      readFileSync(join(i.home, name), 'utf8'),
+      readFileSync(join(templates, name), 'utf8'),
+    ),
+  )
+}
+
+// Recheck the installed selection, including a renderer temporarily detached for the update.
+export function upgradeServices(i: Services, templates: string) {
+  if (!sameServices(i, templates) || !crawlTemplate(i, templates, 'upgrade'))
+    throw new Error('Review changed service definitions before updating')
+  const replace = (name: string) =>
+    atomicFile(join(i.home, name), readFileSync(join(templates, name), 'utf8'))
+  replace('compose.yaml')
+  if (i.renderer) replace('renderer.yaml')
+  if (i.agentKeyMode) replace('agent.yaml')
 }
 
 type Local = Services & {

@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import { UrlId } from '../access.ts'
+import { AuditId, UrlId } from '../access.ts'
 import { Day, SearchRowFailure, Window } from '../analytics.ts'
 import { Note, DocumentId, plainText, shortText } from '../documents.ts'
-import { Intent, Phrase } from '../keyword-filters.ts'
+import { Intent, KeywordId, Market, Phrase } from '../keyword-filters.ts'
 import { Instant, MissingReason, PeriodName, searchTerm } from './common.ts'
 import { PageProfile } from './serp-benchmarks.ts'
 
@@ -116,6 +116,9 @@ export const PageScore = z.strictObject({
   ...score,
   ...trend,
   pageId: UrlId,
+  auditId: AuditId,
+  // Missing words by query. No entry where the text or comparable words are missing.
+  coverage: z.record(z.string(), z.array(z.string())),
   url: z.string(),
   at: Instant,
   features: ContentFeatures.omit({ fingerprint: true }).nullable(),
@@ -184,8 +187,11 @@ export const OpportunityFilter = z.strictObject({
     .describe('worth: pages and keywords with a reason (default). all: every page of the audit.'),
   pageId: UrlId.optional().describe('Only this page, whatever scope and reason say.'),
   search: searchTerm(200).optional(),
+  path: z.string().startsWith('/').max(2048).optional(),
   maxScore: points.optional(),
-  sort: z.enum(['potential', 'score', 'clicks', 'position', 'change', 'title']).optional(),
+  sort: z
+    .enum(['potential', 'score', 'clicks', 'position', 'change', 'title', 'volume', 'difficulty'])
+    .optional(),
   direction: z.enum(['asc', 'desc']).optional(),
 })
 export type OpportunityFilter = z.infer<typeof OpportunityFilter>
@@ -219,6 +225,8 @@ export const Opportunity = z.strictObject({
   potential: count.nullable(),
   basis: z.strictObject({ rate: z.number(), impressions: count }).nullable(),
   // Only for keywords without a page: searches per month and difficulty of the saved keyword.
+  keywordId: KeywordId.optional(),
+  market: Market.optional(),
   volume: count.nullable(),
   difficulty: z.number().nullable(),
   intent: Intent.nullable(),

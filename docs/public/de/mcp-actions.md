@@ -25,6 +25,8 @@ Beim ersten Satz liest das Programm die Anleitung `crawlfoundry-tasks` über `se
 
 ## Werkzeuge
 
+Nutze `actions_list` mit `view: pages` und `text` oder `GET /tasks/page-suggestions?text=Rosen`. Mit Zugriff auf die letzte Prüfung bekommst du in `pages` bis zu drei Seitenadressen, die zu ganzen Wörtern deiner Aufgabe passen. Auch bei großen Websites siehst du zuerst die Seiten mit den meisten unterschiedlichen Treffern. Ohne Zugriff auf die Prüfung bleibt `pages` leer. In `missing` steht dann für `pages` der Grund `no_right`. Die Suche kommt ohne KI aus und legt keine Aufgabe an.
+
 | Werkzeug       | Was es tut                                                                                                                                                                                                                                 | Recht   |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
 | `actions_list` | Aufgaben, Vorschläge, eigene Annahmen und Änderungen auf dem Weg zur Website                                                                                                                                                               | `read`  |
@@ -42,7 +44,11 @@ Entfernen läuft über `items_delete` mit `actions.task` oder `actions.agent`. B
 
 Dasselbe Thema bleibt eine Aufgabe. Ist sie erledigt, öffnet `measuredAt` die nächste: wenn die Daten dazu nach der Änderung gelesen wurden und die Wirkung gemessen ist oder 28 Tage vorbei sind. Die neue Aufgabe nennt die frühere unter `previous`. Was du entfernt hast, bleibt entfernt.
 
+Nur als angemeldeter Betreiber siehst du bei Agentenläufen und in den Hinweisen im Aktivitätsprotokoll den genauen Grund für Probleme mit dem Anbieterkonto. Als Inhaber oder Administrator ohne diese Rolle siehst du `payer`. Auch Verbindungen des Betreibers erhalten über `runs_get` und `GET /runs` nur `payer`.
+
 Ein höheres Budget, ein anderes Modell, den Zeitplan und den Start eines Agenten bestätigst du in der App. Stützt sich eine Aufgabe auf gekaufte Daten, die nur in der App gezeigt werden dürfen, fehlt der Befund und `missing` nennt den Grund `not_shared`.
+
+Für Handstarts und geplante Läufe gilt dieselbe Grenze. Beobachter dürfen je Lauf höchstens 3 € ausgeben, andere Rollen 5 €. Niedrigere Grenzen gelten weiter. Bei einer Budgetpause (`pausedBy` gleich `budget`) macht der Agent zum nächsten Monatsanfang nach Weltzeit weiter. `budgetPauseUntil` nennt den Zeitpunkt in Weltzeit. Wenn du Agenten verwaltest, kannst du das Monatsbudget vorher in der Aktionsspalte über **Budget ändern** erhöhen. Pausierst du selbst (`user`), bleibt die Pause bestehen. Archivierst du eine Website oder Organisation, bleibt auch eine Budgetpause bestehen. Nach dem Wiederherstellen musst du den Agenten selbst wieder starten.
 
 ## REST-Pfade
 

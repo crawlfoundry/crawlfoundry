@@ -9,6 +9,8 @@ import {
   inTwelveMonths,
   missingProviders,
   price,
+  priceChanged,
+  scheduledLines,
   startDraft,
   waitingQuestions,
 } from '../../apps/web/src/visibility-schedule-plan.ts'
@@ -117,6 +119,53 @@ await test('the window starts with the assistants of the website and keeps what 
       updatedAt: 1,
     }),
   })
+  const multi = existing({ prompts: 'tracked' })
+  multi.schedule.rhythm.weekdays = [1, 4, 7]
+  const edited = { ...startDraft(multi), time: '10:00' }
+  assert.deepEqual(price(edited, multi).rhythm.weekdays, [1, 4, 7])
+  assert.equal(price(edited, multi).runs, 14)
+  const monthly = existing({ prompts: 'tracked' })
+  monthly.schedule.rhythm = {
+    ...monthly.schedule.rhythm,
+    frequency: 'monthly',
+    monthDay: 31,
+    weekdays: undefined,
+  }
+  assert.equal(price(startDraft(monthly), monthly).rhythm.monthDay, 31)
+  assert.deepEqual(price({ ...edited, weekdays: [5] }, multi).rhythm.weekdays, [5])
+  const approved = existing({
+    prompts: 'tracked',
+    agreed: {
+      payer: 'wallet',
+      priceVersion: 1,
+      markup: 1,
+      agreedAt: 1,
+      totalCents: 500,
+      lines: [
+        {
+          provider: 'openai',
+          model: 'a',
+          estimatedMicros: 300000,
+          maximumMicros: 500000,
+          profile: 'a'.repeat(64),
+        },
+      ],
+    },
+  })
+  assert.equal(scheduledLines(approved)[0]?.maximumMicros, 30000)
+  assert.equal(waitingQuestions(approved), null)
+  const dearer = { ...approved, offers: approved.offers.map((o) => ({ ...o, maximumMicros: 500001 })) }
+  assert.equal(priceChanged(approved), false)
+  assert.equal(priceChanged(dearer), true)
+  assert.equal(
+    priceChanged({
+      ...approved,
+      offers: approved.offers.map((o) => ({ ...o, model: 'replacement' })),
+    }),
+    true,
+  )
+  assert.equal(scheduledLines(dearer)[0]?.maximumMicros, 500000)
+  assert.deepEqual(waitingQuestions(dearer), { within: 2, waiting: 2 })
   const selected = existing({ prompts: 'selected', promptIds: [first, second] })
   assert.equal(startDraft(selected).all, false)
   assert.deepEqual(startDraft(selected).chosen, [first, second])

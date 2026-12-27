@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { UrlId } from '@crawlfoundry/contracts/access'
+import { blockingFiles, labWorking } from '@crawlfoundry/contracts/audit-performance'
 import { auditPerformance as perf } from '@crawlfoundry/core'
 
 const origin = 'https://garten.example'
@@ -117,4 +120,30 @@ await test('distributions keep five buckets with median and p75', () => {
     measured: 5,
   })
   assert.equal(perf.distribution([], [1, 2, 3, 4]).median, null)
+})
+
+await test('only waiting and running lab states keep requests open', () => {
+  const states = ['pending', 'queued', 'running', 'measured', 'failed'] as const
+  assert.deepEqual(states.map(labWorking), [true, true, true, false, false])
+})
+
+await test('blocking files count distinct pages and the longest delay on each page', () => {
+  const page = (path: string | null, times: number[]) => ({
+    urlId: UrlId.parse(randomUUID()),
+    detail: {
+      diagnostics: {
+        renderBlocking: times.map((ms) => ({ path, ms, bytes: 42, type: 'script' as const })),
+        cache: [],
+        images: [],
+      },
+    },
+  })
+  const rows = blockingFiles([page('/a.js', [1, 120]), page('/a.js', [200]), page(null, [30])])
+  assert.deepEqual(
+    rows.map((r) => [r.path, r.pages, r.median]),
+    [
+      ['/a.js', 2, 120],
+      ['', 1, 30],
+    ],
+  )
 })

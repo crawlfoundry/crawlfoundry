@@ -229,8 +229,8 @@ export function chapterNote(
 }
 
 const cut = (text: string, max: number) => (text.length > max ? text.slice(0, max - 1) + '…' : text)
-// Up to 24 points: longer daily series are summed (or averaged) into equal buckets.
-function buckets(days: { date: string; value: number | null }[], average: boolean) {
+// Each bucket averages the measured days only.
+function buckets(days: { date: string; value: number | null }[]) {
   const size = Math.max(1, Math.ceil(days.length / 24))
   const labels: string[] = []
   const values: (number | null)[] = []
@@ -239,18 +239,14 @@ function buckets(days: { date: string; value: number | null }[], average: boolea
     const known = slice.map((d) => d.value).filter((v): v is number => v !== null)
     labels.push(slice[0]?.date ?? '')
     values.push(
-      known.length
-        ? average
-          ? Math.round((known.reduce((a, b) => a + b, 0) / known.length) * 10) / 10
-          : known.reduce((a, b) => a + b, 0)
-        : null,
+      known.length ? Math.round((known.reduce((a, b) => a + b, 0) / known.length) * 10) / 10 : null,
     )
   }
   return { labels, values }
 }
-function areaChart(name: string, days: { date: string; value: number | null }[], average = false) {
+function areaChart(name: string, days: { date: string; value: number | null }[]) {
   if (days.filter((d) => d.value !== null).length < 2) return undefined
-  const { labels, values } = buckets(days, average)
+  const { labels, values } = buckets(days)
   return { kind: 'area', labels, series: [{ name, values }] } satisfies ReportChart
 }
 function table(
@@ -458,7 +454,12 @@ export function localChapter(
       Math.round((ranks.filter((r) => r !== null && r <= 3).length / ranks.length) * 100),
       language,
     )
-  const share = topShare(areas.flatMap((a) => (a.newest === false ? [] : a.ranks)))
+  const totals = data.localTotals
+  const newest = areas.flatMap((a) => (a.newest === false ? [] : a.ranks))
+  if (!(totals?.points ?? newest.length)) return undefined
+  const share = totals
+    ? percent(Math.round((totals.top / totals.points) * 100), language)
+    : topShare(newest)
   const rows = table(
     [t('rsKeyword'), t('rsArea'), t('rsDate'), t('rsTop3Share'), t('rsAverageRank')],
     [3, 4],
@@ -477,6 +478,7 @@ export function localChapter(
       ]
     }),
     10,
+    totals?.total,
   )
   const latest = areas.reduce((a, b) => (b.observedAt > a.observedAt ? b : a))
   return {
@@ -487,7 +489,7 @@ export function localChapter(
       chapter: 'local',
       part: 'rankings',
       heading: t('rsChLocal'),
-      text: t('rsLocalText', { areas: areas.length, share }),
+      text: t('rsLocalText', { areas: totals?.total ?? areas.length, share }),
       source: t('rsSrcLocal'),
       date: calendarDay(latest.observedAt),
       metrics: [{ label: t('rsTop3Share'), value: share }],
@@ -505,6 +507,7 @@ function enrich(
   language: ReportLanguage,
   limit: number,
   days: NonNullable<ReportPart['days']>,
+  viewsOnly = false,
 ): BuiltChapter[] {
   const t = reportText(language)
   const { section } = chapter
@@ -518,7 +521,7 @@ function enrich(
     if (snapshot?.kind !== 'search') return [chapter]
     const report: GoogleReport = snapshot
     const native = samePeriod(chapter.period, measuredWindow(report.current))
-    const chart = areaChart(t('rsClicks'), days)
+    const chart = areaChart(t(days.length > 24 ? 'rsDailyClicks' : 'rsClicks'), days)
     const queries = native
       ? table(
           [t('rsQuery'), t('rsClicks'), t('rsImpressions'), t('rsPosition'), t('rsChange')],
@@ -563,7 +566,14 @@ function enrich(
     if (snapshot?.kind !== 'traffic') return [chapter]
     const report: TrafficReport = snapshot
     const native = samePeriod(chapter.period, measuredWindow(report.current))
-    const chart = areaChart(t('rsVisits'), days)
+    const name = viewsOnly
+      ? days.length > 24
+        ? 'rsDailyViews'
+        : 'rpMeasureViews'
+      : days.length > 24
+        ? 'rsDailyVisits'
+        : 'rsVisits'
+    const chart = areaChart(t(name), days)
     // The source counts people, visits or views here. The share belongs to the same total.
     const unit = {
       visitors: 'rpMeasureVisitors',
@@ -764,6 +774,7 @@ export function buildChapters(
       language,
       limit,
       part.days ?? [],
+      part.viewsOnly,
     )
   })
   const local = localChapter(data, window, language)

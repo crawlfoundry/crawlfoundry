@@ -108,6 +108,46 @@ function snapshot(workspaceId: string) {
   return { source, query, main, other }
 }
 
+await test('what no longer comes from the search stands in the same list with a way to a task', async () => {
+  await using p = await product()
+  const { site, page, screens } = p
+  const { source } = snapshot(site.fixture.a)
+  assert.ok(source.source?.snapshot?.kind === 'search')
+  const past = (name: string, clicks: number) => ({
+    ...{ name, clicks, impressions: clicks * 40, position: 7.4 },
+  })
+  source.source.snapshot.gone = {
+    query: Array.from({ length: 14 }, (_, i) => past(`rosen dünger ${i + 1}`, 30 - i)),
+    page: [past('https://garten.example/alte-aktion', 12)],
+  }
+  await page.route('**/sources/googleSearch', async (route) => {
+    await route.fulfill({ response: await route.fetch(), json: source })
+  })
+  await page.goto(site.origin + '/#/uebersicht?tab=google&site=' + site.fixture.a)
+  const card = page.locator('.measure-table')
+  await card.getByText(/^Diese Liste erklärt \d+ % deiner Klicks$/).waitFor()
+  await screens('search-explained')
+  const places = () =>
+    card.evaluate((panel) =>
+      [...panel.querySelectorAll('.toolbar, .gp-focus, thead')].map((part) =>
+        Math.round(part.getBoundingClientRect().top - panel.getBoundingClientRect().top),
+      ),
+    )
+  const before = await places()
+  await card.getByRole('button', { name: 'Weggefallen', exact: true }).click()
+  await page.getByText('14 Suchanfragen mit zusammen 329 Klicks im Zeitraum davor').waitFor()
+  assert.deepEqual(await places(), before)
+  await page.getByRole('columnheader', { name: 'Verlorene Klicks' }).waitFor()
+  await screens('search-gone')
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  await screens('search-gone-dark')
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'light'))
+  await page.getByRole('button', { name: 'Aufgabe anlegen' }).first().click()
+  await page.waitForURL((url) => /\/actions\/packages\/\d+$/.test(url.pathname))
+  await page.getByRole('heading', { name: 'Klicks zu „rosen dünger 1“ zurückholen' }).waitFor()
+  p.clean()
+})
+
 await test('a reader can follow only observed search pairs, filter opportunities and export the exact selection', async () => {
   await using p = await product()
   const { site, page, click, screens, dialog, visible } = p

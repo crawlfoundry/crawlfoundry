@@ -1,3 +1,4 @@
+import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
@@ -34,10 +35,23 @@ await test('isolated agent keys require explicit rotation, including on rollback
     const other = 'test-other-provider-token'
     const settings = { models: ['openai/gpt-5.2'], eurPerUsd: '1', monthlyLimitCents: 0 }
     const legacy = providerHub(sys.app, root)
-    const old = providerSettingsService(sys.app, root, legacy)
-    const save = (version: number, secret: string) => ({ kind: 'openrouter', settings, version, secret })
+    const old = providerSettingsService(sys.app, root, legacy, modelProbe)
+    const save = (version: number, secret: string) => ({
+      kind: 'openrouter',
+      settings,
+      version,
+      secret,
+    })
     assert.ok((await old.save(owner, save(0, first))).ok)
-    assert.ok((await old.save(owner, { ...save(0, other), kind: 'openai' })).ok)
+    assert.ok(
+      (
+        await old.save(owner, {
+          ...save(0, other),
+          kind: 'openai',
+          settings: { ...settings, models: ['gpt-6-luna'] },
+        })
+      ).ok,
+    )
     const read = (path = '') => {
       assert.equal(path, '/run/secrets/providers-key')
       return Promise.resolve(shared)
@@ -72,7 +86,7 @@ await test('isolated agent keys require explicit rotation, including on rollback
       assert.equal(hub.profile().ai.openrouter, undefined)
     }
     assert.equal(current.profile().ai.openai?.apiKey, other)
-    const service = providerSettingsService(sys.app, root, current)
+    const service = providerSettingsService(sys.app, root, current, modelProbe)
     assert.ok((await service.save(owner, save(1, rotated))).ok)
     await isolated.refresh()
     await prior.refresh()
@@ -89,6 +103,7 @@ await test('isolated agent keys require explicit rotation, including on rollback
       'OPENROUTER_API_KEY=' + imported,
       ['--daily-eur', '1', '--monthly-eur', '2', '--replace'],
       () => Promise.resolve({ migrate: sys.urls.migrate, epoch: sys.epoch, signing }),
+      modelProbe,
     )
     assert.equal(result.failed, false)
     await isolated.refresh()

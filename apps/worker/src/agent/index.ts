@@ -12,13 +12,13 @@ import {
   type KnowledgePort,
   type ModelGateway,
 } from '@crawlfoundry/core/agent-loop'
+import { catalogClient, type CatalogChannel } from '@crawlfoundry/core/agent-catalog'
+import { agentLink } from '@crawlfoundry/core/connect-installation'
 import { startPass } from '@crawlfoundry/core/agent-starts'
 import { agentQueue, agents, type Database } from '@crawlfoundry/database'
 import { logged, workJobs } from '../job.ts'
 import { computerOptions } from '@crawlfoundry/core/computers'
 import { agentKeyMode, providerHub } from '@crawlfoundry/core/provider-settings'
-import { refreshModels } from '@crawlfoundry/core/agent-model-catalog-service'
-import { providerHttp } from '@crawlfoundry/core/providers'
 import { mountedMailKey } from '../mail.ts'
 import {
   agentMeter,
@@ -52,10 +52,23 @@ export function agentProfile(db: Database, key: Buffer) {
   )
 }
 
-export async function installationAgent(db: Database, key: Buffer, source?: RepositorySource) {
+export async function installationAgent(
+  db: Database,
+  key: Buffer,
+  source?: RepositorySource,
+  catalog = catalogClient(),
+) {
   const hub = agentProfile(db, key)
-  await hub.refresh()
+  const link = async (grant?: string) =>
+    agentKeyMode() === 'isolated' ? undefined : agentLink(db, key, grant)
+  let connect: ConnectAgents | undefined
+  const refresh = async () => {
+    await hub.refresh()
+    connect = await link().catch(() => undefined)
+  }
+  await refresh()
   return agentWorker(db, {
+    catalog,
     sandbox: configuredSandbox(db, source),
     models: platformGateway(hub.profile),
     meter: agentMeter(db),
@@ -68,21 +81,24 @@ export async function installationAgent(db: Database, key: Buffer, source?: Repo
           : 'selfhost'
         : undefined,
     keyReady: () => !!hub.profile().ai.openrouter?.apiKey,
-    refresh: hub.refresh,
-    // A public list without a key or any customer data.
-    catalog: () => refreshModels(db, providerHttp(undefined, 30_000)),
+    get connect() {
+      return connect
+    },
+    link,
+    refresh,
   })
 }
 
 export type AgentWorkerDeps = {
+  catalog?: CatalogChannel
   sandbox?: AgentSandbox | undefined
   models: ModelGateway
   meter: AgentMeter
   knowledge: KnowledgePort
   // An unrelated market data supplier cannot authorize an agent.
   channelOf: ChannelOf
-  // Runs bought through Connect. Simulated pairings only until it is released.
-  connect?: ConnectAgents
+  connect?: ConnectAgents | undefined
+  link?: (grant?: string) => Promise<ConnectAgents | undefined>
   // Whether this process could open the saved key.
   keyReady?: () => boolean
   // Own computers may work with a subscription. A preview, off by default.
@@ -90,8 +106,6 @@ export type AgentWorkerDeps = {
   clock?: () => number
   // refresh reloads the provider settings, so saved keys apply without a restart.
   refresh?: () => Promise<unknown>
-  // Refreshes the model list. It answers without a request until a day passed.
-  catalog?: () => Promise<unknown>
 }
 
 // The Crawl Foundry agent in the worker (CF_TASK=agent, part of dev:local).
@@ -106,9 +120,9 @@ export async function agentWorker(
   options: { slots?: number; every?: number; computers?: number } = {},
 ) {
   const clock = deps.clock ?? Date.now
-  const prices = pricing(db, deps.channelOf, !!deps.connect)
-  const store = runStore(db)
-  const scheduler = schedulerStore(db, prices.price)
+  const prices = () => pricing(db, deps.channelOf, !!deps.connect)
+  const store = runStore(db, deps.catalog)
+  const scheduler = schedulerStore(db, (site) => prices().price(site))
   const maintenance = maintenanceStore(db)
   const slots = options.slots ?? 2
   if (!Number.isSafeInteger(slots) || slots < 1 || slots > 32)
@@ -130,7 +144,7 @@ export async function agentWorker(
         meter: deps.meter,
         connect: deps.connect,
         knowledge: deps.knowledge,
-        channel: prices.channel,
+        channel: prices().channel,
         clock,
       }).then(() => undefined)
       running.add(work)
@@ -151,6 +165,7 @@ export async function agentWorker(
         slots,
         busy: Math.min(running.size, slots),
         keyReady: deps.keyReady?.() ?? true,
+        link: deps.connect?.grantId ?? null,
         stopping,
       }),
     )
@@ -174,11 +189,13 @@ export async function agentWorker(
       // Work never depends on the heartbeat, only its display does.
       await beat().catch(logged('agents.beat_failed'))
       // An unsettled order never keeps other agents from starting.
-      if (deps.connect)
-        await reconcileConnect(connected, deps.connect).catch(logged('agents.reconcile_failed'))
-      if (ticks % 120 === 0) await deps.catalog?.().catch(logged('agents.models_failed'))
+      if (deps.connect || deps.link)
+        await reconcileConnect(connected, deps.connect, deps.link).catch(
+          logged('agents.reconcile_failed'),
+        )
       await startPass({
         store: startStore(db),
+        connect: deps.connect,
         own: false,
         models: (source) =>
           (source === 'connect' ? deps.connect?.models : deps.models)?.available() ?? [],
@@ -192,7 +209,7 @@ export async function agentWorker(
           connect: deps.connect,
           knowledgeVersion: deps.knowledge.version,
           clock,
-        })
+        }).catch(logged('agents.schedule_failed'))
       // Maintenance every tenth pass. Retention once an hour.
       if (ticks % 10 === 0)
         await maintenancePass({ store: maintenance, clock, retention: ticks % 120 === 0 })

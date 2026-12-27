@@ -28,7 +28,13 @@ async function store(
   t: TestSystem,
   site: string,
   key: string,
-  value: { outcome?: string; volume?: number; cpc?: number; place?: number } = {},
+  value: {
+    outcome?: string
+    volume?: number
+    cpc?: number
+    place?: number
+    trend?: typeof course
+  } = {},
 ) {
   const has = value.volume !== undefined
   await t.admin.query(
@@ -45,7 +51,7 @@ async function store(
       value.volume ?? null,
       has ? 71 : null,
       value.cpc ?? null,
-      JSON.stringify(has ? course : []),
+      JSON.stringify(has ? (value.trend ?? course) : []),
       at,
       randomUUID(),
     ],
@@ -116,7 +122,11 @@ await test('the keyword database reads, filters and sums one town', async (suite
     assert.equal(local.volume, 90 + 40 + 0)
     assert.deepEqual(local.states, { value: 5, none: 0, omitted: 1, open: 1, refused: 0 })
     assert.equal(local.since, at)
-    // Three distinct units, each with the same course.
+    // Three distinct units covering five keyword rows.
+    assert.deepEqual(
+      local.demand.map((d) => d.counted),
+      course.map(() => 5),
+    )
     assert.deepEqual(
       local.demand.map((d) => d.volume),
       course.map((d) => d.volume * 3),
@@ -170,6 +180,18 @@ await test('the keyword database reads, filters and sums one town', async (suite
       )
     },
   )
+
+  await suite.test('an older series leaves current shared demand intact', async () => {
+    await add(['alter wert'])
+    await store(t, a, 'alter wert', { volume: 50, trend: [{ month: '2024-12-01', volume: 500 }] })
+    const { local } = await read()
+    assert.ok(local)
+    assert.equal(local.volume, 180)
+    assert.deepEqual(
+      local.demand,
+      course.map(({ month, volume }) => ({ month, volume: volume * 3, counted: 5 })),
+    )
+  })
 })
 
 await test('keywords nobody can request never count as open, a dropped town keeps its name', async () => {

@@ -99,6 +99,9 @@ const trend = z.strictObject({
   measuredAt: Instant,
   // Searches a month over the last twelve months. Null: the phrase has no known searches.
   average: number,
+  averageMonths: z.int().min(0).max(12).optional(),
+  monthCount: z.int().nonnegative().optional(),
+  seasonGap: z.boolean().optional(),
   // The last twelve months against the twelve before, in percent.
   yearChange: number,
   season: Season,

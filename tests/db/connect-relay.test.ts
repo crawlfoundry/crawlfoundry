@@ -7,6 +7,8 @@ import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import { serve } from '@hono/node-server'
 import { connectLinks, openDatabase, type Database } from '@crawlfoundry/database'
+import { checkMail } from './connect-relay-mail.ts'
+import { checkAgentOffer, checkAgentSale } from './connect-relay-agents.ts'
 import { policy } from '@crawlfoundry/core'
 import { finishPurchases } from '@crawlfoundry/core/purchase-stop'
 import type { ProviderRequest } from '../../packages/core/src/providers/provider-http.ts'
@@ -255,6 +257,25 @@ await test('Connect: two installations, one relay', async (suite) => {
     assert.equal((await pair.open()).state, 'open', 'the same request again')
   })
 
+  await suite.test('free notices go only to a verified payer and survive a lost reply', async () => {
+    await checkMail({
+      admin,
+      fixture,
+      db,
+      config,
+      supplier: supplierAccount(config, supplier),
+      pinned,
+      a,
+      b,
+      connect: () => connect(nord),
+      wallet,
+    })
+  })
+
+  await suite.test('both links see only the signed public offer, without a purchase', async () => {
+    await checkAgentOffer({ admin, db, a, b, pinned, post, paid })
+  })
+
   await suite.test('a pairing that ran out never becomes a link', async () => {
     const key = identity()
     const me = { installation: randomUUID(), epoch: randomUUID(), origin: 'https://late.example' }
@@ -462,6 +483,7 @@ await test('Connect: two installations, one relay', async (suite) => {
     )
     await running
     assert.equal(finished, false, 'the relay waits for the paid answer')
+    assert.notEqual(paid[0]?.signal?.aborted, true, 'the paid request stays connected')
     release()
     hold = undefined
     await finishing
@@ -476,6 +498,10 @@ await test('Connect: two installations, one relay', async (suite) => {
     assert.equal(paid.length, 2)
     for (const { operation } of [first, second])
       assert.equal((await a.client.close(operation)).state, 'completed')
+  })
+
+  await suite.test('one agent reservation survives a lost second turn and withdrawal', async () => {
+    await checkAgentSale({ admin, db, a, b, pinned, quick, config, epoch, wallet, org: west.org })
   })
 
   await suite.test(
@@ -768,13 +794,13 @@ await test('Connect: two installations, one relay', async (suite) => {
     assert.equal(await one('billing.connect_undelivered($1)', [west.org]), false)
   })
 
-  await suite.test('data rights follow the agreement', async () => {
-    const agree = (reference: string, uses: string[]) =>
-      admin.query(
-        `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,evidence_hash,starts_at,created_at)
+  const agree = (reference: string, uses: string[]) =>
+    admin.query(
+      `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,evidence_hash,starts_at,created_at)
       VALUES($1,'connect','dataforseo',$2,ARRAY['organic'],$3,$4,$5,1,1)`,
-        [epoch, config.accounts.dataforseo, uses, reference, 'e'.repeat(64)],
-      )
+      [epoch, config.accounts.dataforseo, uses, reference, 'e'.repeat(64)],
+    )
+  await suite.test('data rights follow the agreement', async () => {
     const rights = async () =>
       (await a.client.status()).rights.map(({ right }) => [
         right.product,
@@ -808,7 +834,19 @@ await test('Connect: two installations, one relay', async (suite) => {
         state: 'refused',
         reason: 'blocked',
       })
-      assert.ok((await a.client.status()).products.every((p) => p.blocked))
+      await agree('organic-sale', ['wallet', 'connect', 'app', 'export'])
+      const blocked = await a.client.status()
+      assert.ok(blocked.products.every((p) => p.blocked))
+      assert.deepEqual(
+        blocked.rights.map(({ right }) => right.product),
+        Array(4).fill('organic'),
+      )
+      assert.partialDeepStrictEqual(blocked.rights[3]!.right, {
+        version: 4,
+        keep: true,
+        export: true,
+        effectiveFrom: 0,
+      })
       await admin.query("SELECT billing.set_purchase_channel('connect','dataforseo',true,'test')")
       assert.deepEqual(
         (await a.client.status()).products.filter((p) => !p.blocked),

@@ -125,6 +125,10 @@ await test('result pages: the course of a phrase with a line for each website', 
   // The hover reads the best first and calls a month without a page by its name.
   const plot = await panel.locator('.ca-plot').boundingBox()
   assert.ok(plot)
+  await page.mouse.move(plot.x + plot.width * 0.4, plot.y + 100)
+  const archive = 'Aus dem Archiv, ganzes Land, ohne Gerät'
+  await panel.locator('.ca-tip').getByText(archive, { exact: false }).waitFor()
+  assert.equal(await panel.getByRole('columnheader', { name: new RegExp(archive) }).count(), 6)
   await page.mouse.move(plot.x + plot.width * 0.6, plot.y + 100)
   const places = await panel.locator('.ca-tip span > b').allInnerTexts()
   const known = places.filter((text) => text !== '–').map(Number)
@@ -151,6 +155,7 @@ await test('result pages: the course of a phrase with a line for each website', 
   await shot(page, 'verlauf-leer-1440-hell', false)
   await main.getByRole('button', { name: 'Verlauf abrufen' }).click()
   await dialog.getByText('Verlauf von einer Phrase').waitFor()
+  await dialog.getByText(/Ganzes Land .*Deutschland.*ohne Gerät/).waitFor()
   await shot(page, 'verlauf-preis-1440-hell', false)
   assert.equal(fake.asked.filter(({ path }) => path === 'orders').length, 0)
   fake.patience = 2
@@ -189,6 +194,24 @@ await test('result pages: the course of a phrase with a line for each website', 
   await title('pflanzkübel kaufen')
   await together.getByText('2 von 3').waitFor()
   assert.equal(await dialog.count(), 0, 'the price is asked once')
+
+  // Two devices at one market need just one history. A failed price stays visible.
+  const desktop = fake.kept.find((row) => row.phrase === 'pflanzkübel kaufen')!
+  fake.kept.push({ ...desktop, device: 'mobile' })
+  await page.goto(base)
+  const both = list.getByRole('checkbox', { name: desktop.phrase + ' auswählen' })
+  await both.nth(0).check()
+  await both.nth(1).check()
+  const quotes = '**/result-pages/quotes'
+  await page.route(quotes, (route) => route.abort(), { times: 1 })
+  const asked = page.waitForRequest(quotes)
+  await bar.getByRole('button', { name: 'Verlauf' }).click()
+  assert.partialDeepStrictEqual((await asked).postDataJSON(), { phrases: [desktop.phrase] })
+  await dialog.getByRole('button', { name: 'Erneut versuchen' }).click()
+  await dialog.getByText('Verlauf von einer Phrase').waitFor()
+  await dialog.getByRole('button', { name: 'Ohne Abruf ansehen' }).click()
+  assert.equal(fake.asked.filter(({ path }) => path === 'orders').length, 1)
+  fake.kept.pop()
 
   // Phone, and English.
   await page.setViewportSize({ width: 390, height: 844 })

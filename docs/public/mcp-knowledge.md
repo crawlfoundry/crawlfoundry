@@ -2,6 +2,8 @@
 
 Knowledge holds what is true about a client: brand, offer, audience, goals, rules, facts and decisions. A [connected program](mcp.md) reads it before it works and adds what it learns. A person confirms new entries in the app. Programs and briefings read only confirmed entries.
 
+In `knowledge_get` with `view: analysis`, `run.unreadable` and `completed.unreadable` can identify up to 20 skipped pages per run. Each entry gives the requested `path` and a `reason`, such as `redirect`, `robots` or `no_text`. A null reason is unknown. `skipped` counts all skipped pages, including in older runs without this list.
+
 ## Ask like this
 
 - "What do we know about shipping, and is it confirmed?"
@@ -32,6 +34,16 @@ Use `knowledge_get` with `view: statements` to read confirmed statements and the
 `knowledge_preview` needs the knowledge purchase right. It shows the payer, the requests of up to ten pages each and the maximum. `choices` lists the page groups `company`, `offer`, `guide` and `other`, each with its pages and its maximum. Pass `groups` to pick some of them. Without a choice all are read. Several groups together can cost less than each on its own, because they share a request. A direct account pays the provider in USD. The wallet pays in EUR. For `no_audit`, run a site audit first. `no_pages` means that your choice has no readable page. For `setup`, ask the operator to set up AI access. Only `purchases_confirm` with the preview ID starts a paid analysis, subject to the connection budget or human approval.
 
 Check progress with `knowledge_get` and `view: analysis`. `completed` is the last analysis that got through all its pages. Each order reads up to 100 important pages from the latest audit, without legal pages, cart, search and sign-in. Unchanged pages skip the model for free. Page text is discarded. The server checks quotes against the page. A quote alone does not establish that the claim is true. Compare it with the proposed text before accepting. A later analysis leaves confirmed entries intact and skips rejected statements. Cancelling stops further calls and keeps suggestions that are already paid for. Calls already sent can still cost money. An unknown receipt stops the job without resending the call.
+
+Edited statements survive a new analysis even when still open. The app shows “edited by you” or “edited”. The `edit` field is `mine` or `other` in the app. Programs see only `other` for an edit. Without a recorded edit the value is empty. Check whether the original quote still supports the wording.
+
+Analysis and summaries use the most common language of the selected pages, then the website market language, then the interface or supplied language.
+
+Each page contributes roughly its first 5,500 characters. If every page lacks readable text, check whether the site needs a browser to display its content. A later analysis removes unedited open suggestions whose quotes have disappeared and flags confirmed statements when the latest audit reports a redirect or a missing page. This also applies when the analysis reuses all unchanged pages. For a redirect, the warning concerns the original address. Expired entries remain visible and no longer count as confirmed. Cancelled runs show pages read, new statements and costs until dismissed.
+
+Briefs show the profile first. Rules and tone share the remaining places with relevant facts. Content checks give rules and tone priority.
+
+For the built-in agent, `company_profile` starts with the profile and goals, then lists confirmed notes with rules first. When `notesTruncated` is true, pass `nextOffset` as `offset` to continue. A value of 0 means the first note needs a separate page. Use `query` to search notes and `id` and `part` to read long notes in full.
 
 ## REST paths
 

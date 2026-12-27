@@ -142,6 +142,40 @@ await test('a person looks up result pages and reads them', async (suite) => {
     assert.equal((await resultPage(app, owner, a, subject('gartenhaus kaufen'))).keywordId, ids[0])
   })
 
+  await suite.test(
+    'the list and detail share the newest reading including unknown places and corrections',
+    async () => {
+      const input = subject('gartenhaus kaufen')
+      const { keywordId } = await resultPage(app, owner, a, input)
+      assert.ok(keywordId)
+      const at = Date.now() - 500
+      const searched = { kind: 'replaced', phrase: 'Gartenhaus bestellen' }
+      const value = {
+        depth: 2,
+        searched,
+        unknown: [1],
+        results: [{ absolute: 2, organic: 2, url: 'https://rival.example/', title: null }],
+      }
+      await t.admin.query(
+        `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,source,observed_at,value,depth)
+       VALUES($1,$2,'serp','manual',$3,$4::jsonb,2)`,
+        [a, keywordId, at, value],
+      )
+      const page = await resultPage(app, owner, a, input)
+      const list = await resultPages(app, owner, a, all)
+      assert.deepEqual(page.searched, searched)
+      assert.deepEqual(page.unknown, [1])
+      assert.equal(page.position, null)
+      assert.partialDeepStrictEqual(list.rows[0], {
+        phrase: 'Gartenhaus kaufen',
+        position: null,
+        measuredAt: at,
+        depth: 2,
+        unknown: [1],
+      })
+    },
+  )
+
   await suite.test('a phrase goes to the trash with all its pages and comes back', async () => {
     const carport = [subject('Carport')]
     const { entries } = await removeResults(app, owner, a, carport)
@@ -187,6 +221,9 @@ await test('a person looks up result pages and reads them', async (suite) => {
     const course = await resultCourse(app, owner, a, place)
     assert.deepEqual([course.running, course.months.length], [false, 12])
     assert.ok(course.months.filter(({ at, archive }) => at !== null && archive).length >= 10)
+    const local = await resultCourse(app, owner, a, { ...place, location: 'Munich,Bavaria,Germany' })
+    assert.deepEqual(local.months, course.months)
+    assert.deepEqual(local.sites, course.sites)
     assert.ok(course.sites.every(({ positions }) => positions.length === 12))
     const [mine] = course.sites
     assert.deepEqual([mine?.host, mine?.own], [domain, true])

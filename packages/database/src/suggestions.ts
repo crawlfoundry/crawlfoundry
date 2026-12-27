@@ -6,6 +6,23 @@ import type { Tx, Database } from './connection.ts'
 import type { Scope } from './access.ts'
 import { suggestionsQueue } from './queue.ts'
 
+export async function operatorSwitch(tx: Tx, enabled: boolean | null) {
+  const result = await tx.execute(sql`SELECT app.operator_suggestions(${enabled}::boolean) AS enabled`)
+  return z.boolean().parse(result.rows[0]?.enabled)
+}
+
+const State = z.strictObject({ enabled: z.boolean(), retryAfter: z.int().nonnegative() })
+export async function state(tx: Tx) {
+  const result = await tx.execute(
+    sql`SELECT enabled,retry_after AS "retryAfter" FROM app.suggestion_state()`,
+  )
+  return State.parse(result.rows[0])
+}
+
+export async function pause(tx: Tx) {
+  await tx.execute(sql`SELECT app.pause_suggestions()`)
+}
+
 export const Result = z.strictObject({
   id: z.uuid(),
   state: z.enum(['queued', 'running', 'done', 'failed']),
@@ -56,7 +73,9 @@ export async function claim(db: Database, job: SuggestionJob) {
 export async function authorize(db: Database, job: SuggestionJob) {
   return db.process(async (tx) => {
     const result = await tx.execute(
-      sql`SELECT jobs.recheck_suggestion(${job.id},${job.workspaceId},${job.organizationId},${job.set}) AS value`,
+      sql`SELECT enabled AND retry_after=0 AND
+        jobs.recheck_suggestion(${job.id},${job.workspaceId},${job.organizationId},${job.set}) AS value
+        FROM app.suggestion_state()`,
     )
     return result.rows[0]?.value === true
   })

@@ -10,7 +10,7 @@ import {
   type Ranked,
 } from '@crawlfoundry/contracts/domain-view'
 import { pagesOf, wholeList } from '@crawlfoundry/contracts/domain-view-second'
-import { rankedRows } from '@crawlfoundry/contracts/domain-view'
+import { pageKey, rankedRows } from '@crawlfoundry/contracts/domain-view'
 import { normalize } from '@crawlfoundry/contracts/keywords'
 import { Button, Segments, SourcedValue, type ValueTip } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
@@ -284,7 +284,7 @@ export function usePageSource(shared: Shared) {
     const title = t(field === 'traffic' ? 'dvTraffic' : 'dvKeywords')
     const show = field === 'traffic' ? shared.fmt.big : shared.fmt.int
     const used = sourced(from, own, show(own), at[from])
-    const far = pages.get(page.path)?.[field]
+    const far = pages.get(pageKey(page.url))?.[field]
     const first = <SourcedValue tip={tip(title, [used])}>{value}</SourcedValue>
     if (far == null) return first
     const second = compared(title, used, sourced(other, far, show(far), at[other]))

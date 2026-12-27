@@ -4,6 +4,20 @@ A self-hosted installation can buy SEO data and answers of AI models from your b
 
 Until Crawl Foundry has opened the service, **Settings** → **Operator** → **Providers** shows no **Connect** entry.
 
+Company descriptions and review replies are not available through Connect. You can still use your own model account for both.
+
+Website analysis in Knowledge also remains disabled through Connect. Once available, you will see the payer, available balance and maximum price before you confirm each order. Only changed excerpts go to a model that does not retain them. Up to ten pages share a request. You pay only for usable results your installation collects, even if it disconnects before settlement. If the buyer loses access before collection, the group stays free and the analysis stops. A valid result with no supported statements counts as one paid group. The analysis continues with the remaining groups. Your spending report shows the cost under Website analysis. The total is rounded once. If you stop after two groups and confirm a new analysis, unchanged pages from those groups are free.
+
+Across all connections of the same payer, Connect pauses new texts, website analyses and agent rounds for the rest of the UTC day after 20 unusable answers that cost Crawl Foundry money. Uncollected answers count when the order closes or expires. Collected answers never count.
+
+Action Center agents are still unavailable through Connect. You can keep using your own model account. Once released, Connect will reserve the confirmed maximum once per run and charge for collected answers together. After an interruption, your installation checks only the receipt. Answers it has not collected stay free. If an order is more than eight days old and the connection has ended or has been silent for eight days, your installation releases the reservation. Existing Connect charges still apply. Pausing prevents another round. Your installation runs the tools and sends the conversation, including tool results, to Connect.
+
+If you have several connections, the model list gives priority to the connection that can pay for agent runs. A newer connection that only shows models stays secondary.
+
+When Connect offers these texts, your balance will pay once your installation collects a usable text. This also applies if the connection ends before the order closes. Unusable or uncollected texts are free. While a company description is in progress, another click will show its status without buying it again.
+
+If you permanently delete a summary and buy another for the same audit, the new text will appear as a separate note. Your spending report will show each charge once. An order older than eight days will close locally if the connection has ended or has had no confirmed contact for eight days. This releases the local reservation. Any charge already made by Connect still applies.
+
 ## Connect
 
 1. In your installation, open **Settings** → **Operator** → **Providers** → **Connect** and choose **Connect to Crawl Foundry**.
@@ -18,9 +32,11 @@ At Crawl Foundry, open the settings of your organization and choose **Connected 
 
 ## What a purchase costs
 
-You see the maximum before every purchase. It is reserved in your balance, and you pay only for what was delivered. The price includes the margin of Crawl Foundry on the supplier's price. Without a balance no purchase starts. Existing data stays visible.
+You see the maximum before every purchase. It is reserved in your balance, and you pay only for requests the supplier answered. The rest is released. The price includes the margin of Crawl Foundry on the supplier's price. Without a balance no purchase starts. Existing data stays visible.
 
 The provider still bills you directly for purchases through your own key.
+
+When Connect restarts, it saves answers to purchases already sent and finishes any payment in progress. It checks missing receipts again after the restart. You do not need to order again.
 
 ## Limits
 
@@ -49,7 +65,21 @@ A [run of AI visibility](visibility.md) never costs more than the confirmed maxi
 
 [Programs connected through the API or MCP](mcp.md) use data from Connect like data of your own account. They see the price, buy within their budget and read what was bought. The budget, the limits of this installation and the limit of the payer apply together.
 
-Crawl Foundry states for each kind of data whether programs, reports, exports and other websites may use it. Your installation fetches this statement every few minutes, so there is nothing to set up. A new permission also covers data you bought before and costs nothing. If a permission ends, programs no longer get this data. People still see it in the app.
+Improved usage rights still apply to earlier purchases when new sales are paused. Connect grants no rights for texts, website analysis or agent runs while these services await release. Crawl Foundry states for each kind of data whether programs, reports, exports and other websites may use it. Your installation fetches this statement every few minutes, so there is nothing to set up. A new permission also covers data you bought before and costs nothing. If a permission ends, programs no longer get this data. People still see it in the app.
+
+## Email via Connect
+
+Delivery is still disabled. After release, **Via Connect** appears under Email when available. Saving your own mail server stops Connect delivery. Queued notices are lost. Your mail server will not resend the same notice that day. You still need it for codes, confirmations, password resets, invitations and sending reports to other people.
+
+Without your own mail server, notices go only to the verified address of the owner who approved the connection for the paying organization. Only events from the organization the operator used to set up Connect on your installation qualify. Notices cover completed reports, audits and jobs, low balances and operator issues. The installation sends a template number, language and event ID. It also marks the final attempt. The notice includes no website details or links from the installation.
+
+Delivery is free. The daily limits are 50 messages per connection and 50 per paying organization across all connections, with ten reserved for warnings. The overall limit is 1,000 per UTC day. When a limit is reached, notices wait until the next UTC day. They expire after two days. You get one notice per event and run, even with both immediate delivery and digests.
+
+Notices wait during temporary connection issues. If the mail server refuses a message, Connect makes up to five attempts in total. If acceptance is uncertain, the message is never submitted again.
+
+**Unsubscribe from notices** applies to you across all connections. Select **Resume notices** on the confirmation page to undo it. If another owner approves the connection, your old link cannot change their preference.
+
+The relay clears the address hash and provider ID after 30 days. It keeps the event ID, template, language, status, timestamps and unsubscribe proof until 30 days after disconnection to prevent repeat deliveries.
 
 ## What is transferred
 
@@ -77,6 +107,18 @@ If your balance or a limit stops purchases, the installation names the reason. E
 - **Crawl Foundry is not selling data right now:** Your balance stays untouched and you have nothing to do. A confirmed price stays valid until it expires.
 
 If Crawl Foundry cannot accept a purchase after you confirmed it, the order ends at once, its reservation is released and nothing is charged.
+
+## Open sales
+
+For sales through the former pairing, run `check-recovery` on the original selling installation. Wait for sales still in progress. For an unresolved sale, [check the original invoice with `check-invoice --grant`](invoice-check.md#check-sales-to-connected-installations). Both states block backups. Never repeat the purchase.
+
+If a late invoice matches, use `reconcile-connect` on the selling installation. Use the original receipt format for `reconcile-cloud` with `agreement` and `accountHash` in place of `order` and `accountId`. This records the supplier cost. Deleted results stay deleted and the payer is not charged.
+
+```sh
+node dist/cf.mjs reconcile-connect --home DIR --email OPERATOR --organization ID --workspace ID --grant GRANT --receipt FILE --confirm
+```
+
+Run `check-recovery` again. Without a matching receipt the sale remains unresolved.
 
 ## Leave the former Connect profile
 

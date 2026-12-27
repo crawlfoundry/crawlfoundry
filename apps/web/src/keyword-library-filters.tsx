@@ -8,6 +8,7 @@ import {
   type PanePreview,
 } from '@crawlfoundry/ui'
 import {
+  ClickCurrency,
   rangeFields,
   rangeSteps,
   type Intent,
@@ -62,6 +63,7 @@ function valuesOf(search: Search, inTown: boolean): FilterValues {
   if (priorities.length) values.priority = { kind: 'choice', values: priorities }
   if (topics.length) values.topic = { kind: 'choice', values: topics }
   if (countryFilter(search)) values.region = { kind: 'choice', values: ['only'] }
+  if (search.kbCurrency) values.currency = { kind: 'choice', values: [search.kbCurrency] }
   if (search.kbSupplier) values.supplier = { kind: 'choice', values: [search.kbSupplier] }
   if (inTown && search.kbData) values.national = { kind: 'choice', values: ['missing'] }
   for (const field of rangeFields) {
@@ -81,6 +83,7 @@ function searchOf(values: FilterValues, inTown: boolean): Search {
     kbIntent: chosen(values.intent).join(',') || undefined,
     kbPriority: chosen(values.priority).join(',') || undefined,
     kbTopic: manyAddress(chosen(values.topic)),
+    kbCurrency: ClickCurrency.safeParse(chosen(values.currency)[0]).data,
     kbSupplier: DataSupplier.safeParse(chosen(values.supplier)[0]).data,
     // Without a town the quick filter above the table sets it.
     ...(inTown && { kbData: chosen(values.national).length ? ('missing' as const) : undefined }),
@@ -136,7 +139,7 @@ function supplierField(
 
 function fieldsOf(
   base: Library,
-  data: Library | undefined,
+  code: string | undefined,
   t: Translate,
   locale: Locale,
   town: ShownTown | undefined,
@@ -145,10 +148,9 @@ function fieldsOf(
 ): FilterField[] {
   const n = (value: number) => value.toLocaleString(locale)
   const from = (value: number) => ({ label: t('klAtLeast', { value: n(value) }), from: value, to: null })
-  const code = data?.items.find((row) => row.metrics?.value.cpc)?.metrics?.value.cpc?.currency ?? 'EUR'
   const money = new Intl.NumberFormat(locale, {
-    style: 'currency',
-    currency: code,
+    style: code ? 'currency' : 'decimal',
+    ...(code && { currency: code }),
     maximumFractionDigits: 0,
   })
   const topics = base.topics ?? []
@@ -227,6 +229,16 @@ function fieldsOf(
       ...(more.otherScale > 0 && { note: t('dvsScaleLeft', { count: more.otherScale }) }),
     },
     {
+      id: 'currency',
+      label: t('kwCurrency'),
+      kind: 'choice',
+      single: true,
+      options: [
+        { value: '', label: t('klCurrencyDefault') },
+        ...ClickCurrency.options.map((value) => ({ value, label: value })),
+      ],
+    },
+    {
       id: 'cpc',
       label: national(t('klCpc')),
       kind: 'range',
@@ -235,7 +247,7 @@ function fieldsOf(
       gap: 0,
       min: 0,
       step: 0.01,
-      unit: money.formatToParts(0).find((part) => part.type === 'currency')?.value ?? code,
+      unit: money.formatToParts(1).find((part) => part.type === 'currency')?.value ?? '',
       presets: [
         { label: t('klAtMost', { value: money.format(1) }), from: null, to: 1 },
         { label: t('klAtLeast', { value: money.format(1) }), from: 1, to: null },
@@ -390,21 +402,29 @@ export function LibraryFilters({
           page: undefined,
         })
       }
-      fields={fieldsOf(base, data, t, locale, town, search, {
-        otherScale: (spread.data?.field === 'difficulty' && spread.data.otherScale) || 0,
-        suppliers: base.suppliers
-          ? [
-              supplierField(
-                {
-                  auto: auto.data?.withMetrics,
-                  dataforseo: first.data?.withMetrics,
-                  seranking: second.data?.withMetrics,
-                },
-                t,
-              ),
-            ]
-          : [],
-      })}
+      fields={fieldsOf(
+        base,
+        (draft ? searchOf(draft.values, inTown) : search).kbCurrency ?? base.summary?.cpcCurrency,
+        t,
+        locale,
+        town,
+        search,
+        {
+          otherScale: (spread.data?.field === 'difficulty' && spread.data.otherScale) || 0,
+          suppliers: base.suppliers
+            ? [
+                supplierField(
+                  {
+                    auto: auto.data?.withMetrics,
+                    dataforseo: first.data?.withMetrics,
+                    seranking: second.data?.withMetrics,
+                  },
+                  t,
+                ),
+              ]
+            : [],
+        },
+      )}
       values={valuesOf(search, inTown)}
       change={(next) => navigate(searchOf(next, inTown))}
       // The last count stays until the next one arrives, so the button keeps still.

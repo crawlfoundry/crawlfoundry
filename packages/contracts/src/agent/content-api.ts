@@ -374,8 +374,17 @@ export const Brief = z.strictObject({
 })
 export type Brief = z.infer<typeof Brief>
 export const BriefPrepared = z.strictObject({ brief: Brief })
+const figureSource = z.enum(['file', 'manual', 'provider', 'research', 'domain_list'])
 export const WritingPlan = z.strictObject({
   goal: text,
+  sameBrief: BriefId.optional(),
+  volume: ContentBriefBody.shape.volume
+    .unwrap()
+    .unwrap()
+    .extend({ source: figureSource })
+    .nullable()
+    .default(null),
+  intent: ContentBriefBody.shape.intent.unwrap().extend({ source: figureSource }).nullable(),
   outline: z.array(
     Brief.shape.outline.element.extend({
       // How many of the compared pages write about it. Null: no comparison is stored, or the

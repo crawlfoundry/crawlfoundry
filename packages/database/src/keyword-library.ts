@@ -106,6 +106,20 @@ function dailyPositions(source: SQL, limit: 2 | 12) {
 function wholeSet(q: { addresses?: string[] | undefined; id?: KeywordId | undefined }) {
   return !q.addresses && !q.id
 }
+export function rankingSeries(site: string, since?: number, rankDepth?: number, selection?: SQL) {
+  const period = since === undefined ? sql`` : sql`AND observed_at >= ${since}`
+  const exact = rankDepth === undefined ? sql`` : sql`AND depth = ${rankDepth}`
+  const chosen = selection ? sql`WITH chosen AS MATERIALIZED (${selection})` : sql``
+  const selected = selection ? sql`AND keyword_id IN (SELECT id FROM chosen)` : sql``
+  const ids = selection ? sql`ARRAY(SELECT id FROM chosen)` : sql`NULL::uuid[]`
+  return sql`${chosen} SELECT keyword_id,observed_at,source,position,absolute,landing,depth,
+       ${positionExtras} AS extras
+     FROM data.keyword_reading WHERE workspace_id=${site} AND kind='serp' ${selected} ${period} ${exact}
+     UNION ALL
+     SELECT keyword_id,observed_at,source,position,absolute,nullif(landing,''),depth,'{"compact":true}'::jsonb
+     FROM data.keyword_positions(${site},${ids},${since === undefined ? sql`NULL::bigint` : sql`${since}::bigint`},${rankDepth === undefined ? sql`NULL::integer` : sql`${rankDepth}::integer`},NULL::integer)`
+}
+
 export function recentCtes(
   s: Scope,
   q: Pick<Filter, 'since' | 'daily' | 'rankDepth' | 'supplier'> & {
@@ -115,14 +129,7 @@ export function recentCtes(
 ): SQL[] {
   if (!wholeSet(q)) return []
   const { since, rankDepth } = q
-  const period = since === undefined ? sql`` : sql`AND observed_at >= ${since}`
-  const exact = rankDepth === undefined ? sql`` : sql`AND depth = ${rankDepth}`
-  const positions = sql`SELECT keyword_id,observed_at,source,position,absolute,landing,depth,
-       ${positionExtras} AS extras
-     FROM data.keyword_reading WHERE workspace_id=${s.site} AND kind='serp' ${period} ${exact}
-     UNION ALL
-     SELECT keyword_id,observed_at,source,position,absolute,nullif(landing,''),depth,'{"compact":true}'::jsonb
-     FROM data.keyword_positions(${s.site},NULL::uuid[],${since === undefined ? sql`NULL::bigint` : sql`${since}::bigint`},${rankDepth === undefined ? sql`NULL::integer` : sql`${rankDepth}::integer`},NULL::integer)`
+  const positions = rankingSeries(s.site, since, rankDepth)
   // Daily comparisons need two different UTC days, even after compaction.
   const observations = q.daily
     ? sql`SELECT DISTINCT ON (keyword_id,observed_at / 86400000) *
@@ -225,6 +232,7 @@ const anyDifficulty = sql`(m.value->>'difficulty')::int`
 // Two suppliers measure it on different scales. Only the leading one counts in sums and filters.
 export const difficulty = sql`CASE WHEN NOT m.other_scale THEN ${anyDifficulty} END`
 export const intentCol = sql`m.value->>'intent'`
+const cpcCurrency = sql`m.value#>>'{cpc,currency}'`
 const cpcCol = sql`(m.value#>>'{cpc,minor}')::bigint`
 export const volumeAt = sql`m.volume_at`
 export const staleBefore = sql`((extract(epoch FROM now())*1000)::bigint-${staleAfter})`
@@ -306,7 +314,9 @@ function conditionSql(c: ListCondition): SQL {
       if (c.operator === 'in') return sql`k.tags && ${sql.param(c.values)}::text[]`
       return sql`NOT (k.tags && ${sql.param(c.values)}::text[])`
     case 'cpc':
-      return numericSql(cpcCol, c)
+      return 'value' in c && c.currency
+        ? sql`(${cpcCurrency}=${c.currency} AND ${numericSql(cpcCol, c)})`
+        : numericSql(cpcCol, c)
     case 'topic':
       if (c.operator === 'missing') return sql`k.topic IS NULL`
       if (c.operator === 'present') return sql`k.topic IS NOT NULL`
@@ -395,6 +405,7 @@ export async function buildFilter(tx: Tx, s: Scope, q: BulkFilter) {
     if (min !== undefined) clauses.push(sql`${ranges[field]}>=${min}`)
     if (max !== undefined) clauses.push(sql`${ranges[field]}<=${max}`)
   }
+  if (q.cpcCurrency) clauses.push(sql`${cpcCurrency}=${q.cpcCurrency}`)
   clauses.push(...town.localClauses(q))
   return sql.join(clauses, sql` AND `)
 }
@@ -442,7 +453,9 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
      'topThree',count(*) FILTER(WHERE ${focuses.top3}),
      'up',count(*) FILTER(WHERE ${focuses.up}),
      'down',count(*) FILTER(WHERE ${focuses.down}),
-     'new',count(*) FILTER(WHERE ${focuses.new})) AS summary,
+     'new',count(*) FILTER(WHERE ${focuses.new})) ||
+      CASE WHEN min(p.cf_currency)=max(p.cf_currency)
+        THEN jsonb_build_object('cpcCurrency',min(p.cf_currency)) ELSE '{}'::jsonb END AS summary,
    ARRAY(
      SELECT name FROM (
        SELECT name FROM data.keyword_list WHERE workspace_id=${s.site}
@@ -510,10 +523,11 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
     q.order === 'difficulty'
       ? sql`CASE WHEN sort_key IS NULL THEN 2 WHEN cf_other THEN 1 ELSE 0 END,`
       : sql``
-  const ordering = sql`${scale}sort_key ${q.desc ? sql`DESC` : sql`ASC`} NULLS LAST,id`
+  const currency = q.order === 'cpc' ? sql`cf_currency ASC NULLS LAST,` : sql``
+  const ordering = sql`${currency}${scale}sort_key ${q.desc ? sql`DESC` : sql`ASC`} NULLS LAST,id`
   const statement =
     await tx.execute(sql`WITH ${sql.join([...recentCtes(s, q), sql`sel AS MATERIALIZED (`], sql`,`)}
-    SELECT k.id,k.tracked,k.status,${order} AS sort_key,
+    SELECT k.id,k.tracked,k.status,${order} AS sort_key,${cpcCurrency} AS cf_currency,
       ${volume} AS cf_volume,${difficulty} AS cf_difficulty,${intentCol} AS cf_intent,m.value->'trend' AS trend,
       coalesce(m.other_scale,false) AS cf_other,
       p.latest,p.prior,p.previous_position,p.comparable,p.extras,p.prior_extras${town.localColumns(q)}
@@ -522,10 +536,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
         SELECT * FROM sel ORDER BY ${ordering} LIMIT ${size} OFFSET ${(q.page - 1) * size}) page
     )${histories}
   SELECT (SELECT to_jsonb(x) FROM (${metaSql}) x) AS meta,
-    (SELECT coalesce(jsonb_agg(d ORDER BY d.month),'[]') FROM (
-      SELECT t.month,sum(t.volume)::bigint AS volume,count(*)::int AS counted
-      FROM sel CROSS JOIN LATERAL jsonb_to_recordset(trend) AS t(month text,volume bigint) WHERE trend IS NOT NULL
-      GROUP BY 1 ORDER BY 1 DESC LIMIT 12) d) AS demand,
+    ${town.monthlyDemand(sql`SELECT trend,1 AS keywords FROM sel`)} AS demand,
     (SELECT coalesce(jsonb_agg(r ORDER BY r.cf_rank),'[]') FROM (
       SELECT ${keywordProjection},
       CASE WHEN m.value IS NOT NULL THEN (SELECT ${metricsProjection} FROM (SELECT m.*) reading) END AS metrics,
@@ -570,7 +581,6 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
     items.map(({ id }) => id),
   )
   const both = await supplied(tx, s, items)
-  // Twelve newest months that keywords of the selection report.
   const demand = z
     .array(z.strictObject({ month: z.string(), volume: z.coerce.number(), counted: z.int() }))
     .parse(result.demand)
@@ -595,11 +605,11 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
 // The spellings a result list may use for one address.
 export const spellings = (url: string) =>
   url.endsWith('/') && new URL(url).pathname === '/' ? [url, url.slice(0, -1)] : [url]
-export async function rankingsForPage(tx: Tx, s: Scope, url: string) {
+export async function rankingsForPage(tx: Tx, s: Scope, url: string, since?: number) {
   const addresses = spellings(url)
   const position = sql`(p.latest->>'organic')::int`
   const rows = await tx.execute(sql`SELECT ${projection},count(*) OVER()::int AS total
-   FROM data.keyword k ${recent(s, { addresses })} WHERE k.workspace_id=${s.site}
+   FROM data.keyword k ${recent(s, { addresses, since })} WHERE k.workspace_id=${s.site}
    AND ${position} IS NOT NULL
    ORDER BY ${position},k.id LIMIT 100`)
   return {
@@ -930,7 +940,7 @@ export async function scatter(tx: Tx, s: Scope, q: KeywordScatterQuery) {
         : null,
     difficulty: difficultyEdges,
     volume: Array.from({ length: scatterRows + 1 }, (_, i) =>
-      Math.round(Math.exp(Math.log(low) + (span * i) / scatterRows)),
+      Math.ceil(Number(Math.exp(Math.log(low) + (span * i) / scatterRows).toPrecision(14))),
     ),
     cells: z
       .array(

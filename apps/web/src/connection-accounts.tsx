@@ -1,11 +1,13 @@
 import { useState } from 'react'
-import type { Connections, RemoveConnection } from '@crawlfoundry/contracts/connections'
+import type { Connections } from '@crawlfoundry/contracts/connections'
 import type { GoogleProvider } from '@crawlfoundry/contracts/google'
 import { Button, Dialog } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import { useCommand } from './feature-state.tsx'
 import { AccountEditor } from './google-account.tsx'
 import { accountName, type GoogleAccount } from './google-match.ts'
+import { ProviderLink } from './provider-link.tsx'
+import { providerLinks } from './provider-links.ts'
+import { RemovalDialog } from './removal-dialog.tsx'
 import { sourceName } from './source-info.tsx'
 
 // The Google accounts an organization signed in with. One window at a time: changing or
@@ -34,8 +36,8 @@ export function ConnectionAccounts({
         title={t('gcRemove')}
         label={removing.label}
         text={t('gcRemoveHint', { name: removing.label })}
-        request={{ kind: 'account', provider, account: removing.id }}
-        send={client.removeConnection}
+        link={<ProviderLink t={t} to={providerLinks.google} page="grants" />}
+        send={() => client.removeConnection({ kind: 'account', provider, account: removing.id })}
         close={() => {
           remove(undefined)
         }}
@@ -89,56 +91,6 @@ export function ConnectionAccounts({
           )}
           <Button variant="primary" onClick={close}>
             {t('vbDone')}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
-  )
-}
-
-export function RemovalDialog({
-  title,
-  label,
-  text,
-  hint,
-  request,
-  send,
-  close,
-}: {
-  title: string
-  label: string
-  text: string
-  hint?: string | undefined
-  request: RemoveConnection
-  send: (request: RemoveConnection) => Promise<unknown>
-  close: () => void
-}) {
-  const { t } = usePage()
-  const { run, pending, problem } = useCommand()
-  return (
-    <Dialog
-      title={title}
-      closeLabel={t('close')}
-      settled
-      close={() => {
-        if (!pending) close()
-      }}
-    >
-      <div className="stack">
-        <strong className="url-path">{label}</strong>
-        <p>{text}</p>
-        {hint && <p>{hint}</p>}
-        {problem}
-        <div className="actions end">
-          <Button disabled={pending} onClick={close}>
-            {t('cancel')}
-          </Button>
-          <Button
-            disabled={pending}
-            icon={pending ? 'loading' : 'trash'}
-            onClick={() => run(() => send(request), close)}
-          >
-            {title}
           </Button>
         </div>
       </div>

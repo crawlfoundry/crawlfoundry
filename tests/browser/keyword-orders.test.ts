@@ -206,6 +206,9 @@ await test('a price preview cannot survive a profile switch and lost acknowledge
     // Drop the reply after the disposable database has accepted the order.
     return route.abort('connectionfailed')
   })
+  await page.goto(site.origin + '/#/keyword?site=' + site.fixture.a + '&term=' + id)
+  // Only the dialog's quote should use the paid profile.
+  await page.locator('.kl-price').filter({ visible: true }).first().waitFor()
   await page.route(
     base + 'quotes',
     async (route) => {
@@ -216,7 +219,6 @@ await test('a price preview cannot survive a profile switch and lost acknowledge
     },
     { times: 1 },
   )
-  await page.goto(site.origin + '/#/keyword?site=' + site.fixture.a + '&term=' + id)
   await click('Daten abrufen')
   await accept('Preis prüfen')
   await dialog

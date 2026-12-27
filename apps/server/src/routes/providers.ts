@@ -4,10 +4,19 @@ import type { ApplyGlobalResponse } from 'hono/client'
 import type { Problem } from '@crawlfoundry/contracts/access'
 import {
   ProgramConsentInput,
+  GithubSetup,
+  ProviderSetup,
+  ProviderSetups,
+  SignInPreview,
+  SignInPreviewResult,
+  ProviderModelList,
+  ProviderModelRequest,
   ProviderResult,
   ProviderKind,
   ProviderSettings,
   ProviderSettingsInput,
+  SuggestionSetting,
+  SuggestionSwitch,
   ProviderTest,
   RemoveProviderSettings,
   TestProviderSettings,
@@ -32,6 +41,8 @@ export function providerRoutes(
   { actor }: Services,
   service: ReturnType<typeof providerSettingsService>,
   hosted = false,
+  refreshModels?: () => void,
+  github?: Parameters<typeof service.github>[1],
 ) {
   const session = sessionOnly(actor)
   function permitted(req: Request, raw: unknown) {
@@ -47,16 +58,76 @@ export function providerRoutes(
     .get('/providers', async (c) =>
       respond(c, ProviderSettings, await service.view(await session(c.req.raw)), 200),
     )
+    .get('/providers/suggestions', async (c) =>
+      respond(c, SuggestionSetting, await service.suggestions(await session(c.req.raw)), 200),
+    )
     .post(
-      '/providers',
-      validator('json', (raw, c) => input(ProviderSettingsInput, permitted(c.req.raw, raw))),
+      '/providers/suggestions',
+      validator('json', (raw) => input(SuggestionSwitch, raw)),
       async (c) =>
         respond(
           c,
-          ProviderResult,
-          await service.save(await session(c.req.raw), c.req.valid('json')),
+          SuggestionSetting,
+          await service.suggestions(await session(c.req.raw), c.req.valid('json').enabled),
           200,
         ),
+    )
+    .get('/github/setup', async (c) =>
+      respond(c, GithubSetup, await service.github(await session(c.req.raw), github), 200),
+    )
+    .get('/providers/setup', async (c) =>
+      respond(c, ProviderSetups, await service.setups(await session(c.req.raw)), 200),
+    )
+    .get('/providers/setup/:kind', async (c) =>
+      respond(
+        c,
+        ProviderSetup,
+        await service.setup(await session(c.req.raw), input(ProviderKind, c.req.param('kind'))),
+        200,
+      ),
+    )
+    .post(
+      '/providers/preview',
+      validator('json', (raw, c) => input(SignInPreview, permitted(c.req.raw, raw))),
+      async (c) =>
+        respond(
+          c,
+          SignInPreviewResult,
+          await service.preview(await session(c.req.raw), c.req.valid('json')),
+          200,
+        ),
+    )
+    .get(
+      '/providers/models',
+      validator('query', (raw) => input(ProviderModelRequest, raw)),
+      async (c) =>
+        respond(
+          c,
+          ProviderModelList,
+          await service.models(await session(c.req.raw), c.req.valid('query').kind),
+          200,
+        ),
+    )
+    .post(
+      '/providers/models',
+      validator('json', (raw, c) => input(ProviderModelRequest, permitted(c.req.raw, raw))),
+      async (c) =>
+        respond(
+          c,
+          ProviderModelList,
+          await service.models(await session(c.req.raw), c.req.valid('json').kind, true),
+          200,
+        ),
+    )
+    .post(
+      '/providers',
+      validator('json', (raw, c) => input(ProviderSettingsInput, permitted(c.req.raw, raw))),
+      async (c) => {
+        const input = c.req.valid('json')
+        const result = await service.save(await session(c.req.raw), input)
+        if (result.ok && input.kind === 'openrouter') refreshModels?.()
+        return respond(c, ProviderResult, result, 200)
+      },
     )
     .post(
       '/providers/test',

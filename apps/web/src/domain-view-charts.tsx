@@ -16,12 +16,23 @@ export type Plot = {
   dashed?: boolean
   area?: boolean
   bar?: boolean
+  // Bars only: striped, for the second half of a pair in one colour.
+  hatched?: boolean | undefined
   // Bars only: a colour by value, such as red below zero.
   colorOf?: (value: number) => string
 }
 
 function ticksOf(low: number, high: number, count = 4) {
   return Array.from({ length: count + 1 }, (_, i) => low + ((high - low) * i) / count)
+}
+// For columns on both sides of zero: even steps, one of them at zero.
+function aroundZero(values: number[]) {
+  const [most, least] = [Math.max(0, ...values), Math.max(0, ...values.map((v) => -v))]
+  for (let size = 1; ; size *= 10)
+    for (const step of [size, 2 * size, 5 * size]) {
+      const [up, down] = [Math.ceil(most / step) || 1, Math.ceil(least / step)]
+      if (up + down <= 5) return { low: 0 - down * step, high: up * step, count: up + down }
+    }
 }
 function marksOf(n: number, width: number) {
   const room = Math.max(1, Math.floor(width / 80))
@@ -55,7 +66,7 @@ function Tip({
       <b>{title}</b>
       {rows.map((row) => (
         <span key={row.label}>
-          {row.color && <Swatch color={row.color} />}
+          {row.color && <Swatch color={row.color} hatched={row.hatched} />}
           {row.label}
           <b>{row.text}</b>
         </span>
@@ -64,7 +75,70 @@ function Tip({
     </Placed>
   )
 }
-export type TipRow = { label: string; text: string; color?: string | undefined }
+export type TipRow = {
+  label: string
+  text: string
+  color?: string | undefined
+  hatched?: boolean | undefined
+}
+
+// Columns on top of each other: gains rise from zero, losses hang below it.
+function piles(bars: Plot[]) {
+  const sums = { up: [] as number[], down: [] as number[] }
+  return bars.map(({ values }) =>
+    values.map((v, i) => {
+      if (v === null) return null
+      const side = sums[v < 0 ? 'down' : 'up']
+      const from = side[i] ?? 0
+      side[i] = from + v
+      return { from, to: from + v }
+    }),
+  )
+}
+function Stripes({ id, color }: { id: string; color: string }) {
+  return (
+    <pattern id={id} width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="4" height="4" fill={color} opacity="0.3" />
+      <rect width="2" height="4" fill={color} />
+    </pattern>
+  )
+}
+function Piled({
+  bars,
+  spans,
+  x,
+  y,
+  width,
+  at,
+}: {
+  bars: Plot[]
+  spans: ReturnType<typeof piles>
+  x: (i: number) => number
+  y: (v: number) => number
+  width: number
+  at: number | undefined
+}) {
+  const id = useId()
+  return bars.map((p, k) => (
+    <g key={p.key}>
+      {p.hatched && <Stripes id={id + p.key} color={p.color} />}
+      {spans[k]!.map((span, i) =>
+        span && span.from !== span.to ? (
+          <rect
+            key={i}
+            x={x(i) - width / 2}
+            y={Math.min(y(span.from), y(span.to)) + 0.5}
+            width={width}
+            height={Math.max(1, Math.abs(y(span.to) - y(span.from)) - 1)}
+            rx={1.5}
+            fill={p.hatched ? `url(#${id + p.key})` : p.color}
+            opacity={at === undefined || at === i ? 1 : 0.55}
+          />
+        ) : null,
+      )}
+    </g>
+  ))
+}
 
 // Lines, areas and columns over days or months with one shared reading.
 export function TimeChart({
@@ -76,6 +150,7 @@ export function TimeChart({
   height = 180,
   zero = false,
   stacked = false,
+  piled = false,
   note,
 }: {
   // A remark for the tooltip, such as monthly points in a short period.
@@ -90,21 +165,29 @@ export function TimeChart({
   zero?: boolean
   // Stacked areas: each plot lies on the ones before.
   stacked?: boolean
+  // One column per day with all bars on top of each other, losses below zero.
+  piled?: boolean
 }) {
   const id = useId()
   const { ref, width, height: room } = useWidth<HTMLDivElement>(480)
   const h = Math.max(height, room)
   const [at, setAt] = useState<number>()
   const sums = stacked ? days.map((_, i) => plots.reduce((s, p) => s + (p.values[i] ?? 0), 0)) : []
-  const all = stacked ? sums : plots.flatMap((p) => p.values.filter((v): v is number => v !== null))
+  const bars = plots.filter((p) => p.bar)
+  const spans = piled ? piles(bars) : undefined
+  const all = spans
+    ? spans.flat().flatMap((span) => (span ? [span.to] : []))
+    : stacked
+      ? sums
+      : plots.flatMap((p) => p.values.filter((v): v is number => v !== null))
   const values = zero || plots.some((p) => p.bar) || stacked ? [...all, 0] : all
-  const [low, high] = niceRange(values.length ? values : [0, 1])
+  const [from, to] = niceRange(values.length ? values : [0, 1])
+  const { low, high, count } = piled ? aroundZero(all) : { low: from, high: to, count: 4 }
   const left = Math.min(70, 14 + Math.max(...[low, high].map((v) => format(v).length)) * 6.2)
   const top = 8
   const bottom = 22
   const right = 8
   const n = days.length
-  const bars = plots.filter((p) => p.bar)
   const slot = (width - left - right) / Math.max(1, n)
   const x = (i: number) =>
     bars.length
@@ -155,7 +238,7 @@ export function TimeChart({
         onPointerLeave={() => setAt(undefined)}
       >
         <title id={id}>{label}</title>
-        {ticksOf(low, high).map((v) => (
+        {ticksOf(low, high, count).map((v) => (
           <g key={v}>
             <line className="dv-grid" x1={left} x2={width - right} y1={y(v)} y2={y(v)} />
             <text className="dv-tick" x={left - 6} y={y(v) + 3.5} textAnchor="end">
@@ -174,7 +257,13 @@ export function TimeChart({
             {dayText(days[i]!)}
           </text>
         ))}
-        {bars.map((p, k) =>
+        {spans && (
+          <Piled
+            {...{ bars, spans, x, y, at }}
+            width={Math.max(3, Math.min(22, Math.round(slot * 0.66)))}
+          />
+        )}
+        {(spans ? [] : bars).map((p, k) =>
           p.values.map((v, i) =>
             v === null ? null : (
               <rect
@@ -230,6 +319,7 @@ export function TimeChart({
           rows={[...plots].reverse().map((p) => ({
             label: p.label,
             color: p.color,
+            hatched: p.hatched,
             text: p.values[at] == null ? '–' : format(p.values[at]),
           }))}
         />
@@ -729,13 +819,25 @@ export function Diverge({ lost, gained, max }: { lost: number; gained: number; m
 }
 
 // A colour mark for legends and labels. Dashed marks a line of estimates.
-export function Swatch({ color, dashed = false }: { color: string; dashed?: boolean | undefined }) {
+export function Swatch({
+  color,
+  dashed = false,
+  hatched = false,
+}: {
+  color: string
+  dashed?: boolean | undefined
+  hatched?: boolean | undefined
+}) {
+  const id = useId()
   return (
     <svg className={'dv-swatch' + (dashed ? ' line' : '')} viewBox="0 0 12 12" aria-hidden="true">
       {dashed ? (
         <line x1="0" x2="12" y1="6" y2="6" stroke={color} strokeWidth="2.4" strokeDasharray="3 2" />
       ) : (
-        <rect x="1" y="1" width="10" height="10" rx="3" fill={color} />
+        <>
+          {hatched && <Stripes id={id} color={color} />}
+          <rect x="1" y="1" width="10" height="10" rx="3" fill={hatched ? `url(#${id})` : color} />
+        </>
       )}
     </svg>
   )

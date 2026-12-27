@@ -14,6 +14,7 @@ import {
   SearchLinkImport,
   SearchLinkReceipt,
   domainKey,
+  searchPageMap,
   type BacklinkOrigin,
   BacklinkQuery,
   BacklinkTable,
@@ -36,6 +37,7 @@ import {
   domainProfile,
   marketAccess,
   marketMarks,
+  measuredReports,
   settings,
   trash,
   type Database,
@@ -46,6 +48,7 @@ import {
 import { z } from 'zod'
 import { Fault } from './access.ts'
 import { across } from './market-access.ts'
+import { suggestRedirects } from './page-matches.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import {
   linkSource,
@@ -68,6 +71,7 @@ import {
   newest,
   before,
   monthLine,
+  unmatchedPages,
   type Read,
   readView,
 } from './backlinks-analysis.ts'
@@ -160,7 +164,7 @@ async function load(
   return { read, rows, apart }
 }
 
-async function fetchedFor(
+export async function fetchedFor(
   tx: Tx,
   s: Scope,
   { domain, target }: { domain: string; target: MarketTarget },
@@ -215,6 +219,7 @@ const sourceOrder: BacklinkSource[] = ['profile', 'domains', 'links', 'anchors',
 const checkLimit = 100
 const importLimit = 24
 
+const EmptyImport = z.strictObject({ sites: z.tuple([]), links: z.tuple([]), pages: z.tuple([]) })
 const SavedImport = z.object({
   sites: z.array(z.object({ domain: z.string(), pages: z.number().nullable() })),
   links: z.array(z.object({ from: z.string(), seen: z.string().nullable() })),
@@ -291,15 +296,38 @@ const visitorsFor = async (db: Database, actor: Principal, id: WorkspaceId) =>
         ),
       )
 
+async function clickedPages(tx: Tx, s: Scope, span: BacklinkQuery['span']) {
+  const saved = await measuredReports.report(tx, s, 'googleSearch', span)
+  const pages =
+    saved?.report?.kind === 'search'
+      ? saved.report.groups.page
+      : saved?.period?.kind === 'search'
+        ? saved.period.breakdown?.groups.page
+        : undefined
+  return [...searchPageMap(pages ?? [])].flatMap(([key, page]) => (page.clicks > 0 ? [key] : []))
+}
+
 export function backlinkService(db: Database, supplier?: SupplierSource) {
   return {
     view(actor: Principal, id: WorkspaceId, input: BacklinkQuery) {
       const query = BacklinkQuery.parse(input)
-      return moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), BacklinkView, async (tx, s) => {
-        const rivals = query.domain === ownTarget(s) ? await rivalsOf(tx, s) : []
+      const { clicked } = query
+      const stored = clicked === 'stored'
+      if (stored && actor.kind !== 'session') throw new Fault('forbidden')
+      const features = stored ? (['backlinks', 'googleSearch'] as const) : 'backlinks'
+      return moduleQuery(features, db, actor, WorkspaceId.parse(id), BacklinkView, async (tx, s) => {
+        const own = query.domain === ownTarget(s)
+        if (stored && (!own || query.at)) throw new Fault('invalid_request')
+        const rivals = own ? await rivalsOf(tx, s) : []
         const { read, rows } = await load(tx, s, query, rivals)
         const market = await marketOf(tx, s)
         const view = readView(read, market, s.site)
+        if (clicked && own && (view.modules.links || view.modules.linkPages)) {
+          const keys = stored ? await clickedPages(tx, s, query.span) : clicked
+          view.unlinked = keys.length
+            ? unmatchedPages(keys, await backlinks.savedTargets(tx, s, query.domain, read.at))
+            : []
+        }
         const line = (domain: string) => ({
           ...{ domain, own: domain === ownTarget(s) },
           ...monthLine(sort(rows, domain), read.at),
@@ -324,6 +352,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
               domain,
               module,
               reason: MarketFailure.safeParse(row.failure).data ?? null,
+              ...(row.supplier && { supplier: row.supplier }),
               at: row.at,
             })
           }
@@ -338,7 +367,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
             const known = modules.flatMap((m) => BacklinkModule.safeParse(m).data ?? [])
             return date <= today() && known.length ? [{ date, modules: known }] : []
           }),
-          rivals: query.domain === ownTarget(s) ? [line(query.domain), ...rivals.map(line)] : [],
+          rivals: own ? [line(query.domain), ...rivals.map(line)] : [],
         }
       })
     },
@@ -495,8 +524,25 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
           value.links.some((l) => domainKey(l.from) === own)
         )
           throw new Fault('invalid_request')
-        const sites = value.sites.filter((row) => domainKey(row.domain) !== own)
-        const body = { sites, links: value.links, pages: value.pages }
+        const previous = await backlinks.searchImportDay(tx, s, value.date)
+        if (previous.trashed) throw new Fault('conflict')
+        const prior = previous.body
+          ? SearchLinkImport.safeParse({
+              ...previous.body,
+              date: value.date,
+              preview: true,
+            }).data
+          : undefined
+        if (previous.body !== null && !prior && !EmptyImport.safeParse(previous.body).success)
+          throw new Fault('conflict')
+        const sites = (value.sites.length ? value.sites : (prior?.sites ?? [])).filter(
+          (row) => domainKey(row.domain) !== own,
+        )
+        const body = {
+          sites,
+          links: value.links.length ? value.links : (prior?.links ?? []),
+          pages: value.pages.length ? value.pages : (prior?.pages ?? []),
+        }
         const fresh = searchSource([{ day: value.date, ...body }])
         const known = await ownSources(tx, s)
         const origins = (key: string) => originsOf(known, key)
@@ -513,6 +559,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
           domain: s.domain,
           date: value.date,
           saved: !value.preview,
+          links: body.links.length,
           domains: keys.length,
           added,
           known: keys.length - added,
@@ -531,48 +578,64 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
         ? moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), SearchLinkReceipt, run)
         : moduleCommand('backlinks', db, actor, WorkspaceId.parse(id), run)
     },
-    async table(actor: Principal, id: WorkspaceId, input: BacklinkTableQuery) {
+    async table(
+      actor: Principal,
+      id: WorkspaceId,
+      input: BacklinkTableQuery,
+      options?: { file: boolean },
+    ) {
       const query = BacklinkTableQuery.parse(input)
       const { target } = query
       const listed = query.table === 'domains' && !target
       const visits = listed ? await visitorsFor(db, actor, id) : null
-      return moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), BacklinkTable, async (tx, s) => {
-        const { read, apart } = await load(tx, s, query)
-        // Source marks of the own website: which other sources know the domain too.
-        const own = listed && query.domain === ownTarget(s)
-        if (!own && (query.origin || query.others)) throw new Fault('invalid_request')
-        const sources = own && (await otherSources(tx, s, visits === 'no_right' ? null : visits))
-        const others: OtherSources | false = sources && {
-          search: sources.search,
-          visits: sources.visits,
-        }
-        // A page the view does not read can name a domain too.
-        if (others && query.others && newest(read.data.reports.referrers, read.at)?.excerpt) {
-          const hosts = [...others.search.keys(), ...others.visits.keys()]
-          others.beyond = await backlinks.namedDomains(tx, s, query.domain, read.at, hosts)
-        }
-        const fetched = target && (await fetchedFor(tx, s, { ...query, target }, read.at))
-        const totals = target ? undefined : newest(read.data.reports.linkTotals, read.at)
-        const all = totals?.report.rows[0]
-        return {
-          ...readTable({
-            ...read,
-            query,
-            workspaceId: s.site,
-            ...(fetched && { fetched }),
-            ...(query.table === 'domains' && { marks: await linkMarksOf(tx, s) }),
-            ...(others && { others }),
-            ...(apart && { apart }),
-          }),
-          ...(own && visits === 'no_right' && { denied: true as const }),
-          ...(all && {
-            overview: {
-              ...{ date: totals.date, domains: all.domains ?? null, links: all.links },
-              brokenPages: all.brokenPages ?? null,
-            },
-          }),
-        }
-      })
+      let ownDomain = false
+      const table = await moduleQuery(
+        'backlinks',
+        db,
+        actor,
+        WorkspaceId.parse(id),
+        BacklinkTable,
+        async (tx, s) => {
+          const { read, apart } = await load(tx, s, query)
+          // Source marks of the own website: which other sources know the domain too.
+          ownDomain = read.own
+          const own = listed && ownDomain
+          if (!own && (query.origin || query.others)) throw new Fault('invalid_request')
+          const sources = own && (await otherSources(tx, s, visits === 'no_right' ? null : visits))
+          const others: OtherSources | false = sources && {
+            search: sources.search,
+            visits: sources.visits,
+          }
+          // A page the view does not read can name a domain too.
+          if (others && query.others && newest(read.data.reports.referrers, read.at)?.excerpt) {
+            const hosts = [...others.search.keys(), ...others.visits.keys()]
+            others.beyond = await backlinks.namedDomains(tx, s, query.domain, read.at, hosts)
+          }
+          const fetched = target && (await fetchedFor(tx, s, { ...query, target }, read.at))
+          const totals = target ? undefined : newest(read.data.reports.linkTotals, read.at)
+          const all = totals?.report.rows[0]
+          return {
+            ...readTable({
+              ...read,
+              query,
+              workspaceId: s.site,
+              ...(fetched && { fetched }),
+              ...(query.table === 'domains' && { marks: await linkMarksOf(tx, s) }),
+              ...(others && { others }),
+              ...(apart && { apart }),
+            }),
+            ...(own && visits === 'no_right' && { denied: true as const }),
+            ...(all && {
+              overview: {
+                ...{ date: totals.date, domains: all.domains ?? null, links: all.links },
+                brokenPages: all.brokenPages ?? null,
+              },
+            }),
+          }
+        },
+      )
+      if (ownDomain && !options?.file) await suggestRedirects(db, actor, id, table)
+      return table
     },
     packages(actor: Principal, id: WorkspaceId, input: BacklinkPackageQuery) {
       const { domain, packages, rows, referrer } = BacklinkPackageQuery.parse(input)

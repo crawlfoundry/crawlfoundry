@@ -12,10 +12,15 @@ import {
 
 await test('one table: quick filters, phrase comparisons and topics become one server query', () => {
   assert.equal(candidateQuery({}).tab, 'all')
-  const tabs = (['new', 'questions', 'ai', 'easy', 'volume'] as const).map(
+  const trend = CandidateQuery.parse(candidateQuery({ kwSort: 'trend', kwTrend: '-50..-10' }))
+  assert.equal(trend.sort, 'trend')
+  assert.deepEqual(trend.trend, { min: -50, max: -10 })
+  assert.equal(CandidateQuery.safeParse({ trend: { min: -101 } }).success, false)
+  assert.equal(clearFilters({ kwTrend: '-50..' }).kwTrend, undefined)
+  const tabs = (['new', 'questions', 'ai', 'easy', 'volume', 'chances'] as const).map(
     (kwShow) => candidateQuery({ kwShow }).tab,
   )
-  assert.deepEqual(tabs, ['new', 'questions', 'fanout', 'easy', 'volume'])
+  assert.deepEqual(tabs, ['new', 'questions', 'fanout', 'easy', 'volume', 'chances'])
   // A quick filter never rewrites a column filter of the same measure.
   assert.deepEqual(candidateQuery({ kwShow: 'easy', kwDifficulty: '40-60' }).difficulty, {
     min: 40,
@@ -59,6 +64,7 @@ await test('one table: quick filters, phrase comparisons and topics become one s
     kwOut: undefined,
     kwVolume: undefined,
     kwDifficulty: undefined,
+    kwTrend: undefined,
     kwCpc: undefined,
     kwWords: undefined,
     kwIntent: undefined,

@@ -7,11 +7,12 @@ import {
   type AccountState,
   type EmailConfirmed,
 } from '@crawlfoundry/contracts/account'
+import type { Language } from '@crawlfoundry/contracts/session'
 import { account, type Database, type Principal, type Tx } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
 import { device } from './device.ts'
 import { enqueueMail } from './mail.ts'
-import { changedText, emailText, link, takenText } from './person-mail.ts'
+import { link, personMail } from './person-mail.ts'
 
 type Passwords = {
   verifyPassword: (input: { hash: string; password: string }) => Promise<boolean>
@@ -40,6 +41,7 @@ async function requestEmail(
   input: Extract<AccountChange, { action: 'email' }>,
   passwords: Passwords,
   origin: string,
+  language: Language,
 ): Promise<AccountState | 'current' | 'same' | null> {
   const previousHash = await db.read(actor, account.credential)
   if (!(await passwords.verifyPassword({ hash: previousHash, password: input.current })))
@@ -52,23 +54,25 @@ async function requestEmail(
     if (status === 'same') return status
     if (status === 'rate_limited') throw new Fault(status, { retryAfter: 60 })
     if (status === 'mail_unavailable') throw new Fault(status)
+    const state = await account.read(tx)
     const queued = await enqueueMail(tx, queue, {
       key: 'email-change:' + ticket,
       to: input.email,
-      ...(status === 'sent'
-        ? {
-            subject: 'Crawl Foundry: E-Mail-Adresse bestätigen / confirm your address',
-            text: emailText(link(origin, '/email', token)),
-          }
-        : { subject: 'Crawl Foundry: Deine E-Mail-Adresse / your address', text: takenText }),
+      ...(await (status === 'sent'
+        ? personMail(tx, state.email, 'confirm', link(origin, '/email', token), language)
+        : personMail(tx, input.email, 'taken', undefined, language))),
     })
     if (!queued) throw new Fault('mail_unavailable')
-    return account.read(tx)
+    return state
   })
 }
 
 // Without a session. The old address learns that it no longer counts.
-export async function confirmEmail(db: Database, body: EmailConfirmation): Promise<EmailConfirmed> {
+export async function confirmEmail(
+  db: Database,
+  body: EmailConfirmation,
+  language: Language = 'en',
+): Promise<EmailConfirmed> {
   const ticket = digest(EmailConfirmation.parse(body).token)
   return db.entry(async (tx) => {
     const changed = await account.confirmEmail(tx, ticket)
@@ -76,8 +80,7 @@ export async function confirmEmail(db: Database, body: EmailConfirmation): Promi
     await enqueueMail(tx, db.queue, {
       key: 'email-changed:' + ticket,
       to: changed.previous,
-      subject: 'Crawl Foundry: E-Mail-Adresse geändert / address changed',
-      text: changedText,
+      ...(await personMail(tx, changed.email, 'changed', undefined, language)),
     })
     return { email: changed.email }
   })
@@ -100,6 +103,7 @@ export async function changeAccount(
   passwords: Passwords,
   // Where mailed links lead. Without it the address cannot change.
   origin?: string,
+  language: Language = 'en',
 ): Promise<AccountResult> {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const change = AccountChange.parse(input)
@@ -119,7 +123,7 @@ export async function changeAccount(
   } else if (change.action === 'email') {
     if (demo) throw new Fault('forbidden')
     if (!origin) throw new Fault('mail_unavailable')
-    const result = await requestEmail(db, actor, change, passwords, origin)
+    const result = await requestEmail(db, actor, change, passwords, origin, language)
     if (typeof result === 'string') return { ok: false, issue: result }
     state = result
   } else if (change.action === 'endSession') {

@@ -80,6 +80,8 @@ export async function createLink(
       expiresAt: link.expiresAt,
     })
   })
+  if ('error' in stored && stored.error === 'not_shared')
+    throw new Fault('not_shared', { reason: 'report_private' })
   if ('error' in stored) throw new Fault(stored.error)
   return CreatedPublicLink.parse({ ...stored, secret: link.secret })
 }

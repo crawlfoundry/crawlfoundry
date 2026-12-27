@@ -75,7 +75,7 @@ export function RankingRivals({ r, fit }: { r: Rankings; fit: Fit }) {
   return (
     <>
       <div className="rk-cards cp-two">
-        <CompetitorCard r={r} metric="visibility" data={timeline.data} />
+        <CompetitorCard r={r} metric="visibility" query={timeline} />
         <AheadCard
           items={ahead}
           suggestions={canManage && room ? found.slice(0, Math.max(0, 5 - ahead.length)) : []}

@@ -1,3 +1,4 @@
+import { AgentStartReason } from './agent-start-reasons.ts'
 import { z } from 'zod'
 import { PackageId, WorkspaceId } from './access.ts'
 import { Window } from './analytics.ts'
@@ -35,6 +36,7 @@ import {
   workListLimit,
   type DataSource,
 } from './evidence.ts'
+import { PublicPage } from './keywords.ts'
 import { PeriodRequest } from './periods.ts'
 import { fileLimit, RepositoryPath, RepositorySelection } from './repository-selection.ts'
 
@@ -61,6 +63,7 @@ export const FreeTask = z.strictObject({
 })
 export type FreeTask = z.infer<typeof FreeTask>
 export const TaskBoard = z.strictObject({
+  more: z.boolean().optional(),
   workspaceId: WorkspaceId,
   tasks: z.array(AgentWork.extend({ packageId: PackageId })).max(5000),
   free: z.array(FreeTask).max(workListLimit).default([]),
@@ -171,6 +174,7 @@ export function findingSubject(found: Snapshot): string | null {
 // List and reading ---------------------------------------------------------------
 
 export const TaskItem = z.strictObject({
+  startReason: AgentStartReason.optional(),
   packageId: PackageId,
   // The number in the address of the app.
   number: z.int().positive(),
@@ -377,6 +381,8 @@ export const TaskLinked = z.strictObject({ status: z.enum(['added', 'same']), li
 
 export const TaskSuggestion = z.strictObject({ ref: z.string(), checkedAt: at, finding: DataSnapshot })
 export type TaskSuggestion = z.infer<typeof TaskSuggestion>
+export const TaskPageInput = z.strictObject({ text: text(2500) })
+export const TaskPageMatches = z.strictObject({ pages: z.array(PublicPage).max(3) })
 export const FreeTaskInput = z.strictObject({
   // What the task is about, such as "link:example.org". The same subject is the same
   // task, whatever its wording and language. Without one goal and pages decide.

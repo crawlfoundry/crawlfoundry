@@ -26,8 +26,8 @@ export function PageRankings({
   const [shown, show] = useState(10)
   const now = Date.now()
   const start = periodStart(search.zeit ?? '30', now)
-  const query = useSiteQuery(['content-rankings', auditId, pageId], async (signal) => {
-    const data = await client.contentRankings(auditId, pageId, signal)
+  const query = useSiteQuery(['content-rankings', auditId, pageId, start], async (signal) => {
+    const data = await client.contentRankings(auditId, pageId, start, signal)
     if (
       data.workspaceId !== site.workspaceId ||
       data.auditId !== auditId ||

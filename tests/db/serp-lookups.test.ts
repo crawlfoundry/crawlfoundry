@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { namedPeriod } from '@crawlfoundry/contracts/agent/common'
+import { createBrief, writingPlan } from '@crawlfoundry/core'
+import { resultComparison } from '@crawlfoundry/core/result-comparison'
+import { slotOf } from '@crawlfoundry/contracts/keyword-insights'
 import type { LookupRows, LookupView } from '@crawlfoundry/contracts/agent/serp-lookups'
 import type { SerpCourseView, SerpHistoryView } from '@crawlfoundry/contracts/agent/research'
 import type { z } from 'zod'
 import type { Reply } from '../agent.ts'
 import { serpShop } from '../serp-purchases.ts'
-import { noResults } from '../serp-supplier.ts'
+import { monthsAgo, noResults } from '../serp-supplier.ts'
 
 // Result pages of any phrase and their course, bought by programs from a simulated supplier.
 type Rows = z.infer<typeof LookupRows>
@@ -151,6 +155,25 @@ await test('a program looks up result pages of phrases nobody saved', async (sui
   })
 })
 
+await test('archive months around UTC midnight, short months and New Year', () => {
+  for (const [instant, newest, count] of [
+    ['2024-02-29T23:59:59Z', '2024-01-31', 11],
+    ['2024-03-01T00:00:00Z', '2024-02-29', 12],
+    ['2026-03-29T00:00:00Z', '2026-02-28', 12],
+    ['2026-04-30T23:59:59Z', '2026-03-31', 11],
+    ['2026-12-27T01:25:00Z', '2026-11-30', 12],
+    ['2026-12-31T23:59:59Z', '2026-11-30', 11],
+    ['2027-01-01T00:00:00Z', '2026-12-31', 12],
+  ] as const) {
+    const now = new Date(instant)
+    const pages = Array.from({ length: 12 }, (_, i) => monthsAgo(i + 1, now))
+    assert.equal(pages[0], Date.parse(newest))
+    assert.equal(new Set(pages.map((at) => slotOf(at, 'month'))).size, 12)
+    const { from } = namedPeriod('12m', instant.slice(0, 10))
+    assert.equal(pages.filter((at) => at >= Date.parse(from)).length, count, instant)
+  }
+})
+
 await test('the course of a phrase over twelve months', async (suite) => {
   await using resources = new AsyncDisposableStack()
   const t = await serpShop(resources)
@@ -241,6 +264,23 @@ for (const channel of ['api', 'mcp'] as const)
     )
     const viewer = channel === 'api' ? program : other
     const [page] = read<Rows>(await get(viewer, '/serp-lookups')).items
+    const input = {
+      keyword: 'Gartenhaus',
+      market: { ...search, device: 'desktop', engine: 'google', location: null },
+    } as const
+    const saved = await createBrief(t.app, t.fixture.owner, t.fixture.a, input)
+    assert.ok(page && !page.keywordId)
+    assert.equal(saved.body.results?.lookupId, page.lookupId)
+    assert.equal(saved.body.results?.purchased, true)
+    const plan = await writingPlan(t.app, t.fixture.owner, t.fixture.a, input)
+    assert.equal(plan.outline[0]?.heading, 'Was kostet ein Gartenhaus?')
+    const brief = async () =>
+      read<{ brief: { questions: unknown; results: unknown; related: string[] } }>(
+        await get(viewer, '/content/briefs/' + saved.briefId),
+      ).brief
+    assert.partialDeepStrictEqual(await brief(), {
+      questions: { items: ['Was kostet ein Gartenhaus?'], purchased: true },
+    })
     const body = { lookupId: page?.lookupId }
     const started = await t.server.rest(viewer, 'POST', site + '/serp-benchmarks', body)
     assert.equal(started.status, 202, started.text)
@@ -256,6 +296,7 @@ for (const channel of ['api', 'mcp'] as const)
     // What was bought before stays readable where the agreement covers it.
     const reads = await get(viewer, '/serp-lookups')
     if (channel === 'api') {
+      assert.partialDeepStrictEqual(await brief(), { questions: null, results: null, related: [] })
       assert.deepEqual(refused(reads), [403, 'not_shared'])
       assert.deepEqual(refused(await get(viewer, compared)), [404, 'not_found'])
     } else {
@@ -263,6 +304,25 @@ for (const channel of ['api', 'mcp'] as const)
       read(await get(viewer, compared))
     }
   })
+
+await test('an empty result page still has a measurement date', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await serpShop(resources, (request) =>
+    request.body?.includes('leer') ? noResults(request) : undefined,
+  )
+  const program = await t.server.connect('mcp')
+  await t.agree(program)
+  const offer = await t.price(program, 'pages', { ...search, phrases: ['leer'] })
+  await t.confirm(program, offer.previewId)
+  await t.drain()
+  const { source } = await resultComparison(t.app, t.fixture.owner, t.fixture.a, {
+    ...search,
+    phrase: 'leer',
+    device: 'desktop',
+    location: null,
+  })
+  assert.ok(source?.empty && source.measuredAt > 0)
+})
 
 await test('a lost answer costs at most what was confirmed and is not bought twice', async () => {
   await using resources = new AsyncDisposableStack()

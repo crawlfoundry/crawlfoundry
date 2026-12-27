@@ -99,7 +99,12 @@ function SourceCard({
       </div>
     )
   )
-  const rows = tile && <Rows rows={tile.rows.slice(0, 3)} />
+  const rows = tile && (
+    <>
+      {tile.rowUnit && <span className="sub">{tile.rowUnit}</span>}
+      <Rows rows={tile.rows.slice(0, 3)} />
+    </>
+  )
   return (
     <AreaCard
       area={area}

@@ -7,6 +7,7 @@ import {
   type EvaluationTrash,
 } from '@crawlfoundry/contracts/evaluations'
 import { usePage } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import { useEvaluations } from './evaluations-api.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { chargeOf } from './keyword-discovery-result.ts'
@@ -64,9 +65,11 @@ const names: Partial<Record<EvaluationKind, Label>> = {
   'local.profiles': 'lpProfiles',
   'local.reviews': 'lpReviews',
 }
-function noteOf({ state, issue }: EvaluationOrder): Label | undefined {
+function noteOf({ state, issue, reason }: EvaluationOrder): Label | undefined {
   if (state === 'unresolved') return 'kdReasonUnresolved'
   if (state !== 'partial' && state !== 'failed') return undefined
+  if (reason === 'balance') return 'dvReasonBalance'
+  if (reason === 'refused') return 'dvReasonAccount'
   return issue === 'unavailable' ? 'kdReasonUnavailable' : 'kdReasonBusy'
 }
 
@@ -100,7 +103,11 @@ function OrderLine({ order, watch }: { order: EvaluationOrder; watch: Watch }) {
           )}
           {details.join(' · ')}
         </span>
-        {(runs || note) && <span className="sub">{t(runs ? 'evRunsHint' : note!)}</span>}
+        {(runs || note) && (
+          <span className="sub">
+            {t(runs ? 'evRunsHint' : note!)} <MarketLink issue={order} />
+          </span>
+        )}
         {runs && (
           <CancelOrder
             allowed={order.canCancel}

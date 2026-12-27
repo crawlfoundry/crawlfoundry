@@ -618,7 +618,10 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
       await manage(tx, s)
       if (!providers.includes(provider)) return undefined
       if (destination && provider !== 'gsc' && !sameWebsite(destination.domain, s.domain)) return false
-      const uid = randomUUID(),
+      const replace = 'replace' in input ? input.replace : undefined
+      // A new Google account binds a new source. Any other access is only renewed.
+      const renewed = provider === 'gsc' || provider === 'ga4' ? undefined : replace
+      const uid = renewed ?? randomUUID(),
         target = destination?.id ?? uid
       const sealed =
         login.provider === 'tracking' ? null : seal(key, login, sourceContext(s, uid, provider, target))
@@ -627,7 +630,7 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
         provider,
         target,
         label: destination?.name ?? s.domain,
-        ...('replace' in input && input.replace ? { replace: input.replace } : {}),
+        ...(replace && { replace }),
         sealed,
         fingerprint,
       })
@@ -656,6 +659,7 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     fetchedAt?: number,
     pending?: () => Promise<boolean>,
   ) {
+    if (actor.kind === 'own_agent') throw new Fault('forbidden')
     const find = async (tx: Tx, s: Scope) => {
       const identity = await manage(tx, s)
       const ticket = await sources.visitorTicket(tx, s, feature, id)

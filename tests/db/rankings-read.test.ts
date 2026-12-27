@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { addReading, importKeywords } from '@crawlfoundry/core'
+import { competitorAnalysisService, competitorPoolService } from '@crawlfoundry/core/competitors'
 import { rankingService } from '@crawlfoundry/core/rankings'
 import type { ImportKeywords } from '@crawlfoundry/contracts/keywords'
 import { setup } from '../setup.ts'
@@ -370,4 +371,35 @@ await test('rankings read model', async (suite) => {
     const sums = await snapshot()
     assert.equal(sums?.points, (kept?.points ?? 0) - 2)
   })
+})
+
+await test('list membership and duel totals include the last keyword outside the drawing limits', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const rival = 'rosenhof.example'
+  const pool = competitorAnalysisService(t.app)
+  await competitorPoolService(t.app).change(owner, a, {
+    domain: rival,
+    state: 'confirmed',
+    source: 'analysis',
+  })
+  await t.admin.query(
+    `INSERT INTO data.keyword(workspace_id,id,phrase,normalized,market,language,device,engine,location,source,tracked,lists,created_at,updated_at)
+     SELECT $1,gen_random_uuid(),'rose '||n,'rose '||n,'DE','de','desktop','google','','manual',true,ARRAY['Garten'],$2,$2
+     FROM generate_series(1,5001) n`,
+    [a, at(today)],
+  )
+  await t.admin.query(
+    `INSERT INTO data.rank_point(workspace_id,keyword_id,day,profile,observed_at,source,device,market,language,
+       location,depth,"position",absolute,url,results)
+     SELECT workspace_id,id,$2,'',$3,'manual','desktop','DE','de','',100,1,1,'https://garten.example/',1
+     FROM data.keyword WHERE workspace_id=$1 AND phrase LIKE 'rose %'`,
+    [a, today, at(today)],
+  )
+  const period = { from: iso(today), to: iso(today) }
+  const analysis = await pool.analysis(owner, a, { period })
+  assert.equal(analysis.lists.find((l) => l.topic === 'Garten')?.keywords, 5001)
+  const duel = await pool.duel(owner, a, { period, a: 'garten.example', b: rival })
+  assert.equal(duel.points.length, 2000)
+  assert.deepEqual([duel.total, duel.winsA, duel.winsB, duel.shared], [5001, 5001, 0, 0])
 })

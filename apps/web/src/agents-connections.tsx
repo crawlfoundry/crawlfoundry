@@ -1,9 +1,11 @@
 import './connections.css'
 import { useState, type ReactNode } from 'react'
 import type { AgentsView, ModelProvider } from '@crawlfoundry/contracts/agents'
-import { Button, Icon, Panel, type SymbolName } from '@crawlfoundry/ui'
+import { Button, Icon, Loading, Panel, type SymbolName } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { useAgents, useBasics } from './action-api.ts'
+import { AgentProblem } from './agent-problem.tsx'
+import { AgentStateNotice, useAgentState } from './agent-state.tsx'
 import { environmentLabel } from './agents-labels.ts'
 import { KnowledgeBasics } from './knowledge-basics.tsx'
 import type { Label } from './messages.ts'
@@ -74,11 +76,14 @@ export function AiPlans({ view }: { view: AgentsView | null | undefined }) {
           </span>
           <span className="cell-label">
             <strong>{t('agOurAgent')}</strong>
-            <span className="sub">{t('agOurAgentHint')}</span>
+            <span className="sub">
+              {t(view?.channel === 'selfhost' ? 'agOurAgentOwn' : 'agOurAgentHint')}
+            </span>
           </span>
           <span className="ac-provider-state">
-            <strong data-tone="good">{t('agDefault')}</strong>
-            <span className="sub">{t('agReadyNoSetup')}</span>
+            <strong data-tone="quiet">
+              {t(view?.models.some((m) => m.available === null) ? 'agAvailabilityUnknown' : 'agDefault')}
+            </strong>
           </span>
         </li>
       </ul>
@@ -110,7 +115,9 @@ export function AgentConnections() {
   const basics = useBasics()
   const [dialog, show] = useState<'knowledge'>()
   const view = agents.data?.view
-  const active = view?.agents.filter((agent) => agent.state !== 'removed').length ?? 0
+  const team = view?.agents.filter((agent) => agent.state !== 'removed').length ?? 0
+  const active = view?.agents.filter((agent) => agent.state === 'active').length ?? 0
+  const { state, checking } = useAgentState()
   const topics = basics.data?.basics?.topics
   const rules = topics?.reduce((sum, topic) => sum + topic.ruleCount, 0) ?? 0
   return (
@@ -123,7 +130,7 @@ export function AgentConnections() {
         }
       >
         <div className="feature-pad">
-          <AiPlans view={view} />
+          {agents.isPending ? <Loading label={t('loading')} /> : <AiPlans view={view} />}
         </div>
       </Panel>
       <Panel
@@ -133,7 +140,16 @@ export function AgentConnections() {
           </>
         }
       >
-        <div className="feature-pad">
+        <div className="feature-pad stack">
+          {agents.isError ? (
+            <AgentProblem
+              error={agents.error}
+              retry={() => void agents.refetch().catch(() => undefined)}
+            />
+          ) : (
+            // The missing team is said by its row.
+            state?.reason !== 'no_agent' && <AgentStateNotice state={state} />
+          )}
           <ul className="feature-plain ac-providers">
             <ProviderRow
               mark={<ServiceMark icon="shield" />}
@@ -142,17 +158,24 @@ export function AgentConnections() {
                 view
                   ? t(environmentLabel[view.environment.kind][0]) +
                     ' · ' +
-                    t('agAllShare', { count: active })
-                  : t('agNotSetUp')
+                    t('agAllShare', { count: team })
+                  : agents.isSuccess
+                    ? t('agNotSetUp')
+                    : '–'
               }
-              state={t(view ? 'agActive' : 'agOff')}
-              tone={view ? 'good' : 'quiet'}
+              state={
+                checking || agents.isError
+                  ? '–'
+                  : t(!team ? 'agNotSetUp' : state ? 'awHeld' : active ? 'awReady' : 'agPaused')
+              }
+              tone={team && active && !state && !checking && !agents.isError ? 'good' : 'quiet'}
               action={
                 view?.canManage ? (
                   <Button onClick={() => openSite(site, '/action', { action: 'einrichtung' })}>
                     {t('agChange')}
                   </Button>
                 ) : (
+                  agents.isSuccess &&
                   !view && (
                     <Button onClick={() => openSite(site, '/action', { action: 'einrichtung' })}>
                       {t('agSetUp')}
@@ -165,7 +188,7 @@ export function AgentConnections() {
               mark={<ServiceMark icon="team" />}
               name={t('agTeamwork')}
               by={t('agTeamworkHint')}
-              state={t(active ? 'agOn' : 'agOff')}
+              state={agents.isSuccess ? t(active ? 'agOn' : 'agOff') : '–'}
               tone={active ? 'good' : 'quiet'}
               action={
                 <Button onClick={() => openSite(site, '/action', { action: 'agenten' })}>

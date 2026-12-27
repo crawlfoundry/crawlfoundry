@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import type { AgentsView, ModelPolicy } from '@crawlfoundry/contracts/agents'
-import type { SourceState } from '@crawlfoundry/contracts/sources'
 import {
   Button,
   Check,
@@ -26,7 +25,7 @@ import type { Pool, SetupDraft, TeamRow } from './agents-draft.ts'
 import { agentName, agentRole, euro, rightLabel, rights } from './agents-labels.ts'
 import { readKnowledgeFile } from './knowledge-data.ts'
 import { useSource } from './overview-sources.ts'
-import { SourcePicker } from './source-picker.tsx'
+import { useConnect } from './connect-visit.ts'
 import type { Translate } from './messages.ts'
 
 type Change = (patch: Partial<SetupDraft>) => void
@@ -140,7 +139,8 @@ export function TeamList({
                       view={pool.view}
                       selection={pool.selection}
                       agent={name(row)}
-                      value={row.wish}
+                      // A changed selection returns fixed models to automatic.
+                      value={pool.selection.policy === 'auto' ? (row.model ?? row.wish) : row.wish}
                       change={(model) => amend(row, { model })}
                     />
                   )}
@@ -320,7 +320,7 @@ export function TeamCosts({
 export function TeamSources() {
   const { t, site, openSite } = usePage()
   const search = useSource('googleSearch').data
-  const [open, show] = useState<SourceState>()
+  const connect = useConnect()
   const running = site.operations.some(
     (run) => !run.packageId && (run.status === 'queued' || run.status === 'running'),
   )
@@ -349,15 +349,12 @@ export function TeamSources() {
       ) : (
         search &&
         (search.canManage && search.providers.length ? (
-          <Button variant="link" icon="link" onClick={() => show(search)}>
-            {t('agSearchConnect')}
+          <Button variant="link" icon="link" onClick={() => connect('google')}>
+            {t('gcConnect')}
           </Button>
         ) : (
           <span className="ac-state quiet">{t('agSearchMissing')}</span>
         ))
-      )}
-      {open && (
-        <SourcePicker state={open} close={() => show(undefined)} complete={() => show(undefined)} />
       )}
     </span>
   )
@@ -383,7 +380,7 @@ export function NextSteps() {
 export function SearchHint() {
   const { t } = usePage()
   const search = useSource('googleSearch').data
-  const [open, show] = useState<SourceState>()
+  const connect = useConnect()
   if (!search || search.source || !search.canManage || !search.providers.length) return null
   return (
     <div className="panel as-problem">
@@ -393,14 +390,11 @@ export function SearchHint() {
         title={t('agSearchMissing')}
         description={t('agSearchHint')}
         action={
-          <Button icon="link" onClick={() => show(search)}>
-            {t('agConnect')}
+          <Button icon="link" onClick={() => connect('google')}>
+            {t('gcConnect')}
           </Button>
         }
       />
-      {open && (
-        <SourcePicker state={open} close={() => show(undefined)} complete={() => show(undefined)} />
-      )}
     </div>
   )
 }

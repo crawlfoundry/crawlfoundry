@@ -23,10 +23,7 @@ export function useOrganizationViews(only?: string) {
       queryFn: ({ signal }: { signal: AbortSignal }) => orgApi(session, org).view(signal),
       // A changed name or assignment replaces the list without an empty moment.
       placeholderData: (before: OrgView | undefined) =>
-        before?.organization.organizationId === org.organizationId &&
-        before.organization.accessRevision === org.accessRevision
-          ? before
-          : undefined,
+        before?.organization.organizationId === org.organizationId ? before : undefined,
       // Every change of clients and assignments moves the revision in the key.
       staleTime: Infinity,
       retry: false,
@@ -74,23 +71,17 @@ export function organizationPage<T extends OrgView>(
     view,
     async change(command: OrganizationChange) {
       try {
-        const result = await orgApi(data.identity.session, view.organization).change(command)
-        if (command.action === 'leave') {
-          // The restart ends this session's view, and a visit that waits for its code
-          // with it. The address module keeps the target for the next one (paths.ts).
-          pendingView.set('/dashboard', {})
-          feed.restart()
-        } else {
-          feed.refresh()
-          if (command.action !== 'transferOwner') await reload()
-        }
+        const result = await feed.own(async () => {
+          const changed = await orgApi(data.identity.session, view.organization).change(command)
+          // The page of an organization leaves before the organization itself does.
+          if (command.action === 'leave') pendingView.set('/dashboard', {}, true)
+          return changed
+        })
+        if (command.action !== 'leave' && command.action !== 'transferOwner') await reload()
         return result
       } catch (error) {
         if (error instanceof RequestError && error.code === 'unauthorized') feed.fail(error)
-        else {
-          feed.refresh()
-          reload().catch(feed.fail)
-        }
+        else reload().catch(feed.fail)
         throw error
       }
     },

@@ -9,7 +9,7 @@ import {
 } from '@crawlfoundry/contracts/errors'
 import { Fault } from '@crawlfoundry/core'
 import { logContext } from '@crawlfoundry/core/log'
-import { connecting } from './capabilities/registry.ts'
+import { connecting } from '@crawlfoundry/core/capabilities/registry'
 import { codeFor, logFailure } from './transport.ts'
 
 const advice: Record<Retry, (seconds?: number) => string> = {
@@ -22,6 +22,8 @@ const advice: Record<Retry, (seconds?: number) => string> = {
 const again = 'Call the same preview tool again and confirm its new previewId.'
 // What happened and what to do now, where the code alone leaves it open.
 const reasonAdvice: Partial<Record<ConflictReason, string>> = {
+  report_private:
+    'Custom text can also contain purchased figures. Check that all data is cleared for this website’s client and every recipient belongs to that client.',
   needs_purchase:
     'Nothing started, because it costs money here. Get the price with audit_preview, then use purchases_confirm.',
   preview_expired: `This preview expired. Nothing was charged. ${again}`,

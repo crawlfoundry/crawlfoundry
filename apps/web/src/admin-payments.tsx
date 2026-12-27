@@ -1,6 +1,5 @@
-import './agent-computer.css'
 import { useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { OrganizationId } from '@crawlfoundry/contracts/access'
 import type { InvoiceBlock } from '@crawlfoundry/contracts/customer-invoice'
 import {
@@ -8,13 +7,11 @@ import {
   type BankTransfer,
   type PackageCents,
   type PaymentAccount,
-  type PaymentAccountResult,
   type PaymentBoard,
   type PaymentMode,
   type PaymentProviderKind,
-  type SavePaymentAccount,
+  type PaymentSetup,
   type TransferPrice,
-  type TransferResult,
 } from '@crawlfoundry/contracts/payments'
 import {
   Button,
@@ -29,62 +26,48 @@ import {
   State,
   type Column,
 } from '@crawlfoundry/ui'
-import { Form } from './admin-dialogs.tsx'
-import { Seller } from './admin-seller.tsx'
+import { Form } from './form-dialog.tsx'
 import { Row, Two } from './admin-parts.tsx'
 import { useOrganizations, useSearch } from './admin-people.ts'
 import { errorLabel } from './api.ts'
 import { displayDate, useSessionPage } from './context.ts'
-import type { Label } from './messages.ts'
+import type { Label, Translate } from './messages.ts'
 import { euro } from './order-money.tsx'
-import { operatorPayments } from './payments-api.ts'
+import { refused, transfers, usePaymentBoard, type Payments } from './payment-board.ts'
+import type { PaymentGuideProps } from './payment-guide.tsx'
+import { PolarGuide } from './payment-guide-polar.tsx'
+import { StripeGuide } from './payment-guide-stripe.tsx'
+import { accountOf, messagesReady } from './payment-setup.tsx'
+import { paymentLinks } from './provider-links.ts'
+import { SellerGuide } from './seller-setup.tsx'
+import { setupWords, type PaymentSetupWord } from './setup-words.ts'
 import { sourceNames } from './top-up.tsx'
 
-type Line = { provider: PaymentProviderKind; mode: PaymentMode; account?: PaymentAccount }
+type Line = { setup: PaymentSetup; account?: PaymentAccount | undefined }
 type Refund = PaymentBoard['refunds'][number]
 type Review = PaymentBoard['reviews'][number]
 type Payment = PaymentBoard['recent'][number]
 type Open =
-  | { kind: 'account'; line: Line }
+  | { kind: 'forget'; account: PaymentAccount }
   | { kind: 'refund'; refund: Refund }
   | { kind: 'review'; review: Review }
   | { kind: 'approval' }
   | { kind: 'transfer' }
-  | { kind: 'seller' }
 type Source = Payment['provider']
 
-class Refusal extends Error {
-  readonly label: Label
-  constructor(label: Label) {
-    super(label)
-    this.label = label
-  }
-}
-const refused = (error: unknown) => (error instanceof Refusal ? error.label : undefined)
-const answers: Record<Exclude<PaymentAccountResult['result'], 'ok'>, Label> = {
-  conflict: 'payChanged',
-  secret_required: 'payKeyMissing',
-  not_ready: 'payNotReady',
-  seller_missing: 'csNeeded',
-  in_use: 'payInUse',
-  bank_used: 'payBankTwice',
-  unresolved: 'payRefundOpen',
-  unconfirmed: 'payRefundUnchecked',
-  refund_found: 'payRefundFound',
-  not_found: 'payGone',
-  auth: 'payAuth',
-  unavailable: 'payDown',
-  invalid: 'payInvalid',
-}
-const transfers: Record<Exclude<TransferResult['result'], 'ok'>, Label> = {
-  conflict: 'payBankTwice',
-  not_found: 'payGone',
-  amount: 'payBankAmount',
-  unavailable: 'payBankUnavailable',
-  seller_missing: 'csMissing',
-  business_only: 'payBankPrivate',
-  details_missing: 'payBankDetails',
-  blocked: 'payBankTax',
+const accessReasons = {
+  invalid_key: 'payInvalidKey',
+  missing_refunds_read: 'payRefundRead',
+  missing_refunds_write: 'payRefundRight',
+} as const
+function accessReason({ testReason }: PaymentAccount) {
+  if (
+    testReason === 'invalid_key' ||
+    testReason === 'missing_refunds_read' ||
+    testReason === 'missing_refunds_write'
+  )
+    return accessReasons[testReason]
+  return undefined
 }
 // The exact reason why this organization cannot be billed.
 const reasons: Partial<Record<InvoiceBlock['blocked'], Label>> = {
@@ -93,56 +76,36 @@ const reasons: Partial<Record<InvoiceBlock['blocked'], Label>> = {
   abroad: 'csTransferAbroad',
   vat: 'csTransferVat',
 }
-const dashboards: Record<PaymentProviderKind, Record<PaymentMode, string>> = {
-  polar: { live: 'https://polar.sh/dashboard', test: 'https://sandbox.polar.sh/dashboard' },
-  stripe: { live: 'https://dashboard.stripe.com', test: 'https://dashboard.stripe.com/test' },
-}
-const lines: Line[] = (['polar', 'stripe'] as const).flatMap((provider) =>
-  (['live', 'test'] as const).map((mode) => ({ provider, mode })),
-)
-
-function usePaymentBoard() {
-  const { data, generation } = useSessionPage()
-  const session = data.identity.session
-  const queryKey = ['operator-payments', session, generation]
-  const api = operatorPayments(session)
-  const cache = useQueryClient()
-  const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => api.board(signal),
-    refetchInterval: 15000,
-    retry: false,
-    gcTime: 0,
-  })
-  // Every answer brings the current board, also when the change was refused.
-  async function run(request: Promise<PaymentAccountResult>) {
-    const { result, board } = await request
-    cache.setQueryData(queryKey, board)
-    if (result !== 'ok') throw new Refusal(answers[result])
+// How far an access is, in the words of the button that goes on with it.
+function standOf(t: Translate, { setup, account }: Line): [text: string, tone: string, act: Label] {
+  if (!account) return [t('payNotSetUp'), 'neutral', 'prvSetUp']
+  if (account.retiredAt) return [t('payRetired'), 'neutral', 'payForget']
+  if (!account.current) return [t('payAfterCopy'), 'amber', 'gdFix']
+  const { steps } = setup
+  if (steps.some((step) => step.state === 'failed')) {
+    const reason = accessReason(account)
+    return [t('payFailed') + (reason ? ' · ' + t(reason) : ''), 'red', 'gdFix']
   }
-  async function transfer(request: Promise<TransferResult>) {
-    const { result, board } = await request
-    cache.setQueryData(queryKey, board)
-    if (result !== 'ok') throw new Refusal(transfers[result])
-  }
-  return { api, query, run, transfer }
+  const open = steps.find(
+    (step) => step.state === 'open' && !(step.id === 'webhook' && messagesReady(setup)),
+  )
+  if (!open) return [t('payOn'), 'teal', 'gdView']
+  const step = open.reason === 'approval_missing' ? 'payTax' : stepWords[open.id]
+  return [t('gdGoesOn', { step: t(step) }), 'neutral', 'next']
 }
-type Board = ReturnType<typeof usePaymentBoard>
-
-function stateOf({ account }: Line): [Label, string] {
-  if (!account) return ['payNotSetUp', 'neutral']
-  if (account.retiredAt) return ['payRetired', 'neutral']
-  if (!account.current) return ['payAfterCopy', 'amber']
-  if (account.enabled) return ['payOn', 'teal']
-  if (account.testOutcome && account.testOutcome !== 'ok') return ['payFailed', 'red']
-  return ['payOff', 'neutral']
-}
+const stepWords = {
+  seller: 'csSeller',
+  key: 'payKey',
+  product: 'gdCreate',
+  webhook: 'gdCreate',
+  enable: 'gdSwitchOn',
+} as const satisfies Record<PaymentSetup['steps'][number]['id'], Label>
 
 export function AdminPayments() {
-  const { t, locale } = useSessionPage()
+  const { t, locale, search, go } = useSessionPage()
   const board = usePaymentBoard()
   const [open, setOpen] = useState<Open>()
-  const { data } = board.query
+  const { board: data, setups = [] } = board.query.data ?? {}
   const close = () => setOpen(undefined)
   if (!data)
     return (
@@ -170,23 +133,25 @@ export function AdminPayments() {
   const euros = (cents: number) => euro(cents, locale)
   const source = (kind: Source, mode: PaymentMode) =>
     (kind === 'bank' ? t('payBank') : sourceNames[kind]) + (mode === 'test' ? ' · ' + t('payTest') : '')
+  // The address names the open window, so a reload and the way back from the provider end here again.
+  const word = setupWords.payments.find((item) => item === search.setup)
+  const show = (setup?: PaymentSetupWord, sheet?: number, replace = true) =>
+    go('/betreiber', { s: 'payments', ...(setup && { setup }), ...(sheet && { sheet }) }, replace)
   // A replaced account stays until its key is removed.
-  const rows = lines.flatMap((line): Line[] => {
-    const mine = data.accounts.filter((a) => a.provider === line.provider && a.mode === line.mode)
-    const current = mine.find((a) => !a.retiredAt)
-    return [
-      current ? { ...line, account: current } : line,
-      ...mine.filter((a) => a.retiredAt && a.hint).map((account) => ({ ...line, account })),
-    ]
-  })
-  const live = data.accounts.some((a) => a.mode === 'live' && !a.retiredAt)
+  const rows = setups.flatMap((setup): Line[] => [
+    { setup, account: accountOf(data, setup) },
+    ...data.accounts
+      .filter((a) => a.provider === setup.provider && a.mode === setup.mode && a.retiredAt && a.hint)
+      .map((account) => ({ setup, account })),
+  ])
+  const live = data.accounts.find((a) => a.mode === 'live' && !a.retiredAt)
   const columns: Column<Line>[] = [
     {
       id: 'name',
       title: t('payAdminProvider'),
       mobile: true,
-      display: (line) => (
-        <Two top={sourceNames[line.provider]} sub={t(line.mode === 'live' ? 'payLive' : 'payTest')} />
+      display: ({ setup }) => (
+        <Two top={sourceNames[setup.provider]} sub={t(setup.mode === 'live' ? 'payLive' : 'payTest')} />
       ),
     },
     {
@@ -194,8 +159,8 @@ export function AdminPayments() {
       title: t('payState'),
       mobile: true,
       display: (line) => {
-        const [label, tone] = stateOf(line)
-        return <span className={'state-text ' + tone}>{t(label)}</span>
+        const [text, tone] = standOf(t, line)
+        return <span className={'state-text ' + tone}>{text}</span>
       },
     },
     {
@@ -212,17 +177,20 @@ export function AdminPayments() {
       id: 'act',
       title: '',
       mobile: true,
-      // The word leaves on a small screen, the name stays for assistive technology.
       display: (line) => {
-        const label = t(line.account ? 'prvEdit' : 'prvSetUp')
-        const mode = t(line.mode === 'live' ? 'payLive' : 'payTest')
+        const { provider, mode } = line.setup
+        const { account } = line
+        const label = t(standOf(t, line)[2])
         return (
           <Button
-            icon={line.account ? 'settings' : 'plus'}
-            aria-label={`${label}: ${sourceNames[line.provider]}, ${mode}`}
-            onClick={() => setOpen({ kind: 'account', line })}
+            aria-label={`${label}: ${sourceNames[provider]}, ${t(mode === 'live' ? 'payLive' : 'payTest')}`}
+            onClick={() =>
+              account?.retiredAt
+                ? setOpen({ kind: 'forget', account })
+                : show(`${provider}-${mode}`, undefined, false)
+            }
           >
-            <span className="desktop">{label}</span>
+            {label}
           </Button>
         )
       },
@@ -259,7 +227,7 @@ export function AdminPayments() {
       display: (item) => euros(item.grossCents),
     },
   ]
-  const missing = live && !data.saleApproval
+  const missing = !!live && !data.saleApproval
   const { seller } = data
   // Only an own sale needs the details. Polar sells itself.
   const unnamed =
@@ -274,7 +242,9 @@ export function AdminPayments() {
                 <Icon name="warning" />
                 <Two top={t('payApprovalMissing')} sub={t('payApprovalMissingText')} />
                 <span className="ad-end">
-                  <Button onClick={() => setOpen({ kind: 'approval' })}>{t('payEnter')}</Button>
+                  <Button onClick={() => live && show(`${live.provider}-live`, undefined, false)}>
+                    {t('payEnter')}
+                  </Button>
                 </span>
               </li>
             )}
@@ -283,7 +253,7 @@ export function AdminPayments() {
                 <Icon name="warning" />
                 <Two top={t('csMissing')} sub={t('csMissingText')} />
                 <span className="ad-end">
-                  <Button onClick={() => setOpen({ kind: 'seller' })}>{t('payEnter')}</Button>
+                  <Button onClick={() => show('seller', undefined, false)}>{t('payEnter')}</Button>
                 </span>
               </li>
             )}
@@ -326,7 +296,7 @@ export function AdminPayments() {
           caption={t('payAdminProviders')}
           columns={columns}
           rows={rows}
-          identify={(line) => line.account?.id ?? line.provider + line.mode}
+          identify={(line) => line.account?.id ?? line.setup.provider + line.setup.mode}
           empty={null}
         />
       </Panel>
@@ -337,7 +307,7 @@ export function AdminPayments() {
               top={seller?.name ?? t('csMissing')}
               sub={t(seller ? (seller.active ? 'csOn' : 'csOff') : 'csMissingText')}
             >
-              <Button onClick={() => setOpen({ kind: 'seller' })}>
+              <Button onClick={() => show('seller', undefined, false)}>
                 {t(seller ? 'prvEdit' : 'payEnter')}
               </Button>
             </Row>
@@ -355,25 +325,22 @@ export function AdminPayments() {
           />
         </Panel>
       )}
-      {data.saleApproval && (
-        <Panel title={t('payApproval')} className="ad-list">
-          <ul className="ad-rows">
-            <Row top={data.saleApproval} sub={t('payApprovalText')}>
-              <Button onClick={() => setOpen({ kind: 'approval' })}>{t('prvEdit')}</Button>
-            </Row>
-          </ul>
-        </Panel>
-      )}
-      {open?.kind === 'account' && <Account board={board} data={data} line={open.line} close={close} />}
-      {open?.kind === 'approval' && <Approval board={board} stored={data.saleApproval} close={close} />}
-      {open?.kind === 'seller' && (
-        <Seller
-          settings={data}
-          close={close}
-          failure={refused}
-          save={(input) => board.run(board.api.command({ action: 'saveSeller', ...input }))}
+      <ApprovalPanel note={data.saleApproval} change={() => setOpen({ kind: 'approval' })} />
+      {word && (
+        <Window
+          key={word}
+          word={word}
+          payments={board}
+          board={data}
+          setups={setups}
+          sheet={search.sheet}
+          turn={(sheet) => show(word, sheet)}
+          change={(next) => show(next)}
+          close={() => show()}
         />
       )}
+      {open?.kind === 'forget' && <Forget board={board} account={open.account} close={close} />}
+      {open?.kind === 'approval' && <Approval board={board} stored={data.saleApproval} close={close} />}
       {open?.kind === 'transfer' && <Transfer board={board} close={close} />}
       {open?.kind === 'refund' && open.refund.proof === 'waiting' && (
         <Dialog title={t('payDecideTitle')} close={close} closeLabel={t('close')}>
@@ -414,7 +381,9 @@ export function AdminPayments() {
       none: refund.failed ? 'payWantsFailed' : 'payWantsText',
     } as const
     return {
-      top: t('payWants', { name: refund.organization, amount: euros(refund.netCents) }),
+      top:
+        t('payWants', { name: refund.organization, amount: euros(refund.netCents) }) +
+        (refund.reason ? ' · ' + t(accessReasons[refund.reason]) : ''),
       sub: t(text[refund.proof], {
         amount: euros(refund.grossCents),
         date: displayDate(refund.paidAt, locale),
@@ -445,6 +414,21 @@ export function AdminPayments() {
   }
 }
 
+function ApprovalPanel({ note, change }: { note: string | null; change: () => void }) {
+  const { t } = useSessionPage()
+  return (
+    note && (
+      <Panel title={t('payApproval')} className="ad-list">
+        <ul className="ad-rows">
+          <Row top={note} sub={t('payApprovalText')}>
+            <Button onClick={change}>{t('prvEdit')}</Button>
+          </Row>
+        </ul>
+      </Panel>
+    )
+  )
+}
+
 // Only an order at Stripe can stay without an answer.
 const atStripe = ({ mode, paymentId }: Refund) => ({
   provider: 'stripe' as const,
@@ -467,220 +451,49 @@ function Dashboard({
     <Button
       variant={variant}
       icon="external"
-      onClick={() => window.open(dashboards[provider][mode] + path, '_blank', 'noopener')}
+      onClick={() => window.open(paymentLinks[provider][mode].account + path, '_blank', 'noopener')}
     >
       {t('payOpenAt', { provider: sourceNames[provider] })}
     </Button>
   )
 }
 
-const stops = {
-  disable: ['payDisableText', 'payDisable'],
-  retire: ['payRetireText', 'payRetire'],
-  forget: ['payForgetText', 'payForget'],
-} as const
-// Why the last check failed.
-function Outcome({ account: { testedAt, testOutcome } }: { account: PaymentAccount }) {
-  const { t, locale } = useSessionPage()
-  if (!testedAt || !testOutcome || testOutcome === 'ok') return null
-  return (
-    <p className="sub">
-      {displayDate(testedAt, locale)}: {t(answers[testOutcome])}
-    </p>
-  )
-}
-// The address for messages exists once the account is stored, and only where the
-// installation can be reached from outside.
-function Messages({
-  name,
-  prefix,
-  account,
-  secret,
-  change,
-}: {
-  name: string
-  prefix: string | null
-  account?: PaymentAccount
-  secret: string
-  change: (value: string) => void
-}) {
-  const { t } = useSessionPage()
-  const [copied, setCopied] = useState(false)
-  if (!prefix) return <p className="sub">{t('payNoHook', { provider: name })}</p>
-  if (!account) return <p className="sub">{t('payHookLater')}</p>
-  const hook = prefix + account.hook
-  return (
-    <>
-      <div className="pc-command">
-        <header>
-          <span>{t('payHook', { provider: name })}</span>
-          <Button
-            variant="ghost"
-            icon={copied ? 'check' : 'copy'}
-            onClick={() => {
-              navigator.clipboard.writeText(hook).then(
-                () => setCopied(true),
-                () => undefined,
-              )
-            }}
-          >
-            {t(copied ? 'copied' : 'pcCopy')}
-          </Button>
-        </header>
-        <code tabIndex={0}>{hook}</code>
-      </div>
-      <Field
-        type="password"
-        name="payment-hook"
-        autoComplete="off"
-        label={t('payHookSecret')}
-        value={secret}
-        change={change}
-        maxLength={1024}
-        optional
-        {...(account.hookSet && { placeholder: t('payStoredPlain') })}
-      />
-    </>
+function Window({
+  word,
+  setups,
+  ...rest
+}: Omit<PaymentGuideProps, 'setup'> & { word: PaymentSetupWord; setups: readonly PaymentSetup[] }) {
+  if (word === 'seller') return <SellerGuide {...rest} />
+  const setup = setups.find(({ provider, mode }) => `${provider}-${mode}` === word)
+  if (!setup) return null
+  return setup.provider === 'polar' ? (
+    <PolarGuide {...rest} setup={setup} />
+  ) : (
+    <StripeGuide {...rest} setup={setup} />
   )
 }
 
-// Our own sale needs a seller on the invoice, also for a test.
-function openPoints(
-  { seller, saleApproval }: PaymentBoard,
-  provider: PaymentProviderKind,
-  mode: PaymentMode,
-) {
-  const unnamed = provider === 'stripe' && !seller?.active
-  return { unnamed, blocked: unnamed || (mode === 'live' && !saleApproval) }
-}
-// What this access does for customers, now or once it is switched on.
-function effect(mode: PaymentMode, blocked: boolean, unnamed: boolean, account?: PaymentAccount): Label {
-  if (unnamed) return 'csNeeded'
-  if (mode === 'test') return 'payTestOperator'
-  if (blocked) return 'payNotReady'
-  return account?.enabled ? 'payLiveOn' : 'payLiveNote'
-}
-
-function Account({
+// The key of a replaced account goes once nobody needs it for a refund.
+function Forget({
   board: { api, run },
-  data,
-  line: { provider, mode, account },
+  account: { id, version, provider },
   close,
 }: {
-  board: Board
-  data: PaymentBoard
-  line: Line
+  board: Payments
+  account: PaymentAccount
   close: () => void
 }) {
   const { t } = useSessionPage()
-  const [id] = useState(() => account?.id ?? crypto.randomUUID())
-  const [key, setKey] = useState('')
-  const [product, setProduct] = useState('')
-  const [hookSecret, setHookSecret] = useState('')
-  const [approval, setApproval] = useState('')
-  const [tried, setTried] = useState(false)
-  const name = sourceNames[provider]
-  const title = name + ' · ' + t(mode === 'live' ? 'payLive' : 'payTest')
-  const version = account?.version ?? 0
-  const [stopping, setStopping] = useState<keyof typeof stops>()
-  const action = stopping ?? (account?.retiredAt ? 'forget' : undefined)
-  if (account && action)
-    return (
-      <Form
-        title={title}
-        label={t(stops[action][1])}
-        ready
-        close={close}
-        run={() => run(api.command({ action, id: account.id, version }))}
-        failure={refused}
-      >
-        <p className="sub">{t(stops[action][0], { provider: name })}</p>
-      </Form>
-    )
-  const { unnamed, blocked } = openPoints(data, provider, mode)
-  const productId = product.trim().toLowerCase()
-  const validProduct = !productId || /^[0-9a-f-]{36}$/.test(productId)
-  const input: SavePaymentAccount = {
-    id,
-    provider,
-    mode,
-    version,
-    enable: !blocked,
-    ...(key.trim() && { key: key.trim() }),
-    ...(productId && { product: productId }),
-    ...(hookSecret.trim() && { hookSecret: hookSecret.trim() }),
-    ...(approval.trim() && { approval: approval.trim() }),
-  }
-  const ready =
-    validProduct &&
-    (!!account?.hint || !!input.key) &&
-    (provider !== 'polar' || !!account?.product || !!productId)
-  const saved = account?.hint ? t('payStored', { hint: account.hint }) : undefined
   return (
     <Form
-      title={title}
-      label={t(blocked || account?.enabled ? 'paySave' : 'paySwitchOn')}
-      ready={ready}
+      title={t('payForget')}
+      label={t('payForget')}
+      ready
       close={close}
-      run={() => {
-        setTried(true)
-        return run(api.save(input))
-      }}
+      run={() => run(api.command({ action: 'forget', id, version }))}
       failure={refused}
     >
-      <Field
-        type="password"
-        name="payment-key"
-        autoComplete="off"
-        label={t('payKeyFrom', { provider: name })}
-        value={key}
-        change={setKey}
-        maxLength={1024}
-        optional
-        {...(saved && { placeholder: saved })}
-      />
-      {provider === 'polar' && (
-        <Field
-          type="text"
-          autoComplete="off"
-          label={t('payProduct')}
-          value={product}
-          change={setProduct}
-          maxLength={36}
-          optional
-          {...(account?.product && { placeholder: account.product })}
-        />
-      )}
-      <Messages
-        name={name}
-        prefix={data.hookPrefix}
-        {...(account && { account })}
-        secret={hookSecret}
-        change={setHookSecret}
-      />
-      {mode === 'live' && (
-        <Field
-          type="text"
-          autoComplete="off"
-          label={t('payAgreed', { provider: name })}
-          value={approval}
-          change={setApproval}
-          maxLength={500}
-          optional
-          {...(account?.approval && { placeholder: account.approval })}
-        />
-      )}
-      <p className="sub">{t(effect(mode, blocked, unnamed, account), { provider: name })}</p>
-      {/* A refusal of this attempt already stands above the buttons. */}
-      {account && !tried && <Outcome account={account} />}
-      {account && (
-        <div className="actions">
-          {account.enabled && <Button onClick={() => setStopping('disable')}>{t('payDisable')}</Button>}
-          <Button variant="link" onClick={() => setStopping('retire')}>
-            {t('payRetire')}
-          </Button>
-        </div>
-      )}
+      <p className="sub">{t('payForgetText', { provider: sourceNames[provider] })}</p>
     </Form>
   )
 }
@@ -690,7 +503,7 @@ function Approval({
   stored,
   close,
 }: {
-  board: Board
+  board: Payments
   stored: string | null
   close: () => void
 }) {
@@ -735,7 +548,7 @@ function Decision({
   text,
   close,
 }: {
-  board: Board
+  board: Payments
   refund: Refund
   text: { top: string; sub: string }
   close: () => void
@@ -838,7 +651,7 @@ const today = () => {
   const now = new Date()
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 }
-function Transfer({ board: { api, transfer }, close }: { board: Board; close: () => void }) {
+function Transfer({ board: { api, transfer }, close }: { board: Payments; close: () => void }) {
   const { t, locale } = useSessionPage()
   const search = useSearch(['name'])
   const found = useOrganizations(search.input)

@@ -118,6 +118,8 @@ export function useCheckResult(team: Organization, entry: CheckEntry) {
     [entry, first.data, rest.data],
   )
   // The raw rows leave after 183 days. The totals of the links stay longer.
-  const gone = !!first.data?.some((page) => page.body === null)
-  return { result, gone, loadingRest: long && !rest.data && !rest.isError, failed }
+  const gone = [first.data, rest.data].some((pages) => pages?.some((page) => page.body === null))
+  const loadingRest = long && !rest.data && !rest.isError
+  const ready = loadingRest || failed || gone ? undefined : result
+  return { result, gone, loadingRest, failed, ready }
 }

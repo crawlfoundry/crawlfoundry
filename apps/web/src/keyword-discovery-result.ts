@@ -59,8 +59,11 @@ export function orderStatus(order: DiscoveryOrder, { t, locale }: Page) {
 // Why a purchase brought nothing, only a part, or is still open.
 export function reasonOf(order: DiscoveryOrder, { t }: Pick<Page, 't' | 'locale'>) {
   if (order.state === 'unresolved') return t('kdReasonUnresolved')
-  if (order.state === 'partial' || order.state === 'failed')
+  if (order.state === 'partial' || order.state === 'failed') {
+    if (order.reason === 'balance') return t('dvReasonBalance')
+    if (order.reason === 'refused') return t('dvReasonAccount')
     return t(order.issue ? reasons[order.issue] : 'kdReasonBusy')
+  }
   if (order.state === 'completed' && !order.found && order.kind !== 'metrics') return t('kdReasonNoRows')
   return undefined
 }

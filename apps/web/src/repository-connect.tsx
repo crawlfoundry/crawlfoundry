@@ -4,6 +4,7 @@ import { Button, Icon, Notice, Panel } from '@crawlfoundry/ui'
 import { usePage, useSessionPage } from './context.ts'
 import { useRepository } from './repository-api.ts'
 import { RepositoryDialog, useOutage } from './repository-dialogs.tsx'
+import { SiteWait } from './site-parts.tsx'
 
 // The organization of the open website, for its GitHub accounts.
 function useTeam() {
@@ -29,6 +30,15 @@ export function RepositoryReturn() {
       close={() => openSite(site, '/action', { action: 'agenten' })}
     />
   )
+}
+
+// The same window from a page that lists several websites.
+export function RepositoryWindow({ close }: { close: () => void }) {
+  const { site } = usePage()
+  const team = useTeam()
+  const query = useRepository()
+  if (!query.data) return <SiteWait name="GitHub" icon="layers" query={query} close={close} />
+  return <RepositoryDialog view={query.data} place={site} team={team} close={close} />
 }
 
 // One button for places that need the connection, such as an empty column of the

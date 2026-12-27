@@ -52,6 +52,7 @@ const github: NonNullable<ServerOptions['github']> = {
       begin: refuse,
       installed: refuse,
       redeem: refuse,
+      choose: refuse,
       finish: refuse,
     },
     installed: refuse,
@@ -78,6 +79,7 @@ export async function accessServer(
   const { a, org, customerA } = t.fixture
   const demo = () => Promise.resolve([])
   const server = await createApp({
+    mail: { resolve: () => Promise.resolve('127.0.0.1'), plaintext: true },
     db,
     origin,
     demo,
@@ -92,7 +94,15 @@ export async function accessServer(
           providers: {
             ...analyticsFixture().providers,
             external: true,
-            externalSend: refuse,
+            externalSend: ({ url }) => {
+              if (url === 'https://openrouter.ai/api/v1/key')
+                return Promise.resolve('{"data":{"limit":5}}')
+              if (url === 'https://openrouter.ai/api/v1/models')
+                return Promise.resolve('{"data":[{"id":"anthropic/claude-haiku-5.5"}]}')
+              if (url.startsWith('https://suggestqueries.google.com/'))
+                return Promise.resolve('["crawl foundry",[]]')
+              return refuse()
+            },
             google: {
               clientId: 'access.apps.googleusercontent.com',
               clientSecret: 'local-synthetic-secret',

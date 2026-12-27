@@ -12,7 +12,12 @@ export const plainKey = ({ id, field, version }: StatementKey): StatementKey => 
 // Two new statements for the same old one are a choice, and that is left to a person.
 export function confirmations(rows: Statement[], canManage: boolean) {
   const items: Confirmation[] = []
-  const replaced = new Set<string>()
+  const replaced = new Map<string, number>()
+  for (const { previous } of rows) {
+    if (!previous) continue
+    const key = previous.id + (previous.field ?? '')
+    replaced.set(key, (replaced.get(key) ?? 0) + 1)
+  }
   let choice = 0
   let managers = 0
   const profile = (row: Statement) => Number(!!row.previous?.field)
@@ -20,9 +25,8 @@ export function confirmations(rows: Statement[], canManage: boolean) {
     const { previous } = row
     const old = previous && previous.id + (previous.field ?? '')
     if (previous?.field && !canManage) managers++
-    else if (old && replaced.has(old)) choice++
+    else if (old && (replaced.get(old) ?? 0) > 1) choice++
     else {
-      if (old) replaced.add(old)
       items.push({
         ...plainKey(row),
         action: 'confirm',

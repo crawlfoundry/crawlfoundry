@@ -3,7 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { DocumentId, Report } from '@crawlfoundry/contracts/documents'
 import type { ScheduleCommand } from '@crawlfoundry/contracts/shared-reports'
-import { changeModule, getModules, readDocument, sharedReports, storeDocument } from '@crawlfoundry/core'
+import {
+  changeModule,
+  getModules,
+  readDocument,
+  reportDelivery,
+  sharedReports,
+  storeDocument,
+} from '@crawlfoundry/core'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
 import { listScopes, type Principal } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
@@ -120,6 +127,12 @@ await test('a report schedule issues one frozen edition per slot', async (suite)
       ).rows.map((row: { id: string }) => row.id)
 
     await suite.test('a slot creates exactly one edition, even when repeated', async () => {
+      const saved = await reportDelivery.savePlan(t.app, manager, 'https://app.example', a, id, {
+        version: 0,
+        recipients: ['report@kunde.example'],
+        note: null,
+      })
+      assert.equal(saved.mailReady, false)
       const slot = Date.now() - 1000
       await due(slot)
       await runAutomationPlannerTick(worker, undefined, () => Date.now())
@@ -138,6 +151,19 @@ await test('a report schedule issues one frozen edition per slot', async (suite)
       const [edition] = view.editions
       assert.equal(edition?.state, 'ready')
       assert.equal(edition?.documentId, delivery)
+      assert.equal(edition?.mail?.state, 'planned')
+      await reportDelivery.sendDue(worker)
+      assert.equal(
+        (await sharedReports.schedule(t.app, manager, a, id)).editions[0]?.mail?.state,
+        'planned',
+      )
+      await t.admin.query('UPDATE app.report_send SET due_at=1 WHERE id=$1', [delivery])
+      await reportDelivery.sendDue(worker)
+      assert.equal(
+        (await sharedReports.schedule(t.app, manager, a, id)).editions[0]?.mail?.state,
+        'unavailable',
+      )
+      assert.equal((await t.admin.query('SELECT 1 FROM app.mail_outbox')).rowCount, 0)
       const monday = today - ((new Date(today).getUTCDay() + 6) % 7) * dayMs
       assert.deepEqual(edition?.period, { from: iso(monday - 7 * dayMs), to: iso(monday - dayMs) })
       const record = await readDocument(t.app, manager, a, 'report', DocumentId.parse(delivery))
@@ -223,6 +249,58 @@ await test('a report schedule issues one frozen edition per slot', async (suite)
       assert.ok(edition)
       assert.equal(await sharedReports.processEdition(worker, edition), 'ready')
     })
+
+    await suite.test(
+      'an editor can schedule mail to managed recipients while allowed to edit',
+      async () => {
+        const { editor, org } = t.fixture
+        const author = await stamped(editor, a)
+        const { schedule } = await sharedReports.schedule(t.app, author, a, id)
+        assert.ok(schedule)
+        const plan = await reportDelivery.plan(t.app, manager, a, id)
+        assert.deepEqual(plan.recipients, ['report@kunde.example'])
+        await assert.rejects(
+          reportDelivery.savePlan(t.app, author, 'https://app.example', a, id, {
+            version: plan.version,
+            recipients: ['other@kunde.example'],
+            note: null,
+          }),
+          { code: 'forbidden' },
+        )
+        await sharedReports.changeSchedule(t.app, author, a, { ...save, version: schedule.version })
+        const issue = async () => {
+          const before = await jobs()
+          await due(Date.now() - 100)
+          const delivery = (await jobs()).find((job) => !before.includes(job))
+          assert.ok(delivery)
+          assert.equal(await sharedReports.processEdition(worker, delivery), 'ready')
+          return delivery
+        }
+        const first = await issue()
+        const second = await issue()
+        await t.admin.query('UPDATE app.report_send SET due_at=1 WHERE id=$1', [first])
+        await t.admin.query(
+          `INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+         VALUES('smtp.test',587,'starttls','reports@studio.example',1,1)`,
+        )
+        await reportDelivery.sendDue(worker, undefined, 1)
+        const status = async (delivery: string) => {
+          const view = await sharedReports.schedule(t.app, await stamped(owner, a), a, id)
+          return view.editions.find((e) => e.documentId === delivery)?.mail?.state
+        }
+        assert.equal(await status(first), 'pending')
+        assert.equal(await status(second), 'planned')
+        await t.admin.query(
+          "UPDATE app.membership SET level='read' WHERE organization_id=$1 AND user_id=$2",
+          [org, editor.subject],
+        )
+        await reportDelivery.sendDue(worker)
+        assert.equal(await status(second), 'access')
+        assert.deepEqual((await t.admin.query('SELECT recipient FROM app.mail_outbox')).rows, [
+          { recipient: 'report@kunde.example' },
+        ])
+      },
+    )
   } finally {
     await worker.close()
   }

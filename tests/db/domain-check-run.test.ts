@@ -13,6 +13,7 @@ import { setup } from '../setup.ts'
 
 function supplier(organizationId: string, lose?: string) {
   const paths: string[] = []
+  const linkOrders: unknown[] = []
   const played = checkAccount(
     MarketSupplier.parse({
       organizationId,
@@ -38,12 +39,16 @@ function supplier(organizationId: string, lose?: string) {
     send: async (request) => {
       const paid = request.method === 'POST' && !request.url.endsWith('/id_list')
       if (paid) paths.push(request.url)
+      if (paid && request.url.endsWith('/backlinks/backlinks/live')) {
+        const [body] = JSON.parse(String(request.body)) as { order_by?: string[] }[]
+        linkOrders.push(body?.order_by)
+      }
       const answer = await played.send!(request)
       if (lose && paid && request.url.includes(lose)) throw new Error('connection lost')
       return answer
     },
   }
-  return { account, paths }
+  return { account, paths, linkOrders }
 }
 // A person as the page sends it, with the current stamp of the organization.
 async function as(db: Database, who: Principal, org: OrganizationId): Promise<Principal> {
@@ -57,7 +62,7 @@ async function work(db: Database, account: CheckAccount, done: () => Promise<boo
     await checkRunner(db, () => account, new AbortController().signal)()
 }
 
-await test('any domain is priced, confirmed, delivered and billed once', async () => {
+await test('any domain is priced, confirmed, delivered and billed once', async (suite) => {
   await using resources = new AsyncDisposableStack()
   const t = resources.use(await setup({ price: 1 }))
   const worker = await t.worker()
@@ -66,7 +71,7 @@ await test('any domain is priced, confirmed, delivered and billed once', async (
   const owner = await as(t.app, t.fixture.owner, org)
   const reader = await as(t.app, t.fixture.reader, org)
   const other = await as(t.app, t.fixture.other, foreignOrg)
-  const { account, paths } = supplier(org)
+  const { account, paths, linkOrders } = supplier(org)
   const checks = domainCheckService(t.app, () => account)
   const wallet = async () =>
     (
@@ -102,6 +107,7 @@ await test('any domain is priced, confirmed, delivered and billed once', async (
 
   const entry = () => checks.entry(owner, org, { number, site: null })
   await work(worker, account, async () => (await entry()).state !== 'running')
+  assert.deepEqual(linkOrders, [['rank,desc']])
   const found = await entry()
   assert.equal(found.state, 'complete')
   assert.ok(found.cost && found.cost.spentCents > 0 && found.cost.spentCents <= maximumCents)
@@ -123,6 +129,26 @@ await test('any domain is priced, confirmed, delivered and billed once', async (
   assert.ok(rows[0])
   assert.equal((await checks.adopt(t.fixture.owner, rows[0].id, number)).copied, 5)
   assert.equal((await checks.adopt(t.fixture.owner, rows[0].id, number)).copied, 0)
+  await suite.test('a visible adopted check still opens without naming its customer', async () => {
+    assert.ok((await entry()).customer)
+    assert.deepEqual(await checks.quote(owner, org, request), {
+      state: 'current',
+      number,
+      day: first.day,
+    })
+  })
+  // Extension requires every part to be fresh, even if the totals still are.
+  await t.admin.query(
+    "UPDATE data.domain_check_page SET observed_day='2020-01-01' WHERE check_id=(SELECT check_id FROM jobs.check_order WHERE id=$1) AND module='links'",
+    [id],
+  )
+  await assert.rejects(
+    checks.quote(owner, org, {
+      check: { kind: 'links', domain: 'fremd.example', modules: [{ module: 'lostLinks', rows: 1000 }] },
+      extends: number,
+    }),
+    { code: 'conflict' },
+  )
   // Other people see neither the check nor its rows, and may not buy.
   await assert.rejects(checks.entry(other, org, { number, site: null }))
   await assert.rejects(checks.entry(other, foreignOrg, { number, site: null }))
@@ -238,8 +264,8 @@ await test('a refusal is never billed and repeated only when it cost nothing', a
       )
     ).rows[0]!
   // `only` names the one path that is refused. Everything else is delivered.
-  type Refusal = { status: number; cost: number; only?: string }
-  const buy = async (request: CheckRequest, refusal?: Refusal) => {
+  type Refusal = { status: number; cost: number; only?: string; result?: unknown[] }
+  const playedReply = (refusal?: Refusal) => {
     const { account, paths } = supplier(org)
     const { send } = account
     const refusing: CheckAccount = {
@@ -250,10 +276,19 @@ await test('a refusal is never billed and repeated only when it cost nothing', a
           return raw
         const { status, cost } = refusal
         const answer = JSON.parse(raw) as { tasks: Record<string, unknown>[] }
-        const tasks = answer.tasks.map((task) => ({ ...task, status_code: status, cost, result: null }))
+        const tasks = answer.tasks.map((task) => ({
+          ...task,
+          status_code: status,
+          cost,
+          result: refusal.result ?? null,
+        }))
         return JSON.stringify({ ...answer, cost, tasks })
       },
     }
+    return { refusing, paths }
+  }
+  const buy = async (request: CheckRequest, refusal?: Refusal) => {
+    const { refusing, paths } = playedReply(refusal)
     const checks = domainCheckService(t.app, () => refusing)
     const before = await wallet()
     const offer = await checks.quote(owner, org, request)
@@ -280,22 +315,178 @@ await test('a refusal is never billed and repeated only when it cost nothing', a
     const sent = paths.length
     await checkRunner(worker, () => refusing, new AbortController().signal)()
     assert.equal(paths.length, sent)
+    assert.deepEqual(await wallet(), { ...before, balance: before.balance - cost.spentCents })
     return {
       state,
       reason,
       paths,
+      number,
+      checks,
+      cost,
       charged: order.charged,
       usd: order.usd,
       parts: Object.keys(modules ?? {}),
     }
   }
   const refused = async (request: CheckRequest, refusal: Refusal) => {
-    const { paths, ...found } = await buy(request, refusal)
-    return { ...found, sent: paths.length }
+    const { state, reason, paths, charged, usd, parts } = await buy(request, refusal)
+    return { state, reason, charged, usd, parts, sent: paths.length }
   }
   const failed = { state: 'failed', reason: 'rejected', charged: 0, parts: [] }
   const free = { status: 50000, cost: 0 }
   const paid = { status: 40501, cost: 0.004 }
+
+  await suite.test('stored answer months survive the year boundary and a gap', async () => {
+    const row = { platform: 'google', answer: 'Eine Antwort', sources: null }
+    const provided = [
+      { year: 2026, month: 1, search_volume: 23 },
+      { year: 2025, month: 12, search_volume: 10 },
+    ]
+    const items = [
+      { ...row, question: 'Wann säen?', monthly_searches: provided },
+      {
+        ...row,
+        question: 'Wann pflanzen?',
+        monthly_searches: [...provided, { year: 2026, month: 3, search_volume: 0 }],
+      },
+    ]
+    const { checks, number } = await buy(
+      {
+        check: { kind: 'mentions', domain: 'pflanzen.example', topic: 'Aussaat', rows: 100 },
+        place: { market: 'DE', language: 'de' },
+      },
+      { status: 20000, cost: 0.102, result: [{ total_count: 2, items }] },
+    )
+    const page = await checks.page(owner, org, { number, module: 'storedAnswers', page: 1 })
+    assert.partialDeepStrictEqual(page.body?.stored, {
+      rows: [
+        { months: [10, 23], monthKeys: ['2025-12', '2026-01'] },
+        { months: [10, 23, 0], monthKeys: ['2025-12', '2026-01', '2026-03'] },
+      ],
+    })
+  })
+
+  await suite.test('a confirmed zero counts as one paid, reusable check', async () => {
+    const request: CheckRequest = {
+      check: { kind: 'mentions', domain: 'pflanzen.example', topic: 'Moose', rows: 100 },
+      place: { market: 'DE', language: 'de' },
+    }
+    const result = await buy(request, {
+      status: 20000,
+      cost: 0.1,
+      result: [{ total_count: 0, items: null }],
+    })
+    const { checks, number } = result
+    assert.equal(result.state, 'complete')
+    assert.equal(result.usd, 0.1)
+    assert.ok(result.charged > 0)
+    const page = await checks.page(owner, org, { number, module: 'storedAnswers', page: 1 })
+    assert.deepEqual(page.body?.stored, { type: 'storedAnswers', total: 0, rows: [] })
+    const after = await wallet()
+    assert.deepEqual(await checks.quote(owner, org, request), {
+      state: 'current',
+      number,
+      day: page.day,
+    })
+    assert.deepEqual(await wallet(), after)
+    assert.equal(result.paths.length, 1)
+  })
+  await suite.test(
+    'unreadable stored answers keep a single supplier receipt and release the hold',
+    async () => {
+      const result = await buy(
+        {
+          check: { kind: 'mentions', domain: 'pflanzen.example', topic: 'Stauden', rows: 100 },
+          place: { market: 'DE', language: 'de' },
+        },
+        { status: 20000, cost: 0.1, result: [{ total_count: 2, items: [7, {}] }] },
+      )
+      assert.equal(result.state, 'failed')
+      assert.equal(result.paths.length, 1)
+      assert.equal(result.usd, 0.1)
+      assert.equal(result.charged, 0)
+      assert.deepEqual(result.parts, [])
+    },
+  )
+  await suite.test('unreadable rows and a missing list each invalidate an empty result', async () => {
+    for (const [topic, reply] of [
+      ['Gräser', { total_count: 0, items: [7] }],
+      ['Kräuter', { total_count: 1, items: [] }],
+    ] as const) {
+      const result = await buy(
+        {
+          check: { kind: 'mentions', domain: 'pflanzen.example', topic, rows: 100 },
+          place: { market: 'DE', language: 'de' },
+        },
+        { status: 20000, cost: 0.1, result: [reply] },
+      )
+      assert.equal(result.state, 'failed')
+      assert.equal(result.charged, 0)
+      assert.equal(result.paths.length, 1)
+    }
+  })
+  await suite.test('an empty judgement is not a delivered part', async () => {
+    const result = await buy(
+      {
+        check: {
+          kind: 'brand',
+          brand: 'Gartenwerk',
+          domain: 'gartenwerk.example',
+          facts: [],
+          engines: ['gemini'],
+          mood: false,
+          questions: {
+            known: 'Wer ist Gartenwerk?',
+            facts: 'Was bietet Gartenwerk?',
+            tone: 'Wie ist Gartenwerk?',
+            advice: 'Wer verkauft Stauden?',
+          },
+        },
+        place: { market: 'DE', language: 'de' },
+      },
+      {
+        only: 'chat_gpt/llm_responses',
+        status: 20000,
+        cost: 0.02,
+        result: [{ items: [{ type: 'message', sections: [{ text: '{}' }] }] }],
+      },
+    )
+    assert.equal(result.state, 'partial')
+    assert.equal(result.paths.filter((path) => path.includes('chat_gpt/llm_responses')).length, 1)
+    assert.equal(result.cost.missingUncharged, true)
+    assert.ok(!result.parts.includes('brandJudgement'))
+    assert.ok(result.parts.includes('brandKnown'))
+  })
+
+  await suite.test('direct supplier billing never confirms a wallet release', async () => {
+    const { refusing } = playedReply({ ...paid, only: 'chat_gpt/llm_responses' })
+    const direct: CheckAccount = { ...refusing, channel: 'selfhost' }
+    const checks = domainCheckService(t.app, () => direct)
+    const before = await wallet()
+    const offer = await checks.quote(owner, org, {
+      check: {
+        kind: 'brand',
+        brand: 'Gartenland',
+        domain: null,
+        facts: [],
+        engines: ['gemini'],
+        mood: false,
+        questions: { known: 'Wer?', facts: 'Was?', tone: 'Wie?', advice: 'Wo?' },
+      },
+      place: { market: 'DE', language: 'de' },
+    })
+    assert.ok(offer.state === 'offer' && offer.payer === 'operator')
+    const { id, maximumCents, priceVersion } = offer.quote
+    const { number } = await checks.buy(owner, org, { id, maximumCents, priceVersion })
+    assert.ok(number)
+    const entry = () => checks.entry(owner, org, { number, site: null })
+    await work(worker, direct, async () => (await entry()).state !== 'running')
+    const { state, cost } = await entry()
+    assert.equal(state, 'partial')
+    assert.ok(cost && cost.spentCents > 0)
+    assert.equal(cost.missingUncharged, undefined)
+    assert.deepEqual(await wallet(), before)
+  })
 
   const question = (text: string): CheckRequest => ({
     check: {
@@ -351,4 +542,151 @@ await test('a refusal is never billed and repeated only when it cost nothing', a
     assert.ok(both.usd >= alone.usd + 0.05 - 1e-9)
     assert.equal(both.paths.filter((path) => path.includes('anchors')).length, 1)
   })
+})
+
+async function linkShop(resources: AsyncDisposableStack) {
+  const t = resources.use(await setup({ price: 1 }))
+  const worker = await t.worker()
+  resources.defer(() => worker.close())
+  const { org } = t.fixture
+  const owner = await as(t.app, t.fixture.owner, org)
+  const { account, linkOrders } = supplier(org)
+  const checks = domainCheckService(t.app, () => account)
+  const quote = (modules: LinkCheck['modules'], extend?: number) =>
+    checks.quote(owner, org, {
+      check: { kind: 'links', domain: 'fremd.example', modules },
+      ...(extend && { extends: extend }),
+    })
+  const complete = async (modules: LinkCheck['modules'], extend?: number) => {
+    const offer = await quote(modules, extend)
+    assert.ok(offer.state === 'offer')
+    const { id, maximumCents, priceVersion } = offer.quote
+    const { number } = await checks.buy(owner, org, { id, maximumCents, priceVersion })
+    assert.ok(number)
+    const entry = () => checks.entry(owner, org, { number, site: null })
+    await work(worker, account, async () => (await entry()).state !== 'running')
+    assert.equal((await entry()).state, 'complete')
+    return number
+  }
+  return { admin: t.admin, linkOrders, quote, complete }
+}
+
+await test('link continuations keep the first order, including old unordered pages', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { admin, linkOrders, complete } = await linkShop(resources)
+  const links = (rows: number): LinkCheck['modules'] => [{ module: 'links', rows }]
+  const number = await complete(links(1000))
+  assert.equal(await complete(links(2000), number), number)
+  assert.deepEqual(linkOrders, [['rank,desc'], ['rank,desc']])
+  // An older first page has no record of an order.
+  await admin.query("UPDATE data.domain_check_page SET figures=NULL WHERE module='links' AND page=1")
+  assert.equal(await complete(links(3000), number), number)
+  assert.deepEqual(linkOrders, [['rank,desc'], ['rank,desc'], undefined])
+})
+
+await test('a check still covers its history just after the month changes', async (context) => {
+  await using resources = new AsyncDisposableStack()
+  const { admin, quote, complete } = await linkShop(resources)
+  const modules: LinkCheck['modules'] = [
+    { module: 'linkTotals', rows: 1 },
+    { module: 'linkHistory', rows: 12 },
+  ]
+  const number = await complete(modules)
+  const first = new Date()
+  first.setUTCDate(1)
+  const day = new Date(first.getTime() - 86400000).toISOString().slice(0, 10)
+  await admin.query("UPDATE data.domain_check_page SET observed_day=$1 WHERE module='linkHistory'", [
+    day,
+  ])
+  context.mock.method(Date, 'now', () => first.getTime())
+  assert.deepEqual(await quote(modules), { state: 'current', number, day })
+  assert.deepEqual(await quote(modules, number), { state: 'current', number, day })
+})
+
+await test('a smaller running check cannot replace a larger offer', async () => {
+  await using t = await setup({ price: 1 })
+  const { org } = t.fixture
+  const owner = await as(t.app, t.fixture.owner, org)
+  const { account } = supplier(org)
+  const checks = domainCheckService(t.app, () => account)
+  const quote = (modules: LinkCheck['modules']) =>
+    checks.quote(owner, org, { check: { kind: 'links', domain: 'fremd.example', modules } })
+  const price = async (rows: number) => {
+    const offer = await quote([{ module: 'links', rows }])
+    assert.ok(offer.state === 'offer')
+    const { id, maximumCents, priceVersion } = offer.quote
+    return { id, maximumCents, priceVersion }
+  }
+  const larger = await price(2000)
+  const { number } = await checks.buy(owner, org, await price(1000))
+  const conflict = { code: 'conflict', details: { reason: 'already_running' } }
+  await assert.rejects(checks.buy(owner, org, larger), conflict)
+  await assert.rejects(quote([{ module: 'anchors', rows: 1 }]), conflict)
+  assert.partialDeepStrictEqual(await quote([{ module: 'links', rows: 500 }]), {
+    state: 'current',
+    running: true,
+    number,
+  })
+})
+
+await test('a running prompt opens for free until a new check is explicitly chosen', async () => {
+  await using t = await setup({ price: 1 })
+  const { org } = t.fixture
+  const owner = await as(t.app, t.fixture.owner, org)
+  const { account } = supplier(org)
+  const checks = domainCheckService(t.app, () => account)
+  const ask = (question: string, fresh = false) =>
+    checks.quote(owner, org, {
+      check: { kind: 'prompt', question, domain: null, brand: null, engines: ['gemini'] },
+      place: { market: 'DE', language: 'de' },
+      fresh,
+    })
+  const offer = await ask('Wer liefert?')
+  assert.ok(offer.state === 'offer')
+  const { id, maximumCents, priceVersion } = offer.quote
+  const { number } = await checks.buy(owner, org, { id, maximumCents, priceVersion })
+  const same = await ask('Wer liefert?')
+  assert.ok(same.state === 'current' && same.running)
+  assert.equal(same.number, number)
+  assert.equal((await ask('Wer liefert?', true)).state, 'offer')
+  assert.equal((await ask('Wer pflanzt?')).state, 'offer')
+})
+
+await test('fresh web mood cannot keep old brand answers current', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = resources.use(await setup({ price: 1 }))
+  const worker = await t.worker()
+  resources.defer(() => worker.close())
+  const { org } = t.fixture
+  const owner = await as(t.app, t.fixture.owner, org)
+  const { account } = supplier(org)
+  const checks = domainCheckService(t.app, () => account)
+  const request: CheckRequest = {
+    check: {
+      kind: 'brand',
+      brand: 'Garten',
+      domain: null,
+      engines: ['chatgpt'],
+      facts: [],
+      mood: true,
+      questions: { known: 'Wer?', facts: 'Was?', tone: 'Wie?', advice: 'Wo?' },
+    },
+    place: { market: 'DE', language: 'de' },
+  }
+  const offer = await checks.quote(owner, org, request)
+  assert.ok(offer.state === 'offer')
+  const { id, maximumCents, priceVersion } = offer.quote
+  const { number } = await checks.buy(owner, org, { id, maximumCents, priceVersion })
+  assert.ok(number)
+  await work(
+    worker,
+    account,
+    async () => (await checks.entry(owner, org, { number, site: null })).state !== 'running',
+  )
+  assert.equal((await checks.quote(owner, org, request)).state, 'current')
+  await t.admin.query(
+    "UPDATE data.domain_check_page SET observed_day=to_char(now()-interval '10 days','YYYY-MM-DD') WHERE check_id=(SELECT check_id FROM jobs.check_order WHERE id=$1)",
+    [id],
+  )
+  assert.equal((await checks.quote(owner, org, request)).state, 'offer')
 })

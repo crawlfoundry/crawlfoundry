@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { ProviderError } from '../fault.ts'
 import { ProviderResponse, result, type Transport } from '../providers/provider-http.ts'
+import { failure, outcome, refundFailure, type ReadRight } from './provider.ts'
 import type { Account, Order, PaymentProvider, Snapshot } from './provider.ts'
 import { bodyDigest, openStripe } from './webhook.ts'
 
@@ -56,6 +57,7 @@ const Message = z.object({
   type: z.string().max(100),
   data: z.object({ object: z.object({ id: z.string(), payment_intent: z.string().nullish() }) }),
 })
+const Endpoint = z.object({ id: reference('we'), url: z.string(), metadata })
 const marker = 'crawl_foundry_checkout'
 const request = 'crawl_foundry_refund'
 const id = z.uuid()
@@ -76,19 +78,30 @@ function encode(form: Form, out = new URLSearchParams(), prefix = '') {
   return out
 }
 
+export const stripeLists = [
+  'checkout_sessions',
+  'payment_intents',
+  'charges',
+  'balance_transactions',
+  'refunds',
+  'disputes',
+] as const
 export function stripe(transport: Transport): PaymentProvider {
   const call = <T>(
-    { secret }: Pick<Account, 'secret'>,
+    { secret, signal }: Pick<Account, 'secret' | 'signal'>,
     path: string,
     schema: { parse: (value: unknown) => T },
-    form?: Form,
+    form?: Form | URLSearchParams,
     key?: string,
+    method?: 'DELETE',
   ) =>
     result(
       transport,
       {
         url: host + path,
-        ...(form && { body: encode(form).toString() }),
+        signal,
+        ...(method && { method }),
+        ...(form && { body: (form instanceof URLSearchParams ? form : encode(form)).toString() }),
         headers: {
           authorization: 'Bearer ' + secret,
           'stripe-version': version,
@@ -101,15 +114,48 @@ export function stripe(transport: Transport): PaymentProvider {
   async function every<T extends z.ZodType<{ id: string }>>(account: Account, path: string, item: T) {
     const out: z.output<T>[] = []
     let after = ''
+    const separator = path.includes('?') ? '&' : '?'
     // One purchase never has thousands of refunds. The bound only stops a loop.
     for (let number = 1; number <= 20; number++) {
-      const found = await call(account, `${path}&limit=100${after}`, page(item))
+      const found = await call(account, `${path}${separator}limit=100${after}`, page(item))
       out.push(...found.data)
       const last = found.data.at(-1)
-      if (!found.has_more || !last) return out
+      if (!found.has_more) return out
+      if (!last) throw new ProviderError('invalid')
       after = '&starting_after=' + encodeURIComponent(last.id)
     }
     throw new ProviderError('invalid')
+  }
+  const ensureHook: PaymentProvider['ensureHook'] = async (account, url, events) => {
+    const path = '/v1/webhook_endpoints'
+    let writing = false
+    try {
+      const all = await every(account, path, Endpoint)
+      const ours = (item: z.infer<typeof Endpoint>) =>
+        item.url === url && item.metadata?.crawl_foundry_account === account.id
+      const found = all.find(ours)
+      writing = true
+      // Stripe returns the secret only once. Never replace an unmarked destination.
+      if (found) {
+        const deleted = z.object({ id: z.literal(found.id), deleted: z.literal(true) })
+        await call(account, path + '/' + found.id, deleted, undefined, undefined, 'DELETE')
+      }
+      const form = encode({ url, metadata: { crawl_foundry_account: account.id } })
+      for (const event of events) form.append('enabled_events[]', event)
+      const created = Endpoint.extend({
+        enabled_events: z.array(z.string()),
+        secret: z.string().regex(/^[!-~]{8,1024}$/),
+      })
+      const made = await call(account, path, created, form)
+      if (!ours(made) || !events.every((event) => made.enabled_events.includes(event)))
+        throw new ProviderError('invalid')
+      return { value: made.secret, reason: null }
+    } catch (error) {
+      return {
+        value: null,
+        reason: failure(error, writing ? 'missing_webhooks_write' : 'missing_webhooks_read'),
+      }
+    }
   }
   const refunds = async (account: Account, payment: string) =>
     (await every(account, '/v1/refunds?payment_intent=' + payment, Refund)).sort(
@@ -120,7 +166,11 @@ export function stripe(transport: Transport): PaymentProvider {
       requestIds.includes(r.metadata?.[request] ?? ''),
     )
   const whoami = (account: Pick<Account, 'secret'>) =>
-    call(account, '/v1/account', z.object({ id: z.string(), charges_enabled: z.boolean().nullish() }))
+    call(
+      account,
+      '/v1/account',
+      z.object({ id: reference('acct'), charges_enabled: z.boolean().nullish() }),
+    )
   // A key says itself whether it moves real money.
   const fits = ({ secret, mode }: Pick<Account, 'secret' | 'mode'>) =>
     new RegExp(`^[sr]k_${mode}_`).test(secret)
@@ -162,34 +212,42 @@ export function stripe(transport: Transport): PaymentProvider {
       payment_intent_data: { metadata: own },
     }
   }
+  const inspect: PaymentProvider['inspect'] = async (account) => {
+    const empty = { reference: null, products: [] }
+    if (!fits(account)) {
+      const reason = /^[sr]k_test_/.test(account.secret)
+        ? 'test_key_in_live'
+        : /^[sr]k_live_/.test(account.secret)
+          ? 'live_key_in_test'
+          : 'invalid_key'
+      return { ...empty, reason }
+    }
+    let right: ReadRight = 'missing_account_read'
+    try {
+      const own = await whoami(account)
+      if (own.id.includes(account.secret)) return { ...empty, reason: 'invalid_response' }
+      if (account.reference && own.id !== account.reference)
+        return { ...empty, reason: 'wrong_organization' }
+      if (account.mode === 'live' && own.charges_enabled !== true)
+        return { ...empty, reason: 'charges_disabled' }
+      for (const list of stripeLists) {
+        right = `missing_${list}_read`
+        const path = list === 'checkout_sessions' ? 'checkout/sessions' : list
+        await call(account, `/v1/${path}?limit=1`, z.object({ data: z.array(z.unknown()) }))
+      }
+      return { reference: own.id, reason: null, products: [] }
+    } catch (error) {
+      return { ...empty, reason: failure(error, right) }
+    }
+  }
   return {
     async identify(account) {
       if (!fits(account)) throw new ProviderError('invalid')
       return (await whoami(account)).id
     },
-    async probe(account) {
-      if (!fits(account)) return 'invalid'
-      try {
-        const own = await whoami(account)
-        if (own.id !== account.reference || (account.mode === 'live' && own.charges_enabled !== true))
-          return 'invalid'
-        // Every right the later reads need, so a missing one shows up here. Whether a
-        // restricted key may also write only shows with the first purchase.
-        for (const list of [
-          'checkout/sessions',
-          'payment_intents',
-          'charges',
-          'balance_transactions',
-          'refunds',
-          'disputes',
-        ])
-          await call(account, `/v1/${list}?limit=1`, z.object({ data: z.array(z.unknown()) }))
-        return 'ok'
-      } catch (error) {
-        if (!(error instanceof ProviderError)) throw error
-        return error.issue === 'access' ? 'auth' : error.issue === 'invalid' ? 'invalid' : 'unavailable'
-      }
-    },
+    inspect,
+    ensureHook,
+    probe: async (account) => outcome((await inspect(account)).reason),
     async open(account, order) {
       if (!order.tax) throw new ProviderError('setup')
       const body = form(order, order.tax)
@@ -345,18 +403,17 @@ export function stripe(transport: Transport): PaymentProvider {
           // Stripe repeats its first answer to a key, also a refusal.
           round ? `${requestId}:${round}` : requestId,
         )
-        return 'found'
+        return 'created'
       } catch (error) {
         if (!(error instanceof ProviderResponse)) throw error
         const { status, kind } = error
-        if (status === 401 || status === 429) return 'skipped'
-        // Everything else, also 403 and an answer nobody can read, leaves it open.
+        if (status === 429) return 'skipped'
         if (
           [400, 402, 404].includes(status) &&
           (kind === 'invalid_request_error' || kind === 'card_error')
         )
           return 'refused'
-        throw error
+        return refundFailure(error)
       }
     },
     // We are the seller, so the invoice never comes from Stripe.

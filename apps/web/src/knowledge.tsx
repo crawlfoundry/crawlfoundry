@@ -12,7 +12,7 @@ import {
   Select,
   type HeaderTabs,
 } from '@crawlfoundry/ui'
-import { AgentProblem } from './agents-dialogs.tsx'
+import { AgentProblem } from './agent-problem.tsx'
 import { displayDate, usePage } from './context.ts'
 import { RemoveDocument, useDocument, useDocuments, useSave } from './documents.tsx'
 import { useCommand } from './evidence.tsx'

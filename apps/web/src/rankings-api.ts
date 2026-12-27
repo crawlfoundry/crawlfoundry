@@ -22,6 +22,7 @@ import {
   RankingSummary,
   RankingTable,
   RankingTimeline,
+  TimelineQuery,
   SuggestionQuery,
   AheadStarted,
   LossDetail,
@@ -48,9 +49,9 @@ export function rankingsApi(session: string, { workspaceId, accessRevision }: Si
   return {
     summary: (json: z.input<typeof RankingQuery>, signal?: AbortSignal) =>
       read(route.summary.$post({ param, json: RankingQuery.parse(json) }, init(signal)), RankingSummary),
-    timeline: (json: z.input<typeof RankingQuery>, signal?: AbortSignal) =>
+    timeline: (json: z.input<typeof TimelineQuery>, signal?: AbortSignal) =>
       read(
-        route.timeline.$post({ param, json: RankingQuery.parse(json) }, init(signal)),
+        route.timeline.$post({ param, json: TimelineQuery.parse(json) }, init(signal)),
         RankingTimeline,
       ),
     movers: (json: z.input<typeof RankingQuery>, signal?: AbortSignal) =>

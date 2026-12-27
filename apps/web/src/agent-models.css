@@ -94,6 +94,49 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+/* The model of one agent: its row in the team and the window behind it. */
+.ac-agents .btn.ac-model {
+  max-width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 5px 8px;
+  text-align: start;
+  white-space: normal;
+}
+.am-line {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.am-line > .sub {
+  font-size: 0.86rem;
+  font-weight: 480;
+}
+.am-line > [data-tone='bad'] {
+  color: var(--viz-bad-text);
+}
+.am-dialog .am-stores {
+  display: block;
+  margin-top: 3px;
+}
+.am-dialog .pm-field[data-chosen] .btn.pop-field {
+  border-color: var(--primary);
+  background: var(--inset);
+}
+/* The note of a model that stores input needs no more room than the usual one. */
+.am-dialog > .am-note {
+  font-size: 0.86rem;
+}
+.am-dialog .pm-field {
+  margin-top: 4px;
+}
+.am-dialog .notice {
+  min-height: 0;
+  padding: 0;
+}
+.am-team {
+  margin-inline-end: auto;
+}
 .am-gone select {
   color: var(--viz-bad-text);
 }

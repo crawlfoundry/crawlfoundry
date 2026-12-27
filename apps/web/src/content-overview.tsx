@@ -411,7 +411,7 @@ function useColumns(
             id: 'plan',
             label: t('coPlan'),
             icon: 'plus' as const,
-            act: () => row.pageId && actions.plan([{ pageId: row.pageId }]),
+            act: () => row.pageId && actions.plan(row.pageId),
           },
         ]
       : []),
@@ -607,9 +607,8 @@ function List({
   const done = () => setSelected(new Map())
   const only = planned.length === 1 && picked.length === 1 ? planned[0] : undefined
   const plan = () =>
-    actions.plan(
-      planned.flatMap(({ pageId }) => (pageId ? [{ pageId }] : [])),
-      done,
+    actions.planMany([...selected.values()], (failed) =>
+      setSelected(new Map(failed.map((item) => [rowId(item), item]))),
     )
   return (
     <section className="panel cx-list-card" ref={fit} aria-label={t('coChances')}>
@@ -708,7 +707,7 @@ function List({
                     icon: 'plus' as const,
                     priority: 2,
                     busy: actions.command.pending,
-                    disabled: !planned.length,
+                    disabled: !picked.length,
                     run: plan,
                   },
                 ]

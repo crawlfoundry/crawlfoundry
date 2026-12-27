@@ -27,6 +27,7 @@ import { normalizeDomainInput } from './domain-input.ts'
 import { errorLabel, missingSource } from './api.ts'
 import { hundredths } from './billing-report-data.ts'
 import { displayDate, usePage } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
 import {
   useCompetitorPrice,
   useCompetitors,
@@ -130,6 +131,7 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
       blockedPrice(price) ||
       // Keywords left out are named before the purchase, however small it is.
       price.omitted ||
+      price.metrics?.outdated ||
       unsent ||
       !quiet
     )
@@ -279,8 +281,8 @@ function BuyDialog({
   )
   const competitors = useCompetitors(discovery, kind === 'competitor')
   // Before a domain is chosen the dialog already names the highest price.
-  const highest = useCompetitorPrice(discovery, run, kind === 'competitor')
   const [gapOnly, setGapOnly] = useState(false)
+  const highest = useCompetitorPrice(discovery, run, kind === 'competitor', gapOnly)
   const [scope, setScope] = useState<'compact' | 'extended'>('compact')
   const [error, setError] = useState<unknown>()
   const [skipSmall, setSkipSmall] = useState(false)
@@ -345,6 +347,7 @@ function BuyDialog({
   const blocked = current && blockedPrice(current)
   // The operator has not enabled the purchase, and nothing stored replaces it.
   const off = current?.blocked === 'unavailable'
+  const pending = current?.blocked === 'pending'
   const nothing = current && current.purchased === 0 && current.maximumCents === 0
   const blocking = current?.blocked === 'budget' ? current.blocking : null
   // Raising happens in place: a small modal, then back to this confirmation.
@@ -360,9 +363,35 @@ function BuyDialog({
         }}
       />
     )
+  function renderCompetitor() {
+    return (
+      kind === 'competitor' && (
+        <>
+          <RivalPicker
+            value={domain}
+            change={setDomain}
+            rivals={competitors.data?.competitors ?? []}
+            disabled={busy}
+          />
+          <Check label={t('kdGapOnly')} checked={gapOnly} change={setGapOnly} />
+          {known.day && current?.purchased === 0 && !current.blocked && (
+            <p className="sub kd-known">
+              <Icon name="check" />
+              {t('kdKnownRanked', {
+                domain: validDomain.data ?? '',
+                date: formatDay(known.day, locale),
+              })}
+            </p>
+          )}
+        </>
+      )
+    )
+  }
+
   function renderOrder() {
     if (off) return null
     const waiting = !current && !!request && !quote.isError
+    const ceiling = !request && kind === 'competitor' && !highest.isError ? highest.data : undefined
     if (!current && !waiting && kind !== 'competitor') return null
     return (
       <div className="kd-order">
@@ -388,10 +417,10 @@ function BuyDialog({
               ` · ${usdCeiling(current.externalUsd, locale)} · 1 USD = ${decimal(current.eurPerUsd, locale)} EUR`}
           </span>
         </div>
-        {(current || highest.data) && (
+        {(current || waiting || ceiling) && (
           <span className="kd-price">
             <span className="sub">{t('kdReceiptMaximum')}</span>
-            <b>{price ?? euro(highest.data?.maximumCents ?? 0, locale)}</b>
+            <b>{price ?? (ceiling ? euro(ceiling.maximumCents, locale) : '–')}</b>
             {estimate !== null && current && estimate < current.maximumCents && (
               <span className="sub">{t('kdUsually', { price: euro(estimate, locale) })}</span>
             )}
@@ -460,26 +489,7 @@ function BuyDialog({
     <Dialog title={t(titles[kind])} close={close} closeLabel={t('close')}>
       <div className="kd-buy">
         <div className="kd-buy-body">
-          {kind === 'competitor' && (
-            <>
-              <RivalPicker
-                value={domain}
-                change={setDomain}
-                rivals={competitors.data?.competitors ?? []}
-                disabled={busy}
-              />
-              <Check label={t('kdGapOnly')} checked={gapOnly} change={setGapOnly} />
-              {known.day && (
-                <p className="sub kd-known">
-                  <Icon name="check" />
-                  {t('kdKnownRanked', {
-                    domain: validDomain.data ?? '',
-                    date: formatDay(known.day, locale),
-                  })}
-                </p>
-              )}
-            </>
-          )}
+          {renderCompetitor()}
           {kind === 'fanout' &&
             (models.isError ? (
               <Notice tone="red" title={t(errorLabel(models.error))} />
@@ -513,10 +523,19 @@ function BuyDialog({
           {quote.isError && !missingSource(quote.error) && (
             <Notice tone="red" alert title={t(errorLabel(quote.error))} />
           )}
-          {initial.updated && <Notice tone="amber" title={t('dvBuyUpdated')} />}
-          {renderOrder()}
-          {current && !off && <PurchaseScope preview={current} unsent={initial.unsent} />}
-          {renderBudgetWarning()}
+          {pending ? (
+            <Notice
+              tone="blue"
+              title={t(kind === 'metrics' ? 'kdMetricsPending' : 'kdKeywordsPending')}
+            />
+          ) : (
+            <>
+              {initial.updated && <Notice tone="amber" title={t('dvBuyUpdated')} />}
+              {renderOrder()}
+              {current && !off && <PurchaseScope preview={current} unsent={initial.unsent} />}
+              {renderBudgetWarning()}
+            </>
+          )}
           {current && !blocked && current.maximumCents < preference.limitCents && !preference.quiet && (
             <Check
               label={t('kdSkipSmall', { limit: euro(preference.limitCents, locale) })}
@@ -524,7 +543,7 @@ function BuyDialog({
               change={setSkipSmall}
             />
           )}
-          {error !== undefined && (
+          {!pending && error !== undefined && (
             <OwnLimit error={error}>
               <Notice tone="red" alert title={t(errorLabel(error))} />
             </OwnLimit>
@@ -682,7 +701,9 @@ function orderLine(
 ) {
   switch (request.kind) {
     case 'metrics':
-      return t('kdLineMetrics', { count: quote.purchased })
+      return quote.metrics?.outdated
+        ? t('kdMetricSplit', quote.metrics)
+        : t('kdLineMetrics', { count: quote.purchased })
     case 'related':
       // The server counts the rows it buys and the search terms it uses.
       // The second supplier delivers questions with them.
@@ -893,7 +914,11 @@ function Receipt({
                 }
               />
             )}
-            {reason && <p className="sub">{reason}</p>}
+            {reason && (
+              <p className="sub">
+                {reason} <MarketLink issue={order} />
+              </p>
+            )}
             {data.items.length > 0 && (
               <ul className="kd-receipt-items" aria-label={t('kdReceiptItems')}>
                 {data.items.map((item) => (

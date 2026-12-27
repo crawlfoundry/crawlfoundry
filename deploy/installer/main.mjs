@@ -4,7 +4,7 @@
 // container that sees this volume under the path the Docker engine itself uses,
 // so the engine can mount single files of it into the services.
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 
 const socket = '/var/run/docker.sock'
 const volumeName = /^[a-z0-9][a-z0-9_.-]{0,62}$/
@@ -67,6 +67,23 @@ function main() {
   const system = docker(['info', '--format', '{{.OperatingSystem}}'])
   if (!system) throw new Error('The Docker engine does not answer on the mounted socket.')
   const self = currentContainer()
+  if (['backup-auto', 'backup-export'].includes(rest[0])) {
+    const index = controller.indexOf('--directory')
+    if (controller.some((arg) => arg.startsWith('--directory=')))
+      throw new Error('Use --directory /copies with a writable bind mount.')
+    if (index >= 0) {
+      const target = controller[index + 1]
+      const mounts = JSON.parse(
+        docker(['container', 'inspect', '--format', '{{json .Mounts}}', self.id]) ?? '[]',
+      )
+      const bind = mounts.find((m) => m.Type === 'bind' && m.RW && m.Destination === target)
+      if (!bind || target === socket || !statSync(target).isDirectory() || !bind.Source.startsWith('/'))
+        throw new Error(
+          'Mount a private writable host directory at /copies and use --directory /copies.',
+        )
+      controller[index + 1] = bind.Source
+    }
+  }
   const creates = rest[0] === 'install' || rest[0] === 'restore'
   const home = volumePath(name, creates)
   const mounts = ['--mount', 'type=volume,source=' + name + ',target=' + home]

@@ -6,7 +6,7 @@ import {
   type PageScore,
   type ScorePart,
 } from '@crawlfoundry/contracts/agent/content'
-import { readingChecks, words } from '@crawlfoundry/contracts/content-signals'
+import { readingChecks } from '@crawlfoundry/contracts/content-signals'
 import { Button, EmptyState, Field, Loading, Panel, Segments, urlPath } from '@crawlfoundry/ui'
 import { contentKey, useContentApi } from './content-api.ts'
 import {
@@ -51,25 +51,20 @@ const tone = (fine: boolean, soft = false): Pick<Fact, 'icon' | 'tone'> =>
       ? { icon: 'warning', tone: 'warn' }
       : { icon: 'close', tone: 'bad' }
 
-// Whether the words of a query stand on the page. Null: the list of missing words was cut.
-export function inText(query: string, part: Part | undefined) {
-  const evidence = part?.evidence
-  if (!evidence) return null
-  const lacking = words(query).filter((word) =>
-    evidence.terms.some((term) => term.startsWith(word) || word.startsWith(term)),
-  )
-  if (lacking.length) return { there: false, words: lacking }
-  return evidence.target - evidence.observed <= evidence.terms.length ? { there: true, words: [] } : null
+export function inText(query: string, { coverage }: PageScore) {
+  const missing = Object.hasOwn(coverage, query) && coverage[query]
+  return missing ? { there: missing.length === 0, words: missing } : null
 }
 
 // Queries this page is found for although their words do not stand in it.
 function OwnQueries({ score, data, compare }: Context) {
   const { t } = usePage()
   const { number } = useFigures()
-  const topics = score.parts.find(({ part }) => part === 'topics')
   const { matches } = data.values(urlPath(score.url))
-  const open = matches
-    .filter(({ query }) => query.impressions >= 10 && inText(query.name, topics)?.there === false)
+  const checked = matches.filter(({ query }) => inText(query.name, score))
+  if (!checked.length) return <p className="cx-say">{t('coCutList')}</p>
+  const open = checked
+    .filter(({ query }) => !inText(query.name, score)?.there)
     .sort((a, b) => b.query.impressions - a.query.impressions)
     .slice(0, 6)
   const offer = compare.state === 'free' || compare.state === 'offer'
@@ -83,7 +78,7 @@ function OwnQueries({ score, data, compare }: Context) {
                 ...{ id: query.name, icon: 'close', tone: 'bad' },
                 title: t('coQuoted', { phrase: query.name }),
                 note: [
-                  t('coLacks', { words: (inText(query.name, topics)?.words ?? []).join(', ') }),
+                  t('coLacks', { words: (inText(query.name, score)?.words ?? []).join(', ') }),
                   query.position !== null && t('coAtPosition', { position: number(query.position, 1) }),
                 ]
                   .filter(Boolean)
@@ -96,8 +91,8 @@ function OwnQueries({ score, data, compare }: Context) {
                   title: t('coWordsThere'),
                   note: t('coWordsThereText'),
                   value: t('coOfTotal', {
-                    value: topics?.evidence?.observed ?? 0,
-                    total: topics?.evidence?.target ?? 0,
+                    value: checked.length,
+                    total: checked.length,
                   }),
                 },
               ]
@@ -304,7 +299,7 @@ function Links({ part, score, page }: Context) {
       ...from.items.map(({ target, ...link }) => ({ ...link, other: target, here: false })),
     ]
   })
-  const audit = site.latest?.auditId
+  const audit = score.auditId
   const { evidence } = part
   const depth = page?.graph?.depth
   const items: Fact[] = [

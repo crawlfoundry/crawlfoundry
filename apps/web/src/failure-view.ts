@@ -51,6 +51,7 @@ function actionFor({ family, retryCents, operator }: FailureInput): FailureActio
     case 'operator':
       return operator ? { kind: 'operator' } : { kind: 'none', note: 'fvOperatorInformed' }
     case 'user':
+    case 'owner':
     case 'site':
       return { kind: 'fix' }
     case 'transient':

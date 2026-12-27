@@ -37,7 +37,15 @@ const hex = 'a'.repeat(64)
 const ticket = 'A'.repeat(43)
 const absent = randomUUID()
 
-export function requests(x: RouteObjects): Record<string, RouteRequest> {
+export function requests(x: RouteObjects, port = 587): Record<string, RouteRequest> {
+  const mail = {
+    version: 0,
+    host: 'mail.example',
+    port,
+    security: 'starttls',
+    username: null,
+    sender: 'seo@example.com',
+  }
   const period = { from: day(-29), to: day(-1) }
   const market = {
     market: 'DE',
@@ -151,6 +159,9 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'POST team/payments/:id/document': { at: { id: x.purchaseId } },
     'POST team/payments/:id/refund': { at: { id: absent }, body: { version: 1, netCents: 100 } },
     'POST /api/payments/:address': { bare: true, at: { address: absent } },
+    'POST /api/v1/operator/payments/check': {
+      body: { provider: 'polar', mode: 'test', version: 0, id: absent },
+    },
     'POST /api/v1/operator/payments/account': {
       body: { provider: 'polar', mode: 'test', version: 0, id: absent, enable: false },
     },
@@ -283,6 +294,7 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
         selection: { group: 'page', index: 0, snapshotAt: 2 },
       },
     },
+    'POST site/tasks/page-suggestions': { body: { text: 'Rosen pflegen' } },
     'POST site/tasks': {
       body: { from: 'finding', finding: { auditId: x.auditId, urlId: x.urlId, rule: x.rule } },
     },
@@ -597,9 +609,6 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'PUT /api/v1/operator/agent-models': {
       body: { revision: 0, blocked: [], allowStorage: false, maximumRunCents: null },
     },
-    'POST /api/v1/operator/agent-models/tests': {
-      body: { id: absent, releases: ['maker/model'], maximumCents: 1 },
-    },
     'PUT team/agents/schedule': {
       body: { active: true, revision: x.agentScheduleRevision, stamp: x.agentStamp },
     },
@@ -822,6 +831,7 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     // Google
     'GET site/google/:provider': { at: { provider: 'gsc' } },
     'POST site/google/begin': { body: { provider: 'gsc', label: 'Konto', shared: false } },
+    'POST site/google/choices': { body: { fresh: true } },
     'POST site/google/find': { body: { provider: 'gsc', fresh: false } },
     'POST site/google/change': { body: { ...google, label: 'Anders', shared: true } },
     'POST site/google/forget': { body: google },
@@ -842,16 +852,8 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'POST site/chrome-speed/tasks': { body: { pages: ['/'] } },
     'POST site/index-now/submit': { body: { paths: ['/'] } },
     // Installation
-    'POST /api/v1/operator/mail': {
-      body: {
-        version: 0,
-        host: 'mail.example',
-        port: 587,
-        security: 'starttls',
-        username: null,
-        sender: 'seo@example.com',
-      },
-    },
+    'POST /api/v1/operator/mail/check': { body: mail },
+    'POST /api/v1/operator/mail': { body: mail },
     'POST /api/v1/operator/mail/test': { body: {} },
     'POST /api/v1/operator/mail/remove': { body: { version: 0, confirmed: true } },
     'POST /api/v1/operator/users/search': { body: { page: 1 } },
@@ -872,10 +874,15 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'POST /api/v1/operator/providers': {
       body: { kind: 'autocomplete', version: 0, settings: { mode: 'direct' } },
     },
+    'GET /api/v1/operator/providers/setup/:kind': { at: { kind: 'google' } },
+    'POST /api/v1/operator/providers/preview': { body: { kind: 'google', clientId: null } },
+    'GET /api/v1/operator/providers/models': { query: '?kind=openrouter' },
+    'POST /api/v1/operator/providers/models': { body: { kind: 'openrouter' } },
     'POST /api/v1/operator/providers/test': { body: { kind: 'autocomplete', version: 1 } },
     'POST /api/v1/operator/providers/remove': {
       body: { kind: 'autocomplete', version: 1, confirmed: true },
     },
+    'POST /api/v1/operator/providers/suggestions': { body: { enabled: false } },
     // Without a stored account it answers what is missing.
     'POST /api/v1/operator/providers/programs': {
       body: { version: 1, allowed: true, language: 'de', confirmed: true },

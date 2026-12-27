@@ -58,6 +58,16 @@ export async function rows(tx: Tx, s: Scope, auditId: AuditId) {
   return value == null ? undefined : Rows.parse(value)
 }
 
+// Batch the same scoped readers as the individual page.
+export async function sample(tx: Tx, s: Scope, auditId: AuditId, ids: UrlId[], desktop: boolean) {
+  if (!ids.length) return []
+  const read = desktop ? sql`data.performance_lab_desktop` : sql`data.performance_lab`
+  const result =
+    await tx.execute(sql`SELECT x.value AS "urlId", ${read}(${s.site},${auditId},x.value::uuid) AS detail
+    FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) AS x(value)`)
+  return result.rows
+}
+
 export async function lab(tx: Tx, s: Scope, auditId: AuditId, urlId: UrlId) {
   const result = await tx.execute(
     sql`SELECT data.performance_lab(${s.site},${auditId},${urlId}) AS value`,

@@ -1,5 +1,6 @@
 import { isRate } from '@crawlfoundry/contracts/measures'
 import type { SearchExport, Window } from '@crawlfoundry/contracts/analytics'
+import type { Rankings } from '@crawlfoundry/contracts/monitoring'
 import type { Dimension, Measure } from './analytics-data.ts'
 import type { Label, Locale, Translate } from './messages.ts'
 
@@ -31,6 +32,59 @@ export const metrics = {
   bounce: 'msBounce',
   duration: 'msDuration',
 } as const satisfies Record<Measure, Label>
+// The channels of the own counter and the default ones of Google Analytics.
+const channelNames = new Map<string, Label>([
+  ['searchengines', 'vsSearchEngines'],
+  ['directentry', 'vsDirect'],
+  ['websites', 'vsReferral'],
+  ['socialnetworks', 'vsNetworks'],
+  ['campaigns', 'vsCampaigns'],
+  ['organicsearch', 'vsOrganic'],
+  ['referral', 'vsReferral'],
+  ['paidads', 'vsAds'],
+  ['organicsocial', 'vsSocial'],
+  ['paidsocial', 'vsPaidSocial'],
+  ['direct', 'vsDirect'],
+  ['paidsearch', 'vsPaidSearch'],
+  ['email', 'vsEmail'],
+  ['display', 'vsDisplay'],
+  ['crossnetwork', 'vsCrossNetwork'],
+  ['affiliates', 'vsAffiliates'],
+  ['organicshopping', 'vsShopping'],
+  ['paidshopping', 'vsPaidShopping'],
+  ['organicvideo', 'vsVideo'],
+  ['paidvideo', 'vsPaidVideo'],
+  ['paidother', 'vsPaidOther'],
+  ['mobilepushnotifications', 'vsPush'],
+  ['unassigned', 'vsUnassigned'],
+])
+
+export function groupName(group: keyof Rankings, raw: string, locale: Locale, t: Translate) {
+  if (group === 'country' && /^[a-z]{2}$/i.test(raw))
+    return (
+      new Intl.DisplayNames(locale, { type: 'region', fallback: 'none' }).of(raw.toUpperCase()) ?? raw
+    )
+  if (group === 'language' && /^[a-z]{2,3}(-[a-z]{2})?$/i.test(raw))
+    return new Intl.DisplayNames(locale, { type: 'language', fallback: 'none' }).of(raw) ?? raw
+  if (group === 'device') {
+    switch (raw.toLowerCase()) {
+      case 'desktop':
+        return 'Desktop'
+      case 'laptop':
+        return 'Laptop'
+      case 'mobile':
+        return t('vsMobile')
+      case 'tablet':
+        return 'Tablet'
+    }
+  }
+  if (group === 'channel' || group === 'referrer') {
+    const label = channelNames.get(raw.toLowerCase().replaceAll(/[\s-]/g, ''))
+    if (label) return t(label)
+  }
+  return raw
+}
+
 export const searchTypes = {
   web: 'msWeb',
   image: 'msImage',

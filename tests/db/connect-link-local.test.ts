@@ -1,8 +1,9 @@
 // The side of the installation of a lasting Connect link.
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { policy } from '@crawlfoundry/core'
+import { organizationService, policy } from '@crawlfoundry/core'
+import { organizations } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
 import { key, refused, role } from './connect-link-fixture.ts'
 
@@ -53,7 +54,7 @@ await test('Installation: shares per organization, data rights and source', asyn
     policy,
   ])
   const run = async (call: string, values: unknown[]) =>
-    (await t.admin.query<{ v: unknown }>('SELECT ' + call + ' AS v', values)).rows[0]?.v
+    (await t.admin.query<{ v: unknown }>('SELECT (SELECT ' + call + ') AS v', values)).rows[0]?.v
   const order = (id: string, cents: number, when = at) =>
     run('billing.connect_order_open($1,$2,$3,$4,$5,$6)', [id, org, 'market', 'backlinks', cents, when])
   const first = randomUUID(),
@@ -104,11 +105,140 @@ await test('Installation: shares per organization, data rights and source', asyn
     [true, false],
     'linked without an agreement',
   )
+  const worker = await role(stack, t.urls.worker, t.epoch)
+  const budget = randomUUID()
+  await t.admin.query(
+    `INSERT INTO billing.budget(id,kind,subject,unit,period,maximum)
+     VALUES($1,'person',$2,'cents','lifetime',100)`,
+    [budget, randomUUID()],
+  )
+  const textOrder = async (review: boolean) => {
+    const id = randomUUID()
+    assert.equal(
+      await run('billing.connect_order_open($1,$2,$3,$4,$5,$6)', [id, org, 'text', 'text', 5, at]),
+      'ok',
+    )
+    await t.admin.query(
+      `UPDATE billing.connect_order SET text_intent=jsonb_build_object('note',id,'language','de') WHERE id=$1`,
+      [id],
+    )
+    await t.admin.query(
+      `INSERT INTO app.provider_usage(id,kind,maximum_cents,created_at)
+      VALUES($1,'connect',5,$2)`,
+      [id, at],
+    )
+    assert.equal(
+      await run("billing.hold_counter(b,'lifetime',5) FROM billing.budget b WHERE id=$1", [budget]),
+      true,
+    )
+    await t.admin.query(
+      `INSERT INTO jobs.company_brief(id,workspace_id,organization_id,customer_id,actor,automatic,
+      source,review_id,created_at,maximum_cents,price_version,holds)
+      SELECT $1,id,organization_id,customer_id,$2,false,$3,$4,$5,5,2,$6::jsonb FROM app.workspace WHERE id=$7`,
+      [
+        id,
+        owner.subject,
+        review ? 'review' : 'document',
+        review ? randomUUID() : null,
+        at,
+        JSON.stringify([{ budget, window: 'lifetime' }]),
+        t.fixture.a,
+      ],
+    )
+    return id
+  }
+  const age = (id: string, days: number) =>
+    t.admin.query(
+      'UPDATE billing.connect_order SET accepted_at=billing.now_ms()-$2::int*86400000 WHERE id=$1',
+      [id, days],
+    )
+  const contact = (days: number) =>
+    t.admin.query(
+      'UPDATE billing.connect_local SET status_at=billing.now_ms()-$2::int*86400000 WHERE grant_id=$1',
+      [gid, days],
+    )
+  const finish = async (id: string) => {
+    await worker(null, 'jobs.close_company_briefs()')
+    return run(
+      `jsonb_build_array(o.state,o.charged,b.result,b.settled_at IS NOT NULL,u.cost_cents)
+       FROM billing.connect_order o JOIN jobs.company_brief b USING(id) JOIN app.provider_usage u USING(id)
+       WHERE o.id=$1`,
+      [id],
+    )
+  }
+  const open = ['open', null, null, false, null]
+  const closed = ['unresolved', 0, 'failed', true, 0]
+  const silent = await textOrder(false)
+  await age(silent, 9)
+  await contact(0)
+  assert.deepEqual(await finish(silent), open, 'an old order on a known link still needs its receipt')
+  await contact(9)
+  assert.deepEqual(await finish(silent), closed)
+  await contact(0)
+  const revoked = await textOrder(false)
+  await age(revoked, 7)
+  const erased = await textOrder(false)
+  const gone = await textOrder(true)
+  await t.admin.query(
+    `INSERT INTO app.erasure(digest,erased_at)
+    VALUES(encode(sha256(convert_to('document:'||$1::text||':'||$2::text,'UTF8')),'hex'),$3)`,
+    [t.fixture.a, erased, at],
+  )
+  const counts = () =>
+    run('jsonb_build_array(reserved,consumed) FROM billing.counter WHERE budget=$1', [budget])
+  assert.deepEqual(await counts(), [15, 0])
   await t.admin.query(`UPDATE billing.connect_grant SET revoked_at=$2,ended='payer' WHERE id=$1`, [
     gid,
     at,
   ])
   assert.equal(await order(randomUUID(), 1), 'link')
+  assert.deepEqual(await finish(revoked), open)
+  await age(revoked, 9)
+  assert.deepEqual(await finish(revoked), closed)
+  assert.deepEqual(await finish(revoked), closed)
+  assert.deepEqual(await counts(), [10, 0])
+  // An ended link can still settle at the ten-minute handoff.
+  const due = () => worker<{ id: string }[]>(null, 'billing.connect_orders_due()')
+  assert.equal(
+    (await due()).some((o) => o.id === erased),
+    false,
+  )
+  await t.admin.query(
+    `UPDATE billing.connect_order SET accepted_at=billing.now_ms()-600000 WHERE source='text' AND state='open'`,
+  )
+  assert.ok((await due()).some((o) => o.id === erased))
+  for (const id of [erased, gone]) {
+    const save = 'jobs.save_connect_text($1,$2)'
+    const data = [id, JSON.stringify(id === erased ? ['Description'] : 'Reply')]
+    const saved = await Promise.all([app(null, save, data), worker(null, save, data)])
+    assert.deepEqual(saved.sort(), ['failed', null])
+    const close = "jobs.settle_connect_text($1,$2,3,'complete')"
+    const receipt = [id, randomUUID()]
+    const both = await Promise.all([app(null, close, receipt), worker(null, close, receipt)])
+    assert.deepEqual(both.sort(), [false, true])
+    assert.deepEqual(
+      await run(
+        `jsonb_build_array(b.result,b.charged_cents,u.cost_cents,o.state,o.charged,o.text_intent)
+      FROM jobs.company_brief b JOIN app.provider_usage u USING(id) JOIN billing.connect_order o USING(id)
+      WHERE b.id=$1`,
+        [id],
+      ),
+      ['failed', 3, 3, 'complete', 3, null],
+    )
+  }
+  assert.deepEqual(await counts(), [0, 6])
+  const info = await t.app.read(owner, (tx) => organizations.info(tx, org))
+  assert.ok(info)
+  const report = await organizationService(t.app, randomBytes(32)).spending(
+    { ...owner, expectedAccess: info.accessRevision },
+    org,
+    { zone: 'Europe/Berlin' },
+  )
+  const tool = (name: string) => report.tools.find((entry) => entry.tool === name)
+  assert.partialDeepStrictEqual(tool('companyBrief'), { jobs: 3, cents: 3, usd: '0' })
+  assert.partialDeepStrictEqual(tool('reviewAnswer'), { jobs: 1, cents: 3, usd: '0' })
+  assert.equal(report.totals.cents, 6)
+  assert.equal(await run('EXISTS(SELECT FROM data.document WHERE id=$1)', [erased]), false)
   assert.equal(await kept('show'), false, 'ended without an agreement')
   await right(1, 0, true, true)
   assert.deepEqual(
@@ -125,6 +255,7 @@ await test('Installation: shares per organization, data rights and source', asyn
   assert.deepEqual(rows, [{ secrets: 1 }], 'only the current private key remains')
 
   // The local side of an old pairing, created the way of the former mode connect-local.
+  const restored = await textOrder(false)
   const old = randomUUID()
   await t.admin.query('ALTER TABLE billing.connect_grant DISABLE TRIGGER USER')
   await t.admin.query(
@@ -132,8 +263,22 @@ await test('Installation: shares per organization, data rights and source', asyn
     SELECT $1,'local',m.organization_id,m.user_id,m.incarnation,$2,gen_random_uuid(),$3,2,500,$4::bigint,$4::bigint+86400000,$4::bigint+1 FROM app.membership m WHERE organization_id=$5 AND user_id=$6`,
     [old, t.epoch, key('old').keyHash, at - 3 * 86400000, org, owner.subject],
   )
+  // The backup contains an open order from the previous epoch.
+  await t.admin.query('UPDATE billing.connect_grant SET epoch=gen_random_uuid() WHERE id=$1', [gid])
   await t.admin.query('ALTER TABLE billing.connect_grant ENABLE TRIGGER USER')
   await store(old, 'new')
+  await worker(null, 'jobs.close_company_briefs()')
+  await worker(null, 'jobs.close_company_briefs()')
+  assert.deepEqual(await counts(), [0, 6])
+  assert.deepEqual(
+    await run(
+      `jsonb_build_array(b.result,b.settled_at IS NOT NULL,o.state,o.charged,o.text_intent)
+    FROM jobs.company_brief b JOIN billing.connect_order o USING(id) WHERE o.id=$1`,
+      [restored],
+    ),
+    ['failed', true, 'unresolved', 0, null],
+  )
+  assert.equal(await order(randomUUID(), 1), 'ok')
   const links = await t.admin.query(
     'SELECT id,term,organization_id AS org FROM billing.connect_grant WHERE revoked_at IS NULL',
   )

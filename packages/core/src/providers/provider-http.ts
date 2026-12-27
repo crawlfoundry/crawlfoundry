@@ -2,6 +2,7 @@ import { lookup } from 'node:dns/promises'
 import type { IncomingMessage } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import type { RequestOptions } from 'node:https'
+import type { GoogleReason } from '@crawlfoundry/contracts/provider-settings'
 import type { SourceFailure } from '@crawlfoundry/contracts/sources'
 import { ProviderError } from '../fault.ts'
 import { isIP, BlockList } from 'node:net'
@@ -10,11 +11,12 @@ const { AllowedOrigin, publicAddress } = outboundPolicy({ isIP, BlockList })
 
 export type ProviderRequest = {
   url: string
+  signal?: AbortSignal | undefined
   html?: boolean
   onRedirect?: (target: string) => void
   headers?: Record<string, string>
   body?: string
-  method?: 'GET' | 'POST' | 'DELETE'
+  method?: 'GET' | 'POST' | 'DELETE' | 'PATCH'
 }
 export type Transport = (request: ProviderRequest) => Promise<string>
 export function transportFor(authorize?: () => Promise<boolean>, timeout = 10000) {
@@ -40,7 +42,62 @@ export async function result<T>(
   }
 }
 
+export class SignInError extends ProviderError {
+  readonly reason: GoogleReason
+  constructor(reason: GoogleReason) {
+    super(
+      reason === 'invalid_client' || reason === 'redirect_mismatch'
+        ? 'setup'
+        : reason === 'unavailable'
+          ? 'unavailable'
+          : 'access',
+    )
+    this.reason = reason
+  }
+}
+export function mentionsTester(detail: string) {
+  return /test user|tester|testing|developer.approved|not_tester/i.test(detail)
+}
+export function authorizationError(error: unknown, detail: unknown) {
+  // Google answers this for a client that was removed or blocked in its console.
+  if (error === 'deleted_client' || error === 'disabled_client') return 'invalid_client' as const
+  if (
+    error === 'not_tester' ||
+    (error === 'access_denied' && typeof detail === 'string' && mentionsTester(detail))
+  )
+    return 'not_tester' as const
+  if (
+    error === 'invalid_grant' &&
+    typeof detail === 'string' &&
+    /(?:another|different|other) client/i.test(detail)
+  )
+    return 'unauthorized_client' as const
+  return (
+    [
+      'invalid_client',
+      'unauthorized_client',
+      'invalid_grant',
+      'redirect_uri_mismatch',
+      'access_denied',
+      'invalid_scope',
+    ] as const
+  ).find((code) => code === error)
+}
+
+function oauthCode(raw?: string) {
+  try {
+    const { error, error_description: detail } = JSON.parse(raw ?? '') as {
+      error?: unknown
+      error_description?: unknown
+    }
+    return authorizationError(error, detail)
+  } catch {
+    return undefined
+  }
+}
+
 export class ProviderResponse extends ProviderError {
+  readonly oauth: ReturnType<typeof oauthCode>
   readonly status: number
   // Only known kinds. undefined also means that the answer could not be read.
   readonly kind: 'invalid_request_error' | 'card_error' | 'idempotency_error' | undefined
@@ -62,7 +119,8 @@ export class ProviderResponse extends ProviderError {
     this.status = status
     this.kind = kindOf(reply)
     this.diagnostic = diagnostic(reply)
-    this.clientRefused = /"error"\s*:\s*"(?:invalid|unauthorized)_client"/.test(reply ?? '')
+    this.oauth = oauthCode(reply)
+    this.clientRefused = this.oauth === 'invalid_client' || this.oauth === 'unauthorized_client'
   }
 }
 
@@ -258,11 +316,12 @@ export function providerHttp(
       throw new ProviderError('setup')
     return rows[0].address
   }
-  return async ({ url, headers, body, method, html, onRedirect }) => {
+  return async ({ url, headers, body, method, html, onRedirect, signal: stop }) => {
     const address = new URL(url)
-    const signal = !deadline
-      ? AbortSignal.timeout(timeout)
-      : AbortSignal.any([deadline, AbortSignal.timeout(timeout)])
+    const limits = [AbortSignal.timeout(timeout)]
+    if (deadline) limits.push(deadline)
+    if (stop) limits.push(stop)
+    const signal = AbortSignal.any(limits)
     signal.throwIfAborted()
     if (address.username || address.password || address.hash) throw new ProviderError('setup')
     const options: RequestOptions = {

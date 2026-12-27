@@ -5,7 +5,18 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { sql } from 'drizzle-orm'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { DocumentId, SaveDocument } from '@crawlfoundry/contracts/documents'
-import { digest, issueReader, marketCatalogue, marketEvidence, storeDocument } from '@crawlfoundry/core'
+import { periodLabel, reportText, reportTitle } from '@crawlfoundry/contracts/shared-reports'
+import {
+  digest,
+  issueReader,
+  marketCatalogue,
+  marketEvidence,
+  reportDelivery,
+  reportLinks,
+  sharedReports,
+  storeDocument,
+} from '@crawlfoundry/core'
+import { listScopes, organizations } from '@crawlfoundry/database'
 import { domainProfileService } from '@crawlfoundry/core/domain-profile'
 import { setup } from '../setup.ts'
 import { marketReceipt } from './market-channel-fixture.ts'
@@ -206,7 +217,7 @@ await test('supplier evidence is checked for each market channel, source, grant 
     },
   )
   await suite.test(
-    'a release for the customer cannot open an anonymous frozen copy or authorize CSV',
+    'only a new customer link or assigned recipient can use the report agreement',
     async () => {
       const body = {
         kind: 'report',
@@ -238,17 +249,198 @@ await test('supplier evidence is checked for each market channel, source, grant 
     FROM data.document d WHERE d.workspace_id=$6 AND d.id=$7`,
         [link, org, digest(link), Date.now(), t.epoch, a, report.id],
       )
-      const frozen = () =>
+      const frozen = (key = link) =>
         t.app.read(
           owner,
           async (tx) =>
-            (await tx.execute(sql`SELECT app.public_report_lookup(${link}) AS content`)).rows[0]
-              ?.content,
+            (await tx.execute(sql`SELECT app.public_report_lookup(${key}) AS content`)).rows[0]?.content,
         )
       assert.equal((await download()).allowed, true)
       assert.equal(await frozen(), null)
-      await contract('report', customerA)
+      const { reader } = t.fixture
+      await t.admin.query(
+        "UPDATE app.membership SET level='customer',billing=false WHERE user_id=$1 AND organization_id=$2",
+        [reader.subject, org],
+      )
+      const [scope] = await t.app.read(owner, (tx) => listScopes(tx, a))
+      const manager = { ...owner, expectedAccess: scope!.stamp }
+      const standard = reportText('en')('rpDefaultIntro', { domain: scope!.domain })
+      const search = { ...body.sections[0], chapter: 'search', text: 'Search', heading: 'Search' }
+      const saveText = (intro: string, section: object, day = date) =>
+        storeDocument(
+          t.app,
+          manager,
+          a,
+          SaveDocument.parse({
+            id: randomUUID(),
+            title: 'Search',
+            version: null,
+            maximumCents: 0,
+            body: {
+              ...body,
+              period: { from: day, to: day },
+              intro,
+              generatedText: true,
+              sections: [{ ...section, date: day }],
+            },
+          }),
+        )
+      const own = { heading: 'Notes', source: 'Own text', text: '42 links' }
+      const create = (id: DocumentId) =>
+        reportLinks.createLink(t.app, manager, a, id, { expiry: '30d', confirmed: true })
+      const free = await saveText('42 links', own, '2026-01-01')
+      assert.ok(await frozen((await create(free.id)).id))
+      const prose = [
+        await saveText('42 links', search),
+        await saveText(standard, { ...search, text: '42 links' }),
+        await saveText(standard, own),
+      ]
+      for (const item of prose) await assert.rejects(create(item.id), { code: 'not_shared' })
+      const issue = () =>
+        reportLinks.createLink(t.app, manager, a, report.id, { expiry: '30d', confirmed: true })
+      await assert.rejects(issue(), { code: 'not_shared' })
+      const textPermission = await contract('report', customerA)
+      const customerLinks: string[] = []
+      for (const item of prose) {
+        const { id } = await create(item.id)
+        assert.ok(await frozen(id))
+        await t.admin.query(
+          'UPDATE app.public_report_link SET issued_to=NULL,issued_revision=NULL WHERE id=$1',
+          [id],
+        )
+        assert.equal(await frozen(id), null)
+        customerLinks.push((await create(item.id)).id)
+      }
+      const notes = prose.at(-1)!
+      const { version, siteRevision } = await sharedReports.state(t.app, manager, a, notes.id)
+      await sharedReports.change(t.app, manager, a, {
+        id: notes.id,
+        version,
+        siteRevision,
+        action: 'release',
+        confirmed: true,
+      })
+      const membership = await t.app.read(reader, (tx) => organizations.info(tx, org))
+      assert.ok(membership)
+      const customer = { ...reader, expectedAccess: membership.accessRevision }
+      const [entry] = (await sharedReports.list(t.app, customer, org, 1)).items
+      assert.ok(entry)
+      const signedIn = await sharedReports.detail(t.app, customer, org, entry.key)
+      assert.equal(signedIn.sections[0]?.text, own.text)
+      for (const id of customerLinks) assert.ok(await frozen(id))
+      await revoke(textPermission)
+      for (const id of customerLinks) assert.equal(await frozen(id), null)
+      const edited = prose[1]!
+      const state = await sharedReports.state(t.app, manager, a, edited.id)
+      assert.equal(state.eligible, true)
+      assert.equal(state.restricted, true)
+      await sharedReports.change(t.app, manager, a, {
+        id: edited.id,
+        version: state.version,
+        siteRevision: state.siteRevision,
+        action: 'release',
+        confirmed: true,
+      })
+      assert.equal((await sharedReports.list(t.app, customer, org, 1)).items.length, 1)
+      const permission = await contract('report', customerA)
       assert.equal(await frozen(), null)
+      const issued = await issue()
+      assert.ok(await frozen(issued.id))
+      await t.admin.query(
+        `INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+         VALUES('smtp.test',587,'starttls','reports@studio.example',1,$1)`,
+        [Date.now()],
+      )
+      const send = (...recipients: string[]) =>
+        reportDelivery.send(t.app, manager, 'https://app.example', a, report.id, {
+          recipients,
+          expiry: '30d',
+          confirmed: true,
+        })
+      const links = async () =>
+        (
+          await t.admin.query<{ id: string }>(
+            'SELECT id FROM app.public_report_link WHERE workspace_id=$1 AND document_id=$2 ORDER BY id',
+            [a, report.id],
+          )
+        ).rows
+      const before = await links()
+      await assert.rejects(send('other@demo.example'), {
+        code: 'not_shared',
+        details: { reason: 'report_private' },
+      })
+      const history = await reportDelivery.deliveries(t.app, manager, a, report.id)
+      assert.equal(history.items.length, 1)
+      assert.partialDeepStrictEqual(history.items[0], {
+        state: 'failed',
+        failure: 'not_shared',
+        linkId: null,
+        recipients: [{ address: 'other@demo.example' }],
+      })
+      await assert.rejects(send('reader@demo.example', 'other@demo.example'), { code: 'not_shared' })
+      assert.deepEqual(await links(), before)
+      assert.equal((await t.admin.query('SELECT FROM app.mail_outbox')).rowCount, 0)
+      const sent = await send('reader@demo.example')
+      assert.equal(sent.queued, 1)
+      assert.ok(await frozen(sent.link.id))
+      // Only the note needs the agreement. The same report without it stays public.
+      const searchOnly = await saveText(standard, {
+        ...search,
+        heading: reportText('en')('rpHeadSearch'),
+        source: 'Google Search Console · ' + periodLabel(body.period, 'en'),
+        text: reportText('en')('rpSearchNext'),
+        metrics: [
+          { label: 'Clicks', value: '0' },
+          { label: 'Impressions', value: '0' },
+        ],
+      })
+      await t.admin.query(
+        "UPDATE data.document SET title=$3,body=body-'generatedText' WHERE workspace_id=$1 AND id=$2",
+        [a, searchOnly.id, reportTitle('en', 'seo', body.period)],
+      )
+      const plain = await create(searchOnly.id)
+      const withNote = (recipient: string) =>
+        reportDelivery.send(t.app, manager, 'https://app.example', a, searchOnly.id, {
+          recipients: [recipient],
+          note: '42 links',
+          expiry: '30d',
+          confirmed: true,
+        })
+      await assert.rejects(withNote('other@demo.example'), { code: 'not_shared' })
+      const noted = await withNote('reader@demo.example')
+      assert.ok(await frozen(noted.link.id))
+      const later = (recipients: string[]) =>
+        reportDelivery.deliver(t.app, manager, 'https://app.example', a, report.id, {
+          recipients,
+          expiry: '30d',
+          confirmed: true,
+          at: Date.now() + 600000,
+        })
+      assert.equal((await later(['reader@demo.example'])).state, 'planned')
+      await assert.rejects(later(['other@demo.example']), { code: 'not_shared' })
+      await t.admin.query(
+        'DELETE FROM app.assignment WHERE user_id=$1 AND organization_id=$2 AND target=$3',
+        [reader.subject, org, a],
+      )
+      assert.equal(await frozen(sent.link.id), null)
+      assert.equal(await frozen(noted.link.id), null)
+      assert.ok(await frozen(plain.id))
+      assert.ok(await frozen(issued.id))
+      // Returning to the original customer cannot reactivate a former assignment.
+      await t.admin.query('UPDATE app.workspace SET access_revision=access_revision+1 WHERE id=$1', [a])
+      assert.equal(await frozen(issued.id), null)
+      const [current] = await t.app.read(owner, (tx) => listScopes(tx, a))
+      const replacement = await reportLinks.createLink(
+        t.app,
+        { ...owner, expectedAccess: current!.stamp },
+        a,
+        report.id,
+        { expiry: '30d', confirmed: true },
+      )
+      assert.ok(await frozen(replacement.id))
+      await revoke(permission)
+      assert.equal(await frozen(replacement.id), null)
+      assert.equal(await frozen(issued.id), null)
       assert.equal((await exported()).allowed, true)
       const id = await contract('export', customerA)
       assert.equal((await download()).allowed, true)

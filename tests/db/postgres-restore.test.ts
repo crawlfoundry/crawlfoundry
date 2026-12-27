@@ -164,6 +164,8 @@ await test('pg_restore preserves data and grants across clusters', { skip }, asy
   assert.deepEqual(isolated.rows, [])
   const epoch = await restore(to.db.urls.migrate, policy)
   assert.notEqual(epoch, from.db.epoch)
+  const history = 'SELECT id,applied_at FROM cf_schema.change ORDER BY id'
+  assert.deepEqual((await to.client.query(history)).rows, (await from.client.query(history)).rows)
   assert.deepEqual((await to.client.query('SELECT epoch,paused FROM app.installation')).rows, [
     { epoch, paused: true },
   ])

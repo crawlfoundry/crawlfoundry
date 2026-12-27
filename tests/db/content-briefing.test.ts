@@ -4,7 +4,14 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import type { Missing } from '@crawlfoundry/contracts/agent/common'
-import { briefMarkdown, createBrief, digest, prepareBrief, readBrief } from '@crawlfoundry/core'
+import {
+  briefMarkdown,
+  createBrief,
+  digest,
+  prepareBrief,
+  readBrief,
+  writingPlan,
+} from '@crawlfoundry/core'
 import { agentServer, without } from '../agent.ts'
 import { setup } from '../setup.ts'
 import { gardenAudit, origin, pages, report, searchSource } from './content-fixture.ts'
@@ -73,6 +80,9 @@ await test('a briefing for a keyword nobody saved', async (suite) => {
   await suite.test('takes the volume from the list of a competitor', async () => {
     const { body } = await prepareBrief(db, owner, site, { keyword: phrase })
     assert.partialDeepStrictEqual(body.volume, { value: 14800, source: 'domain_list', purchased: true })
+    const plan = await writingPlan(db, owner, site, { keyword: phrase })
+    assert.deepEqual(plan.volume, body.volume)
+    assert.equal(plan.intent, null)
     assert.ok(!body.open.includes('fetch_metrics'))
     assert.ok(body.missing.some(({ part, reason }) => part === 'intent' && reason === 'not_delivered'))
     const unknown = await prepareBrief(db, owner, site, { keyword: 'unbekannter Begriff' })

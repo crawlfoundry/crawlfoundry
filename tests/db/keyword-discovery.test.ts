@@ -478,6 +478,31 @@ await test('topics, saving, export and live suggestions', async () => {
   assert.ok(outcomes.includes('rate_limited'))
 })
 
+await test('switching off before dispatch keeps research local and blocks live lookups', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { owner, a } = t.fixture
+  const query = { phrase: 'Garten', market: 'DE', language: 'de' }
+  const run = await w.discovery.create(owner, a, {
+    seeds: [query.phrase],
+    market: 'DE',
+    language: 'de',
+    groups: ['base'],
+  })
+  await t.admin.query('UPDATE app.autocomplete_pace SET enabled=false')
+  await w.drain()
+  const finished = await w.discovery.get(owner, a, run.number)
+  assert.equal(finished.sources.find((s) => s.source === 'autocomplete')?.issue, 'not_configured')
+  await assert.rejects(w.discovery.live(owner, a, query), { code: 'not_configured' })
+  const local = await w.start()
+  assert.equal(local.sources.find((s) => s.source === 'autocomplete')?.issue, 'not_configured')
+  assert.deepEqual(w.google, [])
+  assert.equal(w.posts(), 0)
+  await t.admin.query('UPDATE app.autocomplete_pace SET enabled=true')
+  assert.equal((await w.discovery.live(owner, a, query)).cached, false)
+  assert.deepEqual(w.google, ['Garten'])
+})
+
 await test('detail, question filter, competitor price, receipt and purchase preference', async () => {
   await using t = await setup()
   await using w = await world(t, { domainRows: 1000 })

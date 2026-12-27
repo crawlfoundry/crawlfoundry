@@ -94,20 +94,24 @@ function AccountDialog({ email, close }: { email: string; close: () => void }) {
           const plan = plans[org.organizationId]
           if (!plan || !result.organizations?.includes(org.organizationId)) continue
           if (plan === gone) {
-            const closed = await closureApi.change(session, org, {
-              action: 'delete',
-              kind: 'organization',
-              target: org.organizationId,
-              confirm: org.name,
-              password,
-            })
+            const closed = await feed.own(() =>
+              closureApi.change(session, org, {
+                action: 'delete',
+                kind: 'organization',
+                target: org.organizationId,
+                confirm: org.name,
+                password,
+              }),
+            )
             if (!closed.ok) return t(issueLabel(closed.issue))
           } else
-            await orgApi(session, org).change({
-              action: 'transferOwner',
-              userId: plan,
-              confirmed: true,
-            })
+            await feed.own(() =>
+              orgApi(session, org).change({
+                action: 'transferOwner',
+                userId: plan,
+                confirmed: true,
+              }),
+            )
           settled = org.name
         }
         result = await closureApi.account(session, command)
@@ -378,9 +382,9 @@ export function SignIn({
       shell={shell}
       place={place}
       go={go}
-      success={(first) => {
+      success={(next) => {
         sessionStorage.setItem(entered, '1')
-        arrived(first)
+        arrived(next)
         feed.restart()
       }}
     />

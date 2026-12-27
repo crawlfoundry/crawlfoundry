@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { z } from 'zod'
+import { MailSettingsInput } from '@crawlfoundry/contracts/mail'
 import { RankingAccess } from '@crawlfoundry/contracts/supplier-contract'
 import { AllowedOrigin } from '../connect-profile.ts'
 import { digest } from '../digest.ts'
@@ -20,6 +21,14 @@ export const RelaySettings = z.strictObject({
   eurPerUsd: directSettings.shape.eurPerUsd.refine((rate) => /^\d{1,2}(?:\.\d{1,5})?$/.test(rate)),
   // The exchange rate is checked by hand. Without a fresh one nothing is sold.
   rateValidUntil: z.iso.date(),
+  mail: MailSettingsInput.omit({ version: true })
+    .extend({
+      username: MailSettingsInput.shape.username.unwrap(),
+      password: MailSettingsInput.shape.password.unwrap(),
+      origin: AllowedOrigin,
+    })
+    .refine(({ sender }) => !/(?:@|\.)get-crawlfoundry\.com$/i.test(sender))
+    .optional(),
   seranking: RankingAccess.optional(),
   dataforseo: directSettings.pick({ login: true, password: true }),
   openrouter: z.strictObject({ apiKey: z.string().min(16).max(512) }).nullable(),

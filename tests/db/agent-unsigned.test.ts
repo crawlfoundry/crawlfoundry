@@ -15,6 +15,7 @@ type Routine = { name: string; args: string[]; types: string[]; program: boolean
 const programs = [
   'agent_(offer|order|buyer|purchase|budget|shares)|lock_approval|grant_mandate|newest_mandate',
   'connection_owner|current_connection|buying_connection|grant_marker|person_or_grant|acts_in',
+  'catalog_reader',
 ].join('|')
 const buyers = 'lock_purchase|lock_buyer|canBuy|session_digest|check_member'
 const routines = `SELECT n.nspname||'.'||p.proname AS name,p.prosrc ~ '${programs}' AS program,
@@ -29,6 +30,7 @@ const quiet = [
   ...['app.connection_websites', 'app.current_connection', 'app.identity', 'app.sites'],
   'app.open_connection',
   ...[
+    'app.catalog_reader',
     'app.grant_allows',
     'app.grant_opens_team',
     'app.may_manage',

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
-import { AreaScheduleResult } from '@crawlfoundry/contracts/documents'
+import { AreaRunReport, AreaScheduleResult } from '@crawlfoundry/contracts/documents'
 import { areaFixture } from '../area-fixture.ts'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
@@ -110,9 +110,33 @@ await test('a local measurement is complete only with its result on the map', as
   await page.getByRole('alert').waitFor({ state: 'detached' })
   const id = randomUUID()
   const title = 'Mettmann'
-  await ok(await owner.call('documents/save', { id, version: null, maximumCents: 0, title, body }))
-  await finish('ready', [id])
-  await announce(admin, site.fixture.a)
+  // The final report arrives while the grid still shows the run in progress.
+  const release = Promise.withResolvers<void>()
+  const grid = '**/documents/area-now'
+  await page.route(grid, async (route) => {
+    await release.promise
+    await route.fallback()
+  })
+  try {
+    await ok(await owner.call('documents/save', { id, version: null, maximumCents: 0, title, body }))
+    const report = page.waitForResponse(
+      async (response) =>
+        response.url().endsWith('/businesses/runs/' + item.id) &&
+        response.ok() &&
+        AreaRunReport.parse(await response.json()).state === 'ready',
+    )
+    await finish('ready', [id])
+    await announce(admin, site.fixture.a)
+    await report
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    )
+    await run.getByText('Messung läuft').waitFor()
+    assert.equal(await page.getByText(/^Messung fertig\./).count(), 0)
+  } finally {
+    release.resolve()
+    await page.unroute(grid)
+  }
   await row.getByText('6/8').waitFor()
   await page.getByText(/^Messung fertig\./).waitFor()
   assert.equal(await page.getByRole('alert').count(), 0)

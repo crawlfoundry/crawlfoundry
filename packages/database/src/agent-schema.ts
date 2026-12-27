@@ -1,3 +1,4 @@
+import { AgentStartReason } from '@crawlfoundry/contracts/reasons'
 import { sql } from 'drizzle-orm'
 import {
   uuid,
@@ -79,6 +80,7 @@ export const agents = app
       pace: text().notNull(),
       state: text().notNull(),
       pausedBy: text('paused_by'),
+      budgetPauseUntil: millis('budget_pause_until'),
       budgetCents: integer('budget_cents').notNull(),
       modelPolicy: text('model_policy').notNull().default('auto'),
       fixedProvider: text('fixed_provider'),
@@ -258,6 +260,8 @@ export const agentRuns = jobs
       // The confirmed company state this run read (company_profile.sql).
       companyVersion: integer('company_version'),
       companyStamp: text('company_stamp'),
+      proofHash: text('proof_hash'),
+      proofGeneration: integer('proof_generation'),
     },
     (t) => [
       unique('agent_run_request').on(t.workspaceId, t.request),
@@ -280,6 +284,10 @@ export const agentRuns = jobs
         sql`${t.maximumCents} between 0 and 1000000 and (${t.chargedCents} is null or ${t.chargedCents} between 0 and ${t.maximumCents}) and (${t.priceVersion} is null or ${t.priceVersion}>0) and (${t.maximumCents}=0 or ${t.priceVersion} is not null) and ${t.tokensIn}>=0 and ${t.tokensOut}>=0`,
       ),
       check('agent_run_grant', grantBound(t.grantId, t.grantClient, t.grantKind)),
+      check(
+        'agent_run_proof',
+        sql`(${t.proofHash} is null and ${t.proofGeneration} is null) or (${t.proofHash} is not null and ${t.proofHash} ~ '^[0-9a-f]{64}$' and ${t.proofGeneration} is not null and ${t.proofGeneration}>0)`,
+      ),
     ],
   )
   .enableRLS()
@@ -325,8 +333,16 @@ export const taskWakes = jobs
       runId: uuid('run_id').references(() => agentRuns.id),
       takenAt: millis('taken_at'),
       finishedAt: millis('finished_at'),
+      startReason: text('start_reason').$type<AgentStartReason>(),
     },
     (t) => [
+      check(
+        'task_wake_start_reason',
+        sql`${t.startReason} in (${sql.join(
+          AgentStartReason.options.map((reason) => sql.raw(`'${reason}'`)),
+          sql.raw(', '),
+        )})`,
+      ),
       foreignKey({
         name: 'task_wake_package',
         columns: [t.workspaceId, t.packageId],
@@ -605,7 +621,7 @@ export const agentModelSelections = app
       organizationId: organization().primaryKey(),
       // Null follows every offered model.
       models: text().array(),
-      // Those of them somebody chose although their operators store input.
+      // Those somebody chose although their operators store input.
       stored: text()
         .array()
         .notNull()
@@ -617,7 +633,7 @@ export const agentModelSelections = app
     (t) => [
       check(
         'agent_model_selection_bound',
-        sql`cardinality(${t.models}) between 1 and 20 and ${t.stored}<@coalesce(${t.models},'{}'::text[]) and cardinality(${t.stored})<=20 and ${t.revision}>0`,
+        sql`cardinality(${t.models}) between 1 and 20 and (${t.models} is null or ${t.stored}<@${t.models}) and cardinality(${t.stored})<=20 and ${t.revision}>0`,
       ),
     ],
   )

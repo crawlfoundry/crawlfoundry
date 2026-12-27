@@ -48,18 +48,26 @@ export function useRankings() {
 export type Rankings = ReturnType<typeof useRankings>
 
 const read = { retry: false, placeholderData: keepPreviousData } as const
-export function useSummary(r: Rankings) {
+export function useSummary(r: Rankings, device = r.device, enabled = true) {
+  const filter = { ...r.filter, device }
   return useQuery({
-    queryKey: [...r.scope, 'summary', r.period, r.filter],
-    queryFn: ({ signal }) => r.api.summary({ period: r.period, filter: r.filter }, signal),
-    ...read,
+    queryKey: [...r.scope, 'summary', device, r.period] as const,
+    queryFn: ({ signal }) => r.api.summary({ period: r.period, filter }, signal),
+    enabled,
+    retry: false,
+    placeholderData: (data, prior) => {
+      const key = prior?.queryKey
+      return key && r.scope.every((part, i) => key[i] === part) && key[r.scope.length + 1] === device
+        ? data
+        : undefined
+    },
   })
 }
 export function useTimeline(r: Rankings, previous = false) {
   const period = previous ? r.previous : r.period
   return useQuery({
-    queryKey: [...r.scope, 'timeline', period, r.filter],
-    queryFn: ({ signal }) => r.api.timeline({ period, filter: r.filter }, signal),
+    queryKey: [...r.scope, 'timeline', period, r.filter, r.period.to],
+    queryFn: ({ signal }) => r.api.timeline({ period, filter: r.filter, weightAt: r.period.to }, signal),
     enabled: !previous || r.compare,
     ...read,
   })

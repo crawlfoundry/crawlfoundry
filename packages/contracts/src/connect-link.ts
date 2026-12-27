@@ -1,6 +1,12 @@
 // The lasting link between one installation and the paying organization in the
 // Cloud. The one-day pairings of connect.ts stay readable as history.
 import { z } from 'zod'
+import {
+  ConnectAgentCall,
+  ConnectAgentProfile,
+  ConnectAgentReceipt,
+  ConnectAgentReply,
+} from './connect.ts'
 import { CreditTariff } from './supplier-contract.ts'
 
 const id = z.uuid().toLowerCase()
@@ -120,12 +126,40 @@ const operation = id
 // One order of AI answers covers a whole run: every question, model and repetition.
 export const maxParts = 2000
 const part = z.int().min(1).max(maxParts)
+export const AgentAnswer = ConnectAgentReply.options[2].shape.turn
+  .unwrap()
+  .shape.reply.unwrap()
+  .extend({ spentCents: z.int().min(0).max(500) })
+
+// 1 report, 2 audit, 3 job, 4 operator, 5 low balance. No access or delivery links.
+export const ConnectMail = z.strictObject({
+  action: z.literal('mail'),
+  event: id,
+  lastAttempt: z.literal(true).optional(),
+  template: z.literal([1, 2, 3, 4, 5]),
+  language: z.enum(['de', 'en']),
+})
+export type ConnectMail = z.infer<typeof ConnectMail>
+export const ConnectMailReply = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('sent') }),
+  z.strictObject({ state: z.literal('pending') }),
+  z.strictObject({
+    state: z.literal('refused'),
+    reason: z.enum(['mail_unavailable', 'forbidden', 'limit_reached', 'rejected']),
+  }),
+])
+export type ConnectMailReply = z.infer<typeof ConnectMailReply>
+
 export const LinkCall = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('status'), confirmedEpoch: z.boolean().optional() }),
   // Its own call, because neither side accepts a field it does not know. A relay
   // from before answers 400, an installation from before never asks.
   z.strictObject({ action: z.literal('uses') }),
   z.strictObject({ action: z.literal('ranking') }),
+  z.strictObject({ action: z.literal('agent-models') }),
+  ConnectAgentCall.options[1], // agent-turn
+  z.strictObject({ action: z.literal('mail-ready') }),
+  ConnectMail,
   z.strictObject({ action: z.literal('rotate'), publicKey }),
   z.strictObject({ action: z.literal('leave') }),
   z.strictObject({ action: z.literal('price'), usd: z.array(usd).min(1).max(50) }),
@@ -134,6 +168,7 @@ export const LinkCall = z.discriminatedUnion('action', [
     operation,
     product,
     supplier: supplier.or(z.literal('seranking')),
+    agent: ConnectAgentProfile.optional(),
     credits: z.int().positive().max(5000000).optional(),
     usd,
     maximumCents: cents,
@@ -253,6 +288,7 @@ export const CloseReply = z.discriminatedUnion('state', [
     state: z.enum(['completed', 'failed', 'unresolved']),
     chargedCents: z.int().nonnegative(),
     saleId: id,
+    agent: ConnectAgentReceipt.optional(),
   }),
   z.strictObject({ state: z.literal('pending') }),
   refused,

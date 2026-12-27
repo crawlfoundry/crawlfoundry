@@ -694,6 +694,97 @@
       "when": 1798287350459,
       "tag": "0098_connection_reach",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1798287350460,
+      "tag": "0099_github_projects",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1798287350461,
+      "tag": "0100_own_agent_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1798287350462,
+      "tag": "0101_oauth_setup",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1798287350463,
+      "tag": "0102_provider_model_list",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1798287350464,
+      "tag": "0103_google_sources",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1798287350465,
+      "tag": "0104_agent_model_consent",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1798287350466,
+      "tag": "0105_agent_start_reason",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1798287350467,
+      "tag": "0106_backup_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1798287350468,
+      "tag": "0107_agent_budget_month",
+      "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1798287350469,
+      "tag": "0108_keyword_fetch_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "7",
+      "when": 1798287350470,
+      "tag": "0109_connect_texts",
+      "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1798287350471,
+      "tag": "0110_connect_mail",
+      "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1798373750465,
+      "tag": "0111_guided_setup",
+      "breakpoints": true
     }
   ]
 }

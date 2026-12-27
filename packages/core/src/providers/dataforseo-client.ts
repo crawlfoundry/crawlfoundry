@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import type { MarketSupplier } from './market-supplier.ts'
 import { ProviderError } from '../fault.ts'
@@ -160,6 +161,9 @@ export function statusOf(raw: string): 'ok' | 'throttled' | 'limited' | Refusal 
   const codes = [value.status_code, ...(value.tasks ?? []).map((t) => t.status_code)]
   const failed = codes.find((code) => code !== 20000)
   if (failed === undefined) return 'ok'
+  return refusalOf(failed)
+}
+export function refusalOf(failed: number): 'balance' | 'account' | 'limited' | 'throttled' {
   if (failed === 40200 || failed === 40210) return 'balance'
   if (failed === 40201 || (failed >= 40100 && failed < 40200)) return 'account'
   return failed === 40202 || failed === 40209 ? 'limited' : 'throttled'
@@ -171,11 +175,14 @@ export function statusOf(raw: string): 'ok' | 'throttled' | 'limited' | Refusal 
 export const accountPace = {
   perMinute: 5,
   retries: [10000, 20000],
-  sleep: (ms: number) => new Promise<void>((done) => setTimeout(done, ms)),
+  sleep: (ms: number, signal?: AbortSignal): Promise<void> =>
+    delay(ms, undefined, { signal }).catch((error: unknown) => {
+      if (!signal?.aborted) throw error
+    }),
 }
 const recent = new Map<string, number[]>()
-async function slot(key: string) {
-  for (;;) {
+async function slot(key: string, signal?: AbortSignal) {
+  while (!signal?.aborted) {
     const now = Date.now()
     const times = (recent.get(key) ?? []).filter((t) => t > now - 60000)
     if (times.length < accountPace.perMinute) {
@@ -183,7 +190,7 @@ async function slot(key: string) {
       recent.set(key, times)
       return
     }
-    await accountPace.sleep(Math.max(50, (times[0] ?? now) + 60000 - now + 50))
+    await accountPace.sleep(Math.max(50, (times[0] ?? now) + 60000 - now + 50), signal)
   }
 }
 
@@ -344,7 +351,8 @@ export function hostedKeywordAccount(settings: Credentials, override?: Transport
 export function connectMetricsAccount(settings: Credentials, override?: Transport) {
   const service = hostedMetricsAccount(settings, override)
   return {
-    prepare: (maximum: string, authorize: Authorize) => service.prepare('metrics', maximum, authorize),
+    prepare: (maximum: string, authorize: Authorize, stop?: AbortSignal) =>
+      service.prepare('metrics', maximum, authorize, authorize, stop),
     review: (authorize: Authorize) => service.review('metrics', authorize),
   }
 }
@@ -403,6 +411,7 @@ function authorizedAccount(
   async function preflight(
     covered: (raw: string) => Refusal | null,
     canPreview: Authorize,
+    signal?: AbortSignal,
   ): Promise<Refusal | null> {
     // A check without an answer, such as a rate limit during a burst of parts,
     // waits and asks again. An ambiguous tariff or a short balance ends the order.
@@ -410,16 +419,18 @@ function authorizedAccount(
     limited = false
     askedAt = undefined
     for (let attempt = 0; attempt <= accountPace.retries.length; attempt++) {
-      if (attempt > 0) await accountPace.sleep(accountPace.retries[attempt - 1] ?? 0)
-      if (!override) await slot(pace)
+      if (signal?.aborted) return 'busy'
+      if (attempt > 0) await accountPace.sleep(accountPace.retries[attempt - 1] ?? 0, signal)
+      if (!override) await slot(pace, signal)
+      if (signal?.aborted) return 'busy'
       let raw: string
       try {
         // Kept over tries that failed, so a supplier that never answers shows as silent.
         askedAt ??= Date.now()
-        raw = await connect(canPreview)({ method: 'GET', url: apiRoot + 'appendix/user_data' })
+        raw = await connect(canPreview)({ method: 'GET', url: apiRoot + 'appendix/user_data', signal })
       } catch (error) {
         // Without the permission to look, such as after the day changed, stop.
-        if (!(await canPreview())) return 'busy'
+        if (signal?.aborted || !(await canPreview())) return 'busy'
         limited = error instanceof ProviderError && error.issue === 'quota'
         if (limited) askedAt = undefined
         continue
@@ -443,6 +454,7 @@ function authorizedAccount(
     maximumUsd: string,
     authorize: Authorize,
     canPreview = authorize,
+    stop?: AbortSignal,
   ): Promise<Transport | Refusal> {
     const product = products[kind]
     if (!product || !entitled(kind)) return 'tariff'
@@ -467,11 +479,15 @@ function authorizedAccount(
     }
     checked = undefined
     // Only this order is remembered. Answers from the apps check the account every time.
-    const refusal = await preflight((raw) => {
-      const refused = covers(raw, kind, maximumUsd)
-      if (!refused && checkValid) checked = { raw, at: Date.now(), approved: units(maximumUsd) }
-      return refused
-    }, canPreview)
+    const refusal = await preflight(
+      (raw) => {
+        const refused = covers(raw, kind, maximumUsd)
+        if (!refused && checkValid) checked = { raw, at: Date.now(), approved: units(maximumUsd) }
+        return refused
+      },
+      canPreview,
+      stop,
+    )
     if (refusal) return refusal
     return purchase()
   }

@@ -11,6 +11,8 @@ Ein [verbundenes Programm](mcp.md) liest die Raster, die Google-Suche oder Googl
 
 ## Werkzeuge
 
+Mit `local_businesses` und `view: profiles` siehst du in `hours` die Öffnungszeiten, in `weeklyHours` die Stunden pro Woche und in `attributes` die angegebenen Merkmale. Von 00:00 bis 00:00 zählt ein Tag mit 24 Stunden. Überschneidungen zählen nur einmal. Fehlende Angaben bleiben `null`. In `comparedAttributes` stehen nur Merkmale, die mindestens eines der ausgewählten Profile nennt.
+
 | Werkzeug           | Was es tut                                                                                                                                                                                                                                                         | Recht   |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
 | `local_get`        | `summary` je Ort, `timeline` Verlauf, `measurements` Messungen, eine `measurement` mit `points`, `competitors` und `compare`, gespeicherte `grids`, ein `grid` und seine `runs`                                                                                    | `read`  |

@@ -196,17 +196,14 @@ export const contentPageMessages = {
     'Diese Suchanfragen zeigen deine Seite, aber der Text beantwortet sie nicht.',
     'These queries show your page, but the text does not answer them.',
   ],
-  coAnsweredText: [
-    'Der Text beantwortet die Suchanfragen, für die Google ihn zeigt.',
-    'The text answers the queries Google shows it for.',
-  ],
+  coAnsweredText: ['Alle geprüften Wörter stehen im Text.', 'All checked words are in the text.'],
   coLacks: ['Es fehlt: {words}.', 'Missing: {words}.'],
   coAtPosition: ['Position {position}', 'Position {position}'],
   coImpressionsCount: ['{count} Impressionen', '{count} impressions'],
-  coWordsThere: ['Wörter deiner Suchanfragen im Text', 'Words of your queries in the text'],
+  coWordsThere: ['Geprüfte Suchanfragen im Text', 'Checked queries in the text'],
   coWordsThereText: [
-    'Gezählt werden Suchanfragen, für die Google die Seite zeigt.',
-    'Counts the queries Google shows the page for.',
+    'Gezählt werden nur Suchanfragen mit prüfbaren Wörtern.',
+    'Only queries with words we can check count.',
   ],
   coFirstPageAsk: ['Was steht auf Seite 1?', 'What is on page 1?'],
   coMainHeading: ['Hauptüberschrift', 'Main heading'],
@@ -303,12 +300,16 @@ export const contentPageMessages = {
     'Here people expect a different kind of page.',
   ],
   // Queries
+  coTaskSummary: [
+    '{created} angelegt, {existing} schon vorhanden, {skipped} ohne offene Schritte, {failed} fehlgeschlagen.',
+    '{created} created, {existing} already there, {skipped} with no open steps, {failed} failed.',
+  ],
   coQuery: ['Suchanfrage', 'Query'],
   coInText: ['Im Text', 'In the text'],
   coThere: ['Alle Wörter stehen im Text.', 'All words are in the text.'],
   coCutList: [
-    'Zu viele Wörter fehlen, deshalb ist das hier offen.',
-    'Too many words are missing, so this stays open.',
+    'Für diese Suchanfrage fehlt ein Textvergleich.',
+    'No text comparison is available for this query.',
   ],
   coAnswered: ['Im Text beantwortet', 'Answered in the text'],
   coAnsweredTip: [

@@ -105,7 +105,12 @@ await test('an account in its period offers only to stay', async () => {
   const operator = { email: 'operator@owner.example', password: secret() }
   const setup = await page.request.post(t.origin + '/api/v1/setup', {
     headers,
-    data: { ...operator, code: await issueCode(t.urls.migrate, t.epoch), organization: 'Küste' },
+    data: {
+      ...operator,
+      language: 'de',
+      code: await issueCode(t.urls.migrate, t.epoch),
+      organization: 'Küste',
+    },
   })
   assert.equal(setup.status(), 200)
   await page.goto(t.origin + '/account')

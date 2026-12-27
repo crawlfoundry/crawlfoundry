@@ -15,6 +15,7 @@ import type { AgentRole, CompanyFacts } from '@crawlfoundry/contracts/agents'
 // model it stays data like every other text of the workspace.
 export type CompanyPort = {
   state: RunCompany
+  notes?(query: string | undefined, offset: number): Promise<Pick<RunCompany, 'notes' | 'noteTotal'>>
   note(id: DocumentId, part: number): Promise<CompanyNote | null>
   pages(query: string | undefined, limit: number): Promise<SitePages>
   propose(
@@ -60,7 +61,10 @@ export function companySummary(state: RunCompany) {
       .filter((note) => note.category !== 'goal')
       .slice(0, 8)
       .map(({ id, title, category, chamber }) => ({ id, title: cut(title, 80), category, chamber })),
-    moreNotes: Math.max(0, state.notes.filter((n) => n.category !== 'goal').length - 8),
+    moreNotes: Math.max(
+      0,
+      state.noteTotal - state.notes.filter((n) => n.category === 'goal').length - 8,
+    ),
   }
 }
 // Platform text for the run's first message. The facts themselves follow in

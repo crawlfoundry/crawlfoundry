@@ -68,6 +68,8 @@ export async function recover(cli: Controller, input: Recovery, removeContainers
       id: z.string(),
       epoch: z.uuid(),
       version: z.literal(input.version),
+      siteCrawl: z.never().optional(),
+      providers: z.never().optional(),
     })
     .parse(JSON.parse(readFileSync(join(restored, 'instance.json'), 'utf8')))
   assert.notEqual(target.epoch, old.epoch)

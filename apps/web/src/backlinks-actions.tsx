@@ -14,9 +14,8 @@ import { ToastLine } from './keyword-discovery-buy.tsx'
 // What a person does with links: remember, look whether they still stand, turn into a task.
 
 // The latest checks of the domain. Newer ones win.
-const recentChecks = 3
 const rowsPerCheck = 500
-export type Verdict = Pick<LinkCheckRow, 'state' | 'changes' | 'status' | 'checkedAt'>
+export type Verdict = Pick<LinkCheckRow, 'state' | 'changes' | 'status' | 'checkedAt' | 'reason'>
 
 function useVerdicts({ domain, at }: BacklinkTarget) {
   const api = useBacklinks()
@@ -27,7 +26,6 @@ function useVerdicts({ domain, at }: BacklinkTarget) {
       return Promise.all(
         checks
           .filter((check) => check.domain === domain)
-          .slice(0, recentChecks)
           .map(({ id }) => api.verification({ id, limit: rowsPerCheck }, signal)),
       )
     },
@@ -36,8 +34,15 @@ function useVerdicts({ domain, at }: BacklinkTarget) {
   )
   const verdicts = useMemo(() => {
     const map = new Map<string, Verdict>()
-    for (const { check, rows } of (query.data ?? []).toReversed())
-      for (const row of rows) if (row.state || check.state === 'running') map.set(linkId(row), row)
+    for (const { check, rows } of query.data ?? []) {
+      for (const row of rows) {
+        const key = linkId(row)
+        const latest = map.get(key)
+        if (!row.state && check.state !== 'running') continue
+        if (!latest || (latest.checkedAt && row.checkedAt && row.checkedAt > latest.checkedAt))
+          map.set(key, row)
+      }
+    }
     return map
   }, [query.data])
   const again = () => {
@@ -51,6 +56,20 @@ const verdictText = {
   changed: ['lnChanged', 'ln-warn'],
   gone: ['lnGone', 'ln-bad'],
   unreachable: ['lnUnreachable', 'sub'],
+} as const
+const reasons = {
+  denied: 'lnDenied',
+  robots: 'lnDenied',
+  unreachable: 'lnNoAnswer',
+  oversize: 'lnTooLarge',
+  interrupted: 'lnInterrupted',
+  unsupported: 'lnUnsupported',
+  busy: 'lnBusy',
+  dns: 'lnNoAnswer',
+  redirect: 'lnRedirectFailed',
+  address: 'lnBadAddress',
+  incomplete: 'lnIncomplete',
+  status: 'lnPageError',
 } as const
 const changeText = {
   target: 'lnChangedTarget',
@@ -80,16 +99,33 @@ export function VerdictCell({
     const [label, tone] = verdictText[verdict.state]
     const day =
       verdict.checkedAt && longDay(new Date(verdict.checkedAt).toISOString().slice(0, 10), locale)
+    const unreachable = verdict.state === 'unreachable'
+    const why =
+      unreachable &&
+      (verdict.reason
+        ? t(reasons[verdict.reason])
+        : verdict.status && t('lnAnswered', { status: verdict.status }))
     const title = [
+      t(label),
+      verdict.status && verdict.reason && t('lnAnswered', { status: verdict.status }),
       day && t('lnCheckedOn', { date: day }),
       ...verdict.changes.map((change) => t(changeText[change])),
-      verdict.state === 'unreachable' && verdict.status && t('lnAnswered', { status: verdict.status }),
+      why,
     ]
       .filter(Boolean)
       .join('. ')
     return (
       <span className={'ln-verdict ' + tone} title={title}>
-        {t(label)}
+        {unreachable && check ? (
+          <span className="ln-two">
+            <small>{why || t(label)}</small>
+            <Button variant="link" disabled={pending} onClick={check}>
+              {t('lnRecheck')}
+            </Button>
+          </span>
+        ) : (
+          why || t(label)
+        )}
       </span>
     )
   }
@@ -106,15 +142,17 @@ export function VerdictCell({
 export type PageTask = {
   url: string
   kind: 'redirect' | 'links'
-  links: number
+  links: number | null
   status: number | null
   clicks: number | null
   position: number | null
+  // The own page that fits instead of a missing one.
+  redirectTo?: string | undefined
 }
 function usePageTask() {
   const { t, locale, data, site } = usePage()
   const { send } = actionClient(data.identity.session, site, undefined, () => Promise.resolve())
-  return async ({ url, kind, links, status, clicks, position }: PageTask) => {
+  return async ({ url, kind, links, status, clicks, position, redirectTo }: PageTask) => {
     const path = pathOf(url)
     const subject = (kind === 'redirect' ? 'redirect:' : 'backlink:') + path
     const stated = (label: string, value: number | null) =>
@@ -131,6 +169,7 @@ function usePageTask() {
           ...stated(t('lnAnswer'), status),
           ...stated(t('lnClicks'), clicks),
           ...stated(t('lnPosition'), position),
+          ...(redirectTo ? [{ label: t('lnProposal'), value: pathOf(redirectTo).slice(0, 200) }] : []),
         ],
       },
     })
@@ -153,15 +192,25 @@ export function useLinkActions(target: BacklinkTarget, changed: () => void) {
   const [text, say] = useState<string>()
   // Marks, checks and tasks belong to the own links as they are now.
   const may = site.canStart === true && !target.at
-  const checked = (count: number) => {
-    say(count ? t('lnCheckStarted', { count }) : t('lnNoneToCheck'))
+  const checked = ({ count, total }: { count: number; total: number }) => {
+    say(
+      !count
+        ? t('lnNoneToCheck')
+        : total > count
+          ? t('lnCheckPart', { count, total })
+          : t('lnCheckStarted', { count }),
+    )
     refetch()
   }
-  const check = async (links: { from: string; to: string }[]) => {
+  const check = async (links: { from: string; to: string }[], total = links.length) => {
     const list = links.slice(0, rowsPerCheck).map(({ from, to }) => ({ from, to }))
     if (list.length)
-      await api.verify({ domain: target.domain, selection: { kind: 'links', links: list } })
-    return list.length
+      await api.verify({
+        domain: target.domain,
+        ...(target.part && { target: target.part }),
+        selection: { kind: 'links', links: list },
+      })
+    return { count: list.length, total }
   }
   const opened = (tasks: { status: TaskCreated['status'] }[]) => {
     const fresh = tasks.filter(({ status }) => status === 'created').length
@@ -188,34 +237,41 @@ export function useLinkActions(target: BacklinkTarget, changed: () => void) {
     verifyDomains: (domains: string[]) =>
       checking.run(async () => {
         const links: { from: string; to: string }[] = []
+        let total = 0
         for (const referrer of domains) {
           const found = await api.table({
             ...{ domain: target.domain, span: target.span, table: 'links', referrer, size: 100 },
+            ...(target.part && { target: target.part }),
           })
-          if (found.table === 'links')
+          if (found.table === 'links') {
+            total += found.total
             links.push(...found.rows.filter((row) => row.state !== 'lost' && !row.fromCut))
+          }
           if (links.length >= rowsPerCheck) break
         }
-        return check(links)
+        return check(links, total)
       }, checked),
-    task: (domains: string[], kind: 'gaps' | 'lost', done?: () => void) =>
+    task: (domains: string[], kind: 'gaps' | 'lost', done?: (keys: string[]) => void) =>
       tasking.run(
         () => (kind === 'lost' ? api.lostTasks : api.gapTasks)(domains.slice(0, taskLimit)),
         (tasks) => {
           opened(tasks)
-          done?.()
+          done?.(tasks.filter(({ status }) => status === 'created').map(({ domain }) => domain))
         },
       ),
-    pageTasks: (pages: PageTask[], done?: () => void) =>
+    pageTasks: (pages: PageTask[], done?: (keys: string[]) => void) =>
       tasking.run(
         async () => {
           const tasks: TaskCreated[] = []
-          for (const page of pages.slice(0, taskLimit)) tasks.push(await openPageTask(page))
+          for (const page of pages.slice(0, taskLimit)) {
+            const task = await openPageTask(page)
+            tasks.push(task)
+            if (task.status === 'created') done?.([page.url])
+          }
           return tasks
         },
         (tasks) => {
           opened(tasks)
-          done?.()
         },
       ),
     tasking: tasking.pending,

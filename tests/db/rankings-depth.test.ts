@@ -168,6 +168,10 @@ await test('rankings data depth', async (suite) => {
     const row = (id: string) => table.items.find((r) => r.id === id)
     assert.deepEqual(row(rosen)?.cpc, { minor: 120, currency: 'EUR' })
     assert.equal(row(rosen)?.traffic, 0)
+    assert.equal(row(rosen)?.absolute, 15)
+    assert.deepEqual(row(rosen)?.above, ['ai_overview', 'organic', 'organic'])
+    assert.equal(row(hecke)?.above, null)
+    assert.equal(row(teich)?.absolute, null)
     assert.equal(row(hecke)?.traffic, 79)
     assert.deepEqual(row(rosen)?.serp, ['ai_overview', 'featured_snippet', 'people_also_ask'])
     assert.deepEqual(row(hecke)?.serp, [])
@@ -178,6 +182,7 @@ await test('rankings data depth', async (suite) => {
       filter: {},
     })
     assert.equal(old.items.find((r) => r.id === rasen)?.serp, null)
+    assert.equal(old.items.find((r) => r.id === rosen)?.above, null)
     const byCpc = await service.table(owner, a, { ...base, sort: 'cpc', desc: true })
     assert.equal(byCpc.items[0]?.id, rosen)
   })
@@ -351,6 +356,15 @@ await test('rankings data depth', async (suite) => {
     assert.deepEqual([overview.analyzed, overview.unknown], [4, 0])
     assert.equal(overview.ownAiCitations, 1)
     assert.equal(overview.changes, 2)
+    assert.equal(overview.changed, 1)
+    assert.equal(overview.added, 2)
+    assert.deepEqual(
+      overview.latest.map(({ id, type, day }) => [id, type, day]),
+      [
+        [rosen, 'ai_overview', iso(today - 1)],
+        [rosen, 'featured_snippet', iso(today - 1)],
+      ],
+    )
     const feature = (type: string) => overview.features.find((f) => f.type === type)
     assert.deepEqual(feature('ai_overview'), {
       type: 'ai_overview',

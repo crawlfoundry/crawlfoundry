@@ -1,0 +1,39 @@
+.setup-resume {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  min-height: 138px;
+  padding: 22px 24px;
+}
+.setup-resume > div {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+.setup-resume h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.setup-resume p {
+  margin: 0;
+  color: var(--sub);
+}
+.setup-resume ol {
+  max-width: 520px;
+  margin-top: 12px;
+}
+.setup-resume.waits {
+  visibility: hidden;
+}
+@media (max-width: 690px) {
+  .setup-resume {
+    display: grid;
+    gap: 18px;
+    min-height: 218px;
+    padding: 20px;
+  }
+}

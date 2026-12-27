@@ -16,6 +16,7 @@ import {
 } from '@crawlfoundry/contracts/website-knowledge'
 import {
   company,
+  marketAccess,
   providerSettings,
   purchaseCover,
   settings,
@@ -29,13 +30,14 @@ import { digest, Fault } from './access.ts'
 import { maximumRequestUsd } from './agent-model-catalog.ts'
 import { modelRate } from './agent-model-catalog-service.ts'
 import { decimal, eurOfUsd, units } from './amount.ts'
+import type { TextAccess, TextQuote } from './connect-texts.ts'
 import { modelTexts, textPrice, type TextHub } from './model-texts.ts'
 import { moduleCommand, moduleQuery, purchaseCommand } from './modules.ts'
 import { estimateTokens } from './providers/agent-models.ts'
+import { groupSize, websiteLanguage } from './knowledge-text.ts'
 import { purchaseSource, type PurchaseDeps } from './purchases/source.ts'
+export { groupSize } from './knowledge-text.ts'
 
-// Bound even text with one token per byte.
-export const groupSize = { chars: 3 * 64000, tokens: 3600 }
 const size = (pages: number) => ({ ...groupSize, groups: Math.ceil(pages / 10) })
 type Input = z.output<typeof AnalysisInput>
 type Status = z.output<typeof AnalysisPreview>['status']
@@ -45,6 +47,7 @@ type Terms = {
   choices: PageChoice[]
   running: string[]
   price?: {
+    connect?: TextQuote
     plan: records.Plan
     unitPrice: string
     supplierUsd: string | null
@@ -104,14 +107,19 @@ async function quote(
   db: Database,
   tx: Tx,
   s: Scope,
-  { hub, rate }: { hub: TextHub | undefined; rate: string | null },
-  { language, groups: wanted }: Pick<Input, 'language' | 'groups'>,
+  {
+    hub,
+    rate,
+    connect,
+  }: { hub: TextHub | undefined; rate: string | null; connect?: TextQuote | null | undefined },
+  { language, groups: wanted }: Pick<records.Plan, 'language' | 'groups'>,
 ): Promise<Terms> {
   const running = await records.status(tx, s)
   if (running && ['queued', 'running', 'cancelling'].includes(running.state))
     return { status: 'running', running: [running.id], pages: running.pages, choices: [] }
   const inventory = await records.inventory(tx, s)
-  const all = telling(inventory?.paths ?? []).map((path) => ({ path, group: pageGroup(path) }))
+  const languages = new Map(inventory?.pages.map(({ path, lang }) => [path, lang]))
+  const all = telling([...languages.keys()]).map((path) => ({ path, group: pageGroup(path) }))
   const groups = chosen(wanted)
   const paths = all
     .filter(({ group }) => !groups || groups.includes(group))
@@ -134,6 +142,57 @@ async function quote(
   )
     return stop('unreachable')
   if (!hub) return stop('setup')
+  if (connect === null) return stop('closed')
+  if (connect?.groups) {
+    const { link, picked, preview, groups: prices } = connect
+    const ceiling = (count: number) => prices.totals[size(count).groups - 1] ?? null
+    const quantity = size(pages).groups
+    const usd = decimal(units(connect.usd) * BigInt(quantity))
+    const order = { ...connect, usd, groups: { ...prices, quantity } }
+    const terms = await modelTexts(db, { hub }, size(pages)).offer(
+      tx,
+      s,
+      'analysis',
+      undefined,
+      null,
+      order,
+    )
+    if (typeof terms === 'string') return stop(terms)
+    const { maximumCents } = terms
+    const plan = records.Plan.parse({
+      audit,
+      origin,
+      paths,
+      language,
+      ...(groups && { groups }),
+      price: picked.price,
+      rate: prices.rate,
+      maximumCents,
+      supplierCents: maximumCents,
+      payer: 'wallet',
+      binding: picked.hash,
+      connect: {
+        grantId: link.grantId,
+        payer: link.payer,
+        priceVersion: link.priceVersion,
+        revision: link.revision,
+        rulesRevision: link.rules.revision,
+        usd,
+      },
+    })
+    return {
+      ...stop(terms.balance === 'short' ? 'balance' : 'ready'),
+      choices: choices(ceiling),
+      price: {
+        connect: order,
+        plan,
+        unitPrice: eurOfUsd(connect.usd, prices.rate),
+        supplierUsd: null,
+        availableCents: preview.availableCents,
+        expiresAt: Math.min(preview.expiresAt, Date.now() + 295000),
+      },
+    }
+  }
   const account = hub.profile().ai.openrouter
   if (!rate || !account) return stop('setup')
   const texts = modelTexts(db, { hub }, size(pages))
@@ -161,7 +220,11 @@ async function quote(
     supplierCents,
     payer,
     binding,
-    language,
+    language: websiteLanguage(
+      paths.map((path) => languages.get(path)),
+      (await marketAccess.siteMarket(tx, s)).language,
+      language,
+    ),
     ...(groups && { groups }),
   })
   return {
@@ -179,11 +242,12 @@ async function admit(
   db: Database,
   tx: Tx,
   s: Scope,
-  { hub, rate }: { hub: TextHub; rate: string | null },
+  desk: { hub: TextHub; rate: string | null; connect?: TextQuote | null | undefined },
   id: string,
   plan: records.Plan,
 ) {
-  const fresh = await quote(db, tx, s, { hub, rate }, plan)
+  const { hub } = desk
+  const fresh = await quote(db, tx, s, desk, plan)
   if (fresh.status === 'limit' || fresh.status === 'balance') throw new Fault('limit_reached')
   if (fresh.status !== 'ready' || !isDeepStrictEqual(fresh.price?.plan, plan))
     throw new Fault('conflict')
@@ -192,6 +256,7 @@ async function admit(
     ref: id,
     automatic: false,
     source: 'analysis',
+    quote: fresh.price?.connect,
     agreedCents: plan.maximumCents,
     rate: plan.rate,
   })
@@ -266,7 +331,14 @@ export function analysisStatus(
     return state(tx, s, run)
   })
 }
-export function analysisService(db: Database, hub: TextHub) {
+export function analysisService(db: Database, hub: TextHub, connect?: TextAccess) {
+  // Only an interactive preview and its confirmation can use the linked balance.
+  async function pricing(actor: Principal, site: WorkspaceId) {
+    const desk = await priced(hub)
+    if (!connect || hub.profile().ai.openrouter) return desk
+    const texts = modelTexts(db, { hub, connect }, size(most))
+    return { ...desk, connect: await texts.prepare(actor, site) }
+  }
   const session = (actor: Principal) => {
     if (actor.kind !== 'session') throw new Fault('forbidden')
   }
@@ -274,7 +346,7 @@ export function analysisService(db: Database, hub: TextHub) {
     async preview(actor: Principal, site: WorkspaceId, input: z.input<typeof AnalysisInput>) {
       session(actor)
       const choice = AnalysisInput.parse(input)
-      const desk = await priced(hub)
+      const desk = await pricing(actor, site)
       return purchaseCommand('knowledge', db, actor, site, async (tx, s) => {
         if (!(await settings.preferences(tx, s)).canBuy) throw new Fault('forbidden')
         const { status, price, pages, choices } = await quote(db, tx, s, desk, choice)
@@ -291,6 +363,7 @@ export function analysisService(db: Database, hub: TextHub) {
             availableCents,
             supplierUsd,
             payer: plan.payer,
+            ...(plan.connect && { connectPayer: plan.connect.payer }),
             currency: 'EUR',
             pages,
             groups: size(pages).groups,
@@ -305,7 +378,7 @@ export function analysisService(db: Database, hub: TextHub) {
     async start(actor: Principal, site: WorkspaceId, input: z.input<typeof StartAnalysis>) {
       session(actor)
       const { previewId: id, maximumCents } = StartAnalysis.parse(input)
-      const desk = await priced(hub)
+      const desk = await pricing(actor, site)
       return purchaseCommand('knowledge', db, actor, site, async (tx, s) => {
         const plan = await records.preview(tx, s, id)
         if (!plan || plan.maximumCents !== maximumCents) throw new Fault('conflict')

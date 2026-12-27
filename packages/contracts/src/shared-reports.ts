@@ -23,6 +23,7 @@ export const ReleaseState = z.strictObject({
   releasedAt: z.int().positive().nullable(),
   recipients: z.int().nonnegative(),
   eligible: z.boolean(),
+  restricted: z.boolean().optional(),
 })
 export type ReleaseState = z.infer<typeof ReleaseState>
 export const ReleaseCommand = ReleaseState.pick({ id: true, version: true, siteRevision: true }).extend({
@@ -91,6 +92,26 @@ export const SharedReportIndex = z.strictObject({
 })
 export type SharedReportIndex = z.infer<typeof SharedReportIndex>
 
+// Why a planned mail did not go out. Without a mail server it waits a day first.
+export const reportSendFamily = {
+  access: 'user',
+  report: 'user',
+  not_shared: 'user',
+  limit_reached: 'user',
+  recipients: 'user',
+  unavailable: 'transient',
+} as const satisfies Record<string, FailureFamily>
+export const ReportSendFailure = reasonEnum(reportSendFamily)
+export type ReportSendFailure = z.infer<typeof ReportSendFailure>
+
+const editionMail = z.enum([
+  ...ReportSendFailure.options,
+  'planned',
+  'cancelled',
+  'pending',
+  'sent',
+  'failed',
+])
 // A schedule freezes a new edition of a report from stored data. It never buys data.
 export const ScheduleCadence = z.enum(['weekly', 'monthly'])
 export type ScheduleCadence = z.infer<typeof ScheduleCadence>
@@ -120,6 +141,7 @@ export const ReportSchedule = z.strictObject({
         dueAt: z.int().positive(),
         period: Report.shape.period,
         state: EditionState,
+        mail: z.strictObject({ state: editionMail }).nullish(),
         documentId: DocumentId.nullable(),
       }),
     )
@@ -257,6 +279,7 @@ const Recipients = z
   .max(recipientLimit)
   .refine((list) => new Set(list.map((a) => a.toLowerCase())).size === list.length)
 export const SendReport = z.strictObject({
+  delivery: z.uuid().optional(),
   recipients: Recipients.min(1),
   note: z.string().trim().min(1).max(2000).optional(),
   expiry: PublicLinkExpiry,
@@ -280,15 +303,6 @@ export const DeliveredReport = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('waiting'), recipients: z.array(MailAddress).min(1) }),
 ])
 export type DeliveredReport = z.infer<typeof DeliveredReport>
-// Why a planned mail did not go out. Without a mail server it waits a day first.
-export const reportSendFamily = {
-  access: 'user',
-  report: 'user',
-  recipients: 'user',
-  unavailable: 'transient',
-} as const satisfies Record<string, FailureFamily>
-export const ReportSendFailure = reasonEnum(reportSendFamily)
-export type ReportSendFailure = z.infer<typeof ReportSendFailure>
 const mailState = z.enum(['pending', 'sent', 'failed'])
 export const ReportDeliveries = z.strictObject({
   workspaceId: WorkspaceId,
@@ -355,6 +369,7 @@ export const RecipientSuggestions = z.array(MailAddress).max(20)
 // Recipients of the editions of a scheduled report (docs/reports.md). Readers get an
 // empty plan with canManage false.
 export const ReportPlan = z.strictObject({
+  mailReady: z.boolean().optional(),
   workspaceId: WorkspaceId,
   documentId: DocumentId,
   canManage: z.boolean(),

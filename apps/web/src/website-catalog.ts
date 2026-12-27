@@ -23,6 +23,7 @@ import { keywordLibraryMessages } from './keyword-library-messages.ts'
 import { keywordResearchMessages } from './keyword-research-messages.ts'
 import { keywordDiscoveryMessages } from './keyword-discovery-messages.ts'
 import { googleMessages } from './google-messages.ts'
+import { siteGuideMessages } from './site-guide-messages.ts'
 import { googleIndexMessages } from './google-index-messages.ts'
 import { indexMonitorMessages } from './index-monitor-messages.ts'
 import { domainsMessages } from './domains-messages.ts'
@@ -98,6 +99,7 @@ export const websiteCatalog = {
   ...keywordResearchMessages,
   ...keywordDiscoveryMessages,
   ...googleMessages,
+  ...siteGuideMessages,
   ...googleIndexMessages,
   ...indexMonitorMessages,
   ...domainsMessages,

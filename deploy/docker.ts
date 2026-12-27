@@ -217,6 +217,16 @@ const repository = (ref: string) => ref.slice(0, ref.lastIndexOf('/'))
 export const samePublisher = (ref: string) =>
   !!published && repository(ref) === repository(published.images.app)
 
+// A separately signed source bundle has its own image evidence.
+export const publishedRenderer =
+  published?.renderer &&
+  published.rendererSource &&
+  !process.env.CF_RELEASE_EVIDENCE &&
+  samePublisher(published.renderer) &&
+  published.renderer.startsWith(repository(published.images.app) + '/renderer@')
+    ? { reference: published.renderer, source: published.rendererSource }
+    : undefined
+
 // The verified installer image names every other image by digest, so Docker
 // itself rejects any other content. Compose downloads all of them in parallel.
 function publishedImages(refs: z.infer<typeof Published>['images'], offline: boolean, mode: string) {
@@ -306,6 +316,7 @@ export function buildImages(offline: boolean, mode: 'caddy' | 'nginx', previous?
           '--network=none',
           '--build-arg',
           'BASE=' + node,
+          ...(name === 'app' ? ['--build-arg', 'PG=' + pinned.CF_POSTGRES_IMAGE] : []),
           '--label',
           label + '=' + checksum,
           '-t',

@@ -93,6 +93,8 @@ export const RankingQuery = z.strictObject({
 })
 export type RankingQuery = z.infer<typeof RankingQuery>
 export const TimelineQuery = RankingQuery.extend({
+  // Use the current period's final day for both visibility lines.
+  weightAt: day.refine((value) => value >= rankingSince).optional(),
   interval: Interval.optional(),
   // Only days with a measurement. Every other day repeats the state before it.
   measured: z.literal(true).optional(),
@@ -349,6 +351,13 @@ export const RankingRow = z.strictObject({
   // Every applying reason, most important first. Empty when nothing stands out.
   flags: z.array(RankFlag).max(6),
   features: RankFeatures,
+  // Ordered elements recorded above the hit on page one. Null without that page.
+  absolute: z.int().min(1).max(250).nullable().optional(),
+  above: z
+    .array(z.string().regex(/^[a-z][a-z0-9_]{0,39}$/))
+    .max(60)
+    .nullable()
+    .optional(),
   volume: z.int().min(0).nullable(),
   ...volumeSource,
   // Newest cost per click from keyword data, in minor units of its currency.

@@ -128,6 +128,10 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
     const day = new Date().toISOString().slice(0, 10)
     const { module, rows, position } = request
     const plain = module === 'links' || module === 'lostLinks'
+    const strength =
+      module === 'links' &&
+      (request.page === 1 ||
+        order.pages.some((part) => part.module === module && part.page === 1 && part.strength))
     return terms(
       {
         selection: {
@@ -141,6 +145,7 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
         },
         refresh: true,
         rows,
+        ...(strength && { order: 'strength' as const }),
         ...(!plain && { report: { type: module } }),
         ...(position && { position }),
         ...(module === 'lostLinks' && { lost: true as const }),
@@ -216,6 +221,7 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
       rows: received,
       total: single || ended ? sum : (list?.total ?? sum),
       ...(list?.token && !ended && { cursor: list.token }),
+      ...(module === 'links' && page === 1 && { figures: { order: plan.order } }),
       ...(totals && {
         figures: { rank: totals.rank ?? null, links: totals.links, domains: totals.domains ?? null },
       }),
@@ -235,7 +241,8 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
       ...(figures && { figures }),
     })
     if (step.module === 'storedAnswers') {
-      const { report } = readStoredAnswers(value)
+      const { report, unreadable } = readStoredAnswers(value, check.domain)
+      if (!report.rows.length && (unreadable || report.total)) return null
       const cited = report.rows.filter((row) =>
         row.sources.some((item) => check.domain && belongsTo(item.domain, check.domain)),
       ).length

@@ -31,7 +31,6 @@ import {
   GatewayConfig,
   PublicHttpsNetwork,
   SiteCrawlNetwork,
-  LocalSiteCrawl,
   fixedResolver,
   selectAddress,
   selectPublicAddress,
@@ -160,16 +159,21 @@ function approvedGateway(
 // before every DNS query and request. The service keeps one pool per host, reads
 // robots.txt, connects only to validated public IPv4 literals, never leaves the
 // origin on a redirect and refuses the owner file check. A `transport` that skips
-// isolation is only for the loopback developer installation and tests. Only there
-// may the public contact be missing, and the user agent then names the audit only.
-export function siteGateway(
-  input: SiteCrawlNetwork | LocalSiteCrawl,
-  transport?: Partial<Transport> & { explain?: (notice: SiteNotice) => void },
-): SiteGateway {
-  const network = (transport ? LocalSiteCrawl : SiteCrawlNetwork).parse(input)
+// isolation is only for the loopback developer installation and tests.
+type SiteTransport = Partial<Transport> & { explain?: (notice: SiteNotice) => void }
+export function siteGateway(input: SiteCrawlNetwork, transport?: SiteTransport): SiteGateway {
+  const service = siteGatewayOrOff(input, transport)
+  if (!service) throw new Error('Site crawl isolation unavailable')
+  return service
+}
+
+// Keep the bridge available without a fetch handler when isolation is missing.
+export function siteGatewayOrOff(
+  input: SiteCrawlNetwork,
+  transport?: SiteTransport,
+): SiteGateway | undefined {
+  const network = SiteCrawlNetwork.parse(input)
   const isolated = transport?.isolated ?? (() => verifySiteIsolation())
-  const resolve = transport?.resolve ?? fixedResolver(network.nameserver)
-  const send = transport?.send ?? pinnedRequest
   function ready() {
     try {
       isolated()
@@ -178,7 +182,10 @@ export function siteGateway(
       return false
     }
   }
-  if (!ready() || typeof resolve !== 'function' || typeof send !== 'function')
+  if (!ready()) return
+  const resolve = transport?.resolve ?? fixedResolver(network.nameserver)
+  const send = transport?.send ?? pinnedRequest
+  if (typeof resolve !== 'function' || typeof send !== 'function')
     throw new Error('Site crawl isolation unavailable')
   const scope: Scope = {
     ready,

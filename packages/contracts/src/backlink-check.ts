@@ -1,12 +1,14 @@
+import type { LinkState } from './backlinks.ts'
 import type { MarketLink } from './documents.ts'
 import type { LinkReport } from './link-report.ts'
 import { belongsTo } from './market-snapshots.ts'
+import type { TargetLink } from './target-report.ts'
 
 type Rows<T extends LinkReport['type']> = Extract<LinkReport, { type: T }>['rows']
 export type BacklinkCheck = {
   domain: string
   date: string
-  totals: Rows<'linkTotals'>[number]
+  totals: Rows<'linkTotals'>[number] | undefined
   history?: Rows<'linkHistory'> | undefined
   // Size of the whole list at the supplier next to the rows that were loaded.
   referrers?: { rows: Rows<'referrers'>; total: number } | undefined
@@ -23,7 +25,38 @@ export const strongFrom = 60
 export const ratedFrom = 40
 export const suspectFrom = 50
 const freshDays = 90
-const authority = (rank: number | undefined) => (rank === undefined ? null : Math.round(rank / 10))
+// Rank zero means the supplier has no rating.
+export const authorityOf = (rank: number | undefined | null) =>
+  rank == null || rank <= 0 ? null : Math.round(Math.min(rank / 10, 100))
+export const pageAuthority = ({ authority }: MarketLink) =>
+  authority && authority.value > 0 ? Math.round((authority.value / authority.max) * 100) : null
+// One stored link as the lists show it. What was not delivered stays null.
+export function linkRow(link: MarketLink | TargetLink, state: LinkState) {
+  return {
+    from: link.from,
+    to: link.to,
+    ...('fromCut' in link && link.fromCut && { fromCut: link.fromCut }),
+    ...('toCut' in link && link.toCut && { toCut: link.toCut }),
+    anchor: link.anchor,
+    follow: link.follow,
+    attributes: link.attributes ?? [],
+    type: link.type ?? null,
+    position: link.position ?? null,
+    authority: pageAuthority(link),
+    domainAuthority: authorityOf(link.domainRank),
+    first: link.first,
+    seen: link.seen ?? null,
+    state,
+    status: link.status ?? null,
+    spam: link.spam ?? null,
+    title: link.title ?? null,
+    before: link.before ?? null,
+    after: link.after ?? null,
+    outbound: link.outbound ?? null,
+    country: link.country ?? null,
+  }
+}
+
 const daysBefore = (day: string, days: number) =>
   new Date(Date.parse(day) - days * 86400000).toISOString().slice(0, 10)
 
@@ -77,7 +110,7 @@ function lostLinks(data: BacklinkCheck, domains: LinkingDomain[]) {
       return [
         {
           domain,
-          authority: authority(link.domainRank) ?? entry?.authority ?? null,
+          authority: authorityOf(link.domainRank) ?? entry?.authority ?? null,
           spam: link.spam ?? entry?.spam ?? null,
           from: link.from,
           anchor: link.anchor,
@@ -102,7 +135,7 @@ function linkingDomains(data: BacklinkCheck): LinkingDomain[] {
   for (const row of data.referrers?.rows ?? [])
     found.set(row.domain, {
       domain: row.domain,
-      authority: authority(row.rank),
+      authority: authorityOf(row.rank),
       spam: row.spam ?? null,
       links: row.links,
       first: row.first ?? null,
@@ -125,7 +158,7 @@ function linkingDomains(data: BacklinkCheck): LinkingDomain[] {
     const firsts = links.flatMap((link) => link.first ?? []).sort()
     const entry = found.get(domain) ?? {
       domain,
-      authority: authority(best.domainRank),
+      authority: authorityOf(best.domainRank),
       spam: best.spam ?? null,
       links: links.length,
       first: firsts[0] ?? null,
@@ -148,6 +181,19 @@ function linkingDomains(data: BacklinkCheck): LinkingDomain[] {
   return [...found.values()].sort(
     (a, b) => (b.authority ?? -1) - (a.authority ?? -1) || a.domain.localeCompare(b.domain),
   )
+}
+
+// Every loaded link of its own, the strongest page first. Lost ones have a list of their own.
+export function singleLinks(data: BacklinkCheck) {
+  const since = daysBefore(data.date, freshDays)
+  return (data.links?.rows ?? [])
+    .filter((link) => !link.lost && !belongsTo(new URL(link.from).hostname, data.domain))
+    .map((link) => linkRow(link, link.first && link.first >= since ? 'new' : 'active'))
+    .sort(
+      (a, b) =>
+        (b.authority ?? -1) - (a.authority ?? -1) ||
+        (b.domainAuthority ?? -1) - (a.domainAuthority ?? -1),
+    )
 }
 
 export const domainFilters = ['all', 'strong', 'fresh', 'suspect'] as const
@@ -178,7 +224,7 @@ export function backlinkReport(data: BacklinkCheck) {
   }))
   const strong = rated.filter((row) => row.authority! >= ratedFrom).length
   const suspect = filterDomains(domains, 'suspect').length
-  const total = data.totals.domains ?? null
+  const total = data.totals?.domains ?? null
   const history = (data.history ?? []).flatMap((row) =>
     row.domains === undefined ? [] : [{ date: row.date, domains: row.domains }],
   )
@@ -187,21 +233,23 @@ export function backlinkReport(data: BacklinkCheck) {
       ? { from: history[0]!, to: history.at(-1)!, change: history.at(-1)!.domains - history[0]!.domains }
       : null
   const share = growth && growth.change / Math.max(1, growth.from.domains)
-  const nofollow = data.totals.nofollowDomains
+  const nofollow = data.totals?.nofollowDomains
+  const checked = domains.filter((row) => row.follow !== null)
   const spamShare = tested.length ? suspect / tested.length : null
-  const rank = authority(data.totals.rank)
+  const rank = authorityOf(data.totals?.rank)
   return {
     domains,
     // Null: not checked.
     lost: lostLinks(data, domains),
     // The questions use the loaded sample, so they name its size.
     sample: total !== null && total > domains.length ? { rated: domains.length, total } : null,
-    total: total ?? domains.length,
-    links: data.totals.links,
+    total: total ?? (data.totals?.links === 0 ? 0 : null),
+    links: data.totals?.links ?? null,
     strength: {
       rank,
       steps,
       strong,
+      rated: rated.length,
       rating: !rated.length ? null : strong >= 20 ? 'good' : strong >= 3 ? 'medium' : 'bad',
     },
     growth: {
@@ -214,6 +262,10 @@ export function backlinkReport(data: BacklinkCheck) {
       suspect,
       tested: tested.length,
       scores: tested.map((row) => row.spam!).sort((a, b) => a - b),
+      followSample: checked.length
+        ? { count: checked.length, share: checked.filter((row) => row.follow).length / checked.length }
+        : null,
+      // A domain may have both kinds of links. Totals give only a lower bound.
       follow: total && nofollow !== undefined ? (total - nofollow) / total : null,
       rating:
         spamShare === null ? null : spamShare < 0.15 ? 'good' : spamShare < 0.35 ? 'medium' : 'bad',
@@ -227,7 +279,7 @@ export function backlinkReport(data: BacklinkCheck) {
       count: row.domains ?? row.links,
       status: row.status ?? null,
     })),
-    kinds: (data.totals.platforms ?? []).map((row) => ({ name: row.name, count: row.count })),
+    kinds: (data.totals?.platforms ?? []).map((row) => ({ name: row.name, count: row.count })),
   } as const
 }
 export type BacklinkReport = ReturnType<typeof backlinkReport>

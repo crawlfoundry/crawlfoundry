@@ -360,6 +360,15 @@ await test('an unreadable answer of an assistant costs no balance', async () => 
   const own = { ...secret.account, hash: profile, eurPerUsd: '1', priceVersion, validUntil }
   const service = appService()
   const { signal } = new AbortController()
+  const openTransactions: number[] = []
+  const send: Transport = async (request) => {
+    const { rows } = await admin.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=current_database()
+         AND application_name='cf-worker' AND xact_start IS NOT NULL`,
+    )
+    openTransactions.push(rows[0]!.count)
+    return service.send(request)
+  }
   async function work() {
     for (let pass = 0; pass < 3; pass++) {
       await admin.query(`UPDATE jobs.visibility_dispatch SET next_check=0 WHERE state IN ('intent','accepted','unclear');
@@ -368,22 +377,25 @@ await test('an unreadable answer of an assistant costs no balance', async () => 
         worker,
         () => Promise.resolve({ current: own, known: [own] }),
         signal,
-        service.send,
+        send,
       )
       await ai.runBatches(signal)
       await ai.batchesIdle()
     }
   }
-  const text = 'Which raised bed is the best?'
-  const { id } = await storeDocument(app, fixture.owner, fixture.a, {
-    ...{ id: DocumentId.parse(randomUUID()), version: null, maximumCents: 0, title: text },
-    body: { kind: 'prompt', text, brand: 'GartenHaus', language: 'en', tracked: true, market: 'US' },
-  })
   const program = await t.server.connect('mcp')
   await t.agree(program)
-  const wish = { action: 'questions', promptIds: [id], providers: ['chatgpt_app'] }
-  const { previewId } = await asked(t, program, 'ai_preview', wish)
+  async function preview(text: string) {
+    const { id } = await storeDocument(app, fixture.owner, fixture.a, {
+      ...{ id: DocumentId.parse(randomUUID()), version: null, maximumCents: 0, title: text },
+      body: { kind: 'prompt', text, brand: 'GartenHaus', language: 'en', tracked: true, market: 'US' },
+    })
+    const wish = { action: 'questions', promptIds: [id], providers: ['chatgpt_app'] }
+    return asked(t, program, 'ai_preview', wish)
+  }
+  const { previewId } = await preview('Which raised bed is the best?')
   const before = await t.wallet()
+  assert.ok(before)
   await t.confirm(program, previewId)
   service.state.answer = () => ({ broken: true })
   await work()
@@ -393,8 +405,19 @@ await test('an unreadable answer of an assistant costs no balance', async () => 
   })
   assert.deepEqual(await t.wallet(), before)
   // The operator paid the supplier for it all the same.
-  const { rows } = await admin.query<{ paid: boolean }>(
-    'SELECT actual_usd::numeric>0 AS paid FROM data.visibility_run WHERE failure IS NOT NULL',
+  const { rows } = await admin.query<{ paid: boolean; failure: string }>(
+    'SELECT actual_usd::numeric>0 AS paid,failure FROM data.visibility_run WHERE failure IS NOT NULL',
   )
-  assert.deepEqual(rows, [{ paid: true }])
+  assert.deepEqual(rows, [{ paid: true, failure: 'invalid' }])
+
+  const empty = await preview('Which raised bed fits on a balcony?')
+  service.state.answer = (row) => ({ ...row, markdown: null })
+  await t.confirm(program, empty.previewId)
+  await work()
+  const done = await t.confirm(program, empty.previewId)
+  assert.ok(done.chargedCents && done.chargedCents <= empty.maximumCents)
+  assert.deepEqual(await t.confirm(program, empty.previewId), done)
+  assert.deepEqual(await t.wallet(), { balance: before.balance - done.chargedCents, reserved: 0 })
+  assert.equal(service.sent.flat().length, 2)
+  assert.ok(openTransactions.length > 0 && openTransactions.every((count) => count === 0))
 })

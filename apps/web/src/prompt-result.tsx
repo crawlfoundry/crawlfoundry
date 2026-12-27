@@ -67,10 +67,10 @@ export function PromptResult({
                       first: table.lead.first,
                       count: table.answered,
                     })
-                  : t('tpNobody')
+                  : t(table.answered ? 'tpNobody' : 'tpUnanswered')
             }
           />{' '}
-          {table.own && (lead || !table.lead) && (
+          {table.answered > 0 && table.own && (lead || !table.lead) && (
             <Emphasis
               text={
                 table.own.named
@@ -191,7 +191,13 @@ export function PromptResult({
             <Sites names={cited.slice(0, 8)} own={cited.find(own) ?? null} />
             {answer.searches.length > 0 && (
               <>
-                <h3>{t('tpSearched')}</h3>
+                <h3>
+                  {t(
+                    answer.engine === 'aiMode' || answer.engine === 'aiOverview'
+                      ? 'kvRelatedGoogle'
+                      : 'tpSearched',
+                  )}
+                </h3>
                 <p className="tp-searches">
                   {new Intl.ListFormat(locale, { type: 'unit' }).format(answer.searches.slice(0, 5))}
                 </p>

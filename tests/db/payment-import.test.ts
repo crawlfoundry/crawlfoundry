@@ -52,6 +52,45 @@ await test('the Polar token and its webhook secret move in sealed, without print
   const { headers, body } = sim.message(sim.hookSecret, 'order.paid', data)
   assert.equal(await service.receive(String(rows[0]?.hook), new Headers(headers), body), 'stored')
   assert.equal((await payments.runtime(t.app)).length, 1)
+  await t.admin.query('UPDATE billing.payment_account SET enabled=true,product=$1', [sim.product])
+  refused = '/orders/'
+  const lacking = await run(input, '--replace')
+  assert.deepEqual(
+    [lacking.failed, lacking.lines[0]],
+    [true, 'Polar: not replaced, the new token lacks rights'],
+  )
+  const [kept] = await payments.runtime(t.app)
+  assert.equal(kept?.version, 2)
+  assert.equal(kept?.enabled, true)
+  refused = '/products/' + sim.product
+  assert.equal((await run(input, '--replace')).failed, true)
+  assert.equal((await payments.runtime(t.app))[0]?.version, 2)
+  refused = ''
+  assert.equal((await run(input, '--replace')).lines[0], 'Polar: stored, still switched on')
+  const [updated] = await payments.runtime(t.app)
+  assert.ok(updated)
+  assert.equal(updated?.enabled, true)
+  assert.equal(updated?.version, 3)
+  await t.admin.query('UPDATE billing.payment_account SET retired_at=1,enabled=false,write_proven=true')
+  assert.match((await run(input)).lines[0]!, /already set/)
+  assert.equal((await run(input, '--replace')).lines[0], 'Polar: stored, switched off')
+  const resumed = await payments.runtime(t.app)
+  assert.equal(resumed.length, 1)
+  assert.partialDeepStrictEqual(resumed[0], {
+    id: updated.id,
+    version: 4,
+    enabled: false,
+    retired: false,
+  })
+  const proof = await t.admin.query('SELECT write_proven FROM billing.payment_account')
+  assert.deepEqual(proof.rows, [{ write_proven: false }])
+  // Nobody can open the old webhook secret after a restore.
+  await t.admin.query('UPDATE billing.payment_account SET epoch=gen_random_uuid()')
+  const restored = await run('POLAR_ACCESS_TOKEN=' + sim.key, '--replace')
+  assert.equal(restored.lines[0], 'Polar: stored, switched off')
+  const left = await t.admin.query('SELECT epoch,hook_sealed FROM billing.payment_account')
+  assert.deepEqual(left.rows, [{ epoch: t.epoch, hook_sealed: null }])
+  assert.deepEqual([...verbs], ['GET'])
 
   await assert.rejects(run('POLAR_ACCESS_TOKEN=short'), ImportError)
   await assert.rejects(run('NOTHING=here'), ImportError)

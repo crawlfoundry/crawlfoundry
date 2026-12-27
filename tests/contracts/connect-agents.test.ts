@@ -10,17 +10,21 @@ import {
   connectAgents,
   platformModels,
   platformPrice,
+  playbookVersion,
   type ModelGateway,
 } from '@crawlfoundry/core/agent-loop'
+import { priceProof } from '@crawlfoundry/core/agent-model-catalog'
+import { modelTariff } from '@crawlfoundry/core/platform-catalog'
+import { AgentModelsView } from '@crawlfoundry/contracts/agent-model-catalog'
 import { agentRelay } from '@crawlfoundry/core/connect-agent'
 import { StartAccepted } from '@crawlfoundry/core/tasks'
 import type { AgentModelCatalog } from '@crawlfoundry/contracts/agent-model-catalog'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
-import { AgentReadiness, AgentSchedule, StartQuote } from '@crawlfoundry/contracts/agents'
+import { AgentReadiness, AgentSchedule, AgentsView, StartQuote } from '@crawlfoundry/contracts/agents'
 import { StopResult } from '@crawlfoundry/contracts/task-work'
 import { CompanyAnalysis, CompanyOverview } from '@crawlfoundry/contracts/company'
-import { Challenge, RelayRequest } from '@crawlfoundry/contracts/connect'
-import { openDatabase } from '@crawlfoundry/database'
+import { Challenge, RelayRequest, type ConnectAgentProfile } from '@crawlfoundry/contracts/connect'
+import { agents, openDatabase } from '@crawlfoundry/database'
 import { agentWorker, knowledgePort } from '@crawlfoundry/worker/agent'
 import type { ChatOutcome, ChatRequest } from '../../packages/core/src/providers/agent-models.ts'
 import { local, type Local } from '../../tools/local.ts'
@@ -30,13 +34,13 @@ import { featureClient, ok } from '../features.ts'
 // Two disposable installations, one simulated relay and a scripted model. No
 // network beyond 127.0.0.1, no provider key and no paid call.
 
-async function organization(site: Local, person = 'owner') {
+async function organization(site: Local, person = 'owner', team = site.fixture.org) {
   const cookie = await login(site, person)
   const root = site.origin + '/api/v1/'
   return async (path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') => {
     const data = Dashboard.parse(await ok(await fetch(root + 'dashboard', { headers: { cookie } })))
-    const org = data.directory?.organizations.find((o) => o.organizationId === site.fixture.org)
-    return fetch(root + 'organizations/' + site.fixture.org + '/' + path, {
+    const org = data.directory?.organizations.find((o) => o.organizationId === team)
+    return fetch(root + 'organizations/' + team + '/' + path, {
       method,
       headers: {
         cookie,
@@ -52,13 +56,24 @@ async function organization(site: Local, person = 'owner') {
 
 // A loopback line between both installations that can lose answers or fail.
 async function line(origin: string) {
-  const state = { offline: false, lose: new Set<string>() }
+  const state = {
+    offline: false,
+    oldRelay: false,
+    lose: new Set<string>(),
+    // Looks at the installation while it waits for the list.
+    watch: null as (() => Promise<void>) | null,
+  }
   const proxy = createServer((req, res) => {
     void (async () => {
       let body = ''
       for await (const part of req) body += String(part)
       const { call } = RelayRequest.parse((JSON.parse(body) as { request: unknown }).request)
       if (state.offline) return void res.destroy()
+      if (call.action === 'agent-models') await state.watch?.()
+      if (state.oldRelay && call.action === 'agent-models') {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        return void res.end('{"error":"invalid"}')
+      }
       const upstream = await fetch(origin + '/api/v1/connect-test', {
         method: 'POST',
         headers: { authorization: req.headers.authorization ?? '', 'content-type': 'application/json' },
@@ -112,13 +127,15 @@ await test('an agent run through Connect reserves once, pays its proven cost and
   // What the relay sells: its built-in price and, once it has one, its list.
   let builtIn = platformPrice
   let sold: AgentModelCatalog | null = null
+  let rate = '1.1'
   const models: ModelGateway = {
     simulated: true,
+    eurPerUsd: () => rate,
     available: () => [],
     open: ({ model, price }) =>
-      platformModels.some((m) => m.model === model)
+      platformModels.some((m) => m.model === model) || sold?.models.some((m) => m.model === model)
         ? {
-            eurPerUsd: '1.1',
+            eurPerUsd: rate,
             price: price ?? builtIn(model)!,
             client: {
               async chat(request, authorize) {
@@ -287,6 +304,45 @@ await test('an agent run through Connect reserves once, pays its proven cost and
   const consent = { confirmed: true, terms: { ...challenge, dailyLimit: 500 } }
   await ok(await buyer('connect', { ...consent, action: 'approve' }))
   await ok(await operator('connect', { ...consent, action: 'activate' }))
+  async function insertLinkGrant(id: string) {
+    await db.query(
+      "SELECT set_config('cf.epoch',epoch::text,true),set_config('cf.policy',policy,true) FROM app.installation",
+    )
+    await db.query(
+      `INSERT INTO billing.connect_grant(id,side,approver,incarnation,epoch,installation,key_hash,
+          price_version,issued_at,redeemed_at,term,monthly_limit,label,origin,peer_epoch)
+         SELECT $1,'local',approver,incarnation,epoch,gen_random_uuid(),repeat('a',64),
+           2,issued_at,redeemed_at+1,2,500,'Example','https://example.org',epoch
+         FROM billing.connect_grant WHERE id=$2`,
+      [id, peer.id],
+    )
+  }
+  await suite.test('a newer link cannot displace the pairing that can fund agent orders', async () => {
+    const id = randomUUID()
+    const { org, a } = site.fixture
+    await db.query('BEGIN')
+    try {
+      await insertLinkGrant(id)
+      await db.query(
+        'INSERT INTO billing.connect_local(grant_id,status,key_at) VALUES($1,\'{"state":"active"}\',1)',
+        [id],
+      )
+      await db.query("INSERT INTO billing.connect_share VALUES($1,$2,500,1,'system',1)", [id, org])
+      const selected = async () =>
+        (
+          await db.query<{ desk: string | null; funding: string | null }>(
+            `SELECT app.agent_order_desk($1)->>'connectGrant' AS desk,
+            (jobs.agent_connect_grant($2)).id AS funding`,
+            [org, a],
+          )
+        ).rows[0]
+      assert.deepEqual(await selected(), { desk: peer.id, funding: peer.id })
+      await db.query('UPDATE billing.connect_grant SET revoked_at=redeemed_at+2 WHERE id=$1', [peer.id])
+      assert.deepEqual(await selected(), { desk: id, funding: null })
+    } finally {
+      await db.query('ROLLBACK')
+    }
+  })
   await fund(1000)
   let stop = await serve()
   stack.defer(() => stop())
@@ -595,12 +651,31 @@ await test('an agent run through Connect reserves once, pays its proven cost and
       await missed(14)
       const denied = await until((await planned(3))[2]!.id, settled)
       assert.deepEqual([denied.failure, denied.charged_cents], ['connect_denied', 0])
-      assert.equal(here(await schedule()).last?.outcome, 'balance')
+      const attempts = await schedule()
+      assert.equal(here(attempts).last?.outcome, 'balance')
       await fund(balance)
 
       await ok(await set({ active: false, revision: 1 }))
       const off = await schedule()
-      assert.deepEqual([off.active, off.starts, off.revision], [false, [], 2])
+      assert.deepEqual([off.active, off.reason, off.revision, off.starts.length], [false, 'off', 2, 2])
+      for (const [workspaceId, outcome, reason] of [
+        [site.fixture.a, 'balance', 'connect_balance'],
+        [site.fixture.b, 'nothing_to_do', 'nothing_to_do'],
+      ] as const) {
+        const last = attempts.starts.find((s) => s.workspaceId === workspaceId)?.last
+        assert.deepEqual([last?.outcome, last?.reason], [outcome, reason])
+        assert.deepEqual(
+          off.starts.find((s) => s.workspaceId === workspaceId),
+          {
+            agentId,
+            workspaceId,
+            blockedBy: 'off',
+            reason: 'off',
+            nextStartAt: null,
+            last,
+          },
+        )
+      }
       await missed(14)
       await delay(400)
       assert.equal((await planned(3)).length, 3)
@@ -624,6 +699,313 @@ await test('an agent run through Connect reserves once, pays its proven cost and
     const { proposal } = CompanyOverview.parse(await ok(await user.call('company')))
     assert.deepEqual(proposal?.body.questions, [question])
   })
+
+  await suite.test(
+    'a signed list binds the quote and each turn without sharing a team selection',
+    async () => {
+      requests.length = 0
+      const before = await wallet()
+      const original = platformModels[0].model
+      const next = 'anthropic/claude-opus-5.6'
+      const entry = (model: string, createdAt: number) => ({
+        model,
+        release: model,
+        name: model,
+        maker: 'Anthropic',
+        series: 'anthropic/claude-opus',
+        tier: 'strong' as const,
+        score: 90,
+        createdAt,
+        contextTokens: 200000,
+        storage: { kind: 'none' as const },
+        hosts: [{ name: 'Test', country: null, sites: [] }],
+        price: {
+          ...platformPrice(original)!,
+          model,
+          release: model,
+          route: { storage: 'none' as const, operators: ['test'] },
+        },
+      })
+      sold = {
+        version: 1,
+        fetchedAt: Date.now(),
+        models: [entry(original, 1), entry(next, 2)],
+        retired: [],
+        held: [],
+        earlier: [],
+      }
+      const current = await connectAgents(peer).catalog(peer.id)
+      assert.ok(current)
+      assert.equal(current.defaultModel, next)
+      const listed = AgentModelsView.parse(await ok(await operator('agent-models')))
+      assert.equal(listed.checkedAt, current.fetchedAt)
+      assert.equal(listed.defaultModel, next)
+      assert.equal(listed.strategistModel, next, 'the window names what the platform would start')
+      assert.equal(listed.tariff, current.tariff)
+      assert.ok(listed.options.some((m) => m.model === next))
+      const other = await organization(site, 'other', site.fixture.foreignOrg)
+      await expectProblem(await other('agent-models'), 404)
+
+      // Nobody holds a transaction that read the selection while the relay answers.
+      const reading = async () =>
+        (
+          await db.query<{ tx: string }>(
+            `SELECT DISTINCT virtualtransaction AS tx FROM pg_locks WHERE locktype='relation'
+               AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+               AND relation='app.agent_model_selection'::regclass AND pid<>pg_backend_pid()`,
+          )
+        ).rows.map((r) => r.tx)
+      let watched = 0
+      const held: string[] = []
+      link.state.watch = async () => {
+        watched++
+        const before = await reading()
+        await delay(100)
+        const after = await reading()
+        held.push(...before.filter((tx) => after.includes(tx)))
+      }
+      await ok(await operator('agents'))
+      await ok(await operator('agent-models'))
+      const watchedTask = await task()
+      await offer(watchedTask)
+      const selection = { policy: 'auto' }
+      await ok(await operator('agent-models', { selection, revision: listed.revision }, 'PUT'))
+      link.state.watch = null
+      assert.ok(watched >= 4)
+      assert.deepEqual(held, [])
+
+      // Without the relay the team stays readable. Only the models are missing.
+      link.state.offline = true
+      const silent = AgentsView.parse(await ok(await operator('agents')))
+      assert.ok(silent.agents.length)
+      assert.deepEqual(silent.models, [])
+      await expectProblem(await operator('agent-models'), 503)
+      await expectProblem(await user.call(watchedTask + '/start', { quote: true }), 503)
+      link.state.offline = false
+      assert.ok(AgentsView.parse(await ok(await operator('agents'))).models.length)
+      await assert.rejects(connectAgents(peer).catalog(randomUUID()), { code: 'forbidden' })
+
+      const path = await task()
+      const { terms, quote } = await offer(path)
+      assert.equal(quote.connect?.model, original)
+      const price = sold.models[0]!.price
+      const tariff = modelTariff('connect', '1.1', priceProof(price).hash)
+      assert.equal(quote.connect?.rates?.tariff, tariff)
+      assert.equal(quote.connect?.rates?.eurPerUsd, '1.1')
+      const profile: ConnectAgentProfile = {
+        model: original,
+        tariff: current.tariff,
+        priceHash: priceProof(price).hash,
+        playbookVersion,
+        type: 'strategist' as const,
+        role: 'strategist' as const,
+        name: null,
+        instructions: '',
+        workTypes: [],
+        knowledge: false,
+        evidence: [],
+        company: false,
+      }
+      const open = (change: Partial<typeof profile>) =>
+        peer.send({
+          action: 'agent-open',
+          operation: randomUUID(),
+          priceVersion: 1,
+          maximumCents: 50,
+          profile: { ...profile, ...change },
+        })
+      const refused = { code: 'forbidden' }
+      await assert.rejects(
+        open({ priceHash: priceProof({ ...price, inputUsdPer1M: '0' }).hash }),
+        refused,
+      )
+      await assert.rejects(open({ model: 'unknown/model' }), refused)
+      await assert.rejects(open({ tariff: modelTariff('connect', '1', profile.priceHash) }), refused)
+      // The old whole-list digest binds the profile at open, not future lists.
+      const operation = randomUUID()
+      const chosen = { ...profile, model: next, priceHash: priceProof(sold.models[1]!.price).hash }
+      const reserved = await peer.send({
+        action: 'agent-open',
+        operation,
+        priceVersion: 1,
+        maximumCents: 50,
+        profile: chosen,
+      })
+      assert.equal(reserved.kind, 'agent-open')
+      price.outputUsdPer1M = '0'
+      await assert.rejects(open({}), refused)
+      const turn = (round: number) =>
+        peer.send({
+          action: 'agent-turn',
+          operation,
+          round,
+          profile: chosen,
+          messages: [{ role: 'user', content: 'Review the task.' }],
+        })
+      answer = () => ({ ok: false, confirmedUnbilled: true })
+      const first = await turn(1)
+      assert.ok(first.kind === 'agent-open' && first.turn?.state === 'failed')
+      const nextPrice = sold.models[1]!.price
+      sold.earlier = [{ price: structuredClone(nextPrice), until: Date.now() + 60_000 }]
+      nextPrice.outputUsdPer1M = '30'
+      const second = await turn(2)
+      assert.ok(second.kind === 'agent-open' && second.turn?.state === 'failed')
+      sold.earlier[0]!.until = Date.now() - 1
+      await assert.rejects(turn(3), refused)
+      assert.deepEqual(
+        requests.map((r) => r.model),
+        [next, next],
+      )
+      requests.length = 0
+      const closed = await peer.send({ action: 'agent-close', operation })
+      assert.equal(closed.kind, 'agent-closed')
+      assert.equal(closed.receipt.chargedCents, 0)
+      price.outputUsdPer1M = '22'
+      await expectProblem(await user.call(path + '/start', terms), 409)
+      await assert.rejects(open({}), refused)
+      assert.deepEqual(await wallet(), before)
+      assert.equal(requests.length, 0)
+
+      // The installation approved the old price before the worker picked up the order.
+      await stop()
+      const changed = await start()
+      sold.earlier = [{ price: structuredClone(price), until: Date.now() + 60_000 }]
+      price.outputUsdPer1M = '23'
+      stop = await serve()
+      const denied = await until(changed, settled)
+      assert.deepEqual([denied.failure, denied.charged_cents], ['connect_refused', 0])
+      assert.equal(requests.length, 0)
+      assert.deepEqual(await wallet(), before)
+
+      // A real catalog order, then a queued order from before discovery existed.
+      const fresh = await task()
+      const approved = await offer(fresh)
+      nextPrice.outputUsdPer1M = '32'
+      const catalog = sold
+      answer = () => {
+        if (requests.length === 1) nextPrice.outputUsdPer1M = '33'
+        else if (requests.length === 2) {
+          catalog.earlier.push({ price: structuredClone(price), until: Date.now() + 60_000 })
+          price.outputUsdPer1M = '230'
+          rate = '999'
+        } else return say('Done.', [], '0.008')
+        return say('', [['seo_knowledge', { action: 'topics' }]], '0.006')
+      }
+      const accepted = StartAccepted.parse(await ok(await user.call(fresh + '/start', approved.terms)))
+      const paid = await until(accepted.wakeId!, settled)
+      rate = '1.1'
+      assert.deepEqual([paid.state, paid.charged_cents], ['completed', 4])
+      assert.deepEqual(
+        requests.map((r) => r.model),
+        [original, original, original],
+      )
+      const kept = await db.query<{ proof: { tariff: string; price: { outputUsdPer1M: string } } }>(
+        'SELECT proof FROM jobs.agent_run_price WHERE run_id=$1',
+        [paid.id],
+      )
+      assert.equal(kept.rows[0]!.proof.price.outputUsdPer1M, '23')
+      assert.equal(kept.rows[0]!.proof.tariff, approved.quote.connect?.rates?.tariff)
+      requests.length = 0
+      answer = () => say('Done.')
+      await stop()
+      link.state.oldRelay = true
+      assert.equal(await connectAgents(peer).catalog(peer.id), null)
+      const legacy = await start()
+      // The old contract still names the original release after the daily list moves on.
+      sold.models = sold.models.filter((m) => m.model === next)
+      link.state.oldRelay = false
+      stop = await serve()
+      const old = await until(legacy, settled)
+      assert.deepEqual([old.state, old.charged_cents], ['completed', 4])
+      assert.deepEqual(
+        requests.map((r) => r.model),
+        [original],
+      )
+      sold = null
+    },
+  )
+
+  await suite.test(
+    'a silent lasting link releases a held run after eight days with no local charge',
+    async () => {
+      answer = () => {
+        link.state.offline = true
+        return say('Done.')
+      }
+      const wake = await start()
+      const held = await until(wake, (r) => r.failure === 'acceptance_unknown')
+      await stop()
+      stop = () => Promise.resolve()
+      link.state.offline = false
+      // Keep the worker's real held run and attach the local order of a lasting link.
+      const grant = randomUUID()
+      await db.query('BEGIN')
+      try {
+        await insertLinkGrant(grant)
+        await db.query(
+          'INSERT INTO billing.connect_local(grant_id,status,key_at,status_at) VALUES($1,\'{"state":"active"}\',1,billing.now_ms())',
+          [grant],
+        )
+        await db.query('UPDATE billing.agent_connect_run SET grant_id=$2 WHERE run_id=$1', [
+          held.id,
+          grant,
+        ])
+        await db.query(
+          `INSERT INTO billing.connect_order(id,grant_id,organization_id,source,product,maximum,state,accepted_at)
+           SELECT id,$2,organization_id,'agent','agent',maximum_cents,'open',billing.now_ms()-9*86400000
+           FROM jobs.agent_run WHERE id=$1`,
+          [held.id, grant],
+        )
+        await db.query('COMMIT')
+      } catch (error) {
+        await db.query('ROLLBACK')
+        throw error
+      }
+      const recover = () => worker.process((tx) => agents.recoverRuns(tx, Date.now()))
+      await recover()
+      assert.equal((await worker.process((tx) => agents.heldConnectRuns(tx, 1)))[0]?.runId, held.id)
+      await db.query(
+        'UPDATE billing.connect_local SET status_at=billing.now_ms()-8*86400000+3600000 WHERE grant_id=$1',
+        [grant],
+      )
+      await recover()
+      assert.equal((await worker.process((tx) => agents.heldConnectRuns(tx, 1)))[0]?.runId, held.id)
+      await db.query(
+        'UPDATE billing.connect_local SET status_at=billing.now_ms()-9*86400000 WHERE grant_id=$1',
+        [grant],
+      )
+      await recover()
+      await recover()
+      assert.deepEqual(
+        (await db.query('SELECT FROM billing.agent_hold WHERE run_id=$1 AND NOT settled', [held.id]))
+          .rows,
+        [],
+      )
+      const { rows } = await db.query(
+        `SELECT r.failure,r.charged_cents,o.state,o.charged,x.receipt->>'state' AS proof
+      FROM jobs.agent_run r JOIN billing.connect_order o USING(id) JOIN billing.agent_connect_run x ON x.run_id=r.id
+      WHERE r.id=$1 AND r.settled_at IS NOT NULL AND o.settled_at IS NOT NULL`,
+        [held.id],
+      )
+      assert.deepEqual(rows, [
+        {
+          failure: 'connect_recovered',
+          charged_cents: 0,
+          state: 'unresolved',
+          charged: 0,
+          proof: 'unresolved',
+        },
+      ])
+      await db.query(
+        "UPDATE billing.connect_grant SET revoked_at=billing.now_ms(),ended='payer' WHERE id=$1",
+        [grant],
+      )
+      // The simulated payer still owns a separate reservation on the original pairing.
+      const closed = await peer.send({ action: 'agent-close', operation: held.id })
+      assert.equal(closed.kind, 'agent-closed')
+      assert.equal((await wallet()).reserved, 0)
+    },
+  )
 
   await suite.test('changing the source ends open starts and never happens by itself', async () => {
     await stop()

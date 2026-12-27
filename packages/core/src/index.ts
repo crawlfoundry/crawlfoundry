@@ -85,7 +85,13 @@ export {
 } from './connect.ts'
 export { mountedConnect, type LiveConnect } from './connect-live.ts'
 export { finishPurchases } from './purchase-stop.ts'
-export { suggestionStatus, suggest, suggestQuestions, questionQueries } from './suggestions.ts'
+export {
+  suggestionStatus,
+  suggest,
+  suggestQuestions,
+  questionQueries,
+  runSuggestion,
+} from './suggestions.ts'
 export { personalAccount, personalSessions, changeAccount, confirmEmail } from './account.ts'
 export { arrangeOverview, getModules, changeModule } from './modules.ts'
 export {
@@ -179,7 +185,16 @@ export {
   revokeReader,
   touchReader,
 } from './settings.ts'
-export { needsSetup, setupOwner, operatorStatus, requireOperator } from './installation.ts'
+export { guidedSetup } from './guided-setup.ts'
+export {
+  needsSetup,
+  checkSetupCode,
+  setupOwner,
+  automaticBackup,
+  requestBackup,
+  operatorStatus,
+  requireOperator,
+} from './installation.ts'
 export { digest, Fault, policy, requireAccess } from './access.ts'
 export { cancelAudit } from './cancel-audit.ts'
 export { cancelOrder } from './cancellations.ts'
@@ -197,7 +212,7 @@ export { linksForText, linkSuggestions } from './content-links.ts'
 export { careTasks, linkTasks, stepTask } from './content-tasks.ts'
 export { pageClicks } from './content-clicks.ts'
 export { checkAddress, checkText, type RulePort } from './content-check.ts'
-export { createBrief, listBriefs, prepareBrief, readBrief } from './content-briefs.ts'
+export { createBrief, listBriefs, prepareBrief, readBrief, removeBriefTopic } from './content-briefs.ts'
 export { contentOpportunities, contentScore } from './content-opportunities.ts'
 export { addBriefFact, briefTask, writingPlan } from './content-plan.ts'
 export { briefMarkdown } from './content-brief-markdown.ts'

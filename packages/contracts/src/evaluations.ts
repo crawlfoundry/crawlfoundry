@@ -1,3 +1,4 @@
+import { TextConsent, TextPreview } from './connect-installation.ts'
 import { z } from 'zod'
 import { Cents } from './access.ts'
 import {
@@ -14,6 +15,8 @@ import { sortBy } from './agent/common.ts'
 import {
   comparedLimit,
   ListingFacts,
+  ComparedAttributes,
+  ProfileDetails,
   ListingStep,
   ProfilesPreview,
   ReviewsPreview,
@@ -31,7 +34,12 @@ import {
   TrendsPreview,
 } from './agent/search-trends.ts'
 import { DecimalAmount } from './order-money.ts'
-import { DiscoveryIssue, DiscoveryOrderId, DiscoveryOrderState } from './keyword-discovery.ts'
+import {
+  DiscoveryIssue,
+  DiscoveryOrder,
+  DiscoveryOrderId,
+  DiscoveryOrderState,
+} from './keyword-discovery.ts'
 import { KeywordId } from './keywords.ts'
 
 // Market data people buy and read in the browser that belongs to no research: search trends,
@@ -119,6 +127,8 @@ export const EvaluationOrder = z.strictObject({
   acceptedAt: instant,
   finishedAt: instant.nullable(),
   issue: DiscoveryIssue.nullable(),
+  supplier: DiscoveryOrder.shape.supplier,
+  reason: DiscoveryOrder.shape.reason,
   canCancel: z.boolean(),
 })
 export type EvaluationOrder = z.infer<typeof EvaluationOrder>
@@ -162,6 +172,9 @@ export const Trend = z.strictObject({
   language: z.string(),
   at: instant,
   average: number,
+  averageMonths: z.int().min(0).max(12).optional(),
+  monthCount: count.optional(),
+  seasonGap: z.boolean().optional(),
   yearChange: number,
   season: Season,
   strong: z.array(calendarMonth),
@@ -183,6 +196,8 @@ export const TrendPage = z.strictObject({
   total: count,
   counts: z.strictObject({ all: count, soon: count, growing: count }),
   measuredAt: instant.nullable(),
+  oldestAt: instant.nullable().optional(),
+  oldestThrough: MonthName.nullable().optional(),
   // The newest month with figures.
   through: MonthName.nullable(),
   places: z.array(z.strictObject({ market: z.string(), language: z.string() })),
@@ -280,6 +295,8 @@ export const ProfileQuery = z.strictObject({
 })
 export type ProfileQuery = z.infer<typeof ProfileQuery>
 const ComparedProfile = z.strictObject({
+  ratingAt: instant.nullable().optional(),
+  votesAt: instant.nullable().optional(),
   id: LocalBusinessId,
   name: z.string(),
   // Null: nothing was measured yet.
@@ -293,11 +310,13 @@ const ComparedProfile = z.strictObject({
   // Beside the main one.
   otherCategories: z.array(z.string()),
   openDays: z.array(Weekday),
+  ...ProfileDetails.shape,
   described: z.boolean(),
   website: z.string().nullable(),
 })
 export type ComparedProfile = z.infer<typeof ComparedProfile>
 export const ProfileBoard = z.strictObject({
+  comparedAttributes: ComparedAttributes,
   // Every saved business, for the choice.
   businesses: z.array(
     z.strictObject({
@@ -361,6 +380,7 @@ export const AnswerOffer = z.strictObject({
   offer: z
     .strictObject({
       maximumCents: z.int().positive(),
+      connect: TextPreview.optional(),
       // The balance of the organization or the provider account of the installation.
       payer: z.enum(['balance', 'account']),
       // The balance does not cover it.
@@ -374,6 +394,7 @@ export const AnswerOffer = z.strictObject({
 })
 export type AnswerOffer = z.infer<typeof AnswerOffer>
 export const WriteAnswer = z.strictObject({
+  connect: TextConsent.optional(),
   // The same request never pays twice.
   request: z.uuid().toLowerCase(),
   // The price the person saw. A higher one is refused.

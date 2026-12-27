@@ -1,4 +1,4 @@
-import { computeUsageUsd } from './visibility-models.ts'
+import { boundedGemini, computeUsageUsd, storedMaximum, type StoredTariff } from './visibility-models.ts'
 import { decimal, units } from '../amount.ts'
 
 type Provider = 'gemini' | 'anthropic' | 'perplexity'
@@ -17,8 +17,13 @@ const flashPriceChange = Date.UTC(2027, 0, 1)
 
 // Standard Flash 3.8 input, cache reads and output all double together.
 // The invoice remains authoritative. https://aistudio.google.com/docs/pricing
-export function geminiUsageUsd(model: string, usage: Parameters<typeof computeUsageUsd>[2], at: number) {
-  const usd = computeUsageUsd('gemini', model, usage)
+export function geminiUsageUsd(
+  model: string,
+  usage: Parameters<typeof computeUsageUsd>[2],
+  at: number,
+  tariff?: StoredTariff,
+) {
+  const usd = computeUsageUsd('gemini', model, usage, tariff)
   return model === 'gemini-3.8-flash' && at >= flashPriceChange ? decimal(units(usd) * 2n) : usd
 }
 
@@ -40,6 +45,7 @@ export function visibilityMaximumUsd(
   outputTokens: number,
   webSearch: boolean,
   options: Options = {},
+  tariff?: StoredTariff,
 ): string | null {
   if (!Number.isInteger(outputTokens) || outputTokens < 128 || outputTokens > 8192) return null
   if (provider === 'perplexity') {
@@ -51,6 +57,8 @@ export function visibilityMaximumUsd(
   if (provider === 'gemini') {
     // 2.5 Flash-Lite bills once per grounded prompt. Gemini 3+ omits
     // billable queries. https://aistudio.google.com/docs/google-search
+    if (tariff && boundedGemini(model) && tariff.context <= contextLimit)
+      return storedMaximum(tariff, contextLimit, outputTokens, webSearch ? 1 : 0)
     if (model === flashLite)
       return computeUsageUsd(provider, model, {
         inputTokens: contextLimit,
@@ -66,7 +74,7 @@ export function visibilityMaximumUsd(
   // a complete input context for each continuation and automatic 5m writes.
   // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
   const known = ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-sonnet-5-5', 'claude-opus-5-5']
-  if (!known.includes(model)) return null
+  if (tariff ? tariff.context > 1_000_000 : !known.includes(model)) return null
   const uses = options.maxSearchUses ?? searchLimit
   if (
     webSearch &&
@@ -78,6 +86,7 @@ export function visibilityMaximumUsd(
     return null
   const searchCalls = webSearch ? uses : 0
   const limits = claudeTokenLimits(webSearch, outputTokens)
+  if (tariff) return storedMaximum(tariff, limits.inputTokens, limits.outputTokens, searchCalls)
   return computeUsageUsd(provider, model, {
     ...limits,
     cacheWriteTokens: webSearch ? limits.inputTokens : 0,

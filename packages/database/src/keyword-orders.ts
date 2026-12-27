@@ -100,6 +100,7 @@ export function withProfile(
     ...(authorize ? { prepareRead } : {}),
     read: async (actor, run) => (await prepareRead())(actor, run),
     write: async (actor, run) => {
+      if (actor.kind === 'own_agent') throw new StorageError('forbidden')
       const execute = await prepare()
       return db.write(actor, (tx, queue) => execute(tx, () => run(tx, queue)))
     },
@@ -157,14 +158,16 @@ export async function measured(
       jobs.keyword_pending(${s.site},${scope},${metrics},${sql.param(keys)}::text[]) AS pending`,
   )
   const items = z
-    .array(z.strictObject({ id: KeywordId, at: z.int().positive() }))
+    .array(
+      z.strictObject({ id: KeywordId, at: z.int().positive(), fetchedAt: z.int().positive().nullish() }),
+    )
     .max(100)
     .parse(result.rows[0]?.items)
   const pending = z
     .array(z.string().regex(/^[0-9a-f]{64}$/))
     .max(100)
     .parse(result.rows[0]?.pending)
-  return { measured: new Map(items.map((item) => [item.id, item.at])), pending: new Set(pending) }
+  return { measured: new Map(items.map((item) => [item.id, item])), pending: new Set(pending) }
 }
 // The orders behind keyword_pending, so that somebody who waits can follow them.
 export async function pendingOrders(tx: Tx, s: Scope, scope: string, metrics: boolean, keys: string[]) {

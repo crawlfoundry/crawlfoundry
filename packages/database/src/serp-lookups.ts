@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { newest as readingOrder } from './keyword-library.ts'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
@@ -114,7 +115,17 @@ export async function list(
   tx: Tx,
   s: Scope,
   { q, normalized, type, newest = false, ...place }: LookupFilter,
-  { limit, offset, values = false }: { limit: number; offset: number; values?: boolean },
+  {
+    limit,
+    offset,
+    values = false,
+    saved = false,
+  }: {
+    limit: number
+    offset: number
+    values?: boolean
+    saved?: boolean
+  },
 ) {
   const given = <T>(value: T | undefined) => sql`${value ?? null}::text`
   const where = sql`l.workspace_id=${s.site} AND l.kind='page'
@@ -126,12 +137,27 @@ export async function list(
     AND (NOT ${newest} OR NOT EXISTS(SELECT FROM data.serp_lookup n WHERE n.workspace_id=l.workspace_id AND n.kind='page'
       AND n.normalized=l.normalized AND n.market=l.market AND n.language=l.language AND n.device=l.device
       AND n.location=l.location AND n.measured_at>l.measured_at))`
-  const { rows } = await tx.execute(
-    sql`SELECT ${columns(s)}${values ? sql`,l.value` : sql``},count(*) OVER ()::int AS total
-      FROM data.serp_lookup l WHERE ${where}
-      ORDER BY l.measured_at DESC,l.id LIMIT ${limit} OFFSET ${offset}`,
-  )
-  const found = z.array(Row.extend({ value: z.unknown().optional() })).parse(rows)
+  // Compare before pagination, so a newer saved reading also determines the order.
+  const source = saved
+    ? sql`SELECT p.*,r.observed_at AS saved_at,r.value
+        FROM (SELECT ${columns(s)},l.value->'unknown' AS unreadable
+          FROM data.serp_lookup l WHERE ${where}) p
+        LEFT JOIN LATERAL (SELECT observed_at,value FROM data.keyword_reading
+          WHERE workspace_id=${s.site} AND keyword_id=p.keyword AND kind='serp' AND observed_at>p.at
+          ORDER BY ${readingOrder} LIMIT 1) r ON true`
+    : sql`SELECT ${columns(s)}${values ? sql`,l.value` : sql``} FROM data.serp_lookup l WHERE ${where}`
+  const order = saved ? sql`coalesce(saved_at,at)` : sql`at`
+  const { rows } = await tx.execute(sql`SELECT pages.*,count(*) OVER ()::int AS total
+    FROM (${source}) pages ORDER BY ${order} DESC,id LIMIT ${limit} OFFSET ${offset}`)
+  const found = z
+    .array(
+      Row.extend({
+        value: z.unknown().optional(),
+        saved_at: at.nullish(),
+        unreadable: z.array(z.int()).nullish(),
+      }),
+    )
+    .parse(rows)
   const known = z.object({ total: z.int() }).optional()
   const total = known.parse(rows[0])?.total
   if (total !== undefined || !offset) return { total: total ?? 0, rows: found }
@@ -174,9 +200,10 @@ export async function course(
 ) {
   const { rows } = await tx.execute(sql`SELECT l.kind,l.measured_at AS at,l.value FROM data.serp_lookup l
     WHERE l.workspace_id=${s.site} AND l.normalized=${normalized} AND l.value IS NOT NULL
-      AND l.market=${place.market} AND l.language=${place.language} AND l.location=${place.location}
-      -- The months of a bought course carry no device.
-      AND (l.kind='history' OR (l.device=${place.device} AND l.measured_at>=${from} AND l.measured_at<${until}))
+      AND l.market=${place.market} AND l.language=${place.language}
+      AND ((l.kind='history' AND l.location='') OR
+        (l.kind='page' AND l.location=${place.location} AND l.device=${place.device}
+          AND l.measured_at>=${from} AND l.measured_at<${until}))
     ORDER BY l.measured_at DESC LIMIT 500`)
   return z.array(z.object({ kind: z.enum(['page', 'history']), at, value: z.unknown() })).parse(rows)
 }

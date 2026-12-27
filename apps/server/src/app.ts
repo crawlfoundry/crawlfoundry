@@ -26,7 +26,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { exportBytes } from '@crawlfoundry/contracts/audit'
 import { connectAgentBytes } from '@crawlfoundry/contracts/connect'
-import type { Database } from '@crawlfoundry/database'
+import { searchRows, type Database } from '@crawlfoundry/database'
 import {
   addresses,
   admitMarketSeries,
@@ -40,14 +40,15 @@ import {
   marketSeriesService,
   offerExamples,
   offerSchedules,
+  guidedSetup,
   needsSetup,
   signupService,
 } from '@crawlfoundry/core'
 import { bearer, readerGuard, resolveMcpActor, type Sessions } from './auth.ts'
-import { openCaller } from './capabilities/execute.ts'
-import { capabilities } from './capabilities/index.ts'
-import { downloadRoutes } from './capabilities/downloads.ts'
-import { capabilityRoutes } from './capabilities/rest.ts'
+import { openCaller } from './execute.ts'
+import { capabilities } from '@crawlfoundry/core/capabilities'
+import { downloadRoutes } from './downloads.ts'
+import { capabilityRoutes } from './rest.ts'
 import { codeFor, problem, requestContext, respond, sessionOnly } from './transport.ts'
 import { MapProfile } from '@crawlfoundry/contracts/documents'
 import { auditInsightsRoutes } from './routes/audit-insights.ts'
@@ -62,6 +63,7 @@ import { bingRoutes } from './routes/bing.ts'
 import { chromeSpeedRoutes } from './routes/chrome-speed.ts'
 import { indexNowRoutes } from './routes/index-now.ts'
 import { auditRoutes } from './routes/audit.ts'
+import { guidedSetupRoutes } from './routes/guided-setup.ts'
 import { sessionRoutes, type DemoLogin } from './routes/session.ts'
 import type { Services } from './services.ts'
 import { signupRoutes } from './routes/signup.ts'
@@ -97,6 +99,8 @@ import { githubConnectRoutes } from './github-connect-routes.ts'
 import type { GithubRuntime } from './github-runtime.ts'
 import { departureDriver } from './closure-driver.ts'
 import { githubDriver } from './github-driver.ts'
+import { connectCatalog } from '@crawlfoundry/core/agent-loop'
+import { offerAgentCatalog } from '@crawlfoundry/core/agents'
 import { modelService, type ModelOptions } from './model-driver.ts'
 import { repositoryRoutes } from './routes/repository.ts'
 import { repositoryReadRoutes } from './routes/repository-read.ts'
@@ -121,7 +125,7 @@ import { automationRoutes } from './routes/automation.ts'
 import { analysisService, processKnowledge } from '@crawlfoundry/core/website-knowledge'
 import { companyBriefs } from '@crawlfoundry/core/company-brief'
 import { invoiceService } from '@crawlfoundry/core/customer-invoices'
-import { mailKey } from '@crawlfoundry/core/mail'
+import { mailKey, type SmtpOptions } from '@crawlfoundry/core/mail'
 import {
   paymentKey,
   paymentProviders,
@@ -170,8 +174,9 @@ export type ServerOptions = {
   assetRoot?: string
   demo?: DemoLogin
   simulatePayments?: boolean
-  // Payment providers in memory, for tests and the disposable demo.
-  payments?: { providers: PaymentProviders; page?: PolarSimulator }
+  // Payment providers in memory, for tests and the disposable demo. `origin` stands for the
+  // public address their messages go to, which such an installation lacks.
+  payments?: { providers: PaymentProviders; page?: PolarSimulator; origin?: string }
   // A simulated supplier only admits scheduled domain analyses when explicitly allowed.
   simulateMarketSeries?: boolean
   connectTest?: ConnectTest
@@ -186,6 +191,7 @@ export type ServerOptions = {
     // Carries approved changes on in the background.
     drive?: boolean
   }
+  mail?: SmtpOptions | undefined
   providers?: ProviderOptions
   connectionKey?: Buffer
   // The way to the public model list of OpenRouter. Without it nothing is asked
@@ -238,6 +244,10 @@ async function installationSources(options: ServerOptions) {
   const sourceKey = options.connectionKey ?? randomBytes(32)
   // Providers saved by the installation operator replace the file profile while set.
   const hub = providerHub(db, sourceKey, {
+    origin,
+    google: options.providers?.google,
+    localGoogle: options.providers?.localGoogle,
+    external: options.providers?.external === true,
     marketSupplier: options.providers?.marketSupplier,
     keywordRates: options.providers?.keywordRates,
     autocomplete: options.providers?.suggestionsEnabled === true,
@@ -249,15 +259,28 @@ async function installationSources(options: ServerOptions) {
     await hub.refresh()
     if (hub.profile().dataforseo) throw new Error('Connect requires a dedicated account')
   } else await hub.refresh().catch(logged('provider_settings.refresh_failed'))
-  const google = googleAccounts(db, origin, sourceKey, options.providers ?? {})
+  const providers = {
+    ...options.providers,
+    get google() {
+      return hub.profile().google
+    },
+  }
+  const google = googleAccounts(db, origin, sourceKey, providers, searchRows)
+  const runtime = adapters(providers, google.network)
+  hub.subscribe(({ google }) => {
+    if (!providers.external) return
+    const index = runtime.providers.indexOf('gsc')
+    if (google && index < 0) runtime.providers.push('gsc', 'ga4')
+    if (!google && index >= 0) runtime.providers.splice(index, 2)
+  })
   const sources = websiteSources(db, {
     origin,
     key: sourceKey,
-    ...adapters(options.providers ?? {}),
+    ...runtime,
     authorize: google.authorize,
     dailyAccess: google.dailyAccess,
   })
-  return { sourceKey, hub, google, sources, send: options.providers?.externalSend }
+  return { sourceKey, hub, google, sources, send: providers.externalSend, liveProviders: providers }
 }
 
 function mapPolicy(map: MapProfile) {
@@ -339,9 +362,13 @@ export async function createApp(options: ServerOptions) {
       return access === null ? actor : { ...actor, expectedAccess: access }
     },
   }
-  const { sourceKey, hub, google, sources, send } = await installationSources(options)
+  const { sourceKey, hub, google, sources, send, liveProviders } = await installationSources(options)
   // Refuses a database without an installation epoch, so it comes before anything that keeps running.
   const installation = connectService(db, sourceKey, origin, hub.refresh, options.connectLink)
+  services.agentCatalog = (grant) =>
+    connect?.side === 'local' && grant === connect.id
+      ? connectCatalog(connect)(grant)
+      : installation.agentModels(grant)
   const updates = await events(services, options.events)
   let settling: Promise<void> | undefined
   const connectTimer =
@@ -401,6 +428,7 @@ export async function createApp(options: ServerOptions) {
     origin,
   )
   offerProjects(shared, services.repository)
+  offerAgentCatalog(shared, services.agentCatalog)
   offerExamples(db, hub.onlyExamples)
   offerExamples(shared, hub.onlyExamples)
   const bound = { db: shared, purchases }
@@ -449,7 +477,8 @@ export async function createApp(options: ServerOptions) {
   const payments = paymentService(db, {
     origin,
     key: paymentKey(mailKey(sourceKey)),
-    providers: options.payments?.providers ?? paymentProviders(),
+    providers: paymentProviders(),
+    ...options.payments,
   })
   if (options.payments?.page) app.route('/api/payments/demo', paymentDemo(options.payments.page))
   app.route('/api/payments', paymentHooks(payments))
@@ -462,7 +491,10 @@ export async function createApp(options: ServerOptions) {
     const from = c.req.header('Origin')
     if (from !== undefined && from !== origin) throw new Fault('forbidden')
     if (c.req.method === 'POST') {
-      if (hosted && /^\/api\/v1\/operator\/providers(?:\/(?:remove|test))?$/.test(c.req.path))
+      if (
+        hosted &&
+        /^\/api\/v1\/operator\/providers(?:\/(?:remove|test|preview|models))?$/.test(c.req.path)
+      )
         hostedProvider(c.req.raw)
       const publicOAuthPost =
         c.req.path === '/oauth/register' ||
@@ -524,7 +556,7 @@ export async function createApp(options: ServerOptions) {
     return ((await sendsText(c)) ? records : normal)(c, next)
   }
   app.use('*', limitBody)
-  // The same rules for the request as in every operator route: no query, a session header, no key.
+  // Authorize before route-specific validation.
   const operatorSession = sessionOnly(services.actor)
   app.use('/api/v1/operator/*', async (c, next) => {
     // The status route already checks operatorStatus and conceals itself with a 404.
@@ -622,7 +654,7 @@ export async function createApp(options: ServerOptions) {
   // The capabilities of research reach the same service through the database of their call.
   offerResearch(shared, research)
   app.route('/', keywordDiscoveryRoutes(services, keywordDiscoveryService(db, research)))
-  const replies = reviewAnswers(db, { hub, send })
+  const replies = reviewAnswers(db, { hub, send, connect: installation })
   app.route('/', evaluationRoutes(services, evaluationService(db, research), replies))
   app.route('/', resultPageRoutes(services, research))
   app.route('/', rankingRoutes(services, rates))
@@ -633,11 +665,11 @@ export async function createApp(options: ServerOptions) {
   app.route('/', domainProfileRoutes(services, hub.supplier))
   // Same channel as keyword discovery, for the installation account.
   const models = modelService(db, hub, options.models)
-  app.route('/', agentRoutes(services, hub, models.tests))
+  app.route('/', agentRoutes(services, hub))
   // The text about the company fills itself: once per website and audit, for at most
   // automaticBriefCents and only with a tested account and an own allowance.
-  const briefs = companyBriefs(db, { hub, send, automatic: true })
-  app.route('/', companyRoutes(services, briefs, analysisService(db, hub)))
+  const briefs = companyBriefs(db, { hub, send, connect: installation, automatic: true })
+  app.route('/', companyRoutes(services, briefs, analysisService(db, hub, installation)))
   app.route('/', computerRoutes(services, origin, options.computer))
   app.route('/', taskRoutes(services, origin, options.github?.checks === true))
   const github = options.github
@@ -670,10 +702,15 @@ export async function createApp(options: ServerOptions) {
   const watch = indexMonitors(db, google, options.providers)
   offerMeasurement(shared, { finder, sources, watch })
   app.route('/', indexMonitorRoutes(services, watch))
-  app.route('/', mailRoutes(services, mailKey(sourceKey)))
+  app.route('/', mailRoutes(services, mailKey(sourceKey), options.mail))
   app.route('/', operatorUserRoutes(services, origin))
   app.route('/', supportRoutes(services, origin, supportRecipient(options.supportAddress), release))
-  app.route('/', providerRoutes(services, providerSettingsService(db, sourceKey, hub), hosted))
+  const settingsService = providerSettingsService(db, sourceKey, hub, send, send)
+  const githubStatus = async () => {
+    if (github?.connect) return github.connect.service()
+    return github?.grants ? ('file' as const) : ('off' as const)
+  }
+  app.route('/', providerRoutes(services, settingsService, hosted, models.refresh, githubStatus))
   app.route('/', dataSourceRoutes(services))
   app.route('/', supplierDomainRoutes(services))
   app.route('/', supplierLinkRoutes(services))
@@ -703,20 +740,37 @@ export async function createApp(options: ServerOptions) {
       )
         throw new Fault('invalid_request')
       const person = await auth.actor(c.req.raw.headers)
-      const outcome = await google.finish(person, args.get('state') ?? '', args.get('code'))
-      const view = outcome.provider === 'gsc' ? 'search' : 'visitors'
+      const outcome = await google.finish(
+        person,
+        args.get('state') ?? '',
+        args.get('code'),
+        args.get('error'),
+        args.get('error_subtype') ?? args.get('error_description'),
+      )
+      const { sitePaths, signInReturn } = addresses
+      const view = outcome.provider === 'gsc' ? sitePaths.search : sitePaths.visitors
       const target = await addresses.workspacePath(
         db,
         person,
         outcome.site,
-        '/overview/' + view + '?' + new URLSearchParams({ google: outcome.status }).toString(),
+        signInReturn(
+          view,
+          'google',
+          outcome.status,
+          'reason' in outcome ? outcome.reason : outcome.missing[0],
+        ),
       )
       return c.redirect(target, 303)
     } catch (error) {
-      if (c.req.header('sec-fetch-mode') === 'navigate') return c.redirect('/?google=failed', 303)
+      if (c.req.header('sec-fetch-mode') === 'navigate')
+        return c.redirect(
+          addresses.signInReturn(addresses.appPaths.dashboard(), 'google', 'failed'),
+          303,
+        )
       throw error
     }
   })
+  app.route('/', guidedSetupRoutes(services, guidedSetup(db, hub, installation)))
   app.route('/', sessionRoutes(auth, demo, release, services, { signup, visitor }, sellsConnect(db)))
   app.route('/', signupRoutes(auth, services, { signup, visitor, ...humanCheck(sourceKey, signup) }))
   app.get('/api/v1/map-profile', async (c) => {
@@ -791,13 +845,34 @@ export async function createApp(options: ServerOptions) {
             })
         }, 5000)
       : undefined
-  const indexLanes = indexSchedule(watch, options, halt.signal, logged('schedule.index_failed'))
+  const indexLanes = indexSchedule(
+    watch,
+    { ...options, providers: liveProviders },
+    halt.signal,
+    logged('schedule.index_failed'),
+  )
   const webmasterLanes = webmasterSchedule(
-    ...([{ bing, speed }, options, halt.signal, logged('schedule.webmasters_failed')] as const),
+    ...([
+      { bing, speed, release: google.release },
+      options,
+      halt.signal,
+      logged('schedule.webmasters_failed'),
+    ] as const),
   )
   // Settings saved in another process apply here within seconds.
   let reloading: Promise<unknown> | undefined
+  let nextModels = 0
+  let listing: Promise<void> | undefined
   const providerTimer = setInterval(() => {
+    if (!listing && Date.now() >= nextModels) {
+      nextModels = Date.now() + 60000
+      listing = settingsService
+        .dueModels()
+        .catch(logged('provider_settings.refresh_failed'))
+        .finally(() => {
+          listing = undefined
+        })
+    }
     reloading ??= hub
       .refresh()
       .catch(logged('provider_settings.refresh_failed'))
@@ -828,7 +903,7 @@ export async function createApp(options: ServerOptions) {
   const analyses = new Set<Promise<void>>()
   const knowledgeTimer = setInterval(() => {
     if (analyses.size >= 4) return
-    const analysis = processKnowledge(db, { hub, send }, halt.signal)
+    const analysis = processKnowledge(db, { hub, send, connect: installation }, halt.signal)
       .catch(logged('knowledge.analysis_failed'))
       .finally(() => analyses.delete(analysis))
     analyses.add(analysis)
@@ -853,6 +928,7 @@ export async function createApp(options: ServerOptions) {
       clearInterval(knowledgeTimer)
       await Promise.all([
         reloading,
+        listing,
         ...analyses,
         checkSeries,
         updates.close(),

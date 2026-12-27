@@ -80,6 +80,10 @@ const reasons: Record<string, Words> = {
     de: 'Der bestätigte Höchstbetrag insgesamt reicht für keinen vollständigen Lauf mehr. Bestätige den Zeitplan neu, dann läuft er weiter.',
     en: 'The confirmed total does not cover another complete run. Confirm the schedule again and it goes on.',
   },
+  prices_unavailable: {
+    de: 'Die Preise sind gerade nicht abrufbar. Dir wurde nichts berechnet. Beim nächsten Abruf versuchen wir es automatisch erneut.',
+    en: 'Prices are unavailable right now. You were not charged. We’ll retry automatically at the next check.',
+  },
   price_changed: {
     de: 'Die Preise haben sich geändert. Bestätige den Zeitplan mit den neuen Preisen.',
     en: 'The prices have changed. Confirm the schedule with the new prices.',

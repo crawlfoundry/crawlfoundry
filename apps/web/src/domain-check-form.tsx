@@ -33,7 +33,7 @@ import { useSessionPage, type Search } from './context.ts'
 import { customerLabels, type Customer } from './customers-data.ts'
 import type { KnownSite } from './brand-input.ts'
 import { DomainAnswer } from './domain-field.tsx'
-import { foundDomain } from './domain-input.ts'
+import { bareDomain, foundDomain, normalizeDomainInput } from './domain-input.ts'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
 import { useSiteClients } from './organization-views.ts'
@@ -215,6 +215,8 @@ export function Options({
   const clientName = customerLabels(clients)
   const { prices } = terms
   const place = draftPlace(kind, draft, locale)
+  const home = form.websites?.chosen?.domain
+  const address = normalizeDomainInput(draft.brand)
   const price = (cents: number) => t('ckAtMostShort', { price: euro(roundUp(cents), locale) })
   // The last tile stays on. A check without a part has no result.
   const flip = <T,>(list: T[], item: T) =>
@@ -248,6 +250,11 @@ export function Options({
               change={(brand) => change({ brand, name: '' })}
               sites={sites}
             />
+            {home && address && bareDomain(address) !== bareDomain(home) && (
+              <span role="alert" className="tl-bad">
+                {t('ckOtherDomain', { domain: home })}
+              </span>
+            )}
           </Labeled>
         )}
         {kind === 'brand' && field('facts', 'ckFacts', 'ckFactsHint')}
@@ -394,7 +401,7 @@ export function usePurchase(
   const [step, setStep] = useState<'topic' | 'name' | CheckRequest>()
   const [guess, setGuess] = useState('')
   const close = () => setStep(undefined)
-  const request = requestOf(kind, draft, locale, sites, area.site?.workspaceId)
+  const request = requestOf(kind, draft, locale, sites, area.site)
   const about = brandOf(kind, draft, sites)
   const start = () => {
     setTried(!request)
@@ -419,7 +426,7 @@ export function usePurchase(
             event.preventDefault()
             if (step === 'topic') return setStep(request)
             change({ name: guess })
-            setStep(requestOf(kind, { ...draft, name: guess }, locale, sites, area.site?.workspaceId))
+            setStep(requestOf(kind, { ...draft, name: guess }, locale, sites, area.site))
           }}
         >
           {step === 'topic' ? (

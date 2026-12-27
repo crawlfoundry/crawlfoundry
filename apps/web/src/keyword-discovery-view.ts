@@ -19,11 +19,12 @@ export const pageSizeOf = (search: Search) => search.kwSize ?? 50
 export const quietLimit = 10
 
 // One table, one quick filter at a time. Old addresses with a view (?list=) keep working.
-export type Quick = 'all' | 'new' | 'questions' | 'ai' | 'easy' | 'volume' | 'hidden'
+export type Quick = 'all' | 'chances' | 'new' | 'questions' | 'ai' | 'easy' | 'volume' | 'hidden'
 export const quickOf = (search: Search): Quick =>
   search.kwShow ?? (search.kwList === 'questions' || search.kwList === 'ai' ? search.kwList : 'all')
 const quickTab = {
   all: 'all',
+  chances: 'chances',
   new: 'new',
   questions: 'questions',
   ai: 'fanout',
@@ -32,7 +33,7 @@ const quickTab = {
   hidden: 'all',
 } as const satisfies Record<Quick, CandidateQuery['tab']>
 
-export const quickFilters = ['new', 'questions', 'ai', 'easy', 'volume', 'hidden'] as const
+export const quickFilters = ['chances', 'new', 'questions', 'ai', 'easy', 'volume', 'hidden'] as const
 
 // The address keeps what a bookmark must reopen. Changing a filter starts on page one.
 export const filterKeys = [
@@ -40,6 +41,7 @@ export const filterKeys = [
   'kwMatch',
   'kwOut',
   'kwVolume',
+  'kwTrend',
   'kwDifficulty',
   'kwCpc',
   'kwWords',
@@ -64,7 +66,7 @@ export function clearFilters(search: Search): Search {
 export type Range = { min?: number; max?: number }
 export function readRange(value: string | undefined): Range | undefined {
   if (!value) return undefined
-  const [from = '', to = ''] = value.split('-')
+  const [from = '', to = ''] = value.split(value.includes('..') ? '..' : '-')
   const range: Range = {}
   if (from) range.min = Number(from)
   if (to) range.max = Number(to)
@@ -101,6 +103,7 @@ export function candidateQuery(search: Search): CandidateQuery {
   const include = search.kwMatch ? [] : words(search.kwText)
   const exclude = words(search.kwOut)
   const volume = readRange(search.kwVolume)
+  const trend = readRange(search.kwTrend)
   const difficulty = readRange(search.kwDifficulty)
   const cpc = readRange(search.kwCpc)
   const wordCount = readRange(search.kwWords)
@@ -115,6 +118,7 @@ export function candidateQuery(search: Search): CandidateQuery {
     pageSize: pageSizeOf(search),
     ...(quickOf(search) === 'hidden' ? { hidden: true } : {}),
     ...(volume ? { volume } : {}),
+    ...(trend ? { trend } : {}),
     ...(difficulty ? { difficulty } : {}),
     ...(cpc ? { cpc } : {}),
     ...(wordCount ? { words: wordCount } : {}),
@@ -150,3 +154,10 @@ export const sourceIcon: Record<DiscoverySource, SymbolName> = {
   fanout_stated: 'bot',
 }
 export type Row = CandidatePage['rows'][number]
+// What the Search Console knew about a keyword when it was collected.
+export function ownSearch(row: Row) {
+  const from = row.provenance.find((p) => p.source === 'search_console' && p.clicks !== undefined)
+  return from?.clicks === undefined
+    ? null
+    : { clicks: from.clicks, impressions: from.impressions ?? null }
+}

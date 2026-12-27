@@ -203,7 +203,7 @@ export async function linkedInstallation(
   // The operator asks for the current state on the page of the connection.
   const refresh = () => service.act(operator, { action: 'refresh' })
   return {
-    ...{ agree, refresh, link, connectionKey, cloudDb },
+    ...{ agree, refresh, link, connectionKey, cloudDb, hub, service },
     own,
     cloud,
     team,

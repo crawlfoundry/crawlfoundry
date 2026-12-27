@@ -1,8 +1,16 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { Icon, type SymbolName } from './primitives.tsx'
 
 // Texts repeat for things such as towns. These bring an id and what tells them apart.
-export type Suggestion = { id: string; label: string; detail?: string }
+export type Suggestion = {
+  id: string
+  label: string
+  detail?: string
+  // Entries of one group follow each other under its name.
+  group?: string
+  // Whether it is already chosen, in a list that shows this.
+  chosen?: boolean
+}
 
 // A search field with a list of suggestions below it (ARIA combobox). Arrow keys
 // move through the list, Enter takes the highlighted one, Escape closes it. Enter
@@ -18,6 +26,7 @@ export function SuggestField({
   disabled = false,
   icon = 'search',
   inline = false,
+  always = false,
 }: {
   label: string
   value: string
@@ -32,18 +41,49 @@ export function SuggestField({
   icon?: SymbolName
   // In a dialog the list takes its own space instead of covering what follows.
   inline?: boolean
+  // The list is what one came for, such as in a popover: it stays, the field only narrows it
+  // and Enter takes the first entry that is left.
+  always?: boolean
 }) {
   const id = useId()
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
-  const shown = open && (suggestions.length > 0 || note) && !disabled
+  const shown = (always || (open && (suggestions.length > 0 || note))) && !disabled
+  useEffect(() => {
+    if (active >= 0) document.getElementById(id + '-' + active)?.scrollIntoView({ block: 'nearest' })
+  }, [id, active])
   const choose = (index: number) => {
     const item = suggestions[index]
     if (item === undefined) return
     setOpen(false)
-    setActive(-1)
+    if (!always) setActive(-1)
     pick(typeof item === 'string' ? item : item.id)
   }
+  const entry = (item: string | Suggestion, index: number) => (
+    <li
+      key={typeof item === 'string' ? item : item.id}
+      id={id + '-' + index}
+      role="option"
+      aria-selected={index === active}
+      aria-checked={typeof item === 'string' ? undefined : item.chosen}
+      // Keeps the focus in the field so the click lands before the blur.
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={() => choose(index)}
+    >
+      <Icon name={icon} />
+      <bdi>{typeof item === 'string' ? item : item.label}</bdi>
+      {typeof item !== 'string' && item.detail && (
+        <>
+          {/* The space keeps both apart in the name a screen reader says. */}{' '}
+          <span className="sub">{item.detail}</span>
+        </>
+      )}
+    </li>
+  )
+  const groups = Map.groupBy(
+    suggestions.map((item, index) => ({ item, index })),
+    ({ item }) => (typeof item === 'string' ? undefined : item.group),
+  )
   return (
     <div className={'suggest-field' + (inline ? ' inline' : '')}>
       <label className="field search">
@@ -51,7 +91,7 @@ export function SuggestField({
         <Icon name="search" />
         <input
           type="search"
-          data-entry=""
+          data-entry={always ? undefined : ''}
           role="combobox"
           aria-expanded={!!shown}
           aria-controls={id}
@@ -65,7 +105,7 @@ export function SuggestField({
           onChange={(event) => {
             change(event.currentTarget.value)
             setOpen(true)
-            setActive(-1)
+            setActive(always && event.currentTarget.value.trim() ? 0 : -1)
           }}
           onFocus={() => setOpen(true)}
           onBlur={() => setOpen(false)}
@@ -80,10 +120,10 @@ export function SuggestField({
                 const next = index + step
                 return next >= suggestions.length ? -1 : next < -1 ? suggestions.length - 1 : next
               })
-            } else if (event.key === 'Enter' && shown && active >= 0) {
+            } else if (event.key === 'Enter' && shown && (always || active >= 0)) {
               event.preventDefault()
               choose(active)
-            } else if (event.key === 'Escape' && shown) {
+            } else if (event.key === 'Escape' && shown && !always) {
               event.preventDefault()
               event.stopPropagation()
               setOpen(false)
@@ -95,28 +135,22 @@ export function SuggestField({
       {shown && (
         <div className="suggest-list">
           {note && <div className="suggest-note">{note}</div>}
-          <ul id={id} role="listbox" aria-label={label}>
-            {suggestions.map((item, index) => (
-              <li
-                key={typeof item === 'string' ? item : item.id}
-                id={id + '-' + index}
-                role="option"
-                aria-selected={index === active}
-                // Keeps the focus in the field so the click lands before the blur.
-                onPointerDown={(event) => event.preventDefault()}
-                onClick={() => choose(index)}
-              >
-                <Icon name={icon} />
-                <bdi>{typeof item === 'string' ? item : item.label}</bdi>
-                {typeof item !== 'string' && item.detail && (
-                  <>
-                    {/* The space keeps both apart in the name a screen reader says. */}{' '}
-                    <span className="sub">{item.detail}</span>
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
+          {groups.has(undefined) || !groups.size ? (
+            <ul id={id} role="listbox" aria-label={label}>
+              {suggestions.map(entry)}
+            </ul>
+          ) : (
+            <div id={id} role="listbox" aria-label={label}>
+              {[...groups].map(([name, items]) => (
+                <ul key={name} role="group" aria-label={name}>
+                  <li role="presentation" className="suggest-group">
+                    {name}
+                  </li>
+                  {items.map(({ item, index }) => entry(item, index))}
+                </ul>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

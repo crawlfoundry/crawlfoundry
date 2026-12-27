@@ -2,10 +2,12 @@ import { useState } from 'react'
 import { Button, Dot, PlaceGrid, Segments, Spark, State, Table, Tap } from '@crawlfoundry/ui'
 import type { StoredAnswers } from '@crawlfoundry/contracts/ai-tools'
 import { citedSites, sourceMap, type SourceMap } from '@crawlfoundry/contracts/ai-tools-report'
+import { unknownPage } from '@crawlfoundry/contracts/visibility'
 import { belongsTo } from '@crawlfoundry/contracts/documents'
 import { useSessionPage } from './context.ts'
 import { AnswerText, Card } from './tools-parts.tsx'
 
+const platforms = { google: 'Google', chatgpt: 'ChatGPT' }
 const width = 20
 const percent = (value: number | null, locale: string) =>
   value === null ? '–' : value.toLocaleString(locale, { style: 'percent', maximumFractionDigits: 0 })
@@ -16,7 +18,9 @@ function Column({ map, at, go }: { map: SourceMap; at: number; go: (at: number) 
   return (
     <div className="tc-focus" aria-live="polite">
       <div>
-        <strong>{row.question}</strong>
+        <strong>
+          {platforms[row.engine]} · {row.question}
+        </strong>
         <span className="sub">
           {row.volume === null
             ? t('tlUnknown')
@@ -82,7 +86,10 @@ function SourceGrid({ map, at, go }: { map: SourceMap; at: number; go: (at: numb
         head={t('tlWebsite')}
         end={t('tcReach')}
         endHint={t('tcReachHint')}
-        columns={shown.map((row) => ({ label: row.question, weight: (row.volume ?? 0) / top }))}
+        columns={shown.map((row) => ({
+          label: platforms[row.engine] + ' · ' + row.question,
+          weight: (row.volume ?? 0) / top,
+        }))}
         rows={sites.map((site) => ({
           name: site.domain,
           own: site.own,
@@ -103,7 +110,10 @@ function Status({ map, domain }: { map: SourceMap; domain: string }) {
   const { t, locale } = useSessionPage()
   const { own, rank } = map
   const facts = [
-    [t('tcCited'), t('tcCitedOf', { cited: own.cited, count: map.questions.length })],
+    ...map.platforms.map(({ engine, cited, count }) => [
+      t('tcCited') + ' · ' + platforms[engine],
+      t('tcCitedOf', { cited, count }),
+    ]),
     [t('tcReach'), percent(own.reach, locale)],
     [t('tcAverage'), own.average?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? '–'],
   ]
@@ -114,7 +124,9 @@ function Status({ map, domain }: { map: SourceMap; domain: string }) {
           {rank ? t('tlPlace', { place: rank }) : t('tlMissing')}
         </strong>
         <span className="sub">
-          {rank ? t('tcRank', { count: map.sites.length }) : t('tcNoRank', { domain })}
+          {rank
+            ? t(own.reach === null ? 'tcRankCount' : 'tcRank', { count: map.sites.length })
+            : t('tcNoRank', { domain })}
         </span>
       </div>
       <dl>
@@ -131,7 +143,9 @@ function Status({ map, domain }: { map: SourceMap; domain: string }) {
           <ul className="tc-own">
             {map.pages.slice(0, 5).map((page) => (
               <li key={page.url}>
-                <bdi title={page.url}>{new URL(page.url).pathname}</bdi>
+                <bdi title={page.url}>
+                  {unknownPage(page.url) ? t('tcUnknownPage') : new URL(page.url).pathname}
+                </bdi>
                 <span className="sub">{t('tcAnswers', { count: page.answers })}</span>
               </li>
             ))}
@@ -164,6 +178,9 @@ function Questions({ map, at, go }: { map: SourceMap; at: number; go: (at: numbe
         />
       }
     >
+      {map.withoutSources > 0 && (
+        <p className="sub">{t('tcWithoutSources', { count: map.withoutSources })}</p>
+      )}
       <div className="tl-scroll fill tl-table pick">
         <Table caption={t('tcQuestions')}>
           <thead>
@@ -182,7 +199,7 @@ function Questions({ map, at, go }: { map: SourceMap; at: number; go: (at: numbe
                 <tr key={i} className={i === at ? 'on' : ''} onClick={() => go(i)}>
                   <td>
                     <Tap className="tl-link" on={i === at}>
-                      {row.question}
+                      {platforms[row.engine]} · {row.question}
                     </Tap>
                   </td>
                   <td>
@@ -227,7 +244,7 @@ function Answer({
   const sites = citedSites(row)
   return (
     <Card
-      title={row.question}
+      title={platforms[row.engine] + ' · ' + row.question}
       tools={
         ask && (
           <Button icon="search" onClick={() => ask(row.question)}>
@@ -244,7 +261,11 @@ function Answer({
         <div>
           <span className="sub">{t('tcOwn', { domain })}</span>
           <strong className={place ? 'tl-good' : 'tl-bad'}>
-            {place ? t('tlPlaceOf', { place, count: sites.length }) : t('tcNotCited')}
+            {place > sites.length
+              ? t('tlPlace', { place })
+              : place
+                ? t('tlPlaceOf', { place, count: sites.length })
+                : t('tcNotCited')}
           </strong>
         </div>
         {row.months.length > 1 && (
@@ -260,10 +281,12 @@ function Answer({
           const page = own ? row.sources.find((source) => source.domain === site) : undefined
           return (
             <li key={site} className={own ? 'own' : ''}>
-              <b>{i + 1}</b>
+              <b>{page?.place ?? i + 1}</b>
               <Dot name={site} own={own} />
               <bdi>{site}</bdi>
-              {page && <small>{new URL(page.url).pathname}</small>}
+              {page && (
+                <small>{unknownPage(page.url) ? t('tcUnknownPage') : new URL(page.url).pathname}</small>
+              )}
             </li>
           )
         })}
@@ -290,6 +313,17 @@ export function AiCheckerResult({
   const { t } = useSessionPage()
   const [at, setAt] = useState(0)
   const map = sourceMap(report.rows, domain)
+  if (!map.questions.length && map.withoutSources)
+    return (
+      <Card title={t('tcNoSources', { count: map.withoutSources })}>
+        {report.rows.map((row) => (
+          <details key={row.engine + row.question}>
+            <summary>{row.question}</summary>
+            <AnswerText text={row.answer} own={[domain, ...(brand ? [brand] : [])]} />
+          </details>
+        ))}
+      </Card>
+    )
   if (!map.questions.length)
     return (
       <Card>

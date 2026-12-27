@@ -93,6 +93,22 @@ export async function buyMetricsOnce() {
   const loud = await w.discovery.candidates(owner, a, 1, { tab: 'volume', pageSize: 200 })
   assert.equal(loud.total, all.counts.tabs.volume)
   assert.ok(loud.rows.every((r) => (r.metrics?.volume ?? 0) >= 100))
+  const near = await w.discovery.candidates(owner, a, 1, { tab: 'chances', pageSize: 200 })
+  assert.equal(near.total, all.counts.tabs.chances)
+  assert.ok(near.rows.every(({ position: p }) => p && p.position >= 4 && p.position <= 20))
+  // Rows without own clicks come last in either direction.
+  for (const desc of [true, false]) {
+    const { rows } = await w.discovery.candidates(owner, a, 1, { sort: 'clicks', desc, pageSize: 200 })
+    const clicks = rows.map(
+      ({ provenance }) => provenance.find((from) => from.source === 'search_console')?.clicks ?? null,
+    )
+    const known = clicks.filter((count) => count !== null)
+    assert.ok(clicks.slice(known.length).every((count) => count === null))
+    assert.deepEqual(
+      known,
+      known.toSorted((x, y) => (desc ? y - x : x - y)),
+    )
+  }
   assert.equal(
     Object.values(all.counts.intents).reduce((sum, n) => sum + n, 0),
     all.rows.filter((r) => r.metrics?.intent).length,

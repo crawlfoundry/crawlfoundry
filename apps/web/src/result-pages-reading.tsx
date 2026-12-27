@@ -20,6 +20,7 @@ import {
   useStoredChanged,
   type Subject,
 } from './result-pages-data.ts'
+import { SearchedNote } from './rank-doubt.tsx'
 import { OwnPosition } from './result-pages-parts.tsx'
 
 // One result page: its results on the left, what else stands on it on the right. The panel
@@ -162,7 +163,7 @@ export function ResultReading({
 
 function Hits({ page, again }: { page: ResultPage; again: () => void }) {
   const { t, site } = usePage()
-  const { results, position, depth, measuredAt } = page
+  const { results, measuredAt } = page
   if (!results.length) {
     const fetching = page.running
     const text = fetching
@@ -175,6 +176,7 @@ function Hits({ page, again }: { page: ResultPage; again: () => void }) {
     return (
       <div className="srp-nothing" role="status">
         <p>{t(text)}</p>
+        <SearchedNote searched={page.searched} />
         {fetching ? (
           <Icon name="loading" />
         ) : (
@@ -190,9 +192,10 @@ function Hits({ page, again }: { page: ResultPage; again: () => void }) {
       <h3 className="srp-head">
         {t('srpHits', { count: results.length })}
         <span>
-          {t('srpOwn')} <OwnPosition {...{ position, depth }} />
+          {t('srpOwn')} <OwnPosition {...page} />
         </span>
       </h3>
+      <SearchedNote searched={page.searched} />
       <ol className="srp-hits">
         {results.map((hit, index) => (
           <li key={index} className={hit.own ? 'own' : undefined}>

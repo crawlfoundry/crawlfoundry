@@ -3,13 +3,14 @@ import {
   type BacklinkDomainRow,
   type BacklinkGroups,
   type BacklinkLinkRow,
-  type BacklinkPageRow,
   type BacklinkTableName,
   type LinkKind,
   type LinkPlace,
 } from '@crawlfoundry/contracts/backlinks'
 import { Button, Icon, Loading, Share, Tap } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
+import { MarketLink } from './provider-link.tsx'
+import { useFailureLabel } from './failure-reasons.ts'
 import { OriginMarks } from './backlinks-charts.tsx'
 import {
   useReferrerPrices,
@@ -18,6 +19,7 @@ import {
   type PageTask,
   type ReferrerCosts,
 } from './backlinks-actions.tsx'
+import { DeadEnds, deadEndRows, deadEnds, deadPage } from './backlinks-dead.tsx'
 import { BackToList } from './backlinks-duo.tsx'
 import type { ReferrerFetch } from './backlinks-fetch.tsx'
 import {
@@ -26,6 +28,7 @@ import {
   kindTints,
   kindLabels,
   kindText,
+  LinkFacts,
   linkId,
   pathOf,
   placeLabels,
@@ -36,8 +39,8 @@ import {
   sinceText,
   Spam,
   StateMark,
-  Strength,
   type AnyRow,
+  type PanePage,
 } from './backlinks-rows.tsx'
 import {
   longDay,
@@ -68,11 +71,12 @@ const batch = 100
 // A longer list scrolls past its opened row, which stays in view and as high as these rows.
 export const paneRows = 10
 // Heights of the parts of a pane, so its cards fill the list beside it.
-const height = { head: 67, tiles: 129, foot: 57, card: 90 }
+const height = { head: 67, tiles: 129, foot: 57, card: 90, dead: 56, end: 55 }
 
-const isDomain = (row: AnyRow): row is BacklinkDomainRow => 'domain' in row
-const isLink = (row: AnyRow): row is BacklinkLinkRow => 'from' in row
-const isPage = (row: AnyRow): row is BacklinkPageRow => 'url' in row
+type PaneRow = AnyRow | PanePage
+const isDomain = (row: PaneRow): row is BacklinkDomainRow => 'domain' in row
+const isLink = (row: PaneRow): row is BacklinkLinkRow => 'from' in row
+const isPage = (row: PaneRow): row is PanePage => 'url' in row
 
 // ---------------------------------------------------------------- tiles
 
@@ -176,33 +180,6 @@ function Tiles({
 }
 
 // ---------------------------------------------------------------- one link
-
-function LinkFacts({ row }: { row: BacklinkLinkRow }) {
-  const { t, locale } = usePage()
-  const day = (value: string | null) => (value ? longDay(value, locale) : '–')
-  const land =
-    row.country && new Intl.DisplayNames(locale, { type: 'region' }).of(row.country.toUpperCase())
-  const facts: [string, ReactNode, string?][] = [
-    [t('lnAuthorityPage'), <Strength key="p" value={row.authority} />],
-    [t('lnAuthorityDomain'), <Strength key="d" value={row.domainAuthority} />],
-    [t('lnOutbound'), row.outbound === null ? '–' : number(row.outbound, locale), t('lnOutboundHint')],
-    [t('lnKind'), kindText(row, t)],
-    [t('lnPlace'), placeText(row, t)],
-    [t('b2FirstSeen'), day(row.first)],
-    [t('lnLastSeen'), day(row.seen)],
-    [t('lnLand'), land || '–'],
-  ]
-  return (
-    <dl className="ln-facts">
-      {facts.map(([label, value, title]) => (
-        <div key={label} title={title}>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
 
 function LinkCard({
   row,
@@ -381,6 +358,7 @@ function Unsaved({
   stored: Stored
 }) {
   const { t, locale } = usePage()
+  const failure = useFailureLabel()
   const { origins, links, visits } = row
   const other = origins && !origins.includes('links')
   const cost = costs.of(row.domain)
@@ -399,7 +377,10 @@ function Unsaved({
     : none
       ? [t('lnNoneFound'), t('lnNoneFoundText')]
       : cost?.failure
-        ? [t('lnLinksFailed'), t('lnSupplierSilent')]
+        ? [
+            t('lnLinksFailed'),
+            cost.failure.reason ? t(failure(cost.failure.reason)) : t('lnSupplierSilent'),
+          ]
         : [t('lnNotYet', { count: links ?? 0 }), storedText(stored, t, locale)]
   return (
     <div className="ln-void">
@@ -415,6 +396,7 @@ function Unsaved({
       <div className="ln-void-text" role="status">
         <b>{title}</b>
         <span className="sub">{text}</span>
+        {!other && !none && <MarketLink issue={cost?.failure} />}
         {other || none ? (
           <a
             className="btn plain"
@@ -441,7 +423,7 @@ function Unsaved({
 
 // ---------------------------------------------------------------- the pane
 
-function FactLine({ row, clicks }: { row: AnyRow; clicks: SearchPage | undefined }) {
+function FactLine({ row, clicks }: { row: PaneRow; clicks: SearchPage | undefined }) {
   const { t, locale } = usePage()
   const parts: ReactNode[] = isDomain(row)
     ? [
@@ -465,7 +447,7 @@ function FactLine({ row, clicks }: { row: AnyRow; clicks: SearchPage | undefined
               </span>
             ),
             clicks && t('lnClickCount', { count: clicks.clicks }),
-            t('lnLinkCount', { count: row.links }),
+            row.links !== null && t('lnLinkCount', { count: row.links }),
           ]
         : [
             t(anchorLabels[row.kind]),
@@ -482,7 +464,7 @@ function FactLine({ row, clicks }: { row: AnyRow; clicks: SearchPage | undefined
 }
 
 // The links of the opened row: five batches at a time, and as many cards as fit beside the list.
-function usePaneLinks(row: AnyRow, target: BacklinkTarget, rows: number) {
+function usePaneLinks(row: PaneRow, target: BacklinkTarget, rows: number) {
   const api = useBacklinks()
   const [narrow, setNarrow] = useState<Narrow>({})
   const [page, setPage] = useState(1)
@@ -504,13 +486,16 @@ function usePaneLinks(row: AnyRow, target: BacklinkTarget, rows: number) {
   )
   const whole = all.data?.table === 'links' ? all.data : undefined
   const many = (whole?.total ?? 0) > 5
+  // Links into nowhere stand first, with the page that fits instead.
+  const dead = isLink(row) ? deadEnds([row]) : isPage(row) ? deadPage(row) : deadEnds(whole?.rows ?? [])
   const room =
     45 +
     Math.min(Math.max(rows, 7), paneRows) * 55 +
     54 -
     height.head -
     height.foot -
-    (many ? height.tiles : 0)
+    (many ? height.tiles : 0) -
+    (dead.length ? height.dead + Math.min(dead.length, deadEndRows) * height.end : 0)
   const each = Math.max(3, Math.floor(room / height.card))
   const perBatch = Math.ceil(batch / each)
   const part = Math.floor((page - 1) / perBatch) + 1
@@ -525,7 +510,7 @@ function usePaneLinks(row: AnyRow, target: BacklinkTarget, rows: number) {
   const total = data?.total ?? 0
   const offset = ((page - 1) % perBatch) * each
   return {
-    ...{ all, whole, many, each, narrow, page, setPage, total, data, shown },
+    ...{ all, whole, dead, many, each, narrow, page, setPage, total, data, shown },
     last: Math.max(1, Math.floor(total / batch) * perBatch + Math.ceil((total % batch) / each)),
     cards: data?.rows.slice(offset, offset + each) ?? [],
     from: (part - 1) * batch + offset,
@@ -550,7 +535,7 @@ export function Pane({
   stored,
 }: {
   table: BacklinkTableName
-  row: AnyRow
+  row: PaneRow
   target: BacklinkTarget
   tools: PaneTools
   // How many rows stand in the list beside it.
@@ -568,11 +553,16 @@ export function Pane({
     all.refetch().catch(() => undefined)
     tools.refresh()
   })
-  const pageTask =
-    actions.tasks && isPage(row) && (isBroken(row) || !row.links) ? pageTaskOf(row, clicks) : undefined
+  const pageTask = actions.tasks && isPage(row) && !row.links ? pageTaskOf(row, clicks) : undefined
   return (
     <section className="ln-side" id="ln-side" aria-label={rowName(row, t)}>
-      <PaneHead {...{ table, row, tools, clicks, pageTask }} known={whole?.rows ?? []} />
+      <PaneHead {...{ table, row, tools, clicks }} known={whole?.rows ?? []} />
+      <DeadEnds
+        list={links.dead}
+        count={(isDomain(row) && row.broken) || links.dead.reduce((sum, end) => sum + end.links, 0)}
+        clicks={clicks}
+        actions={actions}
+      />
       {isLink(row) ? (
         <OneLink row={row} target={target} tools={tools} />
       ) : all.isError ? (
@@ -590,8 +580,8 @@ export function Pane({
   )
 }
 
-const isBroken = (row: BacklinkPageRow) => row.status !== null && row.status >= 400
-const pageTaskOf = (row: BacklinkPageRow, clicks: SearchPage | undefined): PageTask => ({
+const isBroken = (row: PanePage) => row.status !== null && row.status >= 400
+const pageTaskOf = (row: PanePage, clicks: SearchPage | undefined): PageTask => ({
   url: row.url,
   kind: isBroken(row) ? 'redirect' : 'links',
   links: row.links,
@@ -605,14 +595,12 @@ function PaneHead({
   row,
   tools,
   clicks,
-  pageTask,
   known,
 }: {
   table: BacklinkTableName
-  row: AnyRow
+  row: PaneRow
   tools: PaneTools
   clicks: SearchPage | undefined
-  pageTask: PageTask | undefined
   // Its links that are read already, to check them at once.
   known: BacklinkLinkRow[]
 }) {
@@ -663,8 +651,6 @@ function PaneHead({
             {actions.marks && star(row, t, actions, icon)}
           </>
         )}
-        {pageTask?.kind === 'redirect' &&
-          icon('list', t('lnTaskRedirect'), () => actions.pageTasks([pageTask]))}
         {isLink(row) &&
           table === 'links' &&
           icon('link', t('lnAllOfDomain'), () =>
@@ -699,7 +685,7 @@ const star = (
 }
 
 // An address without its path would lead to another page.
-function Outside({ row }: { row: AnyRow }) {
+function Outside({ row }: { row: PaneRow }) {
   const { t } = usePage()
   const address = isLink(row)
     ? !row.fromCut && row.from
@@ -730,7 +716,7 @@ function NoLinks({
   actions,
   stored,
 }: {
-  row: AnyRow
+  row: PaneRow
   clicks: SearchPage | undefined
   pageTask: PageTask | undefined
   actions: LinkActions
@@ -742,7 +728,7 @@ function NoLinks({
     ? clicks
       ? t('lnNoBacklinkClicks', {
           count: clicks.clicks,
-          position: (clicks.position ?? 0).toLocaleString(locale, { maximumFractionDigits: 1 }),
+          position: clicks.position?.toLocaleString(locale, { maximumFractionDigits: 1 }) ?? '–',
         })
       : t('lnNoBacklinkText')
     : storedText(stored, t, locale)
@@ -772,7 +758,7 @@ function LinkList({
   costs,
   tools,
 }: {
-  row: AnyRow
+  row: PaneRow
   links: PaneLinks
   costs: ReferrerCosts
   tools: PaneTools

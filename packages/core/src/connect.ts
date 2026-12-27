@@ -229,7 +229,14 @@ export function connectPeer(
       SignedReply,
     ).catch((error: unknown) => {
       if (call.action === 'keyword-access') throw error
-      rights.invalidate()
+      if (call.action === 'agent-models' && error instanceof ProviderResponse && error.status === 400)
+        throw new Fault('invalid_request')
+      // Looking at the models during an outage must not end the offline rights.
+      const outage =
+        error instanceof ProviderError &&
+        !(error instanceof ProviderResponse) &&
+        error.issue === 'unavailable'
+      if (call.action !== 'agent-models' || !outage) rights.invalidate()
       throw new Fault(
         error instanceof ProviderResponse && error.status === 403 ? 'forbidden' : 'unavailable',
       )
@@ -329,6 +336,7 @@ export function connectTestCloud(
       db.entry((tx) => connect.control(tx, { ...request, call: command }, keyHash))
     if (call.action.startsWith('agent-')) {
       if (!agents) throw new Fault('forbidden')
+      if (call.action === 'agent-models') await control({ action: 'balance' })
       return agents(db, request, keyHash)
     }
     if (call.action !== 'metrics') return control(call)

@@ -46,6 +46,16 @@ These parts are open today. Further areas follow and appear in the OpenAPI docum
 | `/keywords/data/preview`                                   | Price of figures or search results for keywords    |
 | `/purchases`, `/purchases/{previewId}/approval`            | Buy what a preview showed, ask for approval        |
 
+## Google properties
+
+For a website, `GET /search-console/properties` and `GET /visitor-sources/properties` list matches from existing accounts. In MCP use `search_performance` or `visitors` with `view: "properties"`. Only a signed-in person who manages the website can start Google consent.
+
+The following browser requests use the session and access headers under `/api/v1/workspaces/{workspaceId}/google`.
+
+- `POST /begin` with `{"providers":["gsc","ga4"],"label":"Studio","shared":false}` returns `{url,providers}`. The list accepts one or both services once each. Only enabled services are requested. With none available the response is 403. The original `{provider,label,shared}` and `{provider,renew}` requests still return `{url}`. Renewing an account also requests its linked service if enabled.
+- Open `url` in the same browser. The callback redirects to the first granted service with `?google=<accountId>`, or `?google=partial&missing=ga4` (or `gsc`) if only one permission was granted. Cancellation returns `?google=cancelled`. Empty or unexpected permissions return `?google=failed&reason=missing_scope`. A renewal with a Google account that does not see the connected property returns `?google=failed&reason=other_account` and keeps the existing access.
+- `POST /choices` with `{"fresh":true}` returns `{gsc,ga4}`. Each service returns `{ok:true,found,suggestion}` or `{ok:false,issue}`. `found` has the same accounts, matches and per-account failures as `POST /find`. Domain properties lead URL prefixes. Analytics requires a web stream for the same host. The suggestion is the first match for the whole website. It is `null` if only a directory matches or if several Analytics properties fit. Selection stays explicit.
+
 ## Send input
 
 `GET` and `DELETE` take their input from the address:

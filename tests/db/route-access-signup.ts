@@ -5,6 +5,11 @@ const ticket = 'A'.repeat(43)
 
 // Registration, forgotten password, second step and starting credit.
 export const signupRequests = (x: RouteObjects): Record<string, RouteRequest> => ({
+  'POST /api/v1/setup/check': { bare: true, body: { code: 'A'.repeat(32) } },
+  'POST /api/v1/operator/setup': {
+    body: { version: 0, mode: 'team', done: [], skipped: [], last: 'mode', finished: false },
+  },
+  'POST /api/v1/operator/setup/modules': { body: { version: 0, enabled: ['keywords'] } },
   'POST /api/v1/signup': {
     bare: true,
     body: { email: 'neu@example.com', password: 'Ein langes Kennwort 7', proof: 'falsch' },

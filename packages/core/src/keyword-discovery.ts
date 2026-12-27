@@ -31,6 +31,7 @@ import {
   localVolume,
   modules,
   settings,
+  suggestions as suggestionStore,
   type Database,
   type Principal,
   type Scope,
@@ -54,10 +55,18 @@ import { fanoutMatrix, runTopics, searchStarts } from './keyword-discovery-views
 import { cacheDays, cacheKey, lookupSuggestions } from './keyword-discovery-sources.ts'
 import { candidateFilter, toCandidate } from './keyword-discovery-enrich.ts'
 import { applyRows, budgetOf, discoveryQuotes } from './keyword-discovery-quote.ts'
+import { expansionNames, metricKeys } from './keyword-discovery-grant.ts'
+import { coveredPlan } from './keyword-discovery-related.ts'
 import { logEvent } from './log.ts'
 import { limitCode } from './spending.ts'
 import { ideaNames } from './supplier-ideas.ts'
-import { mergeQuestions, questionQueries } from './suggestions.ts'
+import {
+  mergeQuestions,
+  questionQueries,
+  requireSuggestions,
+  suggestionGap,
+  suggestionTransport,
+} from './suggestions.ts'
 
 export { metricInput, purchasedReading } from './keyword-discovery-enrich.ts'
 export { fold as foldPhrase } from './keyword-discovery-text.ts'
@@ -105,7 +114,7 @@ const platformHosts = [
 const livePerMinute = 30
 const livePatience = 2000
 // One Google suggestion request per 250 ms for the whole installation.
-export const suggestionGap = 250
+export { suggestionGap }
 
 export type DiscoveryDeps = {
   profile: () => InstallationProfile
@@ -137,6 +146,29 @@ const Steps = z.object({
     reason: SupplierFailure.nullish().catch(null),
   }),
 })
+function metricNames(plan: store.TaskRow['plan']) {
+  return metricKeys(plan).map((key) => JSON.stringify([plan.market, plan.language, key]))
+}
+
+async function checkPurchase(tx: Tx, s: Scope, run: Run, task: store.TaskRow) {
+  const { kind } = task
+  const expansion = kind === 'related' || kind === 'competitor'
+  if (kind === 'metrics' || kind === 'supplier_ideas' || expansion) {
+    const namesOf = expansion ? expansionNames : kind === 'metrics' ? metricNames : ideaNames
+    const names = new Set(namesOf(task.plan))
+    const others = await store.researchOrders(tx, s.site, kind, task.created_at, { except: task.id })
+    for (const other of others) {
+      const plan = coveredPlan(other)
+      if (plan && namesOf(plan).some((name) => names.has(name))) throw new Fault('conflict')
+    }
+  }
+  if (expansion || kind === 'supplier_ideas') {
+    const planned = await store.plannedRows(tx, s.site, run.id)
+    if (planned + (await store.discoverySize(tx, run.id)) > runLimits.candidates)
+      throw new Fault('conflict')
+  }
+}
+
 // People see what was bought. Who delivered it is a detail of the order.
 const kindOf = (t: store.TaskRow) =>
   (t.kind === 'supplier_ideas' ? 'related' : t.kind) as DiscoveryOrder['kind']
@@ -167,6 +199,7 @@ function order(run: Run, t: store.TaskRow): DiscoveryOrder {
     issue: t.issue,
     canCancel: t.can_cancel,
     ...stepsOf(t),
+    ...t.account_issue,
   })
 }
 
@@ -251,7 +284,10 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
       const run = await findRun(tx, s, number)
       // Whoever only reads the website sees what was found, not what it cost. Only owners
       // connect a program, and they see every purchase.
-      const canBuy = actor.kind !== 'session' || (await settings.preferences(tx, s)).canBuy
+      const canBuy =
+        actor.kind === 'session'
+          ? (await settings.preferences(tx, s)).canBuy
+          : actor.kind !== 'own_agent'
       const tasks = canBuy ? await store.tasks(tx, s.site, run.id) : []
       return {
         run: run.number,
@@ -297,15 +333,10 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
       if (decision === 'limit') throw new Fault(await limitCode(tx, consent.maximumCents))
       if (decision === 'channel') throw new Fault('not_configured')
       if (decision === 'conflict' || decision === 'expired') throw new Fault('conflict')
-      if (decision === 'ok' && second) {
-        // Two people can hold a price for the same keywords. The second one asks for a new price.
-        const names = new Set(ideaNames(t.plan))
-        const others = await store.orderedSince(tx, s, t)
-        if (others.some((plan) => ideaNames(plan).some((name) => names.has(name))))
-          throw new Fault('conflict')
-      }
-      if (decision === 'ok')
+      if (decision === 'ok') {
+        await checkPurchase(tx, s, run, t)
         await store.enqueue(tx, queue, { id: t.id, workspaceId: s.site, organizationId: s.org })
+      }
       return order(run, (await store.task(tx, s.site, t.id))!)
     })
   }
@@ -365,8 +396,11 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
     if (!config) throw new Fault('not_configured')
     const key = cacheKey(config, input.phrase, input.language, input.market)
     const admit = async (tx: Tx, s: Scope) => {
+      const state = await suggestionStore.state(tx)
+      if (!state.enabled) throw new Fault('not_configured')
       const found = await store.cached(tx, key, now() - cacheDays * day)
       if (found) return { found }
+      requireSuggestions(state)
       if (!(await store.takeUsage(tx, s, livePerMinute, 'live')))
         throw new Fault('rate_limited', { retryAfter: 60 })
       const wait = await store.takeSlot(tx, suggestionGap, livePatience)
@@ -390,10 +424,11 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
         input.phrase,
         input.language,
         input.market,
-        deps.send?.autocomplete,
+        suggestionTransport(db.entry, config, deps.send?.autocomplete),
       )
     } catch {
       // The lookup error can carry the address of a gateway. Only the event is logged.
+      requireSuggestions(await db.entry(suggestionStore.state))
       logEvent('warn', 'discovery.live_lookup_failed')
       throw new Fault('unavailable')
     }
@@ -471,7 +506,7 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
     starts,
     competitors,
     // Whether this installation has a source for suggestions.
-    suggests: () => deps.autocomplete() !== undefined,
+    suggests: async () => !!deps.autocomplete() && (await db.entry(suggestionStore.state)).enabled,
     live,
     questions,
     save,

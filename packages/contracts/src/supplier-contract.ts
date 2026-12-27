@@ -14,6 +14,7 @@ export const purchaseProducts = [
   'visibility',
   'visibility_app',
   'agent',
+  'text',
 ] as const
 // Private operator protocol. Contract text, login and file paths stay local.
 const id = z.uuid().toLowerCase()

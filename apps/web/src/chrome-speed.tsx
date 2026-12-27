@@ -13,6 +13,7 @@ import {
   Segments,
   type Column,
 } from '@crawlfoundry/ui'
+import { useQueryClient } from '@tanstack/react-query'
 import { speedLicense, speedState, type ChromeSpeed } from '@crawlfoundry/contracts/chrome-speed'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { coreMetrics } from '@crawlfoundry/contracts/vitals'
@@ -38,6 +39,7 @@ import { DomainName } from './competitors-parts.tsx'
 import { displayDate, usePage, type Search } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
+import { ProviderSetUp } from './instance-providers.tsx'
 import {
   CompareAgain,
   ComparedSites,
@@ -83,6 +85,7 @@ export function RealVisitors({
                 {children}
                 <Panel className="pf-quiet" title={t('csTitle')}>
                   <p className="sub">{t('csState_not_set_up')}</p>
+                  <SpeedSetUp />
                 </Panel>
               </>
             )
@@ -102,6 +105,34 @@ export function RealVisitors({
         }}
       </ResultPanel>
     </div>
+  )
+}
+
+// Only the operator can store the free key, right here.
+function SpeedSetUp() {
+  const { t, data } = usePage()
+  const cache = useQueryClient()
+  const [open, setOpen] = useState(false)
+  if (!data.directory?.operator) return null
+  return (
+    <>
+      <Button icon="plug" onClick={() => setOpen(true)}>
+        {t('prvSetUp')}
+      </Button>
+      {open && (
+        <ProviderSetUp
+          kind="crux"
+          close={() => {
+            setOpen(false)
+            cache
+              .invalidateQueries({
+                predicate: ({ queryKey }) => queryKey.includes('chrome-speed-compare'),
+              })
+              .catch(() => undefined)
+          }}
+        />
+      )}
+    </>
   )
 }
 
@@ -130,15 +161,19 @@ function SpeedEmpty({
         note={state === 'never_read' || state === 'measured' ? undefined : t(`csState_${state}`)}
         ask={data.ready ? lock.ask : undefined}
         action={
-          open && (
-            <Button
-              {...(primary && { variant: 'primary' })}
-              icon={pending ? 'loading' : 'refresh'}
-              disabled={pending}
-              onClick={() => fetch({ all: 'hosts' })}
-            >
-              {t(pending ? 'csLoading' : 'csLoad')}
-            </Button>
+          !data.ready ? (
+            <SpeedSetUp />
+          ) : (
+            open && (
+              <Button
+                {...(primary && { variant: 'primary' })}
+                icon={pending ? 'loading' : 'refresh'}
+                disabled={pending}
+                onClick={() => fetch({ all: 'hosts' })}
+              >
+                {t(pending ? 'csLoading' : 'csLoad')}
+              </Button>
+            )
           )
         }
         fine={open ? t('csFree') : undefined}

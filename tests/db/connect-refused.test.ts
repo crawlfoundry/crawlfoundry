@@ -78,6 +78,15 @@ await test('purchases through Connect that Crawl Foundry refuses', async (suite)
     assert.deepEqual(bought, ['blumen.example'])
   })
 
+  await suite.test('no account of the operator stands behind an order through Connect', async () => {
+    const app = await role(stack, own.urls.app, own.epoch)
+    const named = (id: string) =>
+      app(own.fixture.owner, "jobs.failure_supplier($1,true,'balance')", [id])
+    const id = await value<string>(own.admin, 'id FROM billing.connect_order LIMIT 1')
+    assert.equal(await named(id), null)
+    assert.equal(await named(randomUUID()), 'dataforseo')
+  })
+
   for (const lost of ['fetch', 'close'])
     await suite.test(`without a reply to ${lost} the order waits and ends later`, async () => {
       const [count, before] = [bought.length, await money()]

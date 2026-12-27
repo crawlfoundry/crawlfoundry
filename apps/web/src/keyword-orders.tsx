@@ -63,7 +63,7 @@ export function useKeywordOrders(real: boolean) {
   // Figures can be fetched from the second supplier even while the first one is not set up.
   const figures = second && !!data?.canOrder && site.canStart
   return {
-    ...{ data, allowed, check, busy: query.isFetching, figures },
+    ...{ data, allowed, check, busy: query.isFetching, figures, error: query.error },
     supplied: second ? (supplies.data?.items ?? noOrders) : noOrders,
   }
 }

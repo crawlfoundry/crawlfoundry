@@ -1,7 +1,7 @@
 // The right to read changes nothing. An export leaves its file behind and nothing else.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { capabilities } from '@crawlfoundry/server/capabilities'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import type { Program } from '../agent.ts'
 import { setup } from '../setup.ts'
 import { changedTables, furnished, storedRows } from './angriff-fixture.ts'

@@ -85,8 +85,7 @@ export async function storePerformance(
       const reused = await auditPerformance.startLab(db, operationId, effectId, sample)
       if (!reused) return
       const missing = sample.filter((path) => !reused.includes(path))
-      // Rule set 13. Desktop after mobile for the pages this run measures. Reused mobile
-      // results keep their own run's desktop values.
+      // Reused pages already carry both profiles.
       const lab = missing.length
         ? await measureLabRun(labClient, capture.origin, missing, signal, {
             contact: process.env.CF_CRAWL_CONTACT,

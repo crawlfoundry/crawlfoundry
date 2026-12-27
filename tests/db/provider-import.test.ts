@@ -84,15 +84,50 @@ await test('the import stores every recognized account once, sealed and without 
   const again = await runImport(input, limits, target)
   assert.equal(again.failed, false)
   assert.ok(again.lines.every((line) => line.endsWith('already set, kept (use --replace)')))
+  const refused = await runImport(
+    'OPENAI_API_KEY=sk-proj-import-openai-000000009',
+    ['--daily-eur', '1', '--monthly-eur', '2', '--replace'],
+    target,
+    () => Promise.reject(new Error('offline')),
+  )
+  assert.deepEqual(refused.lines, ['OpenAI: check failed, existing access kept'])
+  await hub.refresh()
+  assert.equal(hub.profile().ai.openai?.apiKey, values.OPENAI_API_KEY)
   const replaced = await runImport(
     'OPENAI_API_KEY=sk-proj-import-openai-000000009',
     ['--daily-eur', '1', '--monthly-eur', '2', '--replace'],
     target,
+    () => Promise.resolve('{"data":[{"id":"gpt-6-luna"}]}'),
   )
   assert.deepEqual(replaced.lines, ['OpenAI: stored · monthly limit 2.00 EUR'])
   await hub.refresh()
   assert.equal(hub.profile().ai.openai?.apiKey, 'sk-proj-import-openai-000000009')
   assert.equal(hub.profile().ai.openai?.version, 2)
+  // A key whose limit is used up is right all the same. It takes over and says so.
+  const drained = await runImport(
+    'OPENROUTER_API_KEY=sk-or-v1-import-openrouter-0000009',
+    ['--daily-eur', '1', '--monthly-eur', '2', '--replace'],
+    target,
+    () => Promise.resolve('{"data":{"limit":5,"limit_remaining":0}}'),
+  )
+  assert.deepEqual(drained.lines, ['OpenRouter: stored · monthly limit 2.00 EUR'])
+  const { rows: answers } = await t.admin.query(
+    "SELECT test_outcome,setup_result FROM app.provider_setting WHERE kind='openrouter'",
+  )
+  const known = { test_outcome: 'unavailable', setup_result: 'key_limit' }
+  assert.deepEqual(answers, [known])
+  // The same key with a lower limit is stored without asking, and what is known about it stays.
+  const lowered = await runImport(
+    'OPENROUTER_API_KEY=sk-or-v1-import-openrouter-0000009',
+    ['--daily-eur', '1', '--monthly-eur', '1', '--replace'],
+    target,
+    () => assert.fail('Unexpected request'),
+  )
+  assert.deepEqual(lowered.lines, ['OpenRouter: stored · monthly limit 1.00 EUR'])
+  const { rows: kept } = await t.admin.query(
+    "SELECT test_outcome,setup_result FROM app.provider_setting WHERE kind='openrouter'",
+  )
+  assert.deepEqual(kept, [known])
 
   // A value of the wrong form is refused without naming it.
   const wrong = await runImport(

@@ -103,7 +103,8 @@ await test('ranked keywords default to 500 rows, lists of links to 1000 and othe
     terms({ selection, refresh: false, report: { type } }, wide).rows
   assert.equal(report(keywords, 'pages'), 100)
   assert.equal(report(keywords, 'paid'), 100)
-  assert.equal(report(keywords, 'history'), 12)
+  assert.equal(report(keywords, 'history'), 18)
+  assert.equal(report(links, 'linkHistory'), 12)
   assert.equal(report(links, 'anchors'), 1000)
   assert.equal(terms({ selection: links, refresh: false }, wide).rows, 1000)
   assert.equal(terms({ selection: keywords, refresh: false }, direct).rows, 50)
@@ -178,7 +179,7 @@ await test('both histories keep the smaller of completed months and the approved
   })
   const history = { selection: keywords, refresh: false, report: { type: 'history' as const } }
   const linkHistory = { selection: links, refresh: false, report: { type: 'linkHistory' as const } }
-  // Without a requested count the default of 12 months is cut to the approved rows.
+  // Without a requested count each default is cut to the approved rows.
   assert.equal(terms(history, tight).rows, 6)
   assert.equal(terms(linkHistory, tight).rows, 4)
   assert.throws(() => terms({ ...history, rows: 7 }, tight), fault('invalid_request'))

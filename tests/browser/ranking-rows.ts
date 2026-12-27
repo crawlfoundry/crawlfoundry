@@ -155,6 +155,21 @@ function measuredRow(i: number, device: 'desktop' | 'mobile'): RankingRow {
     cpc: i % 4 === 0 ? null : { minor: 40 + i, currency: 'EUR' },
     ...(i % 4 !== 0 &&
       i % 3 !== 2 && { cpcSource: { source: 'research' as const, observedAt: measuredOn } }),
+    // Where the hit stands on its result page. Every fourth one was read before that was stored,
+    // and beyond the first page nothing above the hit is known.
+    ...(position &&
+      i % 4 !== 0 && {
+        absolute: position + (i % 4 === 1 ? 5 : 1),
+        above:
+          position > 10
+            ? null
+            : [
+                ...(i % 4 === 1
+                  ? ['ai_overview', 'paid', 'paid', 'images', 'people_also_ask']
+                  : ['map']),
+                ...Array.from({ length: position - 1 }, () => 'organic'),
+              ],
+      }),
     traffic: position && position <= 10 ? Math.round(9000 / (1 + i / 5)) / 10 : 0,
     serp: i % 5 === 0 ? null : ['people_also_ask', 'images'],
     searchConsole: null,

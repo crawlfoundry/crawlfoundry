@@ -9,6 +9,7 @@ import type {
 import { displayDate, usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { periodLabel } from '@crawlfoundry/contracts/shared-reports'
+import { mailLabels } from './reports-library-messages.ts'
 import { scheduleApi } from './shared-reports-api.ts'
 
 type Plan = NonNullable<ReportSchedule['schedule']>
@@ -211,7 +212,10 @@ export function ReportEditions({ record }: { record: DocumentInfo }) {
             mobile: true,
             display: (row) =>
               row.state === 'ready' ? (
-                <Badge tone="teal">{t('rpReady')}</Badge>
+                <>
+                  <Badge tone="teal">{t('rpReady')}</Badge>
+                  {row.mail && <span className="sub"> · {t(mailLabels[row.mail.state])}</span>}
+                </>
               ) : (
                 <span className="sub">{t(editionStates[row.state])}</span>
               ),

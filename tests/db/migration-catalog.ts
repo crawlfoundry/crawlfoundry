@@ -12,6 +12,10 @@ export async function checkFunctionAccess(db: Client) {
       ('jobs.market_due(text)',ARRAY['cf_worker']),
       ('billing.connect_review_next(uuid,uuid,text,integer)',ARRAY['cf_app']),
       ('app.operator_status(text)',ARRAY['cf_app']),
+      ('app.automatic_backup()',ARRAY['cf_app']),
+      ('app.request_backup()',ARRAY['cf_app']),
+      ('app.backup_notice(boolean)',ARRAY['cf_worker']),
+      ('app.backup_report(uuid,text,bigint,bigint,text,integer,bigint)',ARRAY['cf_backup']),
       ('billing.audit_capture(uuid)',ARRAY['cf_app']),
       ('billing.audit_total(integer,integer,integer,integer,integer)','{}'),
       ('billing.close_audit(jobs.operation,integer,integer,bigint,boolean)','{}'),
@@ -30,10 +34,10 @@ export async function checkFunctionAccess(db: Client) {
   assert.deepEqual(rows, [])
 }
 
-// Only the installation identity, initial price timestamp and pg-boss queue
-// creation and background migration poll times vary between clean installs.
+// Installation identity and timestamps vary between clean installs.
 const perInstallation: Record<string, string[]> = {
   'app.installation': ['epoch'],
+  'cf_schema.change': ['applied_at'],
   'billing.compute_price': ['created_at'],
   'pgboss.queue': ['created_on', 'updated_on'],
   'pgboss.version': ['bam_on'],

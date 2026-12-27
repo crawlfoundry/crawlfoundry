@@ -16,6 +16,7 @@ async function read(
   options: Partial<VisitsOptions> & { days: number },
   span: 7 | 30 | 90 | 365,
   choice = usual,
+  fullEvents = false,
 ) {
   const world = googleVisits({ last, ...options })
   const calls: ProviderRequest[] = []
@@ -40,7 +41,20 @@ async function read(
     }
     const { requests } = JSON.parse(input.body ?? '{}') as { requests: Question[] }
     assert.ok(requests.length <= 5)
-    return Promise.resolve(JSON.stringify({ reports: requests.map(world.answer) }))
+    const reports = requests.map(world.answer)
+    if (fullEvents) {
+      const events = reports.find(
+        (report) =>
+          report.dimensionHeaders[0]?.name === 'eventName' &&
+          report.dimensionHeaders[1]?.name === 'dateRange',
+      )
+      if (events)
+        events.rows = Array.from({ length: 600 }, (_, i) => ({
+          dimensionValues: [{ value: 'sample_' + i }, { value: 'current' }],
+          metricValues: [{ value: '1' }, { value: '0' }],
+        }))
+    }
+    return Promise.resolve(JSON.stringify({ reports }))
   })
   const windows = windowEnding(Date.parse(last), span)
   const { course } = await source.history('42', 'garden.example', windows, choice)
@@ -267,6 +281,11 @@ await test('Many channels and pages stay within the answers of the source and th
     report.flow.reduce((n, row) => n + row.visits, 0),
     report.totals.visits.value,
   )
+})
+
+await test('a full event list cannot establish a missing previous count', async () => {
+  const { reading } = await read({ days: 65 }, 30, usual, true)
+  assert.equal(known(reading).events.find((event) => event.name === 'sample_0')?.before, null)
 })
 
 await test('Names of events read as words', () => {

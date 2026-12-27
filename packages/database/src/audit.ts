@@ -4,12 +4,13 @@ import type { AuditId, OperationId, PackageId } from '@crawlfoundry/contracts/ac
 import {
   SiteIndicators,
   jobsPerPage,
+  ownedPageLimit,
   type JobQuery,
   type AuditSummary,
   type Operation,
 } from '@crawlfoundry/contracts/audit'
 import { defaultPageLimit, type RunRetention } from '@crawlfoundry/contracts/audit'
-import { results as a, operations as j, pages, workspaces } from './schema.ts'
+import { results as a, operations as j, pages, urls, workspaces } from './schema.ts'
 import type { Tx } from './connection.ts'
 import { site, type Scope } from './access.ts'
 import { Modules, OverviewAreas } from '@crawlfoundry/contracts/modules'
@@ -96,6 +97,45 @@ export async function summary(tx: Tx, s: Scope, auditId?: AuditId) {
     .limit(1)
   return row && (withOrigin(row) satisfies AuditSummary)
 }
+// Only local paths from the current run. An export cannot prove reachability.
+export async function knownPaths(tx: Tx, s: Scope, terms?: string[]) {
+  // Row security alone makes a missing audit grant look like an empty run.
+  const { rows: access } = await tx.execute(
+    sql`SELECT app.channel()='app' OR app.grant_allows(${s.site},'audit','read') AS allowed`,
+  )
+  if (access[0]?.allowed !== true) throw new StorageError('forbidden')
+  if (terms?.length === 0) return []
+  const run = await summary(tx, s)
+  if (!run || run.domain !== s.domain || run.source === 'sample') return []
+  if (!terms && run.source === 'export') return []
+  const encoded = terms?.map((term) => encodeURIComponent(term).toLowerCase())
+  const patterns = encoded?.map((term) => '%' + term + '%')
+  // Split at punctuation and escaped ASCII separators, keeping encoded UTF-8 words intact.
+  const rank = encoded
+    ? [
+        desc(sql`(select count(distinct word)
+        from regexp_split_to_table(lower(${urls.path}), '%[0-7][0-9a-f]|[^[:alnum:]%]+') as parts(word)
+        where word = any(${sql.param(encoded)}::text[]))`),
+      ]
+    : []
+  const rows = await tx
+    .select({ path: urls.path, origin: workspaces.origin })
+    .from(pages)
+    .innerJoin(urls, and(eq(urls.workspaceId, pages.workspaceId), eq(urls.id, pages.urlId)))
+    .innerJoin(workspaces, eq(workspaces.id, pages.workspaceId))
+    .where(
+      and(
+        eq(pages.workspaceId, s.site),
+        eq(pages.auditId, run.auditId),
+        eq(urls.host, 0),
+        terms ? sql`${urls.path} ILIKE ANY(${sql.param(patterns)}::text[])` : eq(pages.status, 200),
+      ),
+    )
+    .orderBy(...rank, asc(pages.ordinal))
+    .limit(terms ? 500 : ownedPageLimit)
+  return rows.map(({ path, origin }) => (origin ?? 'https://' + s.domain) + path)
+}
+
 export async function runIndex(
   tx: Tx,
   s: Scope,

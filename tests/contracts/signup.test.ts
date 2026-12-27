@@ -5,6 +5,8 @@ import { deriveKey } from 'altcha-lib/algorithms/pbkdf2'
 import type { Challenge } from 'altcha-lib/types'
 import { issueCode } from '@crawlfoundry/database/operator'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
+import { ModuleDefaults } from '@crawlfoundry/contracts/modules'
+import { AccountState } from '@crawlfoundry/contracts/account'
 import { Capabilities } from '@crawlfoundry/contracts/session'
 import { SignupRequests } from '@crawlfoundry/contracts/signup'
 import { blankInstallation } from '../../tools/local.ts'
@@ -53,6 +55,31 @@ await test('a private server: owner account, request, approval, second step', as
     assert.equal(made.status, 200)
     const { data, ...person } = await enter(made)
     operator = person
+    const account = AccountState.parse(await (await send('/account', undefined, operator)).json())
+    assert.equal(account.appearance?.choice?.locale, 'en')
+    const modules = ModuleDefaults.parse(
+      await (await send('/operator/setup/modules', undefined, operator)).json(),
+    )
+    assert.equal(
+      (
+        await send(
+          '/operator/setup/modules',
+          { version: modules.version, enabled: ['keywords'] },
+          operator,
+        )
+      ).status,
+      200,
+    )
+    assert.equal(
+      (
+        await send(
+          '/operator/setup/modules',
+          { version: modules.version, enabled: ['keywords', 'keywords'] },
+          operator,
+        )
+      ).status,
+      400,
+    )
     assert.equal(data.sites.length, 0)
     assert.equal(data.directory?.operator, true)
     assert.deepEqual(
@@ -60,12 +87,46 @@ await test('a private server: owner account, request, approval, second step', as
       ['owner'],
     )
     assert.equal((await capabilities()).signup, 'closed')
+    const org = data.directory.organizations[0]!
+    const added = await fetch(root + '/organizations/' + org.organizationId + '/change', {
+      method: 'POST',
+      headers: {
+        origin: t.origin,
+        cookie: operator.cookie,
+        'content-type': 'application/json',
+        'X-Crawl-Session': operator.session,
+        'X-Crawl-Access': org.accessRevision,
+      },
+      body: JSON.stringify({
+        revision: org.revision,
+        change: { action: 'addSite', domain: 'studio.example', confirmed: true },
+      }),
+    })
+    assert.equal(added.status, 200)
+    const after = Dashboard.parse(
+      await (await send('/dashboard', undefined, { cookie: operator.cookie })).json(),
+    )
+    assert.deepEqual(after.sites[0]?.modules, ['keywords'])
   })
 
   await s.test(
     'nobody registers before the operator allows it, then the operator approves',
     async () => {
       assert.equal((await send('/signup', { ...guest, proof: await prove() })).status, 404)
+      const chosen = SignupRequests.parse(
+        await (await send('/operator/registration', { chosen: 'code' }, operator)).json(),
+      )
+      assert.equal(chosen.chosen, 'code')
+      assert.equal(chosen.way, 'approval')
+      const links = { terms: null, privacy: null, imprint: 'https://studio.example/legal' }
+      const save = (value: unknown) => send('/operator/registration/links', value, operator)
+      assert.equal((await save({ ...links, imprint: 'http://studio.example' })).status, 400)
+      assert.equal((await save(links)).status, 200)
+      assert.deepEqual((await capabilities()).links, links)
+      await save({ terms: null, privacy: null })
+      assert.deepEqual((await capabilities()).links, links)
+      await save({ ...links, imprint: null })
+      assert.equal((await capabilities()).links?.imprint, undefined)
       const allowed = await send('/operator/registration', { allowed: true }, operator)
       assert.equal(SignupRequests.parse(await allowed.json()).way, 'approval')
       assert.equal((await capabilities()).signup, 'approval')
@@ -93,6 +154,13 @@ await test('a private server: owner account, request, approval, second step', as
       const person = await enter(await send('/login', guest))
       assert.equal(person.data.directory?.operator, false)
       assert.notEqual(person.data.directory?.organizations[0]?.organizationId, undefined)
+      for (const path of ['', '/modules', '/services', '/sources']) {
+        assert.equal((await send('/operator/setup' + path, undefined, person)).status, 403)
+      }
+      assert.equal(
+        (await send('/operator/setup/modules', { version: 1, enabled: [] }, person)).status,
+        403,
+      )
       const refused = await send('/operator/registration', undefined, person)
       assert.ok(refused.status === 403 || refused.status === 404)
     },

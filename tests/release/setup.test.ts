@@ -15,6 +15,7 @@ import {
 import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { sameServices, upgradeServices } from '../../deploy/check-update.ts'
 import { sourceDigest } from '../../deploy/hash.ts'
 import { proxyDefinition } from '../../deploy/proxy.ts'
 import { installerPackage, runInstaller } from '../fast/run-installer.ts'
@@ -35,6 +36,27 @@ function controller(t: TestContext) {
   const templates = join(root, 'templates')
   const trace = join(root, 'commands')
   const mock = join(root, 'docker.mjs')
+  const host = join(root, 'host.mjs')
+  const disk = join(root, 'disk.mjs')
+  writeFileSync(
+    disk,
+    `
+    export * from 'fs'
+    export const statfsSync = () => ({
+      bsize: 4096,
+      bavail: (process.env.ENGINE === 'disk' ? 3 : 8) * 1024 ** 2 / 4,
+    })
+  `,
+  )
+  writeFileSync(
+    host,
+    `
+    export * from 'os'
+    export const availableParallelism = () => 4
+    export const loadavg = () => [1, 1, 1]
+    export const freemem = () => 2 * 1024 ** 3
+  `,
+  )
   mkdirSync(join(root, 'images'))
   cpSync('deploy/templates', templates, { recursive: true })
   writeFileSync(
@@ -56,9 +78,10 @@ function controller(t: TestContext) {
   writeFileSync(
     mock,
     `
-    import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
+    import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
     import { join } from 'node:path'
     export function spawn() { throw new Error('Unexpected spawn') }
+    let recreated = false
     export function spawnSync(command, args, options) {
       const ok = (stdout = '') => ({ status: 0, stdout })
       const engine = process.env.ENGINE
@@ -66,13 +89,63 @@ function controller(t: TestContext) {
       if (engine === 'missing')
         return { status: null, error: Object.assign(new Error(), { code: 'ENOENT' }) }
       if (args[0] === 'context') return ok('unix:///mock')
+      if (args[0] === 'network' && args[1] === 'ls' && args.includes('-q')) return ok('123456789abc')
+      if (args[0] === 'version' && engine === 'arm') return ok('linux/arm64')
       if (args[0] === 'version') return engine === 'stopped' ? { status: 1 } : ok('linux/amd64')
+      if (args[0] === 'info') return ok(engine === 'small' ? '2 4294967296' : '4 4294967296')
+      const id = 'sha256:' + 'd'.repeat(64)
+      const ref = 'registry.example:5000/crawlfoundry/renderer@sha256:' + 'a'.repeat(64)
+      const cached = join(import.meta.dirname, 'cached')
+      if (args[0] === 'pull' && args.at(-1) === ref) {
+        writeFileSync(cached, '')
+        return ok()
+      }
+      if (args[0] === 'image' && args.at(-1) === ref)
+        return existsSync(cached) ? ok(id) : { status: 1 }
+      if (args[0] === 'image' && args.at(-1) === id)
+        return ok(JSON.stringify({
+          Id: id, Os: 'linux', Architecture: 'amd64',
+          Config: { Labels: {
+            'org.crawlfoundry.renderer': '1',
+            'org.crawlfoundry.source': (engine === 'drift' ? 'b' : 'a').repeat(64),
+          } },
+        }))
+      if (args[0] === 'container' && args.at(-1) === 'e'.repeat(64)) {
+        if (args[3].includes('.RestartCount'))
+          return ok(engine === 'loop' ? 'restarting 3 starting' : 'running 0 healthy')
+        return ok(id + ' healthy none private true false 1000:1000 unless-stopped')
+      }
+      if (args.at(-1) === 'renderer' && args.includes('-q')) return ok('e'.repeat(64))
+      if (args.at(-1) === 'renderer' && args.includes('up') && engine === 'sandbox')
+        return { status: 1 }
+      if (args.at(-1) === 'worker' && args.includes('-q') && ['render', 'sandbox', 'loop'].includes(engine))
+        return ok('f'.repeat(64))
       const pulled = join(import.meta.dirname, 'pulled')
       if (args.at(-2) === 'pull') writeFileSync(pulled, options.input)
       if (args[0] === 'image') return existsSync(pulled) ? ok('sha256:image') : { status: 1 }
       if (args.at(-1) === 'src/operator.mjs') {
         appendFileSync(join(import.meta.dirname, 'commands'), options.input + '\\n')
+        if (engine === 'migration' && JSON.parse(options.input).action === 'migrate') return {status:1}
         return ok(JSON.stringify({ code: 'ticket' }))
+      }
+      if (args[0] === 'volume') {
+        const {id} = JSON.parse(readFileSync(join(import.meta.dirname,'home/instance.json'),'utf8'))
+        if (args[1] === 'ls') return ok(['foreign', 'partial', 'ready-volume'].includes(engine) ? id + '_database' : '')
+        if (args[1] === 'inspect') return ok((engine === 'foreign' ? 'cf0000000000000000' : id) + ' database')
+        if (args[1] === 'rm') recreated = true
+      }
+      if (args.includes('up') && args.at(-1) === 'postgres' && engine === 'slow')
+        return { status:null, error:Object.assign(new Error(),{code:'ETIMEDOUT'}) }
+      if (args.includes('template1')) {
+        if (engine === 'unreachable') return {status:1}
+        if (engine === 'data') return ok('unknown')
+        if (engine === 'other-mount') return ok('empty')
+        return ok(engine === 'partial' && !recreated ? 'empty' : 'ready')
+      }
+      if (args.includes('ps') && args.at(-1) === 'postgres') return ok('a'.repeat(64))
+      if (args[0] === 'container' && args[3]?.includes('.Mounts')) {
+        const {id} = JSON.parse(readFileSync(join(import.meta.dirname,'home/instance.json'),'utf8'))
+        return ok(engine === 'other-mount' ? 'other_database' : id + '_database')
       }
       if (args.at(-1).includes('--sync-only')) return ok('t\\non')
       if (args.includes('--services')) return ok('app\\npostgres\\nworker')
@@ -80,22 +153,38 @@ function controller(t: TestContext) {
       // running: the app is up. refused: the GitHub service does not start.
       if (args.at(-1) === 'app' && args.includes('-q') && engine !== 'ready') return ok('c'.repeat(64))
       if (engine === 'refused' && args.at(-1) === 'github' && args.includes('up')) return { status: 1 }
+      if (engine === 'blocked' && args.at(-1) === 'suggestions') return { status: 1 }
       return ok()
     }
   `,
   )
-  packageInstaller(root, { 'node:child_process': mock })
+  packageInstaller(root, {
+    'node:child_process': mock,
+    'node:os': host,
+    'node:fs': disk,
+    'node:fs/promises': 'fs/promises',
+  })
   const home = join(root, 'home')
   async function run(args: string[], engine = 'ready', image?: string) {
     writeFileSync(trace, '')
-    const { status, stderr } = await runInstaller(join(root, 'cf.mjs'), [...args, '--home', home], {
-      env: { ...process.env, ENGINE: engine, ...(image && { CRAWLFOUNDRY_IMAGE: image }) },
-    })
-    return { status, stderr, trace: readFileSync(trace, 'utf8') }
+    const { status, stderr, stdout } = await runInstaller(
+      join(root, 'cf.mjs'),
+      [...args, '--home', home],
+      {
+        env: { ...process.env, ENGINE: engine, ...(image && { CRAWLFOUNDRY_IMAGE: image }) },
+      },
+    )
+    return { status, stderr, stdout, trace: readFileSync(trace, 'utf8') }
   }
-  function installed(patch: { mode?: 'caddy' | 'nginx'; origin?: string } = {}) {
+  function installed(
+    patch: {
+      mode?: 'caddy' | 'nginx'
+      origin?: string
+      preview?: { origin: string; organization: string; slot: number; directory: string }
+    } = {},
+  ) {
     mkdirSync(join(home, 'secrets'), { recursive: true, mode: 0o700 })
-    for (const name of ['compose.yaml', 'caddy.yaml', 'nginx.yaml', 'site-crawl.yaml'])
+    for (const name of ['compose.yaml', 'caddy.yaml', 'nginx.yaml', 'site-crawl.yaml', 'preview.yaml'])
       copyFileSync(join(templates, name), join(home, name))
     const images = Object.fromEntries(
       ['app', 'worker', 'browser', 'postgres', 'valkey', 'caddy'].map((name) => [
@@ -118,7 +207,7 @@ function controller(t: TestContext) {
     )
   }
   // The same files as in the installer image of tools/release-images.mjs.
-  function publish() {
+  function publish(renderer?: string) {
     const web = join(root, 'images/app/web')
     mkdirSync(join(web, 'assets'), { recursive: true })
     writeFileSync(join(web, 'assets/page.js'), 'page')
@@ -133,7 +222,11 @@ function controller(t: TestContext) {
     )
     writeFileSync(
       join(root, 'images/published.json'),
-      JSON.stringify({ platforms: ['linux/amd64', 'linux/arm64'], images }),
+      JSON.stringify({
+        platforms: ['linux/amd64', 'linux/arm64'],
+        images,
+        ...(renderer && { renderer, rendererSource: hash }),
+      }),
     )
     return images
   }
@@ -199,17 +292,28 @@ await test('the published installer refuses to write backups and keys into its o
   }
 })
 
-await test('website crawls need a contact and only replace the fetch service', async (t) => {
+await test('website crawls publish only an explicit contact and only replace the fetch service', async (t) => {
   const { home, run, installed } = controller(t)
-  installed()
+  installed({ origin: 'http://127.0.0.1:1' })
   const settings = () => readFileSync(join(home, 'instance.json'), 'utf8')
   const before = settings()
-  for (const args of [[], ['--contact', 'crawler@site.example', '--disable']]) {
+  assert.doesNotMatch(before, /siteCrawl/)
+  const stopped = await run(['stop'])
+  assert.equal(stopped.status, 0, stopped.stderr)
+  assert.doesNotMatch(stopped.trace, /site-crawl\.yaml/)
+  for (const args of [
+    [],
+    ['--contact', 'crawler@site.example', '--disable'],
+    ['--contact', 'crawler@site.example', '--enable'],
+    ['--enable', '--disable'],
+  ]) {
     const refused = await run(['crawler', ...args])
     assert.equal(refused.status, 1)
-    assert.match(refused.stderr, /exactly one of --contact EMAIL or --disable/)
+    assert.match(refused.stderr, /exactly one of --enable, --contact EMAIL or --disable/)
   }
   assert.equal((await run(['crawler', '--contact', 'no address'])).status, 1)
+  assert.equal((await run(['crawler', '--contact', ''])).status, 1)
+  assert.equal((await run(['stop', '--enable'])).status, 1)
   assert.equal(settings(), before)
   const enabled = await run(['crawler', '--contact', 'crawler@site.example'])
   assert.equal(enabled.status, 0, enabled.stderr)
@@ -217,11 +321,224 @@ await test('website crawls need a contact and only replace the fetch service', a
   const started = enabled.trace.split('\n').filter((line) => line.includes(' up -d '))
   assert.equal(started.length, 1)
   assert.match(started[0]!, /-f site-crawl\.yaml .* --no-deps browser$/)
+  const anonymous = await run(['crawler', '--enable'])
+  assert.equal(anonymous.status, 0, anonymous.stderr)
+  assert.match(settings(), /"siteCrawl": \{\}/)
+  assert.doesNotMatch(readFileSync(join(home, '.env'), 'utf8'), /CF_CRAWL_CONTACT/)
+  assert.equal((await run(['crawler', '--contact', 'crawler@site.example'])).status, 0)
   const disabled = await run(['crawler', '--disable'])
   assert.equal(disabled.status, 0, disabled.stderr)
   assert.doesNotMatch(readFileSync(join(home, '.env'), 'utf8'), /CF_CRAWL_CONTACT/)
   assert.doesNotMatch(settings(), /siteCrawl/)
   assert.doesNotMatch(disabled.trace, /site-crawl\.yaml .* up -d /)
+  const restart = await run(['start'])
+  assert.equal(restart.status, 0, restart.stderr)
+  assert.doesNotMatch(restart.trace, /site-crawl\.yaml/)
+  assert.doesNotMatch(restart.trace, /suggestions\.yaml/)
+  const again = await run(['crawler', '--enable'], 'ready', 'sha256:' + hash)
+  assert.equal(again.status, 0, again.stderr)
+  assert.match(again.trace, /-f site-crawl\.yaml .* --no-deps browser$/m)
+  assert.match(settings(), /"siteCrawl": \{\}/)
+  assert.doesNotMatch(readFileSync(join(home, '.env'), 'utf8'), /CF_CRAWL_CONTACT/)
+  for (const command of ['site', 'approve-https-lab', 'approve-public-https']) {
+    const refused = await run([command])
+    assert.equal(refused.status, 1)
+    assert.match(refused.stderr, /crawler --disable/)
+    assert.doesNotMatch(refused.trace, /src\/operator\.mjs| up -d /)
+  }
+})
+
+await test('disable and start ignore a changed crawl file but enabling still requires review', async (t) => {
+  const { home, run, installed } = controller(t)
+  installed({ origin: 'http://127.0.0.1:1' })
+  assert.equal((await run(['crawler', '--contact', 'crawl@site.example'])).status, 0)
+  const path = join(home, 'site-crawl.yaml')
+  const edited = 'services: [invalid'
+  writeFileSync(path, edited)
+  const disabled = await run(['crawler', '--disable'])
+  assert.equal(disabled.status, 0, disabled.stderr)
+  assert.doesNotMatch(disabled.trace, /site-crawl\.yaml/)
+  assert.match(disabled.trace, /--no-deps browser$/m)
+  assert.doesNotMatch(readFileSync(join(home, '.env'), 'utf8'), /CF_CRAWL_CONTACT/)
+  const started = await run(['start'])
+  assert.equal(started.status, 0, started.stderr)
+  assert.doesNotMatch(started.trace, /site-crawl\.yaml/)
+  const refused = await run(['crawler', '--enable'])
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /Review changed service definitions/)
+  assert.equal(readFileSync(path, 'utf8'), edited)
+})
+
+await test('remove only the isolated preview before enabling website crawls again', async (t) => {
+  const { home, run, installed } = controller(t)
+  installed({
+    preview: {
+      origin: 'http://preview.test',
+      organization: randomUUID(),
+      slot: 1,
+      directory: '/public-html',
+    },
+  })
+  const refused = await run(['crawler', '--enable'])
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /site --disable/)
+  const mixed = await run(['site', '--disable', '--origin', 'http://other.test'])
+  assert.equal(mixed.status, 1)
+  assert.doesNotMatch(mixed.trace, / rm /)
+  const removed = await run(['site', '--disable'])
+  assert.equal(removed.status, 0, removed.stderr)
+  assert.match(removed.trace, /-f preview\.yaml rm --stop --force browser preview-site preview-dns$/m)
+  assert.match(removed.trace, /network rm 123456789abc$/m)
+  assert.doesNotMatch(removed.trace, /--volumes| down |site-crawl\.yaml|src\/operator\.mjs/)
+  assert.doesNotMatch(readFileSync(join(home, 'instance.json'), 'utf8'), /preview|siteCrawl/)
+  assert.doesNotMatch(readFileSync(join(home, '.env'), 'utf8'), /CF_PREVIEW_/)
+  const enabled = await run(['crawler', '--enable'])
+  assert.equal(enabled.status, 0, enabled.stderr)
+  assert.match(enabled.trace, /-f site-crawl\.yaml .* --no-deps browser$/m)
+  assert.doesNotMatch(enabled.trace, /preview\.yaml/)
+})
+
+await test('schema 641 service files upgrade together and restart with the isolated agent profile', async (t) => {
+  const { home, root, run, publish } = controller(t)
+  publish()
+  for (const args of [
+    ['install', '--origin', 'http://127.0.0.1:1'],
+    ['crawler', '--contact', 'crawl@site.example'],
+    ['agent-isolate', '--confirm'],
+  ]) {
+    const result = await run(args)
+    assert.equal(result.status, 0, result.stderr)
+  }
+  const templates = join(root, 'templates')
+  const services = {
+    home,
+    mode: 'caddy',
+    agentKeyMode: 'isolated',
+    siteCrawl: { contact: 'crawl@site.example' },
+  } as const
+  const template = (name: string) => readFileSync(join(templates, name), 'utf8')
+  const compose = template('compose.yaml')
+  const agent = template('agent.yaml')
+  const crawl = template('site-crawl.yaml')
+  const previous = compose
+    .replaceAll('\r\n', '\n')
+    .replace('      CF_JAVASCRIPT_STATE: ${CF_JAVASCRIPT_STATE:-missing}\n', '')
+    .replace(/ {2}backup:\n[\s\S]*?(?= {2}valkey:\n)/, '')
+    .replace(/^ {2}backup-(key|password|profile): .*\n/gm, '')
+    .replace('  backups:\n  backup-check:\n', '')
+  const isolated = agent
+    .replaceAll('\r\n', '\n')
+    .replace(/^ {4}volumes: \[agent-catalog:.*\]\n/gm, '')
+    .replace('volumes:\n  agent-catalog:\n', '')
+  const files = [
+    ['compose.yaml', previous, compose],
+    ['agent.yaml', isolated, agent],
+    ['site-crawl.yaml', crawl.replace('${CF_CRAWL_CONTACT:-}', '${CF_CRAWL_CONTACT:?}'), crawl],
+  ] as const
+  for (const [file, old, current] of files) {
+    assert.notEqual(old, current)
+    writeFileSync(join(home, file), old)
+  }
+  assert.equal(sameServices(services, templates), true)
+  for (const [file, old] of files) {
+    writeFileSync(join(home, file), old + ' ')
+    assert.equal(sameServices(services, templates), false)
+    assert.throws(() => upgradeServices(services, templates), /changed service definitions/)
+    assert.equal(readFileSync(join(home, file), 'utf8'), old + ' ')
+    writeFileSync(join(home, file), old)
+  }
+  for (const [file, old] of files) assert.equal(readFileSync(join(home, file), 'utf8'), old)
+  upgradeServices(services, templates)
+  for (const [file, , current] of files) assert.equal(readFileSync(join(home, file), 'utf8'), current)
+  assert.equal(sameServices(services, templates), true)
+  const restart = await run(['start'])
+  assert.equal(restart.status, 0, restart.stderr)
+  assert.match(restart.trace, /-f site-crawl\.yaml -f agent\.yaml up /)
+  assert.doesNotMatch(restart.trace, /volume rm|--profile agent up/)
+})
+
+await test('install only replaces its own incomplete volume before the first migration', async (t) => {
+  const { home, run, publish } = controller(t)
+  publish()
+  const args = ['install', '--origin', 'http://127.0.0.1:1']
+  for (const kind of ['slow', 'unreachable', 'data', 'foreign', 'other-mount']) {
+    const failure = await run(args, kind)
+    assert.equal(failure.status, 1, kind)
+    assert.match(failure.stderr, /new directory/)
+    assert.doesNotMatch(failure.trace, /^(?:volume rm|stop |rm )|"action":"migrate"/m)
+    if (kind === 'foreign') assert.doesNotMatch(failure.trace, / up .* postgres/)
+  }
+  const recovered = await run(args, 'partial')
+  assert.equal(recovered.status, 0, recovered.stderr)
+  assert.equal(recovered.trace.match(/^volume rm cf[a-f0-9]{16}_database$/gm)?.length, 1)
+  assert.equal(recovered.trace.match(/--wait-timeout 390 postgres/g)?.length, 2)
+  assert.equal(existsSync(join(home, 'database-pending')), false)
+})
+
+await test('install keeps a ready database when resuming before the first migration', async (t) => {
+  const { home, run, publish } = controller(t)
+  publish()
+  const args = ['install', '--origin', 'http://127.0.0.1:1']
+  const interrupted = await run(args, 'slow')
+  assert.equal(interrupted.status, 1)
+  assert.ok(existsSync(join(home, 'database-pending')))
+  const resumed = await run(args, 'ready-volume')
+  assert.equal(resumed.status, 0, resumed.stderr)
+  assert.match(resumed.trace, /^volume inspect .*_database$/m)
+  assert.match(resumed.trace, /"action":"migrate"/)
+  assert.doesNotMatch(resumed.trace, /^(?:volume rm|stop |rm )/m)
+  assert.equal(existsSync(join(home, 'database-pending')), false)
+})
+
+await test('a migration attempt permanently closes automatic volume recovery', async (t) => {
+  const { home, run, publish } = controller(t)
+  publish()
+  const args = ['install', '--origin', 'http://127.0.0.1:1']
+  const interrupted = await run(args, 'migration')
+  assert.equal(interrupted.status, 1)
+  assert.match(interrupted.trace, /"action":"migrate"/)
+  assert.ok(existsSync(join(home, 'initializing')))
+  assert.equal(existsSync(join(home, 'database-pending')), false)
+  const missing = await run(args, 'partial')
+  assert.equal(missing.status, 1)
+  assert.doesNotMatch(missing.trace, /volume rm|"action":"migrate"/)
+  const intact = await run(args)
+  assert.equal(intact.status, 0, intact.stderr)
+  assert.doesNotMatch(intact.trace, /volume rm/)
+})
+
+await test('an offline install with cached images keeps website crawls and suggestions off', async (t) => {
+  const { root, home, run, publish } = controller(t)
+  publish()
+  writeFileSync(join(root, 'pulled'), 'cached')
+  const result = await run(['install', '--offline', '--origin', 'http://127.0.0.1:1'])
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(result.trace, /site-crawl\.yaml| pull /)
+  assert.doesNotMatch(result.trace, /suggestions\.yaml/)
+  assert.doesNotMatch(readFileSync(join(home, '.env'), 'utf8'), /CF_SUGGESTION_SOURCE/)
+  assert.doesNotMatch(readFileSync(join(home, 'instance.json'), 'utf8'), /siteCrawl/)
+})
+
+await test('a failed suggestions service leaves the app running and the saved choice intact', async (t) => {
+  const { home, run, publish } = controller(t)
+  publish()
+  const result = await run(['install', '--origin', 'http://127.0.0.1:1'], 'blocked')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.trace, /--no-deps suggestions$/m)
+  assert.match(result.stderr, /Optional services unavailable: suggestions/)
+  const app = result.trace.split('\n').find((line) => line.endsWith('--no-deps app'))
+  assert.ok(app)
+  assert.doesNotMatch(app, /suggestions\.yaml/)
+  assert.match(readFileSync(join(home, '.env'), 'utf8'), /CF_SUGGESTION_SOURCE=google-web/)
+  const retry = await run(['start'])
+  assert.equal(retry.status, 0, retry.stderr)
+  assert.match(retry.trace, /suggestions\.yaml .*--no-deps app$/m)
+  const off = await run(['autocomplete', '--disable'])
+  assert.equal(off.status, 0, off.stderr)
+  const restart = await run(['start'])
+  assert.equal(restart.status, 0, restart.stderr)
+  assert.doesNotMatch(restart.trace, /suggestions\.yaml/)
+  assert.doesNotMatch(readFileSync(join(home, '.env'), 'utf8'), /CF_SUGGESTION_SOURCE/)
 })
 
 await test('GitHub turns on without any input and keeps its keys when it is turned off', async (t) => {
@@ -336,10 +653,101 @@ await test('GitHub stays off until Nginx keeps its sign-ins out of the log', asy
   assert.equal(readFileSync(file, 'utf8'), safe)
 })
 
+await test('a pinned renderer starts only on a suitable host and can be disabled persistently', async (t) => {
+  const ref = 'registry.example:5000/crawlfoundry/renderer@sha256:' + hash
+  for (const engine of ['render', 'small', 'arm', 'sandbox', 'loop']) {
+    const { home, run, publish } = controller(t)
+    publish(engine === 'arm' ? undefined : ref)
+    const result = await run(['install', '--origin', 'http://127.0.0.1:1'], engine)
+    assert.equal(result.status, 0, result.stderr)
+    const saved = () => readFileSync(join(home, 'instance.json'), 'utf8')
+    const starts = result.trace.match(/--no-deps renderer$/gm) ?? []
+    if (engine === 'small' || engine === 'arm') {
+      const expected = engine === 'arm' ? /"rendererState": "platform"/ : /"rendererState": "cpu"/
+      assert.match(saved(), expected)
+      if (engine === 'arm') assert.match(result.stdout, /unavailable on this host/)
+      assert.doesNotMatch(result.trace, /renderer@|renderer\.yaml/)
+      continue
+    }
+    assert.ok(result.trace.includes('pull --platform linux/amd64 ' + ref))
+    assert.equal(starts.length, engine === 'sandbox' ? 3 : 1)
+    assert.match(result.stderr, /about 500 MB/)
+    if (engine === 'sandbox' || engine === 'loop') {
+      assert.match(result.trace, /stop --timeout 45 renderer$/m)
+      if (engine === 'loop') assert.match(result.trace, /\.RestartCount/)
+      assert.match(saved(), /"rendererState": "sandbox"/)
+      assert.doesNotMatch(saved(), /"renderer":/)
+      const restart = await run(['start'], 'render')
+      assert.equal(restart.status, 0, restart.stderr)
+      assert.match(restart.trace, /--no-deps renderer$/m)
+      assert.doesNotMatch(restart.trace, /^pull /m)
+      assert.match(saved(), /"rendererState": "auto"/)
+    } else {
+      assert.match(saved(), /"renderer": "sha256:d{64}"/)
+      assert.match(saved(), /"rendererState": "auto"/)
+      const disabled = await run(['renderer', '--disable'], engine)
+      assert.equal(disabled.status, 0, disabled.stderr)
+      assert.match(saved(), /"rendererState": "off"/)
+      const restart = await run(['start'], engine)
+      assert.equal(restart.status, 0, restart.stderr)
+      assert.doesNotMatch(restart.trace, /renderer\.yaml|renderer@/)
+      assert.doesNotMatch(saved(), /"renderer":/)
+    }
+  }
+})
+
+await test('disk pressure and unverified renderer images leave the base installation running', async (t) => {
+  for (const engine of ['disk', 'drift', 'foreign-renderer']) {
+    const { root, home, run, publish } = controller(t)
+    const publisher = engine === 'foreign-renderer' ? 'other.example' : 'registry.example:5000'
+    publish(publisher + '/crawlfoundry/renderer@sha256:' + hash)
+    const result = await run(['install', '--origin', 'http://127.0.0.1:1'], engine)
+    assert.equal(result.status, 0, result.stderr)
+    assert.doesNotMatch(readFileSync(join(root, 'pulled'), 'utf8'), /renderer/)
+    assert.doesNotMatch(result.trace, /renderer\.yaml|volume rm/)
+    if (engine !== 'drift') assert.doesNotMatch(result.trace, /^pull /m)
+    if (engine === 'disk') assert.match(result.stdout, /4 GiB of free disk space/)
+    if (engine === 'drift') assert.match(result.stdout, /not yet available/)
+    assert.doesNotMatch(readFileSync(join(home, 'instance.json'), 'utf8'), /"renderer":/)
+  }
+})
+
+await test('a local image survives failed starts without a published renderer', async (t) => {
+  const { home, run, publish } = controller(t)
+  publish()
+  const result = await run(['install', '--origin', 'http://127.0.0.1:1'], 'render')
+  assert.equal(result.status, 0, result.stderr)
+  const id = 'sha256:' + 'd'.repeat(64)
+  const selected = await run(['renderer', '--image', id], 'loop')
+  assert.equal(selected.status, 0, selected.stderr)
+  const saved = () => readFileSync(join(home, 'instance.json'), 'utf8')
+  assert.match(saved(), /"rendererLocal": "sha256:d{64}"/)
+  const restart = await run(['start'], 'render')
+  assert.equal(restart.status, 0, restart.stderr)
+  assert.doesNotMatch(restart.trace, /^pull |renderer@/m)
+  assert.match(saved(), /"renderer": "sha256:d{64}"/)
+  assert.doesNotMatch(saved(), /"rendererLocal"|"rendererState"/)
+})
+
+await test('a missing offline renderer never triggers a download', async (t) => {
+  const { root, home, run, publish } = controller(t)
+  publish('registry.example:5000/crawlfoundry/renderer@sha256:' + hash)
+  writeFileSync(join(root, 'pulled'), '')
+  const result = await run(['install', '--offline', '--origin', 'http://127.0.0.1:1'], 'render')
+  assert.equal(result.status, 0, result.stderr)
+  assert.doesNotMatch(result.trace, /^pull | pull --quiet|renderer\.yaml/m)
+  assert.match(readFileSync(join(home, 'instance.json'), 'utf8'), /"rendererState": "missing"/)
+  const disabled = await run(['renderer', '--disable'], 'render')
+  assert.equal(disabled.status, 0, disabled.stderr)
+  assert.match(readFileSync(join(home, 'instance.json'), 'utf8'), /"rendererState": "off"/)
+})
+
 await test('published images install without a build and reach the disk before the services start', async (t) => {
   const { root, home, run, publish } = controller(t)
   const images = publish()
-  const { status, stderr, trace } = await run(['install', '--origin', 'http://127.0.0.1:1'])
+  const { status, stderr, stdout, trace } = await run(['install', '--origin', 'http://127.0.0.1:1'])
+  assert.match(stdout, /JavaScript rendering: not yet available/)
+  assert.doesNotMatch(trace, /renderer\.yaml|renderer@/)
   assert.equal(status, 0, stderr)
   assert.doesNotMatch(trace, /^(?:build|tag|pull) /m)
   const pull = JSON.parse(readFileSync(join(root, 'pulled'), 'utf8')) as {
@@ -352,15 +760,23 @@ await test('published images install without a build and reach the disk before t
   const saved = JSON.parse(readFileSync(join(home, 'instance.json'), 'utf8')) as {
     images: Record<string, string>
     epoch: string
-    providers: { id: string }
+    providers: { id: string; suggestions: boolean; direct: string }
+    siteCrawl?: object
   }
   assert.equal(saved.images.CF_APP_IMAGE, images.app)
+  assert.deepEqual(saved.siteCrawl, {})
+  assert.equal(saved.providers.suggestions, true)
+  assert.equal(saved.providers.direct, 'google-web')
+  assert.ok(existsSync(join(home, 'suggestions.yaml')))
+  assert.ok(existsSync(join(home, 'secrets', 'suggestions-' + saved.providers.id)))
+  assert.doesNotMatch(readFileSync(join(home, '.env'), 'utf8'), /CF_CRAWL_CONTACT/)
   const steps = [
     / pull --quiet$/m,
     / up -d --wait --wait-timeout 390 postgres$/m,
     /"action":"migrate"/,
     /initdb --sync-only/,
     / up -d --wait --wait-timeout 420 postgres valkey worker mail browser$/m,
+    / up -d --wait --wait-timeout 240 --no-deps suggestions$/m,
     / up -d --no-deps market$/m,
     / up -d --wait --wait-timeout 420 --no-deps app$/m,
     / up -d --wait --wait-timeout 240 --no-deps market$/m,
@@ -375,7 +791,7 @@ await test('published images install without a build and reach the disk before t
   // Data can be bought as soon as the operator enters an account in the app.
   assert.match(
     trace,
-    /-f caddy\.yaml -f start\.yaml -f providers\.yaml -f market-installation\.yaml up /,
+    /-f caddy\.yaml -f start\.yaml -f providers\.yaml -f market-installation\.yaml -f suggestions\.yaml -f site-crawl\.yaml up /,
   )
   const secret = readFileSync(join(home, 'secrets', 'providers-' + saved.providers.id), 'utf8')
   assert.deepEqual(JSON.parse(secret), {

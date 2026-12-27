@@ -64,36 +64,44 @@ export const SeRankingFigures = z.object({
   difficulty: z.number().min(0).max(100).nullish(),
   competition: z.number().min(0).max(1).nullish(),
   cpc: z.number().nonnegative().max(1000000).nullish(),
-  intents: z.array(z.string().max(20)).max(20).nullish(),
+  intents: z.array(z.string().max(20).catch('')).max(20).nullish().catch(null),
   history_trend: z
     .record(z.string().regex(/^\d{4}-(?:0[1-9]|1[0-2])-01$/), z.number().nonnegative())
     .nullish(),
 })
 export const SeRankingRow = SeRankingFigures.extend({ is_data_found: z.boolean() })
-// L (local) has no counterpart here.
-const intents: Partial<Record<string, Intent>> = {
-  I: 'informational',
-  N: 'navigational',
-  C: 'commercial',
-  T: 'transactional',
-}
+// Local can supplement the primary intent without changing existing filters.
+const intents = new Map<string, Intent | 'local'>([
+  ['I', 'informational'],
+  ['N', 'navigational'],
+  ['C', 'commercial'],
+  ['T', 'transactional'],
+  ['L', 'local'],
+])
 export function seRankingStatistics(row: z.infer<typeof SeRankingFigures>): Observation {
   const whole = (value: number | null | undefined, factor = 1) =>
     value == null ? null : Math.round(value * factor)
+  const known = (row.intents ?? []).flatMap<Intent | 'local'>((code) => intents.get(code) ?? [])
+  const intent = known.find((item) => item !== 'local') ?? null
+  const additionalIntents = [...new Set(known)].filter((item) => item !== intent)
   const metrics = {
     volume: whole(row.volume),
     difficulty: whole(row.difficulty),
     competition: whole(row.competition, 100),
     // The documentation does not name the currency of its click prices, so none is shown.
     cpc: null,
-    intent: row.intents?.flatMap((code) => intents[code] ?? [])[0] ?? null,
+    intent,
     trend: Object.entries(row.history_trend ?? {})
       .map(([month, volume]) => ({ month, volume: Math.round(volume) }))
       .sort((a, b) => a.month.localeCompare(b.month))
       .slice(-24),
   }
   const parsed = Statistics.safeParse(metrics)
-  if (parsed.success) return { state: 'complete', metrics: parsed.data }
+  // A secondary intent alone cannot turn an empty receipt into a billable delivery.
+  if (parsed.success) {
+    if (additionalIntents.length) parsed.data.additionalIntents = additionalIntents
+    return { state: 'complete', metrics: parsed.data }
+  }
   return {
     state: metrics.volume === null && !metrics.trend.length ? 'empty' : 'failed',
   }

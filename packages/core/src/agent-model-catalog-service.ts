@@ -2,15 +2,28 @@ import type { OrganizationId } from '@crawlfoundry/contracts/access'
 import {
   AgentModelsControl,
   AgentModelsView,
+  orderable,
   SetModelRules,
   SetModelSelection,
   type AgentModelCatalog,
+  type PlatformCatalog,
+  type ReadPlatformCatalog,
 } from '@crawlfoundry/contracts/agent-model-catalog'
 import { AgentRole } from '@crawlfoundry/contracts/agents'
 import { agentModels, agents, type Database, type Principal, type Tx } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
+import {
+  grantOf,
+  platformDesk,
+  publishCatalog,
+  readOffer,
+  recommendedModel,
+  strategistModel,
+} from './platform-catalog.ts'
 import { team } from './agents.ts'
 import {
+  acceptedBy,
+  catalogAge,
   modelOptions,
   modelState,
   type ModelChannel,
@@ -47,33 +60,67 @@ export const saleOf = (desk: Pick<ModelDesk, 'rules'>, eurPerUsd: string, channe
 const chosen = (desk: Pick<Desk, 'selection'>) =>
   desk.selection.policy === 'chosen' ? desk.selection.models : []
 
-const storing = (selection: Desk['selection']) =>
-  selection.policy === 'chosen' ? (selection.stored ?? []) : []
-
-function present(id: OrganizationId, desk: Desk, sale: ModelSale) {
+function present(
+  id: OrganizationId,
+  { desk, sale, offer }: { desk: Desk; sale: ModelSale; offer: PlatformCatalog | null },
+) {
   return AgentModelsView.parse({
     organizationId: id,
     canManage: desk.canManage,
     revision: desk.revision,
     selection: desk.selection,
-    checkedAt: desk.catalog.fetchedAt,
+    ...catalogAge(desk.catalog.fetchedAt),
+    ...(sale.channel === 'selfhost' && !desk.rules.allowStorage && { storageBlocked: true }),
+    // The rules of this installation may exclude what the relay recommends.
+    ...(offer && {
+      defaultModel: recommendedModel(platformDesk(desk, offer).catalog, sale),
+      tariff: offer.tariff,
+    }),
+    strategistModel: strategistModel(desk, sale, offer),
     options: modelOptions(desk.catalog, sale, desk.used, desk.selection),
   })
 }
-async function open(tx: Tx, id: OrganizationId, eurPerUsd: string | null, channel: ModelChannel) {
-  const desk = eurPerUsd && (await agentModels.view(tx, id))
-  if (!desk) throw new Fault('not_found')
-  return { desk, sale: saleOf(desk, eurPerUsd, channel) }
+type Source = Awaited<ReturnType<typeof agentModels.source>>
+const relayList = async (source: Source, read?: ReadPlatformCatalog) =>
+  grantOf(source) ? readOffer(read, grantOf(source)) : null
+function open(
+  source: Source,
+  relay: PlatformCatalog | null,
+  eurPerUsd: string | null,
+  channel: ModelChannel,
+) {
+  if (source && 'connectGrant' in source && relay) {
+    const desk = platformDesk(source, relay)
+    return { desk, sale: saleOf(desk, relay.eurPerUsd, 'connect'), offer: relay }
+  }
+  if (!source || 'connectGrant' in source || !source.catalog.models.length || !eurPerUsd)
+    throw new Fault('not_found', {
+      reason:
+        source && 'connectGrant' in source
+          ? 'relay_unavailable'
+          : !eurPerUsd
+            ? 'rate_missing'
+            : 'catalog_missing',
+    })
+  const offer =
+    channel === 'cloud' ? publishCatalog(source.catalog, eurPerUsd, channel, source.rules) : null
+  return { desk: source, sale: saleOf(source, eurPerUsd, channel), offer }
 }
 
-export async function agentModelsView(db: Database, actor: Principal, id: OrganizationId, hub: Hub) {
+export async function agentModelsView(
+  db: Database,
+  actor: Principal,
+  id: OrganizationId,
+  hub: Hub,
+  read?: ReadPlatformCatalog,
+) {
   session(actor)
   const rate = await modelRate(hub)
-  return db.read(actor, async (tx) => {
+  const { org, source } = await db.read(actor, async (tx) => {
     const org = await team(tx, actor, id)
-    const { desk, sale } = await open(tx, org, rate, channelOf(db))
-    return present(org, desk, sale)
+    return { org, source: await agentModels.source(tx, org) }
   })
+  return present(org, open(source, await relayList(source, read), rate, channelOf(db)))
 }
 
 // The selection and the agents that depend on it change together or not at all.
@@ -83,28 +130,44 @@ export async function setAgentModels(
   id: OrganizationId,
   hub: Hub,
   raw: SetModelSelection,
+  read?: ReadPlatformCatalog,
 ) {
   session(actor)
   const input = SetModelSelection.parse(raw)
   const rate = await modelRate(hub)
+  const asked = await db.read(actor, async (tx) => agentModels.source(tx, await team(tx, actor, id)))
+  const relay = await relayList(asked, read)
   return db.write(actor, async (tx) => {
     const org = await team(tx, actor, id)
-    const { desk, sale } = await open(tx, org, rate, channelOf(db))
-    const wanted = input.selection.policy === 'chosen' ? input.selection.models : []
+    const source = await agentModels.source(tx, org)
+    if (grantOf(source) !== grantOf(asked)) throw new Fault('conflict')
+    const { desk, sale } = open(source, relay, rate, channelOf(db))
+    const { selection } = input
+    const wanted = selection.policy === 'chosen' ? selection.models : null
     const before = new Set([...chosen(desk), ...desk.used])
-    const accepted = storing(input.selection)
+    const accepted = acceptedBy(selection)
+    const stateOf = (model: string) => modelState(desk.catalog, model, sale, accepted)
+    const fixing = input.agents.flatMap(({ model }) =>
+      model.policy === 'fixed' ? [model.fixedModel.model] : [],
+    )
     // A model that cannot start may stay selected, but nobody can add it. One
     // that stores input needs the consent, and nobody consents in advance.
-    for (const model of wanted)
-      if (!before.has(model) && modelState(desk.catalog, model, sale, accepted) !== 'offered')
-        throw new Fault('conflict')
+    for (const model of wanted ?? [])
+      if (!before.has(model) && stateOf(model) !== 'offered') throw new Fault('conflict')
+    // On automatic a consent belongs to an agent that works with exactly this model.
     for (const model of accepted)
       if (
-        !storing(desk.selection).includes(model) &&
-        modelState(desk.catalog, model, sale, []) !== 'storage_changed'
+        !acceptedBy(desk.selection).includes(model) &&
+        (modelState(desk.catalog, model, sale, []) !== 'storage_changed' ||
+          (!wanted && ![...fixing, ...desk.used].includes(model)))
       )
         throw new Fault('conflict')
-    const { status } = await agentModels.select(tx, org, input.selection, input.revision)
+    // On automatic a superseded model stays open only while the team still uses it.
+    const mayFix = (model: string) =>
+      wanted
+        ? wanted.includes(model)
+        : stateOf(model) === 'offered' || (before.has(model) && orderable(stateOf(model)))
+    const { status } = await agentModels.select(tx, org, selection, input.revision)
     if (status === 'invalid') throw new Fault('invalid_request')
     if (status === 'conflict') throw new Fault('conflict')
     if (input.agents.length) {
@@ -117,7 +180,7 @@ export async function setAgentModels(
           agent.revision !== next.revision ||
           agent.state === 'removed' ||
           (model.policy === 'fixed' &&
-            (model.fixedModel.provider !== 'crawlfoundry' || !wanted.includes(model.fixedModel.model)))
+            (model.fixedModel.provider !== 'crawlfoundry' || !mayFix(model.fixedModel.model)))
         )
           throw new Fault('conflict')
         const { type, workspaceId, name, instructions, workTypes, pace, state, budgetCents } = agent
@@ -129,22 +192,24 @@ export async function setAgentModels(
         if (change.status !== 'changed' && change.status !== 'same') throw new Fault('conflict')
       }
     }
-    const saved = await open(tx, org, rate, channelOf(db))
-    return present(org, saved.desk, saved.sale)
+    const saved = await agentModels.source(tx, org)
+    // Somebody else may have given an agent this model meanwhile. The consent stays with it.
+    const dropped = acceptedBy(desk.selection).filter((model) => !accepted.includes(model))
+    if (!wanted && dropped.some((model) => saved?.used.includes(model))) throw new Fault('conflict')
+    return present(org, open(saved, relay, rate, channelOf(db)))
   })
 }
 
 // Operator ----------------------------------------------------------------------
 
 async function control(tx: Tx, eurPerUsd: string | null, channel: ModelChannel) {
-  const { rules, catalog, probes } = await agentModels.control(tx)
+  const { rules, catalog } = await agentModels.control(tx)
   // The operator sees every model, blocked and too expensive ones included.
   const all = catalog?.models.map((m) => m.model) ?? []
   return AgentModelsControl.parse({
     rules,
     selfhost: channel === 'selfhost',
-    checkedAt: catalog?.fetchedAt ?? null,
-    failed: probes.flatMap((p) => (p.passed ? [] : [{ release: p.release, failure: p.failure }])),
+    ...catalogAge(catalog?.models.length ? catalog.fetchedAt : null),
     options:
       catalog && eurPerUsd
         ? modelOptions(catalog, { rules, eurPerUsd, channel }, [
@@ -183,9 +248,7 @@ export async function setModelRules(db: Database, actor: Principal, hub: Hub, ra
   })
 }
 
-// Worker ------------------------------------------------------------------------
-
-export function catalogStore(db: Database): CatalogStore {
+export function catalogStore(db: Pick<Database, 'process'>): CatalogStore {
   return {
     state: () => db.process((tx) => agentModels.state(tx)),
     save: (catalog: AgentModelCatalog, expected) =>
@@ -193,5 +256,5 @@ export function catalogStore(db: Database): CatalogStore {
   }
 }
 // Call it as often as you like. It asks the public list at most once a day.
-export const refreshModels = (db: Database, send: Transport, now = Date.now()) =>
+export const refreshModels = (db: Pick<Database, 'process'>, send: Transport, now = Date.now()) =>
   refreshCatalog({ store: catalogStore(db), send, now })

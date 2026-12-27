@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { z } from 'zod'
 import type { TrendRows, TrendView } from '@crawlfoundry/contracts/agent/search-trends'
@@ -104,6 +105,51 @@ await test('courses over years name the season and when to prepare', async (suit
     assert.equal(again.items[0]?.quantity, 1)
     assert.equal((await t.server.rest(api, 'POST', at(`/${id}/restore`), {})).status, 200)
     assert.equal(read<View>(await trends({ view: 'one', trendId: id })).phrase, 'Gartenhaus')
+  })
+  await suite.test('the upgrade rewrites only changed averages, once', async () => {
+    const sql = readFileSync('packages/database/migrations/library_local_review.sql', 'utf8')
+    const upgrade = /DO \$averages\$.*?END \$averages\$;/su.exec(sql)?.[0]
+    assert.ok(upgrade)
+    const add = (phrase: string) => storeTrend(t.admin, t.fixture.a, phrase, () => 10)
+    const full = await add('vollständig')
+    const gap = await add('lücke')
+    const short = await add('kurz')
+    const same = await add('unverändert')
+    const values = Array.from({ length: 12 }, (_, i) => ({
+      month: i ? `2026-${String(i + 1).padStart(2, '0')}` : '2025-12',
+      volume: i ? 10 : 130,
+    }))
+    for (const [id, months, average] of [
+      [gap, [{ month: '2025-11', volume: 999 }, ...values], 20],
+      [short, [values[0], values[11]], 70],
+      [same, values.map(({ month }) => ({ month, volume: 10 })), 10],
+    ] as const)
+      await t.admin.query('UPDATE data.search_trend SET months=$2,average=$3 WHERE id=$1', [
+        id,
+        JSON.stringify(months),
+        average,
+      ])
+    const rows = async () =>
+      (
+        await t.admin.query<{ id: string; average: number; version: string }>(
+          `SELECT id,average::int,ctid::text AS version FROM data.search_trend
+           WHERE id=ANY($1::uuid[]) ORDER BY id`,
+          [[full, gap, short, same]],
+        )
+      ).rows
+    const before = await rows()
+    await t.admin.query(upgrade)
+    const after = await rows()
+    assert.deepEqual(
+      after.map((row) => row.average),
+      [10, 10, 10, 10],
+    )
+    assert.deepEqual(
+      after.filter((row, i) => row.version !== before[i]?.version).map((row) => row.id),
+      [gap, short].sort(),
+    )
+    await t.admin.query(upgrade)
+    assert.deepEqual(await rows(), after)
   })
   await suite.test('phrases without figures by rule are refused before they cost anything', async () => {
     const wrong = async (phrase: string) =>

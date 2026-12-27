@@ -6,13 +6,19 @@ import { RepositoryPermit, RepositorySnapshot } from '@crawlfoundry/contracts/re
 import type { RepositorySource } from './repository-read.ts'
 import { frame } from './socket-frame.ts'
 
-const directory = '/run/cf-repository'
-const path = directory + '/worker.sock'
 type Read = RepositorySource['read']
 
 // Only the app can create the endpoint. The isolated agent sees a read-only
 // bind mount. Neither a user-selected path nor a TCP fallback is accepted.
-export async function repositoryEndpoint(client: boolean) {
+export function repositoryEndpoint(client: boolean) {
+  return privateEndpoint('/run/cf-repository', client)
+}
+
+export async function privateEndpoint(
+  directory: '/run/cf-repository' | '/run/cf-catalog',
+  client: boolean,
+) {
+  const path = directory + '/worker.sock'
   const stat = await lstat(directory)
   const uid = process.getuid?.()
   if (
@@ -60,11 +66,15 @@ async function serve(socket: Socket, read: Read) {
 }
 
 export async function listenRepository(endpoint: string, read: Read) {
+  return listenPrivate(endpoint, (socket) => serve(socket, read))
+}
+
+export async function listenPrivate(endpoint: string, serveOne: (socket: Socket) => Promise<void>) {
   const open = new Set<Socket>()
   const server = createServer((socket) => {
     open.add(socket)
     socket.once('close', () => open.delete(socket))
-    serve(socket, read).catch(() => socket.destroy())
+    serveOne(socket).catch(() => socket.destroy())
   })
   server.maxConnections = 16
   server.listen({ path: endpoint, exclusive: true })

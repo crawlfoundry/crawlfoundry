@@ -117,6 +117,11 @@ await test('pages beside competitors: empty, running, side by side and one websi
   )
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 940 })
+    // ResizeObserver adjusts the chart's view box after the viewport changes.
+    await page.waitForFunction(() => {
+      const svg = document.querySelector<SVGSVGElement>('.rv-chart svg.ca-plot')
+      return svg && svg.viewBox.baseVal.width === Math.round(svg.getBoundingClientRect().width)
+    })
     await still(`the pages instead of the loading times ${width}`, async () => {
       await what.getByRole('button', { name: 'Seiten' }).click()
       await card.getByText('Noch kein Seitenvergleich').waitFor()

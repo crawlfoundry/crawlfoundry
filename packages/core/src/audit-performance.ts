@@ -470,6 +470,16 @@ export async function getAuditPerformance(
         summary: performanceSummary(loaded, desktop),
       }
     const rows = performanceRows(loaded, desktop)
+    const labState = loaded.run?.state ?? 'disabled'
+    if (query.part === 'sample') {
+      const ids = rows.filter((row) => row.lab?.state === 'measured').map((row) => row.urlId)
+      const details = await stored.sample(tx, s, auditId, ids, desktop)
+      const measured = details.map(({ urlId, detail }) => {
+        if (detail == null) throw new Fault('not_found')
+        return { urlId: UrlId.parse(urlId), detail: LabMeasurement.parse(detail) }
+      })
+      return { part: query.part, workspaceId, auditId, labState, measured }
+    }
     if (query.part === 'page') {
       const row = rows.find((candidate) => candidate.urlId === query.urlId)
       if (!row) return undefined
@@ -478,6 +488,7 @@ export async function getAuditPerformance(
         workspaceId,
         auditId,
         row,
+        labState,
         detail: await (desktop ? stored.labDesktop : stored.lab)(tx, s, auditId, row.urlId),
       }
     }
@@ -485,7 +496,7 @@ export async function getAuditPerformance(
     const listed = sortRows(query.lab ? rows.filter((row) => row.lab) : rows, query.sort ?? 'elapsed')
     const slice = listed.slice((page - 1) * performancePageSize, page * performancePageSize)
     if (!slice.length && page > 1) return undefined
-    return { part: query.part, workspaceId, auditId, page, total: listed.length, rows: slice }
+    return { part: query.part, workspaceId, auditId, labState, page, total: listed.length, rows: slice }
   })
 }
 

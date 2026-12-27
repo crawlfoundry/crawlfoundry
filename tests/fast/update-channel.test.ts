@@ -218,7 +218,9 @@ await test('one scheduled controller installs consecutive signed patches with in
   assert.doesNotMatch((await run(args, 2, { ...selected, UPDATE_FAIL: 'drift' })).log, /drain|dump/)
   const second = await run(args, 0, selected)
   assert.match(second.out, /installed/)
-  assert.match(readFileSync(join(home, 'instance.json'), 'utf8'), /1\.0\.11/)
+  const settings = readFileSync(join(home, 'instance.json'), 'utf8')
+  assert.match(settings, /1\.0\.11/)
+  assert.doesNotMatch(settings, /siteCrawl/)
   assert.equal(readFileSync(installedBundle(home), 'utf8'), sourceDigest(join(active, 'dist')))
   assert.match((await run(check)).out, /current/)
   const snapshot = ['snapshot', '--directory', dirname(archive), '--key', recover]

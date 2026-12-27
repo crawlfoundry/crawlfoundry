@@ -6,6 +6,7 @@ import { bingApp } from '../bing.ts'
 import { searchEngines } from '../search-engines.ts'
 import { pictures } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { googled, guided } from './guide.ts'
 import { product } from './product.ts'
 import { steady } from './steady.ts'
 
@@ -22,7 +23,7 @@ await test('Google and Bing stand side by side, and nothing moves whatever is ch
     },
     () => 'fixture-gsc',
   )
-  const { site, page, context, click, accept, dialog, visible } = p
+  const { site, page, context, click, dialog, visible } = p
   const { a, owner } = site.fixture
   await using admin = Object.assign(new Client({ connectionString: site.urls.migrate }), {
     async [Symbol.asyncDispose]() {
@@ -84,9 +85,7 @@ await test('Google and Bing stand side by side, and nothing moves whatever is ch
   await visible('Zahlen aus Bing danebenstellen')
   await sizes('bing-beide-offen')
 
-  await click('Search Console verbinden')
-  await accept('Mit Google anmelden')
-  await accept('Verbinden')
+  await googled(page)
   await page.goto(view)
   await google.locator('.monitor-chart').waitFor()
   await bing.getByText('Zahlen aus Bing danebenstellen').waitFor()
@@ -95,7 +94,10 @@ await test('Google and Bing stand side by side, and nothing moves whatever is ch
   // Bing is connected in place, and the way back leads here again.
   await click('Bing verbinden')
   await shot('bing-verbinden-1440')
-  await accept('Bei Bing anmelden')
+  const guide = guided(page, 'bing')
+  await guide.press('Bei Bing anmelden')
+  await guide.next()
+  await guide.press('Fertig')
   await bing.locator('.monitor-chart').waitFor()
   await page.getByRole('button', { name: /^Bei Bing weiter vorn/ }).waitFor()
   assert.match(page.url(), /tab=google|\/search/)
@@ -103,6 +105,9 @@ await test('Google and Bing stand side by side, and nothing moves whatever is ch
 
   // Both cards show the metric chosen in one of them.
   const table = page.locator('.sb-table')
+  await table
+    .getByText(/Bing liefert Suchanfragen und Seiten für ganze Wochen vom .+ bis einschließlich .+\./)
+    .waitFor()
   const rows = table.locator('tbody tr')
   const names = () => rows.locator('td:first-child').allInnerTexts()
   const parts = '.page-bar, .sb-engine, .sb-engine .btn.row, .sb-engine .daily-frame, .sb-table'
@@ -134,7 +139,7 @@ await test('Google and Bing stand side by side, and nothing moves whatever is ch
   ])
   await shot('bing-weiter-vorn-1440')
   await top('only at Bing', async () => {
-    await side('Nur bei Bing').click()
+    await side('Von Google nicht genannt').click()
     await rows.getByText('hochbeet bepflanzen').waitFor({ state: 'detached' })
   })
   assert.deepEqual(await names(), ['hochbeet bausatz lärche'])
@@ -176,7 +181,7 @@ await test('Google and Bing stand side by side, and nothing moves whatever is ch
   await shot('bing-anfrage-390')
   await page.setViewportSize({ width: 1440, height: 940 })
   await page.keyboard.press('Escape')
-  await side('Nur bei Bing').click()
+  await side('Von Google nicht genannt').click()
   await rows.getByRole('button', { name: 'hochbeet bausatz lärche' }).click()
   await dialog.getByText('Google nennt dazu in diesem Zeitraum keine Impressionen.').waitFor()
   await dialog.locator('.monitor-chart').waitFor()
@@ -187,6 +192,8 @@ await test('Google and Bing stand side by side, and nothing moves whatever is ch
   await click('Sprache wechseln · EN')
   await click('Dark theme')
   await visible('Index and links at Bing')
+  await side('Not reported by Google').waitFor()
+  await table.getByText(/Bing reports queries and pages in whole weeks from .+ through .+/).waitFor()
   await sizes('bing-en-dunkel')
   await click('Change language · DE')
   await click('Helle Darstellung')
@@ -202,7 +209,7 @@ await test('Google and Bing stand side by side, and nothing moves whatever is ch
   await page.reload()
   await bing.locator('.monitor-chart').waitFor()
   await rows.getByText('hochbeet lärche').waitFor()
-  assert.equal(await side('Nur bei Bing').count(), 0)
+  assert.equal(await side('Von Google nicht genannt').count(), 0)
   await sizes('bing-allein')
   const alone = await exported()
   assert.match(alone.name, /^bing-query-/)

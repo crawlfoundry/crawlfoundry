@@ -58,17 +58,42 @@ function twoAccounts() {
     const listing = /^\/user\/installations\/(\d+)\/repositories$/.exec(pathname)
     if (listing) {
       const known = names.get(Number(listing[1]))!
+      if (state.everything && new URL(request.url).searchParams.get('page') === '1')
+        return Response.json({
+          repositories: Array.from({ length: 100 }, (_, i) => ({
+            id: 1000 + i,
+            full_name: 'client/other-' + i,
+            name: 'other-' + i,
+            default_branch: 'main',
+            archived: false,
+            permissions: { admin: false },
+          })),
+        })
       const row = state.colleague ? { ...known, id: 46, name: 'shop' } : known
       return Response.json({
         repositories: [
           {
             id: row.id,
+            homepage: 'https://www.garten.example/path?private=ignored',
+            updated_at: '2026-01-02T00:00:00Z',
             full_name: row.login + '/' + row.name,
             name: row.name,
             default_branch: 'main',
             archived: false,
             permissions: { admin: true },
           },
+          ...(state.everything
+            ? [
+                {
+                  id: 62,
+                  full_name: 'client/internal',
+                  name: 'internal',
+                  default_branch: 'main',
+                  archived: false,
+                  permissions: { admin: true },
+                },
+              ]
+            : []),
         ],
       })
     }
@@ -193,6 +218,27 @@ await test('several GitHub accounts from sign-in to removal', async (ctx) => {
     )
     return stateOf(url)
   }
+
+  await ctx.test('an operator without a website comes back to the operator window', async () => {
+    // An installation of its own, where no app exists yet.
+    const own = await mkdtemp(join(tmpdir(), 'cf-gh-operator-'))
+    ctx.after(() => rm(own, { recursive: true, force: true }))
+    const broker = await githubBroker({ origin, epoch: t.epoch }, env, hub.send, own)
+    const shared = app
+    app = await start(githubStoreClient(context, await listen(ctx, githubServer(broker))))
+    const register = async (who: typeof owner) =>
+      call('/api/v1/operator/github', {}, session(who, undefined))
+    assert.equal((await register(other)).status, 403)
+    const made = '/api/v1/github/registered?code=manifestcode&state='
+    const state = stateOf(urlOf(await register(owner)))
+    actor = other
+    assert.notEqual((await back(made + state)).status, 303)
+    actor = owner
+    const next = stateOf(urlOf(await register(owner)))
+    assert.equal((await back(made + next)).to, '/admin/providers/github?github=ready')
+    assert.equal(await navigate(made + 'unknown'), '/?github=failed')
+    app = shared
+  })
 
   await ctx.test(
     'creating the app leads through installation and one sign-in to the settings',
@@ -383,7 +429,7 @@ await test('several GitHub accounts from sign-in to removal', async (ctx) => {
     const header = entered.reply.headers.get('set-cookie') ?? ''
     assert.match(header, /HttpOnly/)
     assert.match(header, /Secure/)
-    const cookie = header.split(';')[0]!
+    let cookie = header.split(';')[0]!
     assert.equal((await call(page + '/start', {})).status, 404)
     const walk = async () => {
       const install = urlOf(await call(page + '/start', {}, { cookie }))
@@ -411,13 +457,41 @@ await test('several GitHub accounts from sign-in to removal', async (ctx) => {
     const old = { cookie: 'cf_github_guest=' + 'x'.repeat(43) }
     assert.equal(await navigate('/api/v1/github/callback?code=x&state=y', old), '/github/share')
     hub.state.everything = true
-    assert.equal((await walk()).state, 'all')
+    const pending = await walk()
+    assert.equal(pending.state, 'all')
+    assert.deepEqual(
+      pending.projects?.map((row) => row.repositoryId),
+      [61, 62],
+    )
+    assert.equal((await call(page, { repositoryId: 45 }, { cookie })).status, 403)
+    const accepted = parsed(GithubGuest, await call(page, { repositoryId: 61 }, { cookie }))
+    assert.deepEqual(
+      [accepted.state, accepted.account, accepted.projects],
+      ['shared', 'client', undefined],
+    )
+    assert.equal((await call(page, { repositoryId: 62 }, { cookie })).status, 404)
     hub.state.everything = false
-    assert.deepEqual(await walk().then((row) => [row.state, row.account]), ['shared', 'client'])
     assert.equal((await call(page, { secret })).status, 404)
     const view = await accounts()
-    assert.ok(view.projects.some((row) => row.owner === 'client'))
+    assert.equal(view.accounts.find((row) => row.account === 'client')?.state, 'all')
+    assert.deepEqual(
+      view.projects.filter((row) => row.owner === 'client').map((row) => row.repo),
+      ['website'],
+    )
+    const project = view.projects.find((row) => row.repositoryId === 61)
+    assert.equal(project?.homepageHost, 'www.garten.example')
+    assert.equal(project?.updatedAt, Date.parse('2026-01-02T00:00:00Z'))
+    assert.doesNotMatch(JSON.stringify(await stored()), /internal|private=ignored/)
     assert.deepEqual(view.links, [])
+
+    // A selected installation still completes directly on return from GitHub.
+    const next = await forSite(owner, a, '/invite', { action: 'create' })
+    const fresh = new URL(parsed(GithubInviteLink, next).url ?? '').hash.slice(1)
+    actor = null
+    const reopened = await call(page, { secret: fresh })
+    cookie = (reopened.reply.headers.get('set-cookie') ?? '').split(';')[0]!
+    assert.deepEqual(await walk().then((row) => [row.state, row.account]), ['shared', 'client'])
+    assert.equal((await call(page, { secret: fresh })).status, 404)
   })
 
   await ctx.test('an unfinished removal ends without a person once GitHub answers', async () => {

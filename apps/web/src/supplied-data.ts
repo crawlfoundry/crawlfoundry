@@ -135,6 +135,7 @@ export function useStored<T>({
     data: stored.data,
     loading: enabled && stored.isPending,
     error: stored.error,
+    refetch: stored.refetch,
     running,
     // The reason stays until newer values arrive.
     failed: !running && last?.reason && (last.finishedAt ?? last.acceptedAt) > since ? last : undefined,

@@ -105,7 +105,7 @@ export function ResultComparePage({
             <>
               <Button
                 icon="refresh"
-                disabled={command.pending || !found?.source}
+                disabled={command.pending || !found?.source || found.source.empty}
                 onClick={() => start(done.url, true)}
               >
                 {t('srpCompareAgain')}
@@ -161,7 +161,7 @@ function Nothing({
       columns={[t('srpPlace'), t('srpPageColumn'), t('srpWords'), t('srpHeadings'), t('srpLinksIn')]}
     />
   )
-  if (!source)
+  if (!source || source.empty)
     return (
       <EmptyState
         state="start"

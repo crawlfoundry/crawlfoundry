@@ -94,6 +94,7 @@ export async function seedBacklinks(
     opened = true,
     gaps = false,
     long = false,
+    large = false,
   }: {
     only?: (title: string) => boolean
     opened?: boolean
@@ -102,6 +103,7 @@ export async function seedBacklinks(
     // Adds single links in more deliveries than a view reads, and those of nachgeholt.example
     // fetched on their own.
     long?: boolean
+    large?: boolean
   } = {},
 ) {
   const rnd = random(7)
@@ -138,7 +140,8 @@ export async function seedBacklinks(
       country: pick(countries),
     })
   }
-  const lostRefs = refs.slice(150, 164)
+  if (large) Object.assign(refs[0]!, { domain: 'many.example', links: 105, rank: 990 })
+  const lostRefs = refs.slice(150, large ? 175 : 164)
   const current = refs.filter((r) => !lostRefs.includes(r))
   const before = refs.filter((r) => r.first <= earlier)
   const referrers = (list: Ref[], date: string) => ({
@@ -278,6 +281,17 @@ export async function seedBacklinks(
       })),
     },
   }
+  if (large) {
+    for (let i = 1; i <= 100; i++)
+      linkPages.report.rows.push({
+        url: 'https://' + domain + '/missing-' + i,
+        status: 404,
+        links: 102 - i,
+        domains: 1,
+        nofollow: 0,
+        first: '2019-01-15',
+      })
+  }
   // Daily totals and gains and losses for the last 960 completed days.
   const days = 960
   const dayRows: { date: string; links: number; domains: number; rank: number }[] = []
@@ -343,7 +357,7 @@ export async function seedBacklinks(
   const linkList: MarketLink[] = []
   const anchorsList = anchorRows(today)
   for (const ref of current.slice(0, 150)) {
-    for (let k = 0; k < Math.min(ref.links, 3); k++) {
+    for (let k = 0; k < Math.min(ref.links, ref.domain === 'many.example' ? 105 : 3); k++) {
       const to = 'https://' + domain + pick(paths)
       const anchor = pick(anchorsList).anchor
       const position = pick([

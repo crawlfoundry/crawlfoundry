@@ -26,7 +26,12 @@ await test('personal profile, security, language and theme work across two indep
     const next = secret()
     const setup = await page.request.post(endpoint + '/setup', {
       headers,
-      data: { ...credentials, code: await issueCode(t.urls.migrate, t.epoch), organization: 'Küste' },
+      data: {
+        ...credentials,
+        language: 'de',
+        code: await issueCode(t.urls.migrate, t.epoch),
+        organization: 'Küste',
+      },
     })
     assert.equal(setup.status(), 200)
     const signIn = (password: string) =>
@@ -98,6 +103,10 @@ await test('personal profile, security, language and theme work across two indep
       await page.unroute(address)
     }
     await page.setViewportSize({ width: 375, height: 814 })
+    // The setup left its language as the default of the account. From here every browser decides.
+    await main.getByText(/^Deutsch · Helle Darstellung\./).waitFor()
+    await click('Nur diesen Browser verwenden')
+    await text('Kontovorgabe entfernt. Jeder Browser verwendet wieder seine eigene Auswahl.')
     await click('English')
     await click('Dark theme')
     await verifyLayout(page, 'Profile EN mobile')
@@ -206,7 +215,8 @@ await test('personal profile, security, language and theme work across two indep
     }
     await click('Abmelden')
     await page.locator('input[type=email]').waitFor()
-    await page.locator('html[lang=de][data-theme=light]').waitFor()
+    // The sign-in page keeps the look this browser showed last.
+    await page.locator('html[lang=de][data-theme=dark]').waitFor()
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

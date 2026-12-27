@@ -4,6 +4,9 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 0;
 }
+.rk-histories-problem {
+  grid-column: 1 / -1;
+}
 .rk-history {
   display: grid;
   gap: 6px;
@@ -74,6 +77,9 @@
 }
 .rk-dist-bar {
   cursor: pointer;
+}
+.rk-dist-bar.past {
+  cursor: default;
 }
 .rk-dist-bar.on {
   stroke: var(--fg);

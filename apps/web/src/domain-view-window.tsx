@@ -15,6 +15,7 @@ import {
   movements,
   pageList,
   paidKeywords,
+  pageKey,
   pathOf,
   pushing,
   serpCounts,
@@ -301,8 +302,9 @@ function partsOf(shared: Shared, axis: Axis, t: T): { all: Row[]; parts: Part[] 
 const known = (shared: Shared) =>
   Math.max(shared.ranked.length, totalsRow(shared.docs)?.organic?.keywords ?? 0)
 const onPage = (shared: Shared, url: string) =>
-  shared.ranked.filter((r) => r.url !== null && pathOf(r.url) === pathOf(url))
-const pageName = (url: string, t: T) => (pathOf(url) === '/' ? t('dvHome') : pathOf(url))
+  shared.ranked.filter((r) => r.url !== null && pageKey(r.url) === pageKey(url))
+const pageName = (shared: Shared, url: string, t: T) =>
+  shared.multipleHosts ? pageKey(url) : pathOf(url) === '/' ? t('dvHome') : pathOf(url)
 
 function titleOf(shared: Shared, view: View, t: T) {
   const [name, count] = nameOf(shared, view, t)
@@ -312,7 +314,7 @@ function nameOf(shared: Shared, view: View, t: T): [string, number] {
   if (view.kind === 'pages') return [t('dvAllPages'), pageList(shared.docs, shared.ranked).length]
   if (view.kind === 'rivals')
     return [t('dvRivals'), shared.rivals.filter((r) => shared.poolOf(r.domain) !== 'hidden').length]
-  if (view.kind === 'page') return [pageName(view.url, t), onPage(shared, view.url).length]
+  if (view.kind === 'page') return [pageName(shared, view.url, t), onPage(shared, view.url).length]
   const { all, parts } = partsOf(shared, view.axis, t)
   const part = parts.find((p) => p.value === view.value)
   const title = {
@@ -345,16 +347,16 @@ function useColumns(shared: Shared, axis: Axis | 'page', deeper?: (view: View) =
     ) : deeper && !foreign ? (
       <span className="kw-page">
         <OpenList
-          title={t('kwPageKeywords', { page: pageName(url, t) })}
+          title={t('kwPageKeywords', { page: pageName(shared, url, t) })}
           open={() => deeper({ kind: 'page', url })}
         >
-          {pageName(url, t)}
+          {pageName(shared, url, t)}
         </OpenList>
         <Outside url={url} />
       </span>
     ) : (
       <span className="kw-page">
-        <span className="kw-cut">{pageName(url, t)}</span>
+        <span className="kw-cut">{pageName(shared, url, t)}</span>
         <Outside url={url} />
       </span>
     )
@@ -445,7 +447,7 @@ function KeywordRows({
   const compare = useCompare(shared)
   const chosen = useKeptChoice(id)
   const partial = loaded && loaded[0] < loaded[1]
-  const text = (r: Row) => r.phrase + ' ' + (r.url === null ? r.host : pathOf(r.url))
+  const text = (r: Row) => r.phrase + ' ' + (r.url === null ? r.host : pageKey(r.url))
   const output = () =>
     share({ id, kind, part, rows, every, known: loaded?.[1], picked: chosen.chosen, text })
   return (
@@ -593,14 +595,16 @@ function PageKeywords({
 }) {
   const { t } = usePage()
   const rows = onPage(shared, url)
-  const total = pageList(shared.docs, shared.ranked).find((p) => p.path === pathOf(url))?.keywords
+  const total = pageList(shared.docs, shared.ranked).find(
+    (p) => pageKey(p.url) === pageKey(url),
+  )?.keywords
   return (
     <KeywordRows
       shared={shared}
       id={'page:' + url}
       share={share}
-      part={pageName(url, t)}
-      caption={pageName(url, t)}
+      part={pageName(shared, url, t)}
+      caption={pageName(shared, url, t)}
       rows={rows}
       loaded={[rows.length, total ?? rows.length]}
       columns={useColumns(shared, 'page')}
@@ -625,7 +629,7 @@ function Pages({ shared, deeper }: { shared: Shared; deeper: (view: View) => voi
   const paths = new Set(chosen.chosen)
   const phrases = [
     ...new Set(
-      shared.ranked.filter((r) => r.url !== null && paths.has(pathOf(r.url))).map((r) => r.phrase),
+      shared.ranked.filter((r) => r.url !== null && paths.has(pageKey(r.url))).map((r) => r.phrase),
     ),
   ]
   const columns: Column<PageRow>[] = [
@@ -633,15 +637,15 @@ function Pages({ shared, deeper }: { shared: Shared; deeper: (view: View) => voi
       id: 'page',
       title: t('dvPage'),
       mobile: true,
-      sort: (p) => p.path,
+      sort: (p) => pageKey(p.url),
       display: (p) => (
         <span className="kw-page">
           <OpenList
             cover
-            title={t('kwPageKeywords', { page: pageName(p.url, t) })}
+            title={t('kwPageKeywords', { page: pageName(shared, p.url, t) })}
             open={() => deeper({ kind: 'page', url: p.url })}
           >
-            {pageName(p.url, t)}
+            {pageName(shared, p.url, t)}
           </OpenList>
           <Outside url={p.url} />
         </span>
@@ -696,15 +700,15 @@ function Pages({ shared, deeper }: { shared: Shared; deeper: (view: View) => voi
                 t,
                 chosen,
                 keys,
-                (p) => p.path,
-                (p) => p.path,
+                (p) => pageKey(p.url),
+                (p) => pageKey(p.url),
               ),
               ...columns,
             ]
           : columns
       }
-      identify={(p) => p.path}
-      text={(p) => pageName(p.url, t)}
+      identify={(p) => pageKey(p.url)}
+      text={(p) => pageName(shared, p.url, t)}
       fallback="-traffic"
       chosen={chosen}
       chooseAll={(count) => t('dvAllCount', { count })}

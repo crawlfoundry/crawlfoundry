@@ -7,7 +7,7 @@ import { sample } from '@crawlfoundry/contracts/agent/backlinks'
 import { sample as pool } from '@crawlfoundry/contracts/agent/competitors'
 import { automationService, changeModule, getModules } from '@crawlfoundry/core'
 import { competitorInsightService } from '@crawlfoundry/core/competitor-insights'
-import { capabilities } from '@crawlfoundry/server/capabilities'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import { agentServer, toQuery } from '../agent.ts'
 import { prepare } from '../capabilities/backlinks.ts'
 import { prepare as prepareCompetitors } from '../capabilities/competitors.ts'
@@ -242,8 +242,8 @@ await test('market answers distinguish missing evidence from zero', async (suite
   await suite.test('unreported movements stay unknown in every domain view', async () => {
     for (const view of ['summary', 'overview', 'rankings']) {
       const { data, missing } = await ask('domains_get', { view })
-      assert.partialDeepStrictEqual(data.movements, { new: null, up: null, down: null })
-      for (const key of ['new', 'up', 'down']) {
+      assert.deepEqual(data.movements, { new: null, up: null, same: null, down: null, lost: null })
+      for (const key of ['new', 'up', 'same', 'down', 'lost']) {
         const entry = missing.find(({ fields }) => fields.includes('movements.' + key))
         assert.equal(entry?.reason, 'not_delivered')
       }

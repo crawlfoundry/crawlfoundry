@@ -3,11 +3,13 @@ import { aiReceipt, providerReceipt, reportedCost, usdText } from './receipt.ts'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
 import { units } from '../amount.ts'
 import {
+  type WithTariffs,
   ModelId,
   modelSettings,
   openRouterMaximumUsd,
   openRouterSearchUsd,
   openRouterTariff,
+  currentTariff,
 } from './visibility-models.ts'
 import {
   cleanResponseText,
@@ -93,7 +95,12 @@ type Route = {
 }
 
 function matchesRoute(route: Route, model: string, provider?: string) {
-  if (provider !== undefined && provider.toLowerCase() !== route.tariff.endpoint) return false
+  if (
+    provider !== undefined &&
+    provider.toLowerCase() !== (route.tariff.host ?? route.tariff.endpoint).toLowerCase()
+  )
+    return false
+  if (route.tariff.release) return model === route.model || model === route.tariff.release
   return model === route.model || model === `${route.model}-${route.tariff.snapshot}`
 }
 
@@ -146,8 +153,11 @@ async function generationCost(
 
 function withinLimits(route: Route, usage: z.infer<typeof ResponseSchema>['usage'], usd: string) {
   const toolUsd = usdText(usage?.cost_details?.server_tool_cost) ?? '0'
-  const searchLimit = route.webSearch ? openRouterSearchUsd(route.model) : '0'
-  const maxCalls = route.webSearch ? 1 : 0
+  const searchLimit =
+    route.webSearch || route.tariff.nativeSearchUsd
+      ? (route.tariff.searchUsd ?? openRouterSearchUsd(route.model))
+      : '0'
+  const maxCalls = route.webSearch || route.tariff.nativeSearchUsd ? 1 : 0
   return (
     units(usd) <= units(route.maximumUsd) &&
     units(toolUsd) <= units(searchLimit) &&
@@ -160,14 +170,16 @@ function withinLimits(route: Route, usage: z.infer<typeof ResponseSchema>['usage
 }
 
 export async function askOpenRouterVisibility(
-  config: OpenRouterVisibilityConfig,
+  config: OpenRouterVisibilityConfig & WithTariffs,
   prompt: Prompt,
   requestId: string,
   authorize: () => Promise<boolean>,
   send?: Transport,
 ): Promise<ProviderOutcome> {
   const { spec, model, webSearch, outputTokens } = modelSettings('openrouter', config)
-  const estimatedUsd = openRouterTariff(model)?.estimatedUsd ?? spec.estimatedUsd
+  const stored = currentTariff(config.tariffs?.[model])
+  const tariff = openRouterTariff(model, stored)
+  const estimatedUsd = tariff?.estimatedUsd ?? spec.estimatedUsd
   const origin = (config.origin ?? DEFAULT_ORIGIN).replace(/\/+$/, '')
 
   if (config.simulated) {
@@ -188,8 +200,7 @@ export async function askOpenRouterVisibility(
     }
   }
 
-  const tariff = openRouterTariff(model)
-  const maximumUsd = openRouterMaximumUsd(model, outputTokens, webSearch)
+  const maximumUsd = openRouterMaximumUsd(model, outputTokens, webSearch, stored)
   if (!tariff || !maximumUsd || (origin !== DEFAULT_ORIGIN && origin !== 'https://eu.openrouter.ai'))
     return { kind: 'failed', issue: 'invalid', confirmedUnbilled: true }
   const route = { origin, tariff, maximumUsd, model, outputTokens, webSearch }
@@ -245,7 +256,10 @@ export async function askOpenRouterVisibility(
   const rawCitations = (choice.message.annotations ?? [])
     .filter((item) => item.type === 'url_citation')
     .map((item) => item.url_citation?.url)
-  const answer = normalizeAnswer(prompt.brand, { joined: choice.message.content.trim(), rawCitations })
+  const answer = normalizeAnswer(prompt.brand, {
+    joined: choice.message.content.trim(),
+    rawCitations,
+  })
   if (!answer) return unresolved()
 
   return {

@@ -83,7 +83,7 @@ export function Overview({ shared }: { shared: Shared }) {
       <section className="panel ca-table-card">
         <header className="panel-title ca-toolbar">
           <h2>{t('caCompare')}</h2>
-          <span className="ca-note">{t('caCompareNote')}</span>
+          <span className="ca-note">{t(shared.measured ? 'caCompareNote' : 'caOwnNone')}</span>
         </header>
         <div className="ca-scroll">
           <div className="ca-compare">
@@ -375,13 +375,13 @@ function OverviewCards({ shared, span }: { shared: Shared; span: string }) {
     links: shared.sides.some((s) => !!linkRow(shared.figures.get(s.host))),
     overlap: rivalRows(shared.figures.get(own)).length > 0,
     ai: data.answers.models.length > 0,
-    keywordGap: shared.keywordGaps.size > 0,
+    keywordGap: !!shared.gapProblem || shared.keywordGaps.size > 0,
   }
   type Key = keyof typeof has
   const order: Key[][] = [
     ['distribution'],
     ['moves'],
-    ['features', 'overlap', 'keywordGap'],
+    shared.gapProblem ? ['keywordGap'] : ['features', 'overlap', 'keywordGap'],
     ['paid'],
     ['links'],
     ['ai', 'overlap', 'keywordGap'],
@@ -426,14 +426,26 @@ function OverviewCards({ shared, span }: { shared: Shared; span: string }) {
       case 'ai':
         return <AiCard key={key} shared={shared} span={span} />
       case 'keywordGap':
-        return <KeywordGapCard key={key} shared={shared} />
+        return shared.gapProblem ? (
+          <Card key={key} title={t('caKeywordGap')}>
+            {shared.gapProblem}
+          </Card>
+        ) : (
+          <KeywordGapCard key={key} shared={shared} />
+        )
     }
   }
-  const noGap = shared.gaps.size === 0
+  const noGap = !shared.linkProblem && shared.gaps.size === 0
   return (
     <>
       {cards.length > 0 && <div className="ca-cards">{cards.map(card)}</div>}
-      {!noGap && <LinkGapCard shared={shared} />}
+      {shared.linkProblem ? (
+        <Card className="ca-wide" title={t('caLinkGap')}>
+          {shared.linkProblem}
+        </Card>
+      ) : (
+        !noGap && <LinkGapCard shared={shared} />
+      )}
       {(lacking.length > 0 || (noGap && gapLines.length > 0)) && (
         <section className="panel ca-missing" aria-label={t('caMissingTitle')}>
           <span className="ca-missing-text">

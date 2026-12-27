@@ -30,8 +30,9 @@ import {
 } from '@crawlfoundry/database'
 import { createApp } from '@crawlfoundry/server/app'
 import type { Sessions } from '@crawlfoundry/server/auth'
+import { fakeSmtp } from '../smtp.ts'
 import { saveMailSettings } from '@crawlfoundry/core/mail'
-import { setup } from '../setup.ts'
+import { setSetupModules, setup } from '../setup.ts'
 import { exampleRates } from '../keyword-orders.ts'
 
 const origin = 'http://127.0.0.1:3100'
@@ -77,15 +78,22 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
 
     await t.admin.query('UPDATE billing.wallet SET balance=50000 WHERE organization_id=$1', [org])
     await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-    await saveMailSettings(t.app, owner, Buffer.from('0123456789abcdef0123456789abcdef'), {
-      version: 0,
-      host: '127.0.0.1',
-      port: 1025,
-      security: 'starttls',
-      username: 'user',
-      password: 'pw',
-      sender: 'noreply@crawlfoundry.test',
-    })
+    await using smtp = await fakeSmtp()
+    await saveMailSettings(
+      t.app,
+      owner,
+      Buffer.from('0123456789abcdef0123456789abcdef'),
+      {
+        version: 0,
+        host: '127.0.0.1',
+        port: smtp.port,
+        security: 'starttls',
+        username: 'user',
+        password: 'pw',
+        sender: 'noreply@crawlfoundry.test',
+      },
+      { resolve: () => Promise.resolve('127.0.0.1'), plaintext: true },
+    )
 
     const auditInput: CreateScheduleInput = {
       toolKind: 'audit',
@@ -485,6 +493,19 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
           ],
         })
 
+        const horizon = Date.now() + 7 * 86_400_000
+        const due = async () =>
+          (await automation.dueSchedules(workerDb, horizon)).find((row) => row.id === trackSched.id)
+        const selected = await due()
+        assert.ok(selected)
+        await setSetupModules(t, owner, ['keywords'])
+        assert.equal(await due(), undefined)
+        const claimed = await workerDb.process((tx) =>
+          automation.claimAndAdmitSlot(tx, workerDb.queue, trackSched.id, selected.nextRunAt),
+        )
+        assert.deepEqual(claimed, { decision: 'paused' })
+        await setSetupModules(t, owner, [])
+
         const blockedRun = await svc.runNow(manager, a, trackSched.id)
         assert.equal(blockedRun.status, 'blocked_budget')
         assert.equal(blockedRun.reason, 'run_cap_exceeded')
@@ -567,7 +588,6 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         await t.admin.query("UPDATE jobs.operation SET status='completed' WHERE workspace_id=$1", [a])
         const doneCnt = await reconcileAutomationCompletions(workerDb)
         assert.ok(doneCnt >= 1)
-        void automation
       },
     )
 

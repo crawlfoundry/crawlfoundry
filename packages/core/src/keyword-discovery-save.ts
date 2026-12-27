@@ -1,6 +1,10 @@
 import { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { SaveCandidates, SavedCandidates } from '@crawlfoundry/contracts/keyword-discovery'
+import {
+  researchDevice,
+  SaveCandidates,
+  SavedCandidates,
+} from '@crawlfoundry/contracts/keyword-discovery'
 import { ImportKeywords, importLimit, type ImportResult } from '@crawlfoundry/contracts/keywords'
 import { keywordDiscovery as store, type Database, type Principal } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
@@ -66,7 +70,7 @@ export async function saveCandidates(
       ImportKeywords.parse({
         market: run.market,
         language: run.language,
-        device: 'desktop',
+        device: researchDevice,
         location: null,
         engine: 'google',
         source: origin,

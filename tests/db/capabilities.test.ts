@@ -6,7 +6,7 @@ import { Frame, pageSizes, type AgentRight } from '@crawlfoundry/contracts/agent
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { RepositoryIntegration } from '@crawlfoundry/core/repository'
 import type { RepositoryReader } from '@crawlfoundry/core/repository-change'
-import { capabilities, isShared } from '@crawlfoundry/server/capabilities'
+import { capabilities, isShared } from '@crawlfoundry/core/capabilities'
 import {
   agentServer,
   everyRight,

@@ -60,6 +60,7 @@ await test('a failed pages report leaves three saved sections usable and retries
   const quotes: string[] = []
   let attempts = 0
   let unresolvedGap = false
+  let unavailable = false
   const prices = new Map<string, number | undefined>()
   await page.route(api + '/documents/buy-market', async (route) => {
     attempts++
@@ -74,6 +75,11 @@ await test('a failed pages report leaves three saved sections usable and retries
   await page.route(api + '/domain-profile/status', async (route) => {
     const response = await route.fetch({ maxRedirects: 0 })
     const status = DomainStatus.parse(await response.json())
+    if (unavailable && status.domain === noPages) {
+      status.canBuy = false
+      status.blocked = null
+      for (const m of status.modules) m.price = null
+    }
     const gap = status.modules.find((m) => m.module === 'gap' && m.rival)
     if (unresolvedGap && gap) {
       gap.state = 'failed'
@@ -167,6 +173,14 @@ await test('a failed pages report leaves three saved sections usable and retries
   await pages.getByText(/^Keine Einträge · Stand /).waitFor({ timeout: 5000 })
   assert.equal(await pages.getByRole('table').count(), 0)
   assert.equal(await pages.getByRole('button', { name: /abrufen|versuchen/i }).count(), 0)
+  unavailable = true
+  await page.goto('about:blank')
+  await open(noPages + '&doTab=history')
+  await page
+    .locator('.dv-missing')
+    .getByRole('button', { name: 'Domain und Markt wählen' })
+    .first()
+    .waitFor()
   assert.deepEqual(quotes, ['pages'])
   assert.equal(attempts, 0)
 })
@@ -252,6 +266,20 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
   // The history draws the daily links with gained and lost domains.
   await visible('Links je Tag')
   await visible('Neu und verloren')
+  // What moved in the last month, gains and losses each split in two.
+  const moves = card('Netto-Bilanz').locator('.dv-moves')
+  assert.deepEqual(await moves.locator('dt').allInnerTexts(), [
+    ...['Gestiegen', 'Neu', 'Gefallen', 'Verloren'],
+  ])
+  for (const value of await moves.locator('dd').allInnerTexts()) assert.match(value, /^\d+$/)
+  assert.equal(await card('Netto-Bilanz').locator('.dv-fig pattern').count(), 2, 'two striped halves')
+  await theme(true)
+  await page.screenshot({ path: shots + 'history-dunkel.png', fullPage: true })
+  await theme(false)
+  await page.setViewportSize({ width: 375, height: 900 })
+  await verifyLayout(page, 'domain history 375')
+  await page.screenshot({ path: shots + 'history-375-hell.png', fullPage: true })
+  await page.setViewportSize({ width: 1440, height: 940 })
   // The competitor switch keeps one line.
   await open('')
   const switcher = page

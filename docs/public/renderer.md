@@ -4,6 +4,8 @@ A crawl reads the original HTML. If a website creates titles, headings or links 
 
 The same service prints client reports as PDF. Every report gets a browser of its own that has no network, runs no scripts and closes afterwards. While it prints, the service renders one page less at a time. Without the service reports are available as HTML, CSV, Excel and JSON.
 
+Check **System → Services** first. [Installation](installation.md#javascript-rendering) explains automatic activation. Use the steps below if your release has no browser image or you want to select your own.
+
 ## Build and enable
 
 You need the source of your installed release, a Linux x64 Docker host with Docker Compose and working unprivileged user namespaces for Chromium. Reserve two CPUs and 1 GiB of memory in addition to the base installation. The service then renders two pages at a time. The installer always uses this size.
@@ -14,9 +16,7 @@ You need the source of your installed release, a Linux x64 Docker host with Dock
 ```sh
 corepack pnpm install --frozen-lockfile
 corepack pnpm package
-corepack pnpm package:renderer
-docker build --pull --no-cache -t crawl-foundry-renderer:local apps/renderer/dist
-image=$(docker image inspect --format '{{.Id}}' crawl-foundry-renderer:local)
+image=$(docker build --quiet --pull --no-cache apps/renderer/dist)
 node dist/cf.mjs renderer --home "$HOME/crawl/instance" --image "$image"
 node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
@@ -61,11 +61,11 @@ Each instance runs one measurement at a time so that parallel work does not dist
 
 ## Correct errors or disable the service
 
-If the service does not start, check the processor load, the memory, the image, user namespaces and seccomp. Keep the sandbox and the network isolation. After correcting the cause, run the enable command again. If rendering fails during a crawl, the report uses the original HTML and marks the result as partial.
+If the service does not start, check the processor load, the memory, the image, user namespaces and seccomp. Keep the sandbox and the network isolation. Docker restarts the browser automatically unless it was stopped. After three failed starts, correct the cause and run `node dist/cf.mjs start --home DIR` to retry. Use `status` for a live check. If rendering fails during a crawl, the report uses the original HTML and marks the result as partial.
 
 ```sh
 node dist/cf.mjs renderer --home "$HOME/crawl/instance" --disable
 node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
 
-Disable the renderer before an update that changes `renderer.yaml` and enable it afterwards with an image of the new version. Rebuild the image regularly to receive Chromium security fixes and keep the previous image ID for a rollback. Database backups do not contain the image. A restored installation starts without rendering.
+Updates keep your local image ID. Rebuild the image regularly to receive Chromium security fixes and keep the previous image ID for a rollback. Database backups do not contain the image. A restored installation starts without rendering.

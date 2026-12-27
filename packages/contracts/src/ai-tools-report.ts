@@ -41,11 +41,15 @@ export type MapSite = {
 
 // Which websites feed the answers to a topic, and where the checked one is missing.
 export function sourceMap(rows: StoredAnswer[], domain: string) {
-  // Google answers without any listed source say nothing about websites.
+  // Answers without any listed source say nothing about websites.
   const questions = rows
     .filter((row) => row.sources.length)
     .sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1) || a.question.localeCompare(b.question))
-  const demand = questions.reduce((sum, row) => sum + (row.volume ?? 0), 0)
+  // A question can appear on both platforms. Keep its highest known volume once.
+  const volumes = new Map<string, number>()
+  for (const { question, volume } of questions)
+    if (volume !== null && !volumes.has(question)) volumes.set(question, volume)
+  const demand = [...volumes.values()].reduce((sum, volume) => sum + volume, 0)
   const sites = new Map<string, MapSite>()
   const site = (name: string) => {
     let entry = sites.get(name)
@@ -64,18 +68,21 @@ export function sourceMap(rows: StoredAnswer[], domain: string) {
   }
   site(domain)
   questions.forEach((row, column) => {
-    citedSites(row).forEach((host, i) => {
+    const hosts = new Set<string>()
+    for (const { domain: host, place } of row.sources) {
+      hosts.add(host)
       // Subdomains of the checked domain count for it, everyone else is shown as cited.
       const entry = site(belongsTo(host, domain) ? domain : host)
-      if (!entry.places[column]) entry.places[column] = i + 1
-    })
+      if (!entry.places[column]) entry.places[column] = place ?? hosts.size
+    }
   })
   for (const entry of sites.values()) {
     const hit = entry.places.filter(Boolean)
     entry.cited = hit.length
     entry.average = hit.length ? hit.reduce((a, b) => a + b, 0) / hit.length : null
+    const cited = new Set(questions.flatMap((row, i) => (entry.places[i] ? [row.question] : [])))
     entry.reach = demand
-      ? questions.reduce((sum, row, i) => sum + (entry.places[i] ? (row.volume ?? 0) : 0), 0) / demand
+      ? [...cited].reduce((sum, question) => sum + (volumes.get(question) ?? 0), 0) / demand
       : null
   }
   const ranked = [...sites.values()]
@@ -92,10 +99,20 @@ export function sourceMap(rows: StoredAnswer[], domain: string) {
       pages.set(url, (pages.get(url) ?? 0) + 1)
   return {
     questions,
+    platforms: (['google', 'chatgpt'] as const).flatMap((engine) => {
+      const places = own.places.filter((_, i) => questions[i]!.engine === engine)
+      return places.length
+        ? [{ engine, count: places.length, cited: places.filter(Boolean).length }]
+        : []
+    }),
     withoutSources: rows.length - questions.length,
     sites: ranked,
     own,
-    rank: own.cited ? ranked.indexOf(own) + 1 : null,
+    rank: own.cited
+      ? ranked.findIndex(
+          (entry) => entry.reach === own.reach && (own.reach !== null || entry.cited === own.cited),
+        ) + 1
+      : null,
     gaps: questions.flatMap((_, i) => (own.places[i] ? [] : [i])),
     pages: [...pages].map(([url, answers]) => ({ url, answers })).sort((a, b) => b.answers - a.answers),
   }
@@ -264,8 +281,10 @@ export type BrandCell = {
 export function brandReport(data: BrandAnswers) {
   const judged = data.judgement && verifiedJudgement(data.judgement, data.answers, data.facts.length)
   // Always in the same order, also when an engine is missing for one question.
-  const engines = aiEngines.filter((engine) =>
-    brandQuestions.some((question) => data.answers[question].some((row) => row.engine === engine)),
+  const engines = aiEngines.filter(
+    (engine) =>
+      data.engines?.includes(engine) ||
+      brandQuestions.some((question) => data.answers[question].some((row) => row.engine === engine)),
   )
   const advice = brandTable(data.answers.advice, data.brand)
   const cell = (question: (typeof brandQuestions)[number], engine: AiEngine): BrandCell => {
@@ -351,6 +370,7 @@ export function brandReport(data: BrandAnswers) {
         b.praise.length - b.criticism.length - (a.praise.length - a.criticism.length) ||
         a.name.localeCompare(b.name),
     )
-  return { engines, matrix, mistakes, themes, advice, mood: data.mood }
+  const prompted = firstMention(data.questions.advice, data.brand) >= 0
+  return { engines, matrix, mistakes, themes, advice, prompted, mood: data.mood }
 }
 export type BrandReport = ReturnType<typeof brandReport>

@@ -195,6 +195,7 @@ export type CardStatus = {
   due: OverviewModule[]
   since?: number | undefined
   reason?: ModuleReason | undefined
+  supplier?: ModuleStatus['supplier']
 }
 export const lineKey = (line: { module: string; rival?: string | null | undefined }) =>
   line.module + (line.rival ? ':' + line.rival : '')
@@ -217,6 +218,7 @@ export function moduleCard(list: readonly ModuleStatus[]): CardStatus {
       due,
       since: failed.since ?? undefined,
       reason: failed.reason ?? 'unknown',
+      ...(failed.supplier && { supplier: failed.supplier }),
     }
   if (!list.length || list.every((m) => m.state === 'missing')) return { state: 'missing', date, due }
   return { state: due.length ? 'stale' : 'ready', date, due }
@@ -263,8 +265,7 @@ export function withinMonths<T>(rows: readonly T[], day: (row: T) => string, mon
 }
 export const monthKey = (day: string) => day.slice(0, 7)
 
-// Keep the second supplier's calendar separate, including months it did not measure.
-export function suppliedMonths(rows: { month: string; keywords: number; traffic: number }[]) {
+function calendar<T extends { month: string }>(rows: T[], limit: number) {
   const values = new Map(rows.map((row) => [row.month, row]))
   const months = [...values.keys()].sort()
   const first = months[0]
@@ -272,18 +273,21 @@ export function suppliedMonths(rows: { month: string; keywords: number; traffic:
   if (!first || !last) return []
   const cursor = new Date(last)
   const result = []
-  while (result.length < 120) {
+  while (result.length < limit) {
     const month = cursor.toISOString().slice(0, 10)
     if (month < first) break
-    const row = values.get(month)
-    result.push(
-      row
-        ? { ...row, missing: null }
-        : { month, keywords: null, traffic: null, missing: 'unavailable' as const },
-    )
+    result.push({ month, row: values.get(month) })
     cursor.setUTCMonth(cursor.getUTCMonth() - 1)
   }
   return result.reverse()
+}
+
+export function suppliedMonths(rows: { month: string; keywords: number; traffic: number }[]) {
+  return calendar(rows, 120).map(({ month, row }) =>
+    row
+      ? { ...row, missing: null }
+      : { month, keywords: null, traffic: null, missing: 'unavailable' as const },
+  )
 }
 
 // Key figures with a monthly series and the change across the shown months.
@@ -452,7 +456,12 @@ const addressOf = ({ url, cut }: { url: string; cut?: true | undefined }) => ({
   url: cut ? null : url,
   host: new URL(url).hostname,
 })
-function rankedOf(row: DomainKeyword, hit: Hit): Ranked {
+export function namesBrand(row: Pick<DomainKeyword, 'phrase' | 'branded'>, domain: string) {
+  const plain = (text: string) => text.toLowerCase().replace(/[\s.-]+/g, '')
+  const brand = plain(domain.replace(/^www\./, '').split('.')[0] ?? '')
+  return row.branded || (brand.length >= 3 && plain(row.phrase).includes(brand))
+}
+function rankedOf(row: DomainKeyword, hit: Hit, domain: string): Ranked {
   const change = hit.change
   return {
     phrase: row.phrase,
@@ -474,7 +483,7 @@ function rankedOf(row: DomainKeyword, hit: Hit): Ranked {
         }
       : null,
     serpTypes: row.serpTypes ?? row.stats?.serpTypes ?? [],
-    branded: row.branded ?? false,
+    branded: namesBrand(row, domain),
     pageRank:
       hit.authority?.name === 'Page rank' && hit.authority.max === 1000 ? hit.authority.value : null,
     serpRank: row.serpLinks?.rank ?? null,
@@ -494,13 +503,13 @@ export function rankedRows(
           (hit) => (!hit.cut || target.scope === 'host') && inTarget(hit.url, snapshot.domain, target),
         )
       : bestHit(row, snapshot.domain, 'organic')
-    return hit ? [rankedOf(row, hit)] : []
+    return hit ? [rankedOf(row, hit, snapshot.domain)] : []
   })
 }
 
 // Entries of the profile lists: the supplier row as saved, for keywords the row
 // with the best own hit folded in. The profile checked each row when it saved it.
-export function keywordEntity(entity: ProfileEntity): Ranked | null {
+export function keywordEntity(entity: ProfileEntity, domain: string): Ranked | null {
   const value = entity.value
   if (
     typeof value.phrase !== 'string' ||
@@ -508,7 +517,7 @@ export function keywordEntity(entity: ProfileEntity): Ranked | null {
     typeof value.url !== 'string'
   )
     return null
-  return rankedOf(value as DomainKeyword, value as Hit)
+  return rankedOf(value as DomainKeyword, value as Hit, domain)
 }
 export const entityRow = <T>(entity: ProfileEntity) => entity.value as T
 
@@ -594,29 +603,24 @@ export function serpCounts(rows: Ranked[]) {
     .sort((a, b) => b.keywords - a.keywords)
 }
 
-// Movement of the ranked keywords since the supplier's previous check, with
-// the lost ones of the key figures. Lost keywords have no page any more, so a folder
-// or page knows none.
+// Domain totals and the visible list have different coverage.
 export function movements(d: Docs, rows: Ranked[]) {
-  const figures = d.target ? undefined : totalsRow(d)?.organic
-  const out = { new: 0, up: 0, same: 0, down: 0, lost: figures?.lost ?? null }
-  let seen = false
-  for (const row of rows) {
-    if (!row.change) continue
-    seen = true
-    out[row.change.state]++
-  }
-  if (!seen) {
-    const o = figures
-    if (!o) return undefined
+  const o = d.target ? undefined : totalsRow(d)?.organic
+  const reported = rows.some((row) => row.change)
+  if (o && (!reported || [o.new, o.up, o.down, o.lost].some((v) => v != null)))
     return {
       new: o.new ?? null,
       up: o.up ?? null,
-      same: null,
+      same:
+        o.keywords != null && o.new != null && o.up != null && o.down != null
+          ? Math.max(0, o.keywords - o.new - o.up - o.down)
+          : null,
       down: o.down ?? null,
       lost: o.lost ?? null,
     }
-  }
+  if (!reported) return undefined
+  const out = { new: 0, up: 0, same: 0, down: 0, lost: null }
+  for (const row of rows) if (row.change) out[row.change.state]++
   return out
 }
 
@@ -813,10 +817,21 @@ export const pathOf = (url: string) => {
     return url
   }
 }
+export const pageHost = (url: string) => new URL(url).hostname.replace(/^www\./, '')
+export const pageKey = (url: string) => pageHost(url) + pathOf(url)
+function strongest<T extends { url: string }>(rows: T[], value: (row: T) => number | undefined) {
+  const by = new Map<string, T>()
+  for (const row of rows) {
+    const key = pageKey(row.url)
+    const held = by.get(key)
+    if (!held || (value(row) ?? -1) > (value(held) ?? -1)) by.set(key, row)
+  }
+  return by
+}
 export type PageReportRow = ReturnType<typeof pageRows>[number]
 // One page of the pages report with the referring domains of the link profile.
 export function pageEntry(d: Docs) {
-  const linked = new Map(linkPageRows(d).map((p) => [pathOf(p.url), p]))
+  const linked = strongest(linkPageRows(d), (p) => p.domains)
   return (row: PageReportRow) => {
     const o = row.organic
     const path = pathOf(row.url)
@@ -829,30 +844,37 @@ export function pageEntry(d: Docs) {
       valueUsd: o?.trafficValueUsd ?? null,
       up: o?.new != null && o.up != null ? o.new + o.up : null,
       down: o?.down != null && o.lost != null ? o.down + o.lost : null,
-      links: linked.get(path)?.domains ?? null,
+      links: linked.get(pageKey(row.url))?.domains ?? null,
     }
   }
 }
 export function pageList(d: Docs, ranked: Ranked[]) {
-  const linked = new Map(linkPageRows(d).map((p) => [pathOf(p.url), p]))
-  const fromReport = pageRows(d)
-  if (d.pages) return fromReport.map(pageEntry(d))
+  if (d.pages) return [...strongest(pageRows(d), (p) => p.organic?.traffic).values()].map(pageEntry(d))
+  const linked = strongest(linkPageRows(d), (p) => p.domains)
   // Without the pages module the ranked keywords group by their page.
   const by = new Map<string, Ranked[]>()
-  for (const row of ranked) if (row.url) by.set(row.url, [...(by.get(row.url) ?? []), row])
-  return [...by.entries()]
-    .map(([url, list]) => ({
-      url,
-      path: pathOf(url),
+  for (const row of ranked) {
+    if (!row.url) continue
+    const key = pageKey(row.url)
+    const group = by.get(key)
+    if (group) group.push(row)
+    else by.set(key, [row])
+  }
+  return [...by.values()]
+    .map((list) => ({
+      url: list[0]!.url!,
+      path: pathOf(list[0]!.url!),
       keywords: list.length,
       top10: list.filter((r) => r.position <= 10).length,
-      traffic: list.reduce((s, r) => s + (r.traffic ?? 0), 0),
+      traffic: list.some((r) => r.traffic !== null)
+        ? list.reduce((s, r) => s + (r.traffic ?? 0), 0)
+        : null,
       valueUsd: null,
       up: list.some((r) => r.change)
         ? list.filter((r) => r.change?.state === 'up' || r.change?.state === 'new').length
         : null,
       down: list.some((r) => r.change) ? list.filter((r) => r.change?.state === 'down').length : null,
-      links: linked.get(pathOf(url))?.domains ?? null,
+      links: linked.get(pageKey(list[0]!.url!))?.domains ?? null,
     }))
     .sort((a, b) => (b.traffic ?? 0) - (a.traffic ?? 0))
 }
@@ -861,14 +883,16 @@ export function depthOf(path: string) {
   const parts = path.split('?')[0]!.split('/').filter(Boolean)
   return Math.min(2, parts.length)
 }
-export function depthSplit(pages: PageRow[]) {
+export const domainTraffic = (d: Docs) => (d.target ? undefined : totalsRow(d)?.organic?.traffic)
+export function depthSplit(pages: PageRow[], traffic?: number) {
   const out = [0, 1, 2].map((depth) => ({ depth, pages: 0, traffic: 0 }))
   for (const p of pages) {
     const entry = out[depthOf(p.path)]!
     entry.pages++
     entry.traffic += p.traffic ?? 0
   }
-  return out
+  const rest = (traffic ?? 0) - out.reduce((sum, d) => sum + d.traffic, 0)
+  return rest > 0 ? [...out, { depth: 3, pages: null, traffic: rest }] : out
 }
 
 // ---------------------------------------------------------------------------
@@ -892,25 +916,27 @@ export function strength(rows: { rank?: number | undefined }[]) {
 // ---------------------------------------------------------------------------
 // History: derived monthly figures.
 export function historySeries(d: Docs, months: number) {
-  const rows = withinMonths(historyRows(d), (r) => r.month, months)
-  return rows.map((row) => {
-    const o = row.organic
+  return calendar(historyRows(d), months).map(({ month, row }) => {
+    const o = row?.organic
     const keywords = o?.keywords ?? null
     const bandsOf = segmentBands(o)
     const top3 = bandsOf?.[0] ?? null
     const top10 = bandsOf ? bandsOf[0]! + bandsOf[1]! : null
+    const share = (part: number | null) => (part !== null && keywords ? part / keywords : null)
     return {
-      day: row.month,
+      day: month,
       traffic: o?.traffic ?? null,
       keywords,
-      paidTraffic: row.paid?.traffic ?? null,
-      paidKeywords: row.paid?.keywords ?? null,
+      paidTraffic: row?.paid?.traffic ?? null,
+      paidKeywords: row?.paid?.keywords ?? null,
       valueUsd: o?.trafficValueUsd ?? null,
       gained: o ? (o.new ?? null) : null,
       lost: o ? (o.lost ?? null) : null,
-      churn: o && keywords ? ((o.new ?? 0) + (o.lost ?? 0)) / keywords : null,
-      top3: top3 !== null && keywords ? top3 / keywords : null,
-      top10: top10 !== null && keywords ? top10 / keywords : null,
+      up: o?.up ?? null,
+      down: o?.down ?? null,
+      churn: keywords && o?.new != null && o.lost != null ? (o.new + o.lost) / keywords : null,
+      top3: share(top3),
+      top10: share(top10),
       perKeyword: o?.traffic != null && keywords ? o.traffic / keywords : null,
       perVisit: o?.trafficValueUsd != null && o.traffic ? o.trafficValueUsd / o.traffic : null,
       bands: bandsOf ?? null,
@@ -965,10 +991,13 @@ export const pageMoves = (pages: readonly PageRow[]) =>
     .filter((p) => (p.up ?? 0) + (p.down ?? 0) > 0)
     .sort((a, b) => (b.up ?? 0) + (b.down ?? 0) - (a.up ?? 0) - (a.down ?? 0))
 // How much of the traffic the strongest pages get. Undefined without any traffic.
-export function concentration(pages: readonly PageRow[]) {
-  const sorted = pages.map((p) => p.traffic ?? 0).sort((a, b) => b - a)
-  const total = sorted.reduce((s, v) => s + v, 0)
-  if (!total) return undefined
+export function concentration(pages: readonly PageRow[], traffic?: number) {
+  const sorted = pages.flatMap((p) => p.traffic ?? []).sort((a, b) => b - a)
+  const total = Math.max(
+    traffic ?? 0,
+    sorted.reduce((s, v) => s + v, 0),
+  )
+  if (!sorted.length || !total) return undefined
   return { sorted, share: (n: number) => sorted.slice(0, n).reduce((s, v) => s + v, 0) / total }
 }
 // Chances with a known authority of the own page and the result page, the widest gap first.
@@ -985,7 +1014,8 @@ export function dailyMoves(d: Docs, span: number) {
   const rows = withinDays(linkChangeRows(d), span)
   const sum = (pick: (r: (typeof rows)[number]) => number | undefined) =>
     rows.reduce((s, r) => s + (pick(r) ?? 0), 0)
-  const byDomain = rows.some((r) => r.newDomains !== undefined)
+  const byDomain =
+    rows.length === span && rows.every((r) => r.newDomains != null && r.lostDomains != null)
   return {
     rows,
     byDomain,

@@ -132,5 +132,13 @@ await test('the history joins all keywords and names the clicks for what they ar
     await count.getByText(text).waitFor()
   }
   assert.equal(loads.length, 2)
+  clicks = { ...loaded, canLoad: true }
+  state = 'failed'
+  await page.reload()
+  await count.getByText(/Laden fehlgeschlagen · Stand/).waitFor()
+  state = 'loaded'
+  await count.getByRole('button', { name: 'Neu laden' }).click()
+  await count.getByText('alle Länder, diese Suchbegriffe').waitFor()
+  assert.deepEqual(loads.slice(-2), ['failed', 'loaded'])
   p.clean()
 })

@@ -2,10 +2,603 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { paymentService, polarSimulator, runPayments } from '@crawlfoundry/core/payments'
+import type { CheckPaymentAccount, PaymentFailure } from '@crawlfoundry/contracts/payments'
+import { ProviderResponse, type Transport } from '@crawlfoundry/core/providers'
+import {
+  paymentProviders,
+  paymentService,
+  polarSimulator,
+  stripeSimulator,
+  runPayments,
+} from '@crawlfoundry/core/payments'
 import { payments } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
 import { company, preparePayments, type Value } from './payment-setup.ts'
+
+await test('setup checks read only, name each missing right and project only eligible products', async () => {
+  await using t = await setup()
+  const { other, owner } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [other.subject])
+  const polar = polarSimulator()
+  const stripe = stripeSimulator()
+  let denied = ''
+  let response: object | undefined
+  let calls = 0
+  const methods = new Set<string>()
+  const send: Transport = async (request) => {
+    calls++
+    const { hostname, pathname } = new URL(request.url)
+    methods.add(request.body ? 'POST' : (request.method ?? 'GET'))
+    if (request.headers?.authorization === 'Bearer rk_live_example')
+      return JSON.stringify({ id: 'acct_example', charges_enabled: false })
+    if (pathname === denied) throw new ProviderResponse(403, 'private reply')
+    if (pathname.startsWith('/v1/products/') && response) {
+      if (pathname !== '/v1/products/' || 'items' in response) return JSON.stringify(response)
+    }
+    return hostname === 'api.stripe.com' ? stripe.send(request) : polar.send(request)
+  }
+  const service = paymentService(t.app, {
+    key: randomBytes(32),
+    origin: 'https://shop.example',
+    providers: paymentProviders(send),
+  })
+  const base = { id: randomUUID(), version: 0, mode: 'test' } as const
+  const input = { ...base, provider: 'polar', key: polar.key } as const
+  const card = { ...base, provider: 'stripe', key: stripe.key } as const
+  await assert.rejects(service.setup(owner))
+  await assert.rejects(service.check(owner, input))
+  await assert.rejects(service.save(owner, input))
+  await assert.rejects(service.command(owner, { action: 'provision', id: input.id, version: 1 }))
+  await assert.rejects(service.command(owner, { action: 'enable', id: input.id, version: 1 }))
+  assert.equal(calls, 0)
+  async function check(values: CheckPaymentAccount, expected: PaymentFailure) {
+    const checked = await service.check(other, values)
+    assert.equal(checked.check?.reason, expected)
+    assert.equal(checked.board.accounts.length, 0)
+    for (const text of [values.key!, 'private reply']) assert.ok(!JSON.stringify(checked).includes(text))
+    return checked.check.products
+  }
+  await check({ ...card, mode: 'live' }, 'test_key_in_live')
+  await check({ ...card, key: 'rk_live_example' }, 'live_key_in_test')
+  assert.equal(calls, 0)
+  await check({ ...card, key: 'rk_live_example', mode: 'live' }, 'charges_disabled')
+  await check({ ...card, key: 'rk_test_invalid' }, 'invalid_key')
+  await check({ ...input, key: 'polar_oat_invalid' }, 'invalid_key')
+  for (const path of [
+    'organizations',
+    'products',
+    'orders',
+    'checkouts',
+    'refunds',
+    'disputes',
+  ] as const) {
+    denied = '/v1/' + path + '/'
+    await check(input, `missing_${path}_read`)
+  }
+  for (const path of [
+    'account',
+    'checkout_sessions',
+    'payment_intents',
+    'charges',
+    'balance_transactions',
+    'refunds',
+    'disputes',
+  ] as const) {
+    denied = '/v1/' + (path === 'checkout_sessions' ? 'checkout/sessions' : path)
+    await check(card, `missing_${path}_read`)
+  }
+  denied = ''
+  polar.faults.push(503)
+  await check(input, 'unavailable')
+  const product = {
+    id: randomUUID(),
+    organization_id: polar.organization,
+    name: 'One',
+    is_recurring: false,
+    is_archived: false,
+    ignored: 'private reply',
+  }
+  const selected = { ...input, product: product.id }
+  const available = [{ id: polar.product, name: 'Balance' }]
+  assert.deepEqual(await check(selected, 'product_not_found'), available)
+  const foreign = { ...product, organization_id: randomUUID() }
+  const archived = { ...product, is_archived: true }
+  const subscription = { ...product, is_recurring: true }
+  response = foreign
+  await check(selected, 'wrong_organization')
+  response = archived
+  assert.deepEqual(await check(selected, 'product_archived'), available)
+  response = subscription
+  await check(selected, 'product_subscription')
+  response = { items: [foreign, archived, subscription], pagination: { max_page: 1 } }
+  assert.deepEqual(await check(input, 'no_products'), [])
+  response = {
+    items: [
+      foreign,
+      archived,
+      subscription,
+      product,
+      ...Array.from({ length: 50 }, () => ({ ...product, id: randomUUID() })),
+    ],
+    pagination: { max_page: 1 },
+  }
+  const choices = await check(input, 'product_required')
+  assert.equal(choices.length, 50)
+  assert.deepEqual(choices[0], { id: product.id, name: 'One' })
+  response = { items: [{ ...product, name: input.key }], pagination: { max_page: 1 } }
+  await check(input, 'invalid_response')
+  // A name is foreign text. It can neither break the list nor write in it.
+  const name = '\u202eOne\n\u0000 balance' + 'x'.repeat(600)
+  response = {
+    items: [
+      { ...product, name },
+      { ...product, name: '\u200b' },
+    ],
+    pagination: { max_page: 1 },
+  }
+  assert.deepEqual(
+    (await check(input, 'product_required')).map((p) => p.name),
+    ['One balance' + 'x'.repeat(189), product.id],
+  )
+  const initial = await service.setup(other)
+  assert.equal(
+    initial.find((s) => s.provider === 'polar' && s.mode === 'live')?.steps.at(-1)?.reason,
+    'approval_missing',
+  )
+  const saved = await service.save(other, card)
+  assert.equal(saved.result, 'ok')
+  assert.equal(
+    (await service.command(other, { action: 'enable', id: card.id, version: 1 })).result,
+    'seller_missing',
+  )
+  const status = (await service.setup(other)).find((s) => s.accountId === card.id)!
+  assert.deepEqual([...methods], ['GET'])
+  assert.equal(status.next, 'seller')
+  assert.equal(status.steps[0]?.reason, 'seller_missing')
+  assert.ok(
+    status.steps.find((s) => s.id === 'webhook')?.copy.some((c) => c.value === 'charge.dispute.created'),
+  )
+  response = product
+  const stored = await service.save(other, { ...selected, id: randomUUID() })
+  const account = stored.board.accounts.find((a) => a.provider === 'polar')!
+  assert.equal(account.product, product.id)
+  response = foreign
+  const refused = await service.command(other, {
+    action: 'provision',
+    id: account.id,
+    version: account.version,
+  })
+  assert.equal(refused.check?.reason, 'wrong_organization')
+  for (const [reply, reason] of [
+    [archived, 'product_archived'],
+    [undefined, 'product_not_found'],
+  ] as const) {
+    response = reply
+    const result = await service.check(other, {
+      id: account.id,
+      version: account.version,
+      mode: 'test',
+      provider: 'polar',
+    })
+    assert.partialDeepStrictEqual(result.check, { reason, products: available })
+    assert.equal(result.board.accounts.find((a) => a.id === account.id)?.testReason, reason)
+  }
+  assert.deepEqual([...methods], ['GET'])
+})
+
+await test('Polar resumes setup after a lost product or endpoint and keeps active sales on', async () => {
+  await using t = await setup()
+  const { other } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [other.subject])
+  await t.admin.query("INSERT INTO app.appearance(user_id,locale,theme) VALUES($1,'de','light')", [
+    other.subject,
+  ])
+  const sim = polarSimulator()
+  const origin = 'https://shop.example'
+  const service = paymentService(t.app, { origin, key: randomBytes(32), providers: sim.providers() })
+  const id = randomUUID()
+  const run = (version: number) => service.command(other, { action: 'provision', id, version })
+  assert.equal((await run(1)).result, 'not_found')
+  sim.products.clear()
+  const input = { id, version: 0, mode: 'test', provider: 'polar' } as const
+  const draft = await service.save(other, { ...input, key: sim.key })
+  assert.deepEqual([draft.result, draft.check?.reason], ['ok', 'no_products'])
+  const rights = (await service.setup(other)).find((s) => s.accountId === id)!.steps[0]!.copy
+  assert.equal(rights.length, 11)
+  for (const value of ['products:write', 'webhooks:read', 'webhooks:write'])
+    assert.ok(rights.some((r) => r.value === value))
+
+  for (const [status, result, reason] of [
+    [403, 'auth', 'missing_products_write'],
+    [422, 'invalid', 'invalid_response'],
+    ['lost', 'unavailable', 'unavailable'],
+  ] as const) {
+    sim.setupFaults.set('product', status)
+    const failed = await run(1)
+    assert.deepEqual([failed.result, failed.check?.reason], [result, reason])
+    assert.partialDeepStrictEqual(failed.board.accounts[0], { product: null, testReason: reason })
+    assert.equal(sim.endpoints.size, 0)
+  }
+  const created = [...sim.products.values()][0]!
+  assert.partialDeepStrictEqual(created, { name: 'Guthaben', metadata: { crawl_foundry_product: id } })
+  sim.setupFaults.set('read', 403)
+  const partial = await run(1)
+  assert.equal(partial.result, 'auth')
+  assert.partialDeepStrictEqual(partial.board.accounts[0], {
+    version: 2,
+    testReason: 'missing_webhooks_read',
+    testOutcome: 'ok',
+    hookReason: 'missing_webhooks_read',
+    product: created.id,
+    hookSet: false,
+    enabled: false,
+  })
+  const steps = (await service.setup(other)).find((s) => s.accountId === id)!.steps
+  assert.equal(steps.find((s) => s.id === 'key')?.state, 'done')
+  assert.equal(steps.find((s) => s.id === 'webhook')?.reason, 'missing_webhooks_read')
+  assert.equal(steps.find((s) => s.id === 'product')?.state, 'done')
+  const before = sim.requests.length
+  assert.equal((await run(1)).result, 'conflict')
+  assert.equal(sim.requests.length, before)
+  sim.setupFaults.set('hook', 403)
+  const denied = await run(2)
+  assert.deepEqual([denied.result, denied.check?.reason], ['auth', 'missing_webhooks_write'])
+  sim.setupFaults.set('hook', 'lost')
+  assert.equal((await run(2)).result, 'unavailable')
+  const endpoint = [...sim.endpoints.values()][0]!
+  assert.equal(endpoint.url, origin + '/api/payments/' + partial.board.accounts[0]!.hook)
+  const lost = String(endpoint.secret)
+  endpoint.events = ['order.created']
+  const done = await run(2)
+  const secret = String(endpoint.secret)
+  assert.ok(secret !== lost)
+  assert.equal(done.result, 'ok')
+  assert.partialDeepStrictEqual(done.board.accounts[0], {
+    version: 3,
+    product: created.id,
+    hookSet: true,
+    enabled: false,
+    testReason: null,
+    hookReason: null,
+  })
+  assert.ok(Array.isArray(endpoint.events))
+  for (const event of ['order.created', 'order.paid', 'refund.updated'])
+    assert.ok(endpoint.events.includes(event))
+  assert.equal(sim.products.size, 1)
+  assert.equal(sim.endpoints.size, 1)
+  const enabled = await service.command(other, { action: 'enable', id, version: 3 })
+  assert.ok(enabled.board.accounts[0]?.enabled)
+  const count = sim.requests.length
+  const repeat = await run(4)
+  assert.partialDeepStrictEqual(repeat.board.accounts[0], { version: 4, enabled: true })
+  assert.ok(sim.requests.slice(count).every((r) => r.method === 'GET' && !r.path.includes('webhooks')))
+  const order = { id: randomUUID(), checkout_id: randomUUID() }
+  const { headers, body } = sim.message(secret, 'order.paid', order)
+  assert.equal(await service.receive(done.board.accounts[0]!.hook, new Headers(headers), body), 'stored')
+  assert.ok((await service.board(other)).accounts[0]?.hookVerifiedAt)
+  const shown = JSON.stringify([done, repeat, await service.setup(other), sim.requests])
+  for (const value of [sim.key, secret, lost]) assert.ok(!shown.includes(value))
+
+  created.is_archived = true
+  const replaced = await run(4)
+  assert.equal(replaced.board.accounts[0]?.enabled, true)
+  assert.notEqual(replaced.board.accounts[0]?.product, created.id)
+  assert.equal(sim.endpoints.size, 1)
+  await service.command(other, { action: 'retire', id, version: 5 })
+  assert.equal((await run(6)).result, 'conflict')
+})
+
+await test('concurrent local setup creates one product and skips endpoints', async (ctx) => {
+  await using t = await setup()
+  const { other } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [other.subject])
+  const sim = polarSimulator({ defaultCurrency: 'usd' })
+  const options = { origin: 'http://localhost:3101', key: randomBytes(32), providers: sim.providers() }
+  const service = paymentService(t.app, options)
+  const id = randomUUID()
+  const input = { id, version: 0, mode: 'test', provider: 'polar' } as const
+  const saved = await service.save(other, { ...input, key: sim.key, product: sim.product })
+  const hook = saved.board.accounts[0]!.hook
+  sim.products.delete(sim.product)
+  const run = () => service.command(other, { action: 'provision', id, version: 1 })
+  const pair = await Promise.all([run(), run()])
+  assert.deepEqual(pair.map((p) => p.result).sort(), ['conflict', 'ok'])
+  assert.equal(sim.products.size, 1)
+  assert.equal([...sim.products.values()][0]?.name, 'Credit')
+  assert.ok(sim.requests.every((r) => !r.path.includes('webhook')))
+  assert.equal(sim.requests.filter((r) => r.method === 'POST').length, 1)
+
+  const origin = 'https://shop.example'
+  const remote = paymentService(t.app, { ...options, origin })
+  const enabled = await remote.command(other, { action: 'enable', id, version: 2 })
+  assert.equal(enabled.result, 'ok')
+  const provision = { action: 'provision', id, version: 3 } as const
+  sim.setupFaults.set('hook', 403)
+  const denied = await remote.command(other, provision)
+  assert.partialDeepStrictEqual(denied.board.accounts[0], {
+    enabled: true,
+    testOutcome: 'ok',
+    hookReason: 'missing_webhooks_write',
+  })
+  assert.equal((await remote.setup(other)).find((s) => s.accountId === id)?.next, 'webhook')
+  const target = randomUUID()
+  sim.endpoints.set(target, {
+    id: target,
+    created_at: new Date().toISOString(),
+    url: origin + '/api/payments/' + hook,
+    format: 'raw',
+    enabled: false,
+    events: [],
+  })
+  const timeout = ctx.mock.method(AbortSignal, 'timeout')
+  const hidden = paymentService(t.app, {
+    ...options,
+    origin,
+    providers: paymentProviders(async (request) => {
+      const reply = await sim.send(request)
+      if (!request.url.endsWith('/secret')) return reply
+      assert.equal(timeout.mock.calls.find((c) => c.result === request.signal)?.arguments[0], 15_000)
+      return JSON.stringify({ ...(JSON.parse(reply) as object), secret: null })
+    }),
+  })
+  const failed = await hidden.command(other, provision)
+  assert.equal(failed.check?.reason, 'invalid_response')
+  assert.equal(failed.board.accounts[0]?.hookSet, false)
+  const result = await remote.command(other, provision)
+  assert.equal(result.result, 'ok')
+  assert.equal(sim.endpoints.size, 1)
+  const secret = String(sim.endpoints.get(target)?.secret)
+  const msg = sim.message(secret, 'checkout.updated', { id: randomUUID() })
+  assert.equal(await remote.receive(hook, new Headers(msg.headers), msg.body), 'stored')
+  assert.ok(!JSON.stringify([result, failed]).includes(secret))
+})
+
+await test('Stripe replaces only its own marked endpoint after losing the signing secret', async () => {
+  await using t = await setup()
+  const { other } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [other.subject])
+  const sim = stripeSimulator()
+  const origin = 'https://shop.example'
+  const service = paymentService(t.app, { origin, key: randomBytes(32), providers: sim.providers() })
+  const id = randomUUID()
+  const input = { id, version: 0, mode: 'test', provider: 'stripe' } as const
+  const saved = await service.save(other, { ...input, key: sim.key })
+  const hook = saved.board.accounts[0]!.hook
+  const url = origin + '/api/payments/' + hook
+  const metadata = { crawl_foundry_account: id }
+  sim.endpoints.set('we_manual', { id: 'we_manual', created: 1, url, metadata: {} })
+  sim.endpoints.set('we_other', { id: 'we_other', created: 2, url: url + '/', metadata })
+  const run = (version = 1) => service.command(other, { action: 'provision', id, version })
+  const setupSteps = (await service.setup(other)).find((s) => s.accountId === id)!.steps
+  assert.ok(
+    setupSteps.find((s) => s.id === 'key')?.copy.some((c) => c.value === 'webhook_endpoints:write'),
+  )
+  for (const [step, reason] of [
+    ['read', 'missing_webhooks_read'],
+    ['hook', 'missing_webhooks_write'],
+  ] as const) {
+    sim.setupFaults.set(step, 403)
+    const result = await run()
+    assert.deepEqual([result.result, result.check?.reason], ['auth', reason])
+  }
+  sim.setupFaults.set('hook', 422)
+  assert.equal((await run()).check?.reason, 'invalid_response')
+  sim.setupFaults.set('hook', 'lost')
+  assert.equal((await run()).result, 'unavailable')
+  const lost = [...sim.endpoints.values()].at(-1)!
+  assert.partialDeepStrictEqual(lost, { url, metadata })
+  assert.equal(sim.endpoints.size, 3)
+  sim.setupFaults.set('delete', 403)
+  assert.equal((await run()).check?.reason, 'missing_webhooks_write')
+  const made = await run()
+  assert.equal(made.result, 'ok')
+  assert.partialDeepStrictEqual(made.board.accounts[0], { version: 2, enabled: false, hookSet: true })
+  assert.ok(sim.endpoints.has('we_manual') && sim.endpoints.has('we_other'))
+  assert.ok(!sim.endpoints.has(lost.id))
+  assert.equal(sim.endpoints.size, 3)
+  const endpoint = [...sim.endpoints.values()].at(-1)!
+  assert.ok(Array.isArray(endpoint.enabled_events) && endpoint.enabled_events.includes('refund.updated'))
+  const count = sim.requests.length
+  const repeat = await run(2)
+  assert.equal(repeat.result, 'ok')
+  assert.ok(sim.requests.slice(count).every((r) => !r.path.includes('webhook')))
+  const send = (secret: string) => {
+    const msg = sim.message(secret, 'checkout.session.completed', { id: 'cs_test_example' })
+    return service.receive(hook, new Headers(msg.headers), msg.body)
+  }
+  await assert.rejects(send(String(lost.secret)))
+  assert.equal(await send(String(endpoint.secret)), 'stored')
+  assert.ok((await service.board(other)).accounts[0]?.hookVerifiedAt)
+  const shown = JSON.stringify([made, repeat, await service.setup(other), sim.requests])
+  for (const value of [sim.key, String(lost.secret), String(endpoint.secret)])
+    assert.ok(!shown.includes(value))
+})
+
+await test('only an explicit fresh check switches on, a rejected replacement leaves the account intact', async () => {
+  await using t = await setup()
+  const { other, owner } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [other.subject])
+  const sim = polarSimulator()
+  const key = randomBytes(32)
+  const replacement = polarSimulator()
+  const providers = paymentProviders((request) => {
+    if (request.headers?.authorization === 'Bearer ' + replacement.key) {
+      if (request.url.includes('/refunds/'))
+        return Promise.reject(new ProviderResponse(403, 'private reply'))
+      return sim.send({ ...request, headers: { authorization: 'Bearer ' + sim.key } })
+    }
+    return sim.send(request)
+  })
+  const origin = 'https://shop.example'
+  const service = paymentService(t.app, { origin, key, providers })
+  const base = { id: randomUUID(), mode: 'test', provider: 'polar' } as const
+  const steps = async () =>
+    (await service.setup(other)).find((s) => s.provider === 'polar' && s.mode === 'test')!
+  const fresh = await steps()
+  assert.equal(fresh.next, 'key')
+  assert.ok(fresh.steps[0]?.copy.some((c) => c.value === 'organizations:read'))
+  const first = await service.save(other, { ...base, version: 0, key: sim.key, enable: true })
+  assert.equal(first.check?.reason, 'product_required')
+  assert.equal(first.board.accounts[0]?.enabled, false)
+  assert.equal((await steps()).next, 'product')
+  // Nothing is reported as saved that was not stored, and a refused product is never selected.
+  const early = await service.save(other, { ...base, version: 1, hookSecret: replacement.hookSecret })
+  assert.deepEqual([early.result, early.board.accounts[0]?.hookSet], ['ok', true])
+  const absent = await service.save(other, { ...base, version: 2, product: randomUUID() })
+  assert.equal(absent.check?.reason, 'product_not_found')
+  assert.deepEqual([absent.board.accounts[0]?.product, absent.board.accounts[0]?.version], [null, 2])
+  const picked = await service.save(other, {
+    ...base,
+    version: 2,
+    product: sim.product,
+    hookSecret: sim.hookSecret,
+    enable: true,
+  })
+  const account = picked.board.accounts[0]!
+  assert.equal(account.enabled, false)
+  assert.equal(
+    (await service.check(other, { ...base, version: account.version })).board.accounts[0]?.enabled,
+    false,
+  )
+  const enable = { action: 'enable', id: base.id, version: account.version } as const
+  await assert.rejects(service.command(owner, enable))
+  sim.faults.push(503)
+  const failed = await service.command(other, enable)
+  assert.equal(failed.check?.reason, 'unavailable')
+  assert.equal(failed.board.accounts[0]?.enabled, false)
+  const issue = (await steps()).steps[0]!
+  assert.deepEqual([issue.state, issue.reason], ['failed', 'unavailable'])
+  assert.ok(issue.checkedAt)
+  const active = (await service.command(other, enable)).board.accounts[0]!
+  assert.equal(active.enabled, true)
+  assert.equal((await service.command(other, enable)).result, 'conflict')
+  const rejected = await service.save(other, { ...base, version: active.version, key: replacement.key })
+  assert.equal(rejected.check?.reason, 'missing_refunds_read')
+  assert.deepEqual(rejected.board.accounts[0], active)
+  const foreign = paymentService(t.app, { key, origin, providers: replacement.providers() })
+  const wrong = await foreign.save(other, { ...base, version: active.version, key: replacement.key })
+  assert.equal(wrong.check?.reason, 'wrong_organization')
+  assert.deepEqual(wrong.board.accounts[0], active)
+  const same = await service.save(other, { ...base, version: active.version })
+  assert.equal(same.result, 'ok')
+  assert.equal(same.board.accounts[0]?.enabled, true)
+  const hook = async () => (await steps()).steps.find((s) => s.id === 'webhook')!
+  assert.equal((await hook()).reason, 'waiting_for_message')
+  assert.ok((await hook()).copy.some((c) => c.value === origin + '/api/payments/' + account.hook))
+  const send = async (secret: string) => {
+    const { body, headers } = sim.message(secret, 'test.event', { id: randomUUID() })
+    return service.receive(account.hook, new Headers(headers), body)
+  }
+  await assert.rejects(send(replacement.hookSecret))
+  assert.equal((await hook()).checkedAt, null)
+  assert.equal(await send(sim.hookSecret), 'other')
+  const verified = await hook()
+  assert.equal(verified.state, 'done')
+  assert.ok(verified.checkedAt)
+  const moved = paymentService(t.app, { origin: 'https://other.example', key, providers })
+  assert.equal((await moved.board(other)).accounts[0]?.hookVerifiedAt, null)
+  const old = same.board.accounts[0].version
+  const rotated = await service.save(other, {
+    ...base,
+    version: old,
+    hookSecret: replacement.hookSecret,
+  })
+  assert.equal(rotated.board.accounts[0]?.enabled, true)
+  assert.equal(await payments.confirmHook(t.app, account.hook, old, origin), false)
+  await assert.rejects(send(sim.hookSecret))
+  assert.equal((await hook()).checkedAt, null)
+  // While the account is being changed, a message is stored at once and proves nothing.
+  const paid = sim.message(replacement.hookSecret, 'order.paid', {
+    id: randomUUID(),
+    checkout_id: randomUUID(),
+  })
+  await t.admin.query('BEGIN')
+  await t.admin.query('UPDATE billing.payment_account SET updated_at=updated_at')
+  assert.equal(await service.receive(account.hook, new Headers(paid.headers), paid.body), 'stored')
+  await t.admin.query('ROLLBACK')
+  assert.equal((await hook()).checkedAt, null)
+  assert.equal(await send(replacement.hookSecret), 'other')
+  assert.equal((await steps()).next, null)
+  const shown = JSON.stringify([rejected, rotated, await steps()])
+  for (const value of [
+    sim.key,
+    sim.hookSecret,
+    replacement.key,
+    replacement.hookSecret,
+    'private reply',
+  ])
+    assert.ok(!shown.includes(value))
+  // After a restore nobody can open the old secret for messages. It has to be entered again.
+  await t.admin.query(
+    `UPDATE billing.payment_account SET epoch=gen_random_uuid(),hook_verified_at=NULL,hook_origin=NULL`,
+  )
+  const { version } = (await service.board(other)).accounts[0]!
+  const stale = await service.command(other, { action: 'provision', id: base.id, version })
+  assert.equal(stale.result, 'secret_required')
+  const restored = await service.save(other, { ...base, version, key: sim.key })
+  assert.partialDeepStrictEqual(restored.board.accounts[0], { hookSet: false, enabled: false })
+  assert.equal((await hook()).reason, 'hook_secret_required')
+  assert.ok(sim.requests.every((r) => r.method === 'GET'))
+})
+
+await test('replacing access resumes the same merchant and its open checkout with a new key', async () => {
+  await using t = await setup({}, { own: true })
+  await using x = await preparePayments(t)
+  const sim = polarSimulator()
+  const replacement = polarSimulator()
+  let replaced = false
+  const providers = paymentProviders(async (request) => {
+    if (!replaced) return sim.send(request)
+    if (request.headers?.authorization !== 'Bearer ' + replacement.key) throw new ProviderResponse(401)
+    return sim.send({ ...request, headers: { authorization: 'Bearer ' + sim.key } })
+  })
+  const key = randomBytes(32)
+  const service = paymentService(t.app, { key, providers, origin: 'https://app.example' })
+  const id = randomUUID()
+  const draft = { id, version: 0, mode: 'test', provider: 'polar', product: sim.product } as const
+  const first = await service.save(x.other, { ...draft, key: sim.key })
+  const enable = (version: number) => service.command(x.other, { action: 'enable', id, version })
+  const active = (await enable(first.board.accounts[0]!.version)).board.accounts[0]!
+  const buyer = await x.signed(x.owner)
+  const made = await service.start(buyer, x.org, {
+    accountId: id,
+    requestId: randomUUID(),
+    netCents: 2000,
+    grossCents: null,
+    business: true,
+    locale: 'de',
+  })
+  assert.ok(made.ok)
+  const retired = await service.command(x.other, { action: 'retire', id, version: active.version })
+  const previous = retired.board.accounts[0]!
+  assert.ok(previous.retiredAt && previous.writeProven)
+  replaced = true
+  const input = { ...draft, id: randomUUID(), key: replacement.key, enable: true }
+  const failed = await service.save(x.other, { ...input, key: 'polar_oat_invalid' })
+  assert.equal(failed.check?.reason, 'invalid_key')
+  assert.deepEqual(failed.board.accounts, [previous])
+  const resumed = await service.save(x.other, input)
+  assert.equal(resumed.result, 'ok')
+  assert.equal(resumed.board.accounts.length, 1)
+  assert.partialDeepStrictEqual(resumed.board.accounts[0], {
+    id,
+    version: previous.version + 1,
+    enabled: false,
+    retiredAt: null,
+    openCount: 1,
+    writeProven: false,
+    hook: active.hook,
+  })
+  assert.equal((await service.save(x.other, input)).result, 'conflict')
+  assert.equal((await enable(previous.version)).result, 'conflict')
+  sim.pay(made.url.split('/').at(-1)!)
+  await service.status(buyer, x.org, made.id, true)
+  await runPayments(x.worker, key, providers)
+  assert.equal((await service.status(buyer, x.org, made.id, false)).state, 'paid')
+  const enabled = await enable(previous.version + 1)
+  assert.equal(enabled.board.accounts[0]?.enabled, true)
+  assert.equal(enabled.board.accounts[0]?.writeProven, false)
+})
 
 await test('payment providers', async (s) => {
   await using t = await setup({}, { own: true })
@@ -358,7 +951,15 @@ await test('webhook, return and daily check meet: the payment posts once', async
     product: sim.product,
   })
   assert.equal(saved.result, 'ok')
-  const { hook } = saved.board.accounts[0]!
+  assert.equal(saved.board.accounts[0]?.enabled, false)
+  const enabled = await service.command(x.other, {
+    action: 'enable',
+    id: accountId,
+    version: saved.board.accounts[0].version,
+  })
+  assert.equal(enabled.result, 'ok')
+  assert.equal(enabled.board.accounts[0]?.enabled, true)
+  const { hook } = saved.board.accounts[0]
   const buyer = await x.signed(x.owner)
   const before = Number((await x.state()).balanceCents)
   const made = await service.start(buyer, x.org, {
@@ -398,4 +999,28 @@ await test('webhook, return and daily check meet: the payment posts once', async
   )
   assert.deepEqual(booked, [{ cents: 2000 }])
   assert.equal((await x.state()).balanceCents, before + 2000)
+
+  // The free check cannot try the right to write. The operator learns it from the first order.
+  sim.faults.push(403)
+  await assert.rejects(
+    service.start(await x.signed(x.owner), x.org, {
+      requestId: randomUUID(),
+      accountId,
+      netCents: 1000,
+      grossCents: null,
+      business: true,
+      locale: 'de',
+    }),
+  )
+  const [shown] = (await service.board(x.other)).accounts
+  assert.deepEqual(
+    [shown?.enabled, shown?.testOutcome, shown?.testReason, shown?.writeProven],
+    [true, 'auth', 'checkout_refused', false],
+  )
+  const steps = (await service.setup(x.other)).find((s) => s.accountId === accountId)!
+  assert.deepEqual([steps.next, steps.steps[0]?.state], ['key', 'failed'])
+  assert.equal(
+    await payments.noteRefusal(t.app, accountId, shown!.version + 1, 'checkout_refused'),
+    false,
+  )
 })

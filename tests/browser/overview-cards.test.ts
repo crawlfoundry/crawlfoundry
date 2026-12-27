@@ -27,10 +27,10 @@ const traffic = (report: TrafficReport): TrafficReport => ({
       ['/kontakt', 7, 9],
     ]),
     channel: ranked([
-      ['Organische Suche', 1502, 1310],
-      ['Direkt', 420, 400],
-      ['Soziale Netzwerke', 61, 12],
-      ['Verweise', 33, 40],
+      ['Organic Search', 1502, 1310],
+      ['Direct Entry', 420, 400],
+      ['Social Networks', 61, 12],
+      ['Referral', 33, 40],
     ]),
     referrer: ranked([
       ['google.com', 1490, 1300],

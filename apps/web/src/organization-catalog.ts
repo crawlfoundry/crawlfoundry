@@ -1,9 +1,14 @@
 // Texts around a website: people, programs, money, connections and the operator.
 import { refreshMessages } from './refresh-messages.ts'
 import { signupMessages } from './signup-messages.ts'
+import { firstSetupMessages } from './first-setup-messages.ts'
 import { automationMessages } from './automation-messages.ts'
 import { operatorMessages } from './operator-messages.ts'
+import { guideMessages } from './guide-messages.ts'
+import { operatorGuideMessages } from './operator-guide-messages.ts'
+import { providerGuideMessages } from './provider-guide-messages.ts'
 import { providerMessages } from './provider-messages.ts'
+import { providerLinkMessages } from './provider-link-messages.ts'
 import { dataSourceMessages } from './data-sources-messages.ts'
 import { keywordDataMessages } from './keyword-data-messages.ts'
 import { organizationMessages } from './organization-messages.ts'
@@ -38,9 +43,14 @@ import { trashMessages } from './trash-messages.ts'
 export const organizationCatalog = {
   ...refreshMessages,
   ...signupMessages,
+  ...firstSetupMessages,
   ...automationMessages,
   ...operatorMessages,
+  ...guideMessages,
+  ...operatorGuideMessages,
+  ...providerGuideMessages,
   ...providerMessages,
+  ...providerLinkMessages,
   ...dataSourceMessages,
   ...keywordDataMessages,
   ...organizationMessages,

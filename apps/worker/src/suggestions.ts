@@ -1,6 +1,7 @@
 import { SuggestionJob } from '@crawlfoundry/contracts/keywords'
-import { autocomplete, providerHttp, AutocompleteConfig } from '@crawlfoundry/core/providers'
-import { suggestions, suggestionsQueue, type Database } from '@crawlfoundry/database'
+import { runSuggestion } from '@crawlfoundry/core'
+import { AutocompleteConfig } from '@crawlfoundry/core/providers'
+import { suggestionsQueue, type Database } from '@crawlfoundry/database'
 import { workJobs } from './job.ts'
 
 export async function suggestionWorker(
@@ -12,7 +13,6 @@ export async function suggestionWorker(
   const config = AutocompleteConfig.parse(options)
   const gateway = 'address' in config ? new URL(config.address) : undefined
   if (gateway && !local && gateway.protocol !== 'https:') throw new Error('Public gateway required')
-  const internal = gateway?.protocol === 'http:' ? gateway.origin : undefined
   await workJobs(
     db,
     suggestionsQueue,
@@ -21,15 +21,7 @@ export async function suggestionWorker(
       const job = SuggestionJob.parse(entry.data)
       if (job.id !== entry.id) throw new Error('Unexpected suggestion identity')
       if (job.set !== set) return
-      const query = await suggestions.claim(db, job)
-      if (!query) return
-      const response = await autocomplete(
-        config,
-        providerHttp(internal, 8000, true, () => suggestions.authorize(db, job)),
-      )
-        .suggest(query)
-        .catch(() => null)
-      await suggestions.publish(db, job, response)
+      await runSuggestion(db, config, job)
     },
   )
 }

@@ -25,7 +25,7 @@ import {
 } from './audit-statistics-charts.tsx'
 import { duration, size } from './audit-performance-charts.tsx'
 import { QueryState } from './audit-performance-lab.tsx'
-import { comparison, useAuditStats } from './audit-statistics-data.tsx'
+import { comparison, healthNote, useAuditStats } from './audit-statistics-data.tsx'
 import {
   levelCounts,
   runHealth,
@@ -200,6 +200,8 @@ export function CrawlTrends() {
   return (
     <div className="as-grid two as-root cr-trends">
       {cards.map((card, index) => {
+        const health = card.key === 'health'
+        const note = health ? healthNote(t, before, latest) : undefined
         const level = card.level
         const current = level ? own[level] : card.value(latest)
         const change = level
@@ -212,9 +214,17 @@ export function CrawlTrends() {
                 return previous === null ? null : current - previous
               })()
             : null
-        const points = runs.flatMap((run) => {
+        const points = runs.flatMap((run, i) => {
           const value = level ? trend.levels(run)[level] : card.value(run)
-          return value === null || run.checkedAt < since ? [] : [{ time: run.checkedAt, value }]
+          return value === null || run.checkedAt < since
+            ? []
+            : [
+                {
+                  time: run.checkedAt,
+                  value,
+                  note: health ? healthNote(t, runs[i - 1], run) : undefined,
+                },
+              ]
         })
         const figure = current === null ? '–' : current.toLocaleString(locale)
         return (
@@ -233,7 +243,11 @@ export function CrawlTrends() {
               ) : (
                 <strong>{figure}</strong>
               )}
-              {current !== null && change !== null && <Change value={change} positive={card.positive} />}
+              {note ? (
+                <span className="sub">{note}</span>
+              ) : (
+                current !== null && change !== null && <Change value={change} positive={card.positive} />
+              )}
             </div>
             {points.length > 1 && (
               <RunChart

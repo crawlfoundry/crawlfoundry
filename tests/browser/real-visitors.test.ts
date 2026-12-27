@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { Page } from 'playwright'
 import { Client } from 'pg'
 import type { Transport } from '@crawlfoundry/core/providers'
-import type { LabMeasurement } from '@crawlfoundry/contracts/audit-performance'
+import { AuditPerformance, type LabMeasurement } from '@crawlfoundry/contracts/audit-performance'
 import { getOperation, policy, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { auditPerformance, openDatabase } from '@crawlfoundry/database'
@@ -130,6 +130,7 @@ await test('loading times of real visitors: values, competitors and every page, 
         lab(1700 + i * 420, i / 50),
         device,
       )
+  await auditPerformance.storeDesktopLab(worker, operationId, intent.effect, 'measured')
   await auditPerformance.storeLab(worker, operationId, intent.effect, {
     ...{ state: 'measured', browser: null, pages: [] },
   })
@@ -202,6 +203,55 @@ await test('loading times of real visitors: values, competitors and every page, 
     await page.setViewportSize({ width: 1440, height: 940 })
     await accessibility(page)
   }
+
+  // A queued lab finishes in the open view. Missing desktop data never stands for mobile.
+  const speed = site.origin + '/#/audit?site=' + a + '&ansicht=leistung'
+  const endpoint = '**/audits/*/performance?*'
+  let waiting = true
+  let absent = true
+  let failed = false
+  let singles = 0
+  await page.route(endpoint, async (route) => {
+    const query = new URL(route.request().url()).searchParams
+    const desktop = query.get('device') === 'desktop'
+    if (query.get('part') === 'page') singles++
+    if (query.get('part') === 'sample' && desktop && !failed) {
+      failed = true
+      return route.abort()
+    }
+    const response = await route.fetch()
+    const value = AuditPerformance.parse(await response.json())
+    if (value.part === 'summary') {
+      if (desktop && absent) {
+        absent = false
+        Object.assign(value.summary.lab, { measured: 0, desktop: 'budget' })
+      } else if (waiting) {
+        waiting = false
+        Object.assign(value.summary.lab, { measured: 0, state: 'running' })
+      }
+    }
+    return route.fulfill({ response, json: value })
+  })
+  await page.goto(speed)
+  await visible('Seiten im Labor gemessen')
+  await visible('Mobile-Wertung')
+  await page.locator('.pf-blocking').waitFor()
+  assert.equal(singles, 0)
+  await click('Desktop')
+  await visible('Die Zeit reichte nur für die mobile Messung.')
+  await click('Mobile Werte anzeigen')
+  await visible('Mobile-Wertung')
+  await click('Desktop')
+  await visible('Desktop-Wertung')
+  const problem = page.locator('.pf-root .as-grid.wide').getByRole('alert')
+  await problem.waitFor()
+  assert.equal(await page.getByText('Keine render-blockierenden Ressourcen gemessen').count(), 0)
+  await problem.getByRole('button').first().click()
+  await page.locator('.pf-blocking').waitFor()
+  await page.locator('.pf-table').getByRole('button', { name: '/rosen', exact: true }).click()
+  await page.locator('.pf-page').getByText('Desktop-Wertung').waitFor()
+  assert.match(page.url(), /device=desktop/)
+  await page.unroute(endpoint)
 
   // Without values the tab opens with the lab. The other view offers to fetch them.
   await page.goto(site.origin + '/#/audit?site=' + a + '&ansicht=leistung')

@@ -49,10 +49,19 @@ import type { PasswordResetPage } from './password-reset.tsx'
 import { SpareCodes } from './spare-codes.tsx'
 import { administered } from './new-site.tsx'
 import { SignIn } from './account-closure.tsx'
+import { entryPlaces, type EntryPlace } from './signup.tsx'
 import { ArchivedSite, ClosureToast } from './closure-card.tsx'
+import { ConnectHost } from './connect-host.tsx'
 import { HandoverWindow } from './site-handover-window.tsx'
 import { Layout, AccountLayout } from './navigation.tsx'
-import { available, chosenLocale, language, loadAnyLanguage, loadLanguage, stored } from './language.ts'
+import {
+  available,
+  chosenLocale,
+  language,
+  loadAnyLanguage,
+  loadLanguage,
+  shownTheme,
+} from './language.ts'
 import { LanguageMissing } from './language-missing.tsx'
 import type { Locale } from './messages.ts'
 import { currentPlace } from './organization-places.ts'
@@ -110,6 +119,7 @@ const OrganizationHub = screenModule<{ organization: Organization }>(() =>
 )
 const AdminArea = screenModule(() => import('./admin.tsx').then((m) => m.AdminArea))
 const DashboardStart = screenModule(() => import('./dashboard-start.tsx').then((m) => m.DashboardStart))
+const FirstSetup = screenModule(() => import('./first-setup.tsx').then((m) => m.FirstSetup))
 const FirstSite = screenModule(() => import('./onboarding.tsx').then((m) => m.FirstSitePage))
 const Invitation = screenModule<React.ComponentProps<typeof InvitationPage>>(() =>
   import('./invitation.tsx').then((m) => m.InvitationPage),
@@ -141,6 +151,7 @@ const screens: Record<Route, { fetch: () => Promise<unknown> | undefined }> = {
   '/org/papierkorb': OrganizationHub,
   '/betreiber': AdminArea,
   '/start': FirstSite,
+  '/einrichtung': FirstSetup,
   '/einladung': Invitation,
   '/passwort': PasswordReset,
   '/adresse': EmailConfirmation,
@@ -213,15 +224,20 @@ function useShell(data?: Dashboard): Shell {
   const defaults = useMemo(
     () => ({
       locale: available(chosenLocale(data)),
-      dark: (appearance?.theme ?? stored('cf.theme', data)) === 'dark',
+      dark: shownTheme(data) === 'dark',
     }),
-    [appearance, data],
+    [data],
   )
   const { locale, dark } = preview?.scope === scope ? preview : defaults
   const t = language(locale, linked)
   useLayoutEffect(() => {
     document.documentElement.lang = locale
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    try {
+      localStorage.setItem('cf.look', dark ? 'dark' : 'light')
+    } catch {
+      // Without storage only the first picture after a reload may be light.
+    }
     if (!appearance && preview?.scope === scope) {
       localStorage.setItem('cf.theme' + suffix, dark ? 'dark' : 'light')
       localStorage.setItem('cf.lang' + suffix, locale)
@@ -325,6 +341,7 @@ const handledBefore = [
   '/ki/checker',
   '/betreiber',
   '/start',
+  '/einrichtung',
   '/einladung',
   '/passwort',
   '/adresse',
@@ -508,7 +525,7 @@ function Personal({
     (path === '/dashboard' && !data.sites.length) ||
     path === '/konto' ||
     path === '/start' ||
-    (path === '/betreiber' && data.directory?.operator) ||
+    ((path === '/betreiber' || path === '/einrichtung') && data.directory?.operator) ||
     Boolean(organization)
   const standalone = isStandalone()
   const filterScope = (target?: '/datenbank' | '/keywords', website = chosen) =>
@@ -517,7 +534,6 @@ function Personal({
       target ? undefined : org,
       target ? 'websites' : (search.ansicht ?? 'websites'),
       target || direct ? website?.workspaceId : '',
-      target || direct ? website?.accessRevision : '',
     ].join('/')
   const loading = !reading.state && (reading.missing.length > 0 || !!reading.moved)
   function forbiddenRoute() {
@@ -527,7 +543,7 @@ function Personal({
       Boolean(direct && requested !== undefined && !active) ||
       (!chosen && !standalone) ||
       Boolean(isOrg && data.directory && !organization) ||
-      (path === '/betreiber' && !data.directory?.operator) ||
+      ((path === '/betreiber' || path === '/einrichtung') && !data.directory?.operator) ||
       (path === '/start' && !administered({ data }).length) ||
       (creating && !data.directory?.canCreate) ||
       Boolean(feature && !chosen?.modules?.includes(feature))
@@ -590,10 +606,12 @@ function Personal({
     localStorage.setItem(key, chosen.workspaceId)
     localStorage.setItem(key + '.' + chosen.organizationId, chosen.workspaceId)
   }, [chosen, forbidden, key, data.sites])
+  // A task beside the plan keeps the list, its scroll position and focus.
+  const pageTask = path === '/action' && search.action === 'plan' ? undefined : search.task
   useEffect(() => {
     document.title = t(forbidden ? 'notAvailable' : pageTitles[path]) + ' · Crawl Foundry'
     document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
-  }, [path, forbidden, t, requested, search.task])
+  }, [path, forbidden, t, requested, pageTask])
   function openSite(selected: Page['site'], target: Route = '/uebersicht', options: Search = {}) {
     go(target, { ...options, site: selected.workspaceId })
   }
@@ -627,7 +645,7 @@ function Personal({
             // A tool keeps what was typed into it when another website is chosen there.
             key={[
               path === '/tools' ? '' : chosen?.workspaceId,
-              ...[path, search.task, search.tab],
+              ...[path, pageTask, search.tab],
               // The proposal opens inside the company page, which stays when it is closed.
               search.entry === 'proposal' ? '' : search.entry,
             ].join('-')}
@@ -639,17 +657,24 @@ function Personal({
       )}
     </Suspense>
   )
-  if (loading || pending)
+  if (loading || (pending && !pending.stay))
     return (
       <div className="entry">
         <Loading label={t('loading')} />
       </div>
     )
-  if (path === '/start' && !forbidden)
+  // Both stay as they are while the first website arrives.
+  if ((path === '/start' || path === '/einrichtung') && !forbidden)
     return (
       <SessionContext.Provider value={common}>
-        <Suspense fallback={<Loading label={t('loading')} />}>
-          <FirstSite t={t} />
+        <Suspense
+          fallback={
+            <div className="entry">
+              <Loading label={t('loading')} />
+            </div>
+          }
+        >
+          {path === '/start' ? <FirstSite t={t} /> : <FirstSetup t={t} />}
         </Suspense>
       </SessionContext.Provider>
     )
@@ -716,6 +741,7 @@ function Personal({
       </Layout>
       <ClosureToast />
       <HandoverWindow />
+      <ConnectHost />
     </PageContext.Provider>
   )
 }
@@ -747,11 +773,13 @@ function App() {
     </SharedWordsProvider>
   )
 }
+const enter = (place: EntryPlace, replace = false) =>
+  replace ? router.history.replace(place) : router.history.push(place)
 function View({ state, shell }: { state: ReturnType<typeof feed.getSnapshot>; shell: Shell }) {
   const { t } = shell
   const path = useLocation({ select: (location) => location.pathname })
+  useLayoutEffect(() => addressStore.clear(), [state.generation])
   useEffect(() => {
-    if (state.phase !== 'ready') addressStore.clear()
     if (state.phase === 'login') visits.current++
   }, [state.phase])
   const version = useSyncExternalStore(invitationLink.subscribe, invitationLink.getVersion)
@@ -843,10 +871,10 @@ function View({ state, shell }: { state: ReturnType<typeof feed.getSnapshot>; sh
         <SignIn
           shell={shell}
           feed={feed}
-          place={visitor ? path : '/'}
-          go={(place) => router.history.push(place)}
-          entered={(first) => {
-            if (first || visitor) router.history.replace(first ? '/start' : '/')
+          place={entryPlaces.find((place) => place === path) ?? '/'}
+          go={enter}
+          entered={(next) => {
+            if (next || visitor) router.history.replace(next ?? '/')
           }}
         />
       )

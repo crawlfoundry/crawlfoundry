@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Segments, type Column } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
+import { followShare, linkOrigins } from '@crawlfoundry/contracts/link-report'
 import { formatDay } from './analytics-labels.ts'
 import {
   anchorKinds,
@@ -8,6 +9,8 @@ import {
   authorityTone,
   linkPageRows,
   linkSummary,
+  pageHost,
+  pageKey,
   pathOf,
   referrerRows,
   spamTone,
@@ -68,8 +71,11 @@ export function Anchors({ shared }: { shared: Shared }) {
       id: 'follow',
       title: t('dvFollow'),
       numeric: true,
-      sort: (r) => r.links - (r.nofollow ?? 0),
-      display: (r) => shared.fmt.pct(((r.links - (r.nofollow ?? 0)) / (r.links || 1)) * 100),
+      sort: (r) => followShare(r) ?? -1,
+      display: (r) => {
+        const share = followShare(r)
+        return share === null ? '–' : shared.fmt.pct(share)
+      },
     },
     {
       id: 'first',
@@ -142,7 +148,7 @@ export function Origin({ shared }: { shared: Shared }) {
   const list = (view === 'countries' ? s?.countries : s?.tlds) ?? []
   if (!s || (!s.countries?.length && !s.tlds?.length))
     return <Missing shared={shared} block="links" title={t('dvOrigin')} span={4} />
-  const total = list.reduce((sum, x) => sum + x.count, 0)
+  const total = s.links
   return (
     <Card
       title={t('dvOrigin')}
@@ -162,14 +168,14 @@ export function Origin({ shared }: { shared: Shared }) {
     >
       <BarList
         slots={8}
-        rows={list.slice(0, 8).map((x) => ({
-          key: x.name,
-          label: <bdi>{x.name}</bdi>,
+        rows={linkOrigins(list, total).map((x) => ({
+          key: x.name ?? '',
+          label: <bdi>{x.name ?? t('dvRemaining')}</bdi>,
           value: x.count,
           text: shared.fmt.int(x.count),
-          sub: shared.fmt.pct((x.count / (total || 1)) * 100),
+          sub: total ? shared.fmt.pct((x.count / total) * 100) : '–',
           color: 'var(--viz-domain-1)',
-          title: x.name,
+          title: x.name ?? t('dvRemaining'),
         }))}
       />
     </Card>
@@ -181,7 +187,7 @@ export function Attributes({ shared }: { shared: Shared }) {
   const s = linkSummary(shared.docs)
   const [view, setView] = useState<'attributes' | 'types' | 'locations' | 'platforms'>('attributes')
   if (!s) return <Missing shared={shared} block="links" title={t('dvAttributes')} span={4} />
-  const follow = s.links - (s.nofollow ?? 0)
+  const follow = followShare(s)
   const list = s[view] ?? []
   const total = list.reduce((sum, x) => sum + x.count, 0)
   return (
@@ -206,27 +212,31 @@ export function Attributes({ shared }: { shared: Shared }) {
       <div className="dv-lead">
         <Num
           big
-          text={shared.fmt.pct((follow / (s.links || 1)) * 100)}
-          tone={follow / (s.links || 1) >= 0.5 ? 'good' : 'warn'}
+          text={follow === null ? '–' : shared.fmt.pct(follow)}
+          tone={follow === null ? 'neutral' : follow >= 50 ? 'good' : 'warn'}
         />
         <span className="sub">{t('dvFollowLead')}</span>
       </div>
       <Stack
         label={t('dvFollow')}
-        parts={[
-          {
-            key: 'f',
-            value: follow,
-            color: 'var(--viz-good)',
-            title: t('dvFollow') + ': ' + shared.fmt.int(follow),
-          },
-          {
-            key: 'n',
-            value: s.nofollow ?? 0,
-            color: 'var(--viz-neutral)',
-            title: t('dvNofollow') + ': ' + shared.fmt.int(s.nofollow),
-          },
-        ]}
+        parts={
+          s.nofollow === undefined
+            ? []
+            : [
+                {
+                  key: 'f',
+                  value: s.links - s.nofollow,
+                  color: 'var(--viz-good)',
+                  title: t('dvFollow') + ': ' + shared.fmt.int(s.links - s.nofollow),
+                },
+                {
+                  key: 'n',
+                  value: s.nofollow,
+                  color: 'var(--viz-neutral)',
+                  title: t('dvNofollow') + ': ' + shared.fmt.int(s.nofollow),
+                },
+              ]
+        }
       />
       {list.length ? (
         <BarList
@@ -322,7 +332,11 @@ export function Referrers({ shared }: { shared: Shared }) {
       numeric: true,
       sort: (r) => r.links,
       display: (r) => (
-        <span title={t('dvFollow') + ' ' + shared.fmt.int(r.links - (r.nofollow ?? 0))}>
+        <span
+          title={
+            t('dvFollow') + ' ' + (r.nofollow === undefined ? '–' : shared.fmt.int(r.links - r.nofollow))
+          }
+        >
           {shared.fmt.int(r.links)}
         </span>
       ),
@@ -372,6 +386,7 @@ export function LinkedPages({ shared }: { shared: Shared }) {
   const { t, locale } = usePage()
   const openList = useOpenList()
   const all = linkPageRows(shared.docs)
+  const mixed = new Set(all.map((r) => pageHost(r.url))).size > 1
   if (!all.length) return <Missing shared={shared} block="links" title={t('dvLinkedPages')} span={6} />
   const rows = [...all].sort((a, b) => (b.domains ?? 0) - (a.domains ?? 0)).slice(0, 10)
   const max = Math.max(1, ...all.map((r) => r.domains ?? 0))
@@ -383,7 +398,7 @@ export function LinkedPages({ shared }: { shared: Shared }) {
       sort: (r) => r.url,
       display: (r) => (
         <a className="dv-url" href={r.url} target="_blank" rel="noreferrer noopener" title={r.url}>
-          {pathOf(r.url) === '/' ? t('dvHome') : pathOf(r.url)}
+          {mixed ? pageKey(r.url) : pathOf(r.url) === '/' ? t('dvHome') : pathOf(r.url)}
         </a>
       ),
     },
@@ -401,7 +416,11 @@ export function LinkedPages({ shared }: { shared: Shared }) {
       numeric: true,
       sort: (r) => r.links,
       display: (r) => (
-        <span title={t('dvFollow') + ' ' + shared.fmt.int(r.links - (r.nofollow ?? 0))}>
+        <span
+          title={
+            t('dvFollow') + ' ' + (r.nofollow === undefined ? '–' : shared.fmt.int(r.links - r.nofollow))
+          }
+        >
           {shared.fmt.int(r.links)}
         </span>
       ),

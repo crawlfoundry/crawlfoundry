@@ -34,6 +34,8 @@ import {
   TaskCreated,
   TaskPage,
   TaskQuery,
+  TaskPageInput,
+  TaskPageMatches,
   TaskReading,
   UpdateTask,
   WorkClaimed,
@@ -74,8 +76,9 @@ import {
   type SuggestionReaders,
 } from './suggestion-words.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
+import { auditPages, matchPages, taskTerms } from './page-matches.ts'
 import { allowedFiles, plainFiles } from './repository-change.ts'
-import { agentWork, readDetail } from './tasks.ts'
+import { agentWork, readDetail, runPage } from './tasks.ts'
 
 // Working on tasks with one's own agent (ADR 0012): list and read them, claim
 // one, report, ask, hand in a result. The same services serve the app and
@@ -142,6 +145,7 @@ async function entries(tx: Tx, s: Scope, actor: Principal, only?: PackageId): Pr
         assigneeId: t.assigneeId,
         agentId: t.assignment?.agent ?? t.agentId,
         running,
+        ...(t.startReason && { startReason: t.startReason }),
         resultWaiting,
         questionOpen: t.waitingForUser && !resultWaiting,
         free: startable(task) && !running && !t.waitingForUser && t.deferredUntil === null,
@@ -333,17 +337,9 @@ export function actionEvents(
 
 export function findAgentRuns(db: Database, actor: Principal, site: WorkspaceId, raw: AgentRunQuery) {
   const query = AgentRunQuery.parse(raw)
-  return moduleQuery('agents', db, actor, WorkspaceId.parse(site), AgentRunPage, async (tx, s) => {
-    const { costs, runs } = await taskWork.runs(tx, s, query)
-    const items = runs.slice(0, query.limit)
-    const last = items.at(-1)
-    return {
-      workspaceId: s.site,
-      costs,
-      items,
-      nextCursor: last && runs.length > items.length ? `${last.createdAt}.${last.runId}` : null,
-    }
-  })
+  return moduleQuery('agents', db, actor, WorkspaceId.parse(site), AgentRunPage, (tx, s) =>
+    runPage(tx, s, query),
+  )
 }
 export function readAgentRun(db: Database, actor: Principal, site: WorkspaceId, id: AgentRunId) {
   const runId = AgentRunId.parse(id)
@@ -525,6 +521,24 @@ export function linkGapTask(
     task: { subject: 'link:' + domain.toLowerCase(), goal, rationale: reason, evidence, measuredAt },
   }
 }
+export async function findTaskPages(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  input: z.input<typeof TaskPageInput>,
+) {
+  const terms = taskTerms(TaskPageInput.parse(input).text)
+  await moduleQuery('agents', db, actor, site, z.null(), () => Promise.resolve(null))
+  const pages = await auditPages(db, actor, site, terms)
+  if (pages === 'no_right') return 'no_right' as const
+  return TaskPageMatches.parse({ pages: matchPages(terms, pages) })
+}
+
+export async function suggestTaskPages(...args: Parameters<typeof findTaskPages>) {
+  const found = await findTaskPages(...args)
+  return found === 'no_right' ? { pages: [] } : found
+}
+
 // The same subject, or the same goal for the same pages, is the same task.
 function freeTask(input: z.output<typeof FreeTaskInput>) {
   const goal = input.goal.toLowerCase().replace(/\s+/g, ' ')

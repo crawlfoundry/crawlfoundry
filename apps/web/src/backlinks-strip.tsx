@@ -134,15 +134,23 @@ export function useLook(table: BacklinkTableName, data: BacklinkTable | undefine
   const bars: Bar[] = [
     { id: 'new', label: t('b2New'), count: count('new'), tint: 'up' },
     { id: 'lost', label: t('b2Lost'), count: count('lost'), tint: 'bad' },
-    table === 'links'
-      ? {
-          ...{ id: 'broken', label: t('lnIntoVoid'), tint: 'warn' },
-          ...{ count: count('broken'), hint: t('lnWithErrorHint') },
-        }
-      : {
-          ...{ id: 'spam', label: t('lnSuspicious'), tint: 'warn' },
-          ...{ count: count('spam'), hint: t('lnSpamHint') },
-        },
+    // Not every list of domains knows where the links lead, so none found stays unsaid.
+    ...(table === 'links' || count('broken')
+      ? [
+          {
+            ...{ id: 'broken', label: t('lnIntoVoid'), tint: 'warn' },
+            ...{ count: count('broken'), hint: t('lnWithErrorHint') },
+          },
+        ]
+      : []),
+    ...(table === 'domains'
+      ? [
+          {
+            ...{ id: 'spam', label: t('lnSuspicious'), tint: 'warn' },
+            ...{ count: count('spam'), hint: t('lnSpamHint') },
+          },
+        ]
+      : []),
   ]
   // A list fetched for one part of the domain names no lost link and no spam value.
   return data ? bars.filter(({ id }) => data.counts[id] !== undefined) : bars

@@ -258,6 +258,8 @@ export const PendingDigestItem = z.strictObject({
   language: Language,
   scheduleId: ScheduleId,
   scheduleName: z.string(),
+  toolKind: AutomationToolKind,
+  runId: z.uuid().nullable(),
   event: NotificationItem.shape.event,
   title: z.string(),
   message: z.string(),

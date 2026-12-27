@@ -88,7 +88,7 @@ export default defineConfig([
     rules: { 'no-console': 'error' },
   },
   {
-    files: ['apps/server/src/**/*.ts'],
+    files: ['apps/server/src/**/*.ts', 'packages/core/src/capabilities/**/*.ts'],
     ignores: ['apps/server/src/mcp-errors.ts'],
     ...errorRules,
     rules: { 'errors/boundary': ['error', toolResult] },

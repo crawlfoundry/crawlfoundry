@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useState, type ReactNode } from 'react'
+import { startTransition, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Button,
   Check,
@@ -33,14 +33,19 @@ import {
   sourceChapters,
   sourceLabels,
   type ReportSettings,
+  type DeliverReport,
+  type ReportDeliveries,
   type ReportSource as SourceKey,
   type ReportTemplate,
   type TemplateContent,
 } from '@crawlfoundry/contracts/shared-reports'
+import { RequestError } from './api.ts'
 import { formatDay } from './analytics-labels.ts'
 import { usePage } from './context.ts'
-import { useCommand, useSiteQuery } from './feature-state.tsx'
+import { useSiteOptions } from './site-options.ts'
+import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import type { Label } from './messages.ts'
+import { mailLabels } from './reports-library-messages.ts'
 import { periodSteps, defaultStep } from './period.ts'
 import { rangeOptions } from './period-range.ts'
 import { ReportPage } from './shared-reports-document.tsx'
@@ -154,6 +159,46 @@ export function Recipients({
   )
 }
 
+type Mail = ReportDeliveries['items'][number]
+export function mailState(mail: Mail) {
+  if (mail.state !== 'sent') return mail.state
+  if (mail.recipients.some((r) => r.state === 'failed')) return 'failed'
+  return mail.recipients.some((r) => r.state === 'pending') ? 'pending' : 'sent'
+}
+
+// A lost response keeps the original confirmation. Its secret cannot be read back.
+export function useReportMail() {
+  const { data, site } = usePage()
+  const api = reportApi(data.identity.session, site)
+  const attempt = useRef<{ key: string; id: string } | undefined>(undefined)
+  return async function submit<T>(
+    report: Stored['id'],
+    input: DeliverReport,
+    send: (request: DeliverReport) => Promise<T>,
+  ) {
+    const key = JSON.stringify([report, input])
+    if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() }
+    const delivery = attempt.current.id
+    try {
+      const answer = await send({ ...input, delivery })
+      attempt.current = undefined
+      return { answer } as const
+    } catch (error) {
+      if (!(error instanceof RequestError) || error.code !== 'conflict') throw error
+      const { items } = await api.deliveries(report, new AbortController().signal)
+      const existing = items.find((m) => m.id === delivery)
+      if (!existing) throw error
+      attempt.current = undefined
+      return {
+        previous:
+          existing.state === 'planned'
+            ? 'rlPlanned'
+            : mailLabels[existing.failure ?? mailState(existing)],
+      } as const
+    }
+  }
+}
+
 // Recipients of the scheduled editions. Each edition goes out with its own link.
 function PlanRecipients({
   report,
@@ -178,41 +223,44 @@ function PlanRecipients({
   const { run, pending, problem } = useCommand('report-plan')
   const current = list ?? (plan.data?.recipients.length ? plan.data.recipients : initial)
   const text = note ?? plan.data?.note ?? ''
-  const manage = plan.data?.canManage ?? false
   return (
     <Dialog title={t('rsPlanTitle')} closeLabel={t('close')} close={close}>
-      <div className="stack">
-        <p>{t(manage || !plan.data ? 'rsPlanText' : 'rsPlanReader')}</p>
-        {manage && (
-          <>
-            <Recipients list={current} change={setList} suggestions={suggestions} />
-            <TextArea label={t('rsNote')} rows={2} maxLength={2000} value={text} change={setNote} />
-          </>
+      <ResultPanel query={plan}>
+        {({ canManage, mailReady, version }) => (
+          <div className="stack">
+            <p>{t(canManage ? 'rsPlanText' : 'rsPlanReader')}</p>
+            {canManage && (
+              <>
+                {mailReady === false && <Notice tone="amber" title={t('rpMailSetup')} />}
+                <Recipients list={current} change={setList} suggestions={suggestions} />
+                <TextArea label={t('rsNote')} rows={2} maxLength={2000} value={text} change={setNote} />
+              </>
+            )}
+            {problem}
+            <div className="actions">
+              <Button onClick={next}>{t(skip)}</Button>
+              <Button
+                variant="primary"
+                icon="clock"
+                disabled={!canManage || pending}
+                onClick={() =>
+                  run(
+                    () =>
+                      api.savePlan(report, {
+                        version,
+                        recipients: current,
+                        note: text.trim() || null,
+                      }),
+                    next,
+                  )
+                }
+              >
+                {t('rsPlanSave')}
+              </Button>
+            </div>
+          </div>
         )}
-        {problem}
-        <div className="actions">
-          <Button onClick={next}>{t(skip)}</Button>
-          <Button
-            variant="primary"
-            icon="clock"
-            disabled={!manage || pending || !plan.data}
-            onClick={() =>
-              plan.data &&
-              run(
-                () =>
-                  api.savePlan(report, {
-                    version: plan.data.version,
-                    recipients: current,
-                    note: text.trim() || null,
-                  }),
-                next,
-              )
-            }
-          >
-            {t('rsPlanSave')}
-          </Button>
-        </div>
-      </div>
+      </ResultPanel>
     </Dialog>
   )
 }
@@ -289,20 +337,21 @@ export function PlanButton({
 // and the click never waits for it.
 export function CreateReportModal({ close }: { close: () => void }) {
   const { t } = usePage()
+  const options = useSiteOptions()
   const [ready, setReady] = useState(false)
   useEffect(() => startTransition(() => setReady(true)), [])
-  if (!ready)
+  if (!ready || !options.data || options.isError)
     return (
       <Dialog title={t('rpCreate')} closeLabel={t('close')} close={close}>
         <div className="rs-opening">
-          <Loading label={t('loading')} />
+          <ResultPanel query={options}>{() => <Loading label={t('loading')} />}</ResultPanel>
         </div>
       </Dialog>
     )
-  return <CreateReportForm close={close} />
+  return <CreateReportForm close={close} manage={options.data.canManage} />
 }
 
-function CreateReportForm({ close }: { close: () => void }) {
+function CreateReportForm({ close, manage }: { close: () => void; manage: boolean }) {
   const { t, locale, site, data, search, go, openSite } = usePage()
   const [settings, setSettings] = useState(() => defaultReportSettings(locale))
   const { theme, depth, layout } = settings
@@ -319,7 +368,8 @@ function CreateReportForm({ close }: { close: () => void }) {
   const [mode, setMode] = useState<'mail' | 'link'>('mail')
   const [recipients, setRecipients] = useState<string[]>([])
   const [saved, setSaved] = useState<Stored>()
-  const [result, setResult] = useState<{ url?: string; sent?: number }>()
+  const submitMail = useReportMail()
+  const [result, setResult] = useState<{ url?: string; sent?: number; previous?: Label }>()
   const [planning, setPlanning] = useState<'recipients' | 'schedule'>()
   const [copied, setCopied] = useState(false)
   const templates = useTemplates()
@@ -337,7 +387,11 @@ function CreateReportForm({ close }: { close: () => void }) {
   const price = useSourcePrices()
   const delivery = deliveryApi(data.identity.session, site)
   const links = publicLinkApi(data.identity.session, site)
-  const suggestions = useSiteQuery(['report-recipients'], (signal) => delivery.recipients(signal))
+  const suggestions = useSiteQuery(
+    ['report-recipients'],
+    (signal) => delivery.recipients(signal),
+    manage,
+  )
   const { run, pending, problem } = useCommand('report-create')
   const { span, period } = useReportPeriod()
   const builder = reportApi(data.identity.session, site)
@@ -359,7 +413,7 @@ function CreateReportForm({ close }: { close: () => void }) {
       .map((m) => reportText(locale)(chapterLabels[m.chapter]))
       .join(', ')
   const name = DocumentTitle.safeParse(draft.title)
-  const ready = draft.body !== null && name.success && !draft.loading
+  const ready = !!saved || (draft.body !== null && name.success && !draft.loading)
   const sending = mode === 'mail'
   function move(key: SourceKey, by: number) {
     const list = present.slice()
@@ -374,19 +428,27 @@ function CreateReportForm({ close }: { close: () => void }) {
   }
   // Without recipients the report is only created. It opens and can go out from there.
   function deliver(record: Stored) {
-    if (sending && !recipients.length) {
+    if (!manage || (sending && !recipients.length)) {
       close()
       go('/berichte', { site: site.workspaceId, entry: record.id })
     } else if (sending)
       run(
         () =>
-          delivery.send(record.id, {
-            recipients,
-            ...(note.trim() && { note: note.trim() }),
-            expiry: '90d',
-            confirmed: true,
-          }),
-        (sent) => {
+          submitMail(
+            record.id,
+            {
+              recipients,
+              ...(note.trim() && { note: note.trim() }),
+              expiry: '90d',
+              confirmed: true,
+            },
+            (input) => delivery.send(record.id, input),
+          ),
+        ({ answer: sent, previous }) => {
+          if (previous) {
+            setResult({ previous })
+            return
+          }
           setResult({
             sent: sent.queued,
             url: new URL('/r/' + sent.link.id + '#' + sent.link.secret, location.origin).href,
@@ -552,7 +614,13 @@ function CreateReportForm({ close }: { close: () => void }) {
     return (
       <Dialog title={t('rsCreated')} closeLabel={t('close')} close={close} settled>
         <div className="stack rs-done">
-          <p>{result.sent ? t('rsSentTo', { count: result.sent }) : t('rsLinkReady')}</p>
+          <p>
+            {result.previous
+              ? t(result.previous)
+              : result.sent
+                ? t('rsSentTo', { count: result.sent })
+                : t('rsLinkReady')}
+          </p>
           {result.url && (
             <div className="feature-row">
               <ReadonlyField label={t('rsLink')} value={result.url} />
@@ -699,17 +767,31 @@ function CreateReportForm({ close }: { close: () => void }) {
       busy={pending}
       steps={[
         { id: 'content', label: t('rsStepContent'), content },
-        { id: 'sections', label: t('rsSections'), content: sections },
         {
-          id: 'delivery',
-          label: t('rsDelivery'),
+          id: 'sections',
+          label: t('rsSections'),
           content: (
             <>
-              {empty || dispatch}
-              {problem}
+              {sections}
+              {!manage && problem}
             </>
           ),
         },
+        ...(manage
+          ? [
+              {
+                closed: !!saved,
+                id: 'delivery',
+                label: t('rsDelivery'),
+                content: (
+                  <>
+                    {(!saved && empty) || dispatch}
+                    {problem}
+                  </>
+                ),
+              },
+            ]
+          : []),
       ]}
       finish={{ label: action, icon: mailing ? 'mail' : 'plus', ready, run: submit }}
     />

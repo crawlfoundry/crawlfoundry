@@ -1,6 +1,6 @@
 // Where the installation reaches Crawl Foundry and whose signature it accepts.
 import { z } from 'zod'
-import { asJson, providerHttp } from '../providers/provider-http.ts'
+import { asJson, providerHttp, ProviderResponse } from '../providers/provider-http.ts'
 import { RelayUnavailable, type Post } from './client.ts'
 
 const relayOrigin = 'https://connect.crawlfoundry.com'
@@ -31,11 +31,12 @@ export function relayPost(origin = relayEndpoint().origin): Post {
     undefined,
     replyBytes,
   )
-  return async (path, body) => {
+  return async (path, body, signal) => {
     try {
-      const raw = await send({ method: 'POST', url: origin + path, ...asJson(body) })
+      const raw = await send({ method: 'POST', url: origin + path, ...asJson(body), signal })
       return { status: 200, body: JSON.parse(raw) as unknown }
-    } catch {
+    } catch (error) {
+      if (error instanceof ProviderResponse && error.status === 400) return { status: 400, body: null }
       throw new RelayUnavailable('no reply')
     }
   }

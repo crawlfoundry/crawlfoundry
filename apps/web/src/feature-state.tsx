@@ -41,13 +41,17 @@ export function useSiteQuery<T>(
 }
 function sameView(before: readonly unknown[], next: readonly unknown[]) {
   if (before.length !== next.length || next.length < 6) return false
-  // Index 4 is the site revision: rows of the previous run may stand in briefly.
-  const same = (i: number) => i === 4 || JSON.stringify(before[i]) === JSON.stringify(next[i])
+  // Index 3 is the access to the site, which a command of this page may renew. Losing some of it
+  // changes the generation at index 1. Index 4 is the site revision: rows of the previous run
+  // may stand in briefly.
+  const same = (i: number) => i === 3 || i === 4 || JSON.stringify(before[i]) === JSON.stringify(next[i])
   if (!next.slice(0, -1).every((_, i) => same(i))) return false
   const last = (value: unknown) =>
     value && typeof value === 'object' && 'part' in value ? value.part : value
   const a = before.at(-1)
   const b = next.at(-1)
+  // The same view after a new revision: its rows and what is chosen in them stay.
+  if (JSON.stringify(a) === JSON.stringify(b)) return true
   return typeof a === 'object' && typeof b === 'object' ? last(a) === last(b) : a === b
 }
 // `head`: a panel that holds a whole page shows the page head (title and tabs)

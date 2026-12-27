@@ -1,3 +1,4 @@
+import { AgentStartReason, StartDetails } from './agent-start-reasons.ts'
 import { z } from 'zod'
 
 // The one catalog of request errors (docs/adr/0013-errors.md). A code names the
@@ -104,9 +105,10 @@ export type FieldIssue = z.infer<typeof FieldIssue>
 // consent_missing: only with not_shared. The operator has not allowed programs to use bought data. The
 // field supplier names the second supplier if it is about that one.
 export const ConflictReason = z.enum([
-  ...(['already_sent', 'sale_closed', 'needs_purchase', 'consent_missing'] as const),
-  ...(['preview_expired', 'preview_outdated', 'already_bought', 'insufficient_funds'] as const),
-  ...(['paused', 'ended', 'already_running', 'changed_since'] as const),
+  ...AgentStartReason.options,
+  ...(['already_sent', 'sale_closed', 'needs_purchase', 'consent_missing', 'report_private'] as const),
+  ...(['already_bought', 'insufficient_funds'] as const),
+  ...(['ended', 'already_running', 'changed_since'] as const),
 ])
 export type ConflictReason = z.infer<typeof ConflictReason>
 // What stands in the way when a program changes the watched keywords.
@@ -134,11 +136,12 @@ export const Problem = z.strictObject({
   // The tool to call instead when a compact caller has the wrong kind.
   callWith: z.string().max(40).optional(),
   // Only with invalid_request, with not_found for a website the connection does not reach, with
-  // duplicate for new questions that exist already and with not_shared for the second supplier.
+  // duplicate for new questions that exist already, with not_shared for the second supplier and
+  // with unavailable for an entry that could not be checked.
   fields: z.array(FieldIssue).min(1).max(20).optional(),
-  // Only with conflict and detail_expired, consent_missing only with not_shared and
-  // insufficient_funds only with limit_reached.
+  // Start refusals keep the existing status and carry the reason separately.
   reason: ConflictReason.optional(),
+  start: StartDetails.optional(),
   newMaximumCents: z.int().nonnegative().optional(),
   // Only with forbidden and limit_reached.
   watching: WatchingIssue.optional(),
@@ -153,6 +156,7 @@ export function problemBody(
     fields?: FieldIssue[]
     callWith?: string
     reason?: ConflictReason
+    start?: StartDetails
     newMaximumCents?: number
     watching?: WatchingIssue
   } = {},
@@ -165,10 +169,14 @@ export function problemBody(
     code === 'not_found' ||
     code === 'duplicate' ||
     code === 'not_configured' ||
-    code === 'not_shared'
+    code === 'not_shared' ||
+    code === 'unavailable'
   const fields = named && extra.fields?.length ? extra.fields : undefined
   const reasoned = ['conflict', 'detail_expired', 'not_shared', 'limit_reached'].includes(code)
-  const reason = reasoned ? extra.reason : undefined
+  const start =
+    AgentStartReason.safeParse(extra.reason).success &&
+    ['conflict', 'forbidden', 'not_found', 'spending_limit', 'unavailable'].includes(code)
+  const reason = reasoned || start ? extra.reason : undefined
   const watching = code === 'forbidden' || code === 'limit_reached' ? extra.watching : undefined
   return {
     type: problemType + code,
@@ -181,6 +189,7 @@ export function problemBody(
     ...(fields ? { fields } : {}),
     ...(code === 'invalid_request' && extra.callWith && { callWith: extra.callWith }),
     ...(reason ? { reason } : {}),
+    ...(start && extra.start && { start: StartDetails.parse(extra.start) }),
     ...(reason === 'preview_outdated' &&
       extra.newMaximumCents !== undefined && {
         newMaximumCents: extra.newMaximumCents,
@@ -189,21 +198,7 @@ export function problemBody(
   }
 }
 
-// Who acts on a stored failure reason of a run or purchase. transient: the
-// supplier or network is not ready, retry later. operator: supplier account,
-// balance, rates or tariff of the installation. user: input, approval or
-// budget of the person. site: the website itself. internal: a defect.
-// A reason enum is derived from its family map, so the values exist once.
-// Zod reads the keys, workers and pages read the family, and a database test
-// compares every SQL check list with the keys (tests/db/operator-notice.test.ts).
-export const FailureFamily = z.enum(['transient', 'operator', 'user', 'site', 'internal'])
-export type FailureFamily = z.infer<typeof FailureFamily>
-export function reasonEnum<const R extends string>(families: Readonly<Record<R, FailureFamily>>) {
-  const values = Object.keys(families) as R[]
-  const [first, ...rest] = values
-  if (first === undefined) throw new Error('A reason enum needs a value')
-  return z.enum([first, ...rest])
-}
+export { reasonEnum, FailureFamily } from './reason-enum.ts'
 
 // The reference shown under an error and attached to a problem report. Logs keep
 // the full ID, so the first eight characters suffice to find it.

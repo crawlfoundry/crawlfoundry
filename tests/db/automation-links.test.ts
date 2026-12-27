@@ -14,7 +14,7 @@ import { listScopes, type Principal } from '@crawlfoundry/database'
 import { marketProcessor } from '@crawlfoundry/worker/market'
 import { marketSupplier } from './market-channel-fixture.ts'
 import { checkFunctionAccess } from './migration-catalog.ts'
-import { setup } from '../setup.ts'
+import { setSetupModules, setup } from '../setup.ts'
 
 const day = 86_400_000
 const price = 7
@@ -459,6 +459,19 @@ await test('scheduled backlink checks', async (suite) => {
     assert.deepEqual(await svc.jobLinks(elsewhere, b, [rows[0]!.id]), [])
     assert.equal(await svc.jobBackref(elsewhere, b, rows[0]!.id), null)
   })
+  await suite.test('applying setup to all sites leaves the active schedule waiting', async () => {
+    await setSetupModules(t, owner, ['backlinks'])
+    const before = await orders()
+    const at = await start(plan.id)
+    assert.equal(await orders(), before)
+    const result = await t.admin.query(
+      'SELECT state,next_run_at=$2 AS waiting FROM jobs.automation_schedule WHERE id=$1',
+      [plan.id, at],
+    )
+    assert.deepEqual(result.rows, [{ state: 'active', waiting: true }])
+    await setSetupModules(t, owner, [])
+  })
+
   await suite.test('without the backlinks module nothing is ordered', async () => {
     await t.admin.query("UPDATE app.organization SET disabled_modules='{backlinks}' WHERE id=$1", [org])
     await weekLater()

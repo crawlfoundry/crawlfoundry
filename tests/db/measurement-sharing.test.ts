@@ -7,6 +7,7 @@ import { sql } from 'drizzle-orm'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { countAnswers, digest, importKeywords, storeDocument } from '@crawlfoundry/core'
 import { moduleCommand } from '../../packages/core/src/modules.ts'
+import { recordAgreement } from '../../packages/database/src/purchase-channel.ts'
 import { agentServer, type Channel, type Reply } from '../agent.ts'
 import { areaFixture } from '../area-fixture.ts'
 import { aiCheck, bought } from '../capabilities/ai-visibility.ts'
@@ -99,11 +100,15 @@ for (const channel of ['api', 'mcp'] satisfies Channel[]) {
       ],
     )
     await t.admin.query('ALTER TABLE jobs.keyword_order ENABLE TRIGGER USER')
-    const results = [{ absolute: 3, organic: 3, url: 'https://garten.example/rosen', title: 'Rosen' }]
+    const results = [{ absolute: 4, organic: 3, url: 'https://garten.example/rosen', title: 'Rosen' }]
+    const page = [
+      { type: 'local_pack', absolute: 1, organic: null, title: null, text: null, host: null, url: null },
+      { type: 'organic', ...results[0], host: 'garten.example', text: null },
+    ]
     await t.admin.query(
-      `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,observed_at,source,order_id,value,depth,position)
-       VALUES($1,$2,'serp',$3,'provider',$4,$5,10,3)`,
-      [site, keyword, at, order, { depth: 10, results }],
+      `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,observed_at,source,order_id,value,depth,position,absolute)
+       VALUES($1,$2,'serp',$3,'provider',$4,$5,10,3,4)`,
+      [site, keyword, at, order, { depth: 10, results, page }],
     )
     const one = () =>
       ask(`/rankings/keywords/${keyword}`, 'rankings_keywords', { view: 'keyword', keywordId: keyword })
@@ -113,6 +118,7 @@ for (const channel of ['api', 'mcp'] satisfies Channel[]) {
     const closed = async () => {
       const [detail, table] = [await one(), await list()]
       assert.equal(place(detail), null)
+      assert.deepEqual([data(detail).absolute, data(detail).above], [null, null])
       assert.equal(detail.body.asOf, null)
       assert.ok(reasons(table).includes('not_shared'), table.text)
       assert.deepEqual(refused(await summary()), withheld)
@@ -123,6 +129,7 @@ for (const channel of ['api', 'mcp'] satisfies Channel[]) {
     await closed()
     await agree(channel, 'organic', profile(accountId))
     assert.equal(place(await one()), 3)
+    assert.partialDeepStrictEqual(data(await one()), { absolute: 4, above: ['local_pack'] })
     assert.ok(!reasons(await summary()).includes('not_shared'))
   })
 
@@ -196,6 +203,7 @@ for (const channel of ['api', 'mcp'] satisfies Channel[]) {
         { response: `Antwort von ${provider}` },
       )
     await aiCheck(prepared, { number: 1, simulated: false })
+    await aiCheck(prepared, { number: 2, simulated: false, mentions: true })
     const answer = (id: string) =>
       ask(`/ai/answers/${id}`, 'ai_answers', { view: 'answer', answerId: id })
     // Answers of the assistants themselves need no agreement.
@@ -237,6 +245,9 @@ for (const channel of ['api', 'mcp'] satisfies Channel[]) {
     const summary = await ask('/ai/summary', 'ai_visibility_get', { view: 'summary' })
     assert.deepEqual(reasons(summary), ['not_shared'])
 
+    const mentions = () =>
+      ask('/ai-checks/2', 'ai_checks_get', { view: 'check', check: 2 }, `organizations/${org}`)
+    assert.deepEqual(refused(await mentions()), withheld)
     const check = () =>
       ask('/ai-checks/1', 'ai_checks_get', { view: 'check', check: 1 }, `organizations/${org}`)
     assert.deepEqual(refused(await check()), withheld)
@@ -244,6 +255,26 @@ for (const channel of ['api', 'mcp'] satisfies Channel[]) {
     assert.deepEqual(refused(await check()), withheld)
     await agree(channel, 'visibility', 'a'.repeat(64))
     assert.match(JSON.stringify(data(await check())), /Gärtnerei Beispiel/)
+    // The website approval cannot cover an order for the customer alone.
+    assert.deepEqual(refused(await mentions()), withheld)
+    await recordAgreement(
+      t.admin,
+      {
+        epoch: t.epoch,
+        channel: 'selfhost',
+        supplier: 'dataforseo',
+        reference: 'TEST-MENTIONS',
+        accountHash: 'a'.repeat(64),
+        uses: [channel],
+        products: ['visibility'],
+        startsAt: Date.now() - 1000,
+        endsAt: null,
+      },
+      digest('mentions'),
+    )
+    assert.partialDeepStrictEqual(data(await mentions()), {
+      mentions: { gaps: [{ months: [10, 35], monthKeys: ['2026-01', '2026-03'] }] },
+    })
     await agree(channel, 'visibility', foreign)
     assert.match(JSON.stringify(data(await answer(mode!))), /Antwort von google_ai_mode/)
     assert.deepEqual(await open(), [only(direct, mode, supplied), []])

@@ -9,6 +9,7 @@ import { PromptResult } from './prompt-result.tsx'
 // person may use it, so a view shows what it gets and never asks for rights or prices.
 export type CheckActions = {
   // Buttons of the frame, with their price.
+  exportDisabled?: boolean
   more?: ReactNode
   checkLost?: ReactNode
   // Opens the prompt explorer with this question. Nothing is bought by that.
@@ -24,10 +25,17 @@ export function CheckResultView({
   result: CheckResult
   actions?: CheckActions
 }) {
-  const { more, checkLost, ask, task, track } = actions
+  const { more, checkLost, ask, task, track, exportDisabled = false } = actions
   switch (result.kind) {
     case 'links':
-      return <BacklinkCheckResult data={result.data} more={more} checkLost={checkLost} />
+      return (
+        <BacklinkCheckResult
+          data={result.data}
+          more={more}
+          checkLost={checkLost}
+          exportDisabled={exportDisabled}
+        />
+      )
     case 'mentions':
       return (
         <AiCheckerResult report={result.data.report} domain={result.data.domain} {...(ask && { ask })} />

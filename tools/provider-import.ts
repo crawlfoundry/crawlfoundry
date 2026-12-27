@@ -40,6 +40,7 @@ const labels: Record<ProviderImportOutcome['kind'], string> = {
   openrouter: 'OpenRouter',
   crux: 'Chrome UX Report',
   bing: 'Bing Webmaster Tools',
+  google: 'Google Search Console / Analytics',
 }
 const areaNames = ['keywords', 'domains', 'links', 'ai-search'] as const
 // Rows per order for the domain overview and backlinks, as in the operator view.
@@ -144,6 +145,7 @@ const results: Record<ProviderImportOutcome['issue'], string> = {
   exists: 'already set, kept (use --replace)',
   conflict: 'changed at the same time, try again',
   secret_required: 'not stored',
+  check_failed: 'check failed, existing access kept',
   invalid: 'not stored, a value has the wrong form',
 }
 export function report(outcomes: readonly ProviderImportOutcome[], daily: number, monthly: number) {
@@ -159,7 +161,12 @@ export function report(outcomes: readonly ProviderImportOutcome[], daily: number
 }
 
 export type Target = { migrate: string; epoch: string; signing: string; serviceMode?: ServiceMode }
-export async function runImport(text: string, args: string[], target: () => Promise<Target>) {
+export async function runImport(
+  text: string,
+  args: string[],
+  target: () => Promise<Target>,
+  send?: Parameters<typeof importProviderSettings>[6],
+) {
   const chosen = plan(readValues(text), args)
   const where = await target().catch(() => {
     throw new ImportError(
@@ -180,6 +187,7 @@ export async function runImport(text: string, args: string[], target: () => Prom
     chosen.entries,
     chosen.replace,
     where.serviceMode,
+    send,
   ).catch(() => {
     throw new ImportError(
       'The database refused the import. Run corepack pnpm dev:update if the schema is older.',

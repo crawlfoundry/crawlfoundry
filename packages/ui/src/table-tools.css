@@ -51,6 +51,10 @@
   color: var(--fg);
   font-weight: 600;
 }
+.pager-at {
+  padding-inline: 6px;
+  color: var(--fg);
+}
 .pager-gap {
   padding-inline: 4px;
   color: var(--sub);
@@ -299,6 +303,10 @@ dialog:has(.table-filter-form.wide) {
   align-items: start;
 }
 .table-filter-form.wide > :is(.table-filter-field.text, .table-filter-field.choice, .actions) {
+  grid-column: 1 / -1;
+}
+/* An odd range at the end takes the whole row and leaves no gap. */
+.table-filter-form.wide > .table-filter-field.range:nth-child(odd of .range):not(:has(+ .range)) {
   grid-column: 1 / -1;
 }
 .table-filter-field.range .table-filter-inline {

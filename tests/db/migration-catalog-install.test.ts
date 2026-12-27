@@ -259,6 +259,12 @@ await test('compact installation equals the historical chain at the cut and acro
     for (const target of [compact, legacy]) await migrate(target.urls.migrate, target.epoch, policy)
     await compare(schemaLevel)
     for (const client of [db, reference]) {
+      const start = await client.query(
+        `SELECT applied_at > 0 AND applied_at = data.google_citation_start() AS recorded
+         FROM cf_schema.change WHERE id=$1`,
+        [files.indexOf('visits_visibility_review.sql') + 1],
+      )
+      assert.deepEqual(start.rows, [{ recorded: true }])
       await checkFunctionAccess(client)
       await checkDeclaredKeys(client)
       await checkDeclaredChecks(client)

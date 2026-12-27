@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query'
+import type { Query, QueryClient } from '@tanstack/react-query'
 import type { Dashboard } from '@crawlfoundry/contracts/audit'
 import { Signal, type Version } from '@crawlfoundry/contracts/access'
 import { api, RequestError } from './api.ts'
@@ -8,6 +8,12 @@ import { chosenLocale, loadLanguage } from './language.ts'
 type LiveState =
   | { phase: 'loading' | 'login' | 'error'; error?: unknown; generation: number }
   | { phase: 'ready'; data: Dashboard; generation: number; connected: boolean }
+
+const refused = (error: unknown, ...codes: RequestError['code'][]) =>
+  error instanceof RequestError && codes.includes(error.code)
+const outdated = ({ state }: Query) => state.isInvalidated
+const failed = ({ state }: Query) => state.status === 'error'
+const filled = ({ state }: Query) => state.data !== undefined
 
 function scopeKey(session: string, versions: Version[], orgAccess?: string) {
   return JSON.stringify([session, orgAccess, versions.map((v) => [v.workspaceId, v.accessRevision])])
@@ -31,6 +37,20 @@ const results = new Set<unknown>([
   'supplied-orders',
 ])
 
+// What the person may see and do. Modules and other settings of the installation are left out:
+// the server refuses whatever they turn off.
+const rights = ({ sites, directory }: Dashboard) => [
+  ...sites.map((s) => [s.organizationId, s.workspaceId].join()),
+  ...(directory?.organizations ?? []).map((o) =>
+    [o.organizationId, o.role, o.level, o.scope, o.billing].join(),
+  ),
+  ...(directory?.operator ? ['operator'] : []),
+]
+function narrowed(before: Dashboard, after: Dashboard) {
+  const kept = new Set(rights(after))
+  return rights(before).some((right) => !kept.has(right))
+}
+
 export function liveDashboard(queries: QueryClient) {
   let state: LiveState = { phase: 'loading', generation: 0 }
   let stream: EventSource | undefined
@@ -45,6 +65,9 @@ export function liveDashboard(queries: QueryClient) {
   let authorization: string | undefined
   let requiredOrgRevision: string | undefined
   let holds = 0
+  let owned = 0
+  let limit: number | undefined
+  const waiting: (() => void)[] = []
   // A rejected feature read first re-reads the session once; only the session
   // read itself or a repeated rejection shows the login.
   let recheckedAt = 0
@@ -75,6 +98,7 @@ export function liveDashboard(queries: QueryClient) {
     requiredOrgRevision = undefined
     latest.clear()
     queries.clear()
+    settle()
     emit({ phase, generation, error })
   }
   function confirm() {
@@ -94,6 +118,7 @@ export function liveDashboard(queries: QueryClient) {
       )
   }
   function fail(error: unknown, session = false) {
+    if (!session && standing() && refused(error, 'unauthorized', 'forbidden')) return renew()
     if (error instanceof RequestError && error.code === 'unauthorized') {
       if (!session && state.phase === 'ready' && Date.now() - recheckedAt > 15000) {
         recheckedAt = Date.now()
@@ -127,6 +152,56 @@ export function liveDashboard(queries: QueryClient) {
         schedule()
       }
     }
+  }
+  // A command of this page may change what its person may see. That ends the stream and every
+  // read under the old authorization, like a change by somebody else, but the page stays while
+  // the new one loads. Whatever was taken away leaves with it.
+  async function own<T>(send: () => Promise<T>) {
+    owned++
+    try {
+      return await send()
+    } finally {
+      if (active && state.phase === 'ready' && !document.hidden) await new Promise<void>(renew)
+      owned--
+    }
+  }
+  const standing = () => owned > 0 && state.phase === 'ready'
+  // Without an answer in time the page empties, as after a change by somebody else.
+  function renew(done?: () => void) {
+    if (done) waiting.push(done)
+    limit ??= window.setTimeout(restart, 5000)
+    refresh()
+  }
+  function settle() {
+    window.clearTimeout(limit)
+    limit = undefined
+    for (const done of waiting.splice(0)) done()
+  }
+  function hangUp() {
+    stream?.close()
+    stream = undefined
+  }
+  function adopt(before: Dashboard, data: Dashboard) {
+    // The stream of the old authorization would still report its end.
+    hangUp()
+    if (narrowed(before, data)) {
+      queries.clear()
+      generation++
+      emit({ phase: 'ready', generation, data, connected })
+      return
+    }
+    queries.invalidateQueries({ refetchType: 'none' }).catch(() => undefined)
+    emit({ phase: 'ready', generation, data, connected })
+    // By now the page asks for everything that carries the new authorization in its key. What it
+    // still shows from before is read again, and an answer that is refused takes its rows along.
+    // A part that only shows its error keeps it, a new attempt would empty the page around it.
+    window.setTimeout(() => {
+      queries.removeQueries({ type: 'inactive', predicate: outdated })
+      queries
+        .refetchQueries({ type: 'active', predicate: (q) => outdated(q) && (filled(q) || !failed(q)) })
+        .then(() => queries.resetQueries({ predicate: (q) => outdated(q) && filled(q) && failed(q) }))
+        .catch(() => undefined)
+    })
   }
   // Stop delayed reads before refreshing the dashboard. A module may
   // have been disabled without changing membership or session.
@@ -181,7 +256,9 @@ export function liveDashboard(queries: QueryClient) {
         if (!active || serial !== sequence || expected !== generation) return
         reading = false
         const signature = scopeKey(data.identity.session, data.sites, data.orgAccess)
-        if (authorization && signature !== authorization) {
+        const before = state.phase === 'ready' ? state.data : undefined
+        const changed = !!authorization && signature !== authorization
+        if (changed && !(standing() && before?.identity.session === data.identity.session)) {
           restart()
           return
         }
@@ -194,13 +271,17 @@ export function liveDashboard(queries: QueryClient) {
         authorization = signature
         for (const v of data.sites) latest.set(v.workspaceId, v.revision)
         confirm()
-        const before = state.phase === 'ready' ? state.data.sites : []
-        emit({ phase: 'ready', generation, data, connected })
-        follow(before, data.sites)
+        if (changed && before) adopt(before, data)
+        else emit({ phase: 'ready', generation, data, connected })
+        follow(before?.sites ?? [], data.sites)
         if (!stream) connect()
+        settle()
       })
       .catch((error: unknown) => {
-        if (serial === sequence && active) fail(error, true)
+        if (serial !== sequence || !active) return
+        // The own command went through while this read was on its way.
+        if (standing() && refused(error, 'conflict')) schedule()
+        else fail(error, true)
       })
   }
   function connect() {
@@ -232,12 +313,20 @@ export function liveDashboard(queries: QueryClient) {
       }
       const notice = eventData.data
       if (notice.type === 'revoked') {
+        if (standing()) {
+          hangUp()
+          return renew()
+        }
         clear('loading')
         refresh()
         return
       }
       const fingerprint = scopeKey(notice.session, notice.versions, notice.orgAccess)
       if (authorization && fingerprint !== authorization) {
+        if (standing()) {
+          hangUp()
+          return renew()
+        }
         restart()
         return
       }
@@ -332,6 +421,6 @@ export function liveDashboard(queries: QueryClient) {
       }
     }
   }
-  return { getSnapshot: () => state, subscribe, refresh, hold, restart, fail }
+  return { getSnapshot: () => state, subscribe, refresh, hold, own, restart, fail }
 }
 export type Feed = ReturnType<typeof liveDashboard>

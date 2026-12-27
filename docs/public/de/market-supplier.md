@@ -4,6 +4,10 @@ Rankings, Suchergebnisse, Keyword-Kennzahlen, Domainanalysen und Backlinks komme
 
 Kläre vorher, ob du die Ergebnisse für den Kunden speichern darfst. Vergleiche die [Preise deines Kontos](https://docs.dataforseo.com/v3/appendix/user_data/) mit dem ersten Angebot.
 
+## Wenn ein Abruf scheitert
+
+Lehnt der Anbieter den Zugang ab oder reicht das Guthaben nicht, kannst du als Betreiber den Anbieter aus der Meldung öffnen. Zeige auf den Link, um den Namen zu sehen. Auch nach einem Wechsel führt der Link zum Anbieter des Auftrags. Ihn sieht nur der angemeldete Betreiber der Installation, und nur bei Käufen über das eigene Konto.
+
 ## Keyword-Kennzahlen von SE Ranking in Cloud und Connect
 
 Verwende als Betreiber je Kanal ein eigenes Konto und einen eigenen Schlüssel. Lass die private Datei und die Vereinbarung auf deinem Server. Für Cloud brauchst du den Marktdienst der Cloud. Hinterlege für Connect im privaten Betreiberzugang `connect-relay` unter `seranking` die Felder `account` und `apiKey`. Setze das Monatslimit mit `limit-connect`. Kunden erhalten nur den bestätigten Tarif und die angefragten Werte.
@@ -26,7 +30,7 @@ Schließe den Verkauf vor einem Wechsel von Schlüssel, Konto oder Preis mit `cl
 Sieh zuerst nach gespeicherten Ständen und [lizenzierten Daten](market-library.md), denn jede Aktualisierung kostet den vollen Betrag, auch wenn sich nichts geändert hat. Ein Angebot reserviert kein Geld. Es zeigt Grundpreis, Stückpreis, Menge, Schätzung und Zahler und gilt höchstens fünf Minuten.
 
 - Der Betrag in Euro ist die Schätzung in US-Dollar zu deinem Wechselkurs, aufgerundet auf ganze Cent. Dein Konto zahlt den tatsächlichen Betrag. Der Anbieter kennt keine Preisobergrenze je Anfrage.
-- Zeilenzahlen sind Obergrenzen. Ranking-Keywords bestellen ab Werk 500 Zeilen, andere Listen 100, ein Verlauf zwölf Monate. Darüber hinaus wird nie automatisch nachgeladen.
+- Zeilenzahlen sind Obergrenzen. Ranking-Keywords bestellen ab Werk 500 Zeilen, andere Listen 100, der Domain-Verlauf 18 Monate und der Linkverlauf 12 Monate. Darüber hinaus wird nie automatisch nachgeladen.
 - Unmittelbar vor dem Versand prüft Crawl Foundry Preise und Guthaben des Kontos. Passt etwas nicht, stoppt der Auftrag, bevor er etwas kostet.
 - Das Tageslimit richtet sich nach dem UTC-Tag. Für Keyword-Aufträge gilt zusätzlich ein Limit über die letzten 24 Stunden. Ein neuer Auftrag kann deshalb gesperrt sein, obwohl der Tag noch Budget hat.
 - Ein Zeitplan läuft wöchentlich oder monatlich mit 2 bis 12 Läufen. Er braucht eine eigene Freigabe mit Höchstbetrag je Lauf und insgesamt. Du kannst ihn jederzeit pausieren oder beenden. Bereits gesendete Abrufe werden noch berechnet.

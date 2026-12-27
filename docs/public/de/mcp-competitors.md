@@ -32,6 +32,12 @@ Kennzahlen in `gaps` gehören zur gekauften Liste und ihrem Tag. Nennt `research
 
 Gekaufte Listen erreichen ein Programm nur, wenn die Vereinbarung mit dem Datenlieferanten es einschließt. Sonst antwortet es mit `not_shared`.
 
+Die Wettbewerbsanalyse vergleicht Platzierungen für den gewählten Markt, die Sprache, das Gerät und auf Wunsch den Standort. Im Duell zählen alle gemessenen Keywords. Am Diagramm siehst du, wie viele Punkte es zeigt. Bei unvollständigen Lückenberichten siehst du, wie viele Treffer gespeichert sind. Ausgeblendete Keywords, ignorierte Linkgeber und Keywords, für die deine Seite inzwischen gefunden wurde, entfallen.
+
+Im Vergleich siehst du standardmäßig bis zu 18 volle Monate für Domains und 12 für Links. Liefert der Anbieter weniger Daten oder hast du eine niedrigere Grenze gesetzt, siehst du entsprechend weniger Monate.
+
+Du kannst die Zahlen für deine Website nach 14 Tagen neu abrufen, für andere Domains nach 30 Tagen und für Links nach 7 Tagen. Monatswerte kannst du im Folgemonat erneuern. Im Kauffenster siehst du Alter und Preis. Wähle die Berichte aus und prüfe die eigene Vorschau. Erst wenn du den Höchstbetrag bestätigst, kaufst du die Berichte. Für denselben Bericht zahlst du am selben Tag nur einmal.
+
 ## REST-Pfade
 
 Alle Pfade stehen unter `/api/v1/sites/{siteId}`.

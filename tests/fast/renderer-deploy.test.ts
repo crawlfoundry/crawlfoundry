@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { installerManifest, Published } from '../../deploy/manifest.ts'
 import {
+  automaticRenderer,
   checkRendererImage,
+  defaultRenderer,
+  launchRenderer,
+  rendererCapacity,
+  rendererUpgrade,
   removeRenderer,
   rendererReady,
   rendererSelection,
@@ -13,10 +19,25 @@ const image = 'sha256:' + 'd'.repeat(64)
 const config = { Labels: { 'org.crawlfoundry.renderer': '1' } }
 const metadata = { Id: image, Os: 'linux', Architecture: 'amd64', Config: config }
 const local = JSON.stringify(metadata)
-const running = image + ' healthy none private true false 1000:1000'
+const running = image + ' healthy none private true false 1000:1000 unless-stopped'
 const container = 'e'.repeat(64)
 
-await test('renderer accepts only one explicit local image ID or disable', () => {
+await test('only amd64 adds the renderer to the previous installer manifest', () => {
+  const ref = (name: string) => 'registry.example/team/' + name + '@' + image
+  const previous = Published.parse({
+    platforms: ['linux/amd64', 'linux/arm64'],
+    images: Object.fromEntries(
+      ['app', 'worker', 'browser', 'postgres', 'valkey', 'caddy'].map((name) => [name, ref(name)]),
+    ),
+  })
+  const next = { ...previous, renderer: ref('renderer'), rendererSource: 'a'.repeat(64) }
+  assert.deepEqual(installerManifest('linux/amd64', previous), previous)
+  assert.deepEqual(installerManifest('linux/amd64', next), next)
+  assert.deepEqual(installerManifest('linux/arm64', next), previous)
+  assert.throws(() => installerManifest('linux/amd64', { ...next, renderer: 'registry/team:latest' }))
+})
+
+await test('renderer validates the local image ID and rejects combined choices', () => {
   assert.equal(rendererSelection({ home: 'install', image }), image)
   assert.equal(rendererSelection({ disable: true }), undefined)
   for (const invalid of [
@@ -43,6 +64,92 @@ await test('renderer accepts only one explicit local image ID or disable', () =>
     assert.throws(() => checkRendererImage(image, () => wrong))
 })
 
+await test('automatic rendering requires spare resources and a pinned release image', () => {
+  const linux = 'linux/amd64'
+  const gib = 1024 ** 3
+  assert.equal(rendererCapacity(linux, 4, 2, gib), undefined)
+  assert.equal(rendererCapacity('linux/arm64', 4, 0, gib), 'platform')
+  assert.equal(rendererCapacity('windows/amd64', 4, 0, gib), 'platform')
+  assert.equal(rendererCapacity(linux, 4, 2.1, gib), 'cpu')
+  assert.equal(rendererCapacity(linux, 2, 0, gib - 1), 'memory')
+  assert.equal(rendererCapacity(linux, NaN, 0, gib), 'cpu')
+  const steps: string[][] = []
+  for (const ref of [undefined, 'registry.example/renderer:latest', image]) {
+    const choice = defaultRenderer(ref, false, (args) => {
+      steps.push(args)
+      return ''
+    })
+    assert.deepEqual(choice, { rendererState: 'missing' })
+  }
+  assert.deepEqual(steps, [])
+})
+
+await test('updates keep an explicit renderer decision and reconsider automatic choices', () => {
+  assert.equal(rendererSelection({ enable: true }), 'auto')
+  assert.throws(() => rendererSelection({ enable: true, image }))
+  assert.equal(automaticRenderer(rendererUpgrade({})), true)
+  assert.deepEqual(rendererUpgrade({ renderer: image }), { rendererLocal: image })
+  assert.equal(automaticRenderer({ rendererLocal: image }), false)
+  const off = { rendererState: 'off' } as const
+  assert.deepEqual(rendererUpgrade(off), off)
+  assert.deepEqual(rendererUpgrade(off, true), off)
+  assert.deepEqual(rendererUpgrade({ renderer: image }, true), {})
+  const failed = { rendererLocal: image, rendererState: 'sandbox' } as const
+  assert.deepEqual(rendererUpgrade(failed), failed)
+  assert.deepEqual(rendererUpgrade(failed, true), {})
+  assert.deepEqual(rendererUpgrade({ rendererState: 'sandbox' }), {})
+  assert.equal(automaticRenderer(off), false)
+  assert.deepEqual(rendererUpgrade({ rendererState: 'auto', renderer: image }), {})
+  assert.deepEqual(rendererUpgrade({ rendererState: 'cpu' }), {})
+})
+
+await test('three failed launches stop the isolated service', () => {
+  const steps: string[] = []
+  const result = launchRenderer(
+    image,
+    ([step]) => {
+      steps.push(step!)
+      if (step === 'up') throw new Error('Sandbox unavailable')
+      return ''
+    },
+    () => local,
+  )
+  assert.equal(result, false)
+  assert.deepEqual(steps, ['up', 'stop', 'up', 'stop', 'up', 'stop'])
+})
+
+await test('automatic restarts and failed checks share the three-start limit', () => {
+  for (const [states, expected, stops] of [
+    [['restarting 3 starting'], false, 1],
+    [['running 3 healthy'], false, 1],
+    [['running 2 unhealthy'], false, 1],
+    [['exited 1 unhealthy', 'running 0 unhealthy'], false, 2],
+    [['running 2 healthy'], true, 0],
+  ] as const) {
+    const commands: string[][] = []
+    const answers: string[] = [...states]
+    const ready = launchRenderer(
+      image,
+      (args) => {
+        commands.push(args)
+        return args[0] === 'ps' ? container : ''
+      },
+      (args) => {
+        if (args[0] === 'image') return local
+        if (args[3]?.includes('.RestartCount')) return answers.shift() ?? ''
+        return running
+      },
+    )
+    assert.equal(ready, expected)
+    assert.equal(answers.length, 0)
+    assert.equal(commands.filter(([step]) => step === 'up').length, states.length)
+    assert.deepEqual(
+      commands.filter(([step]) => step === 'stop'),
+      Array.from({ length: stops }, () => ['stop', '--timeout', '45', 'renderer']),
+    )
+  }
+})
+
 await test('only an isolated healthy renderer enables the socket and disabling removes it', () => {
   const steps: string[][] = []
   const compose = (args: string[]) => {
@@ -52,16 +159,18 @@ await test('only an isolated healthy renderer enables the socket and disabling r
   const docker = (args: string[]) => {
     assert.equal(args[1], 'inspect')
     assert.equal(args.at(-1), args[0] === 'image' ? image : container)
+    if (args[3]?.includes('.RestartCount')) return 'running 0 healthy'
     return args[0] === 'image' ? local : running
   }
   assert.equal(startRenderer(image, compose, docker), true)
-  assert.deepEqual(steps[0], ['up', '-d', '--wait', '--wait-timeout', '120', '--no-deps', 'renderer'])
+  assert.deepEqual(steps[0], ['up', '-d', '--force-recreate', '--no-deps', 'renderer'])
   removeRenderer(compose)
   assert.deepEqual(steps.slice(-2), [
     ['stop', '--timeout', '45', 'renderer'],
     ['rm', '-f', 'renderer'],
   ])
   for (const mismatch of [
+    running.replace('unless-stopped', 'no'),
     running.replace('none', 'bridge'),
     running.replace('private', 'host'),
     running.replace('healthy', 'unhealthy'),
@@ -112,6 +221,7 @@ await test('only the worker receives read-only access to the private socket', as
   const [service = '', worker = '', app = ''] = overlay.split(/\n {2}(?:worker|app):\s*\n/)
   assert.doesNotMatch(overlay, /secrets:|ports:|networks:|bridge|docker\.sock|privileged:|cap_add:/)
   for (const required of [
+    'restart: unless-stopped',
     'pull_policy: never',
     'network_mode: none',
     'ipc: private',

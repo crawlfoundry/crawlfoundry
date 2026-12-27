@@ -5,14 +5,14 @@ Crawl Foundry reads clicks, impressions, search queries, pages, index and links 
 ## Before you start
 
 - Your website is verified in [Bing Webmaster Tools](https://www.bing.com/webmasters).
-- The operator has [set up Bing once](#for-operators). Otherwise the row shows **Not set up on this installation yet**.
+- The operator has [set up Bing once](#for-operators). Otherwise the window says **Bing is still locked** and names the address to send to the operator. The operator sets up the access in the same window and then goes on with the website.
 - You may manage the connections of the website.
 
 ## Connect
 
 1. Open the settings of the website, then **Connections**, and select **Connect Bing**.
 2. Select **Sign in at Bing** and sign in with the Microsoft account in which the website is verified.
-3. When you return, Crawl Foundry fetches the first values.
+3. When you return, the window says whether Bing knows your website in this account, and fetches the first values.
 
 Crawl Foundry asks for read access only. If you share the sign-in with the managers of the organization, they connect further websites of the same account without a new sign-in.
 
@@ -26,11 +26,11 @@ Afterwards new figures arrive once a day by themselves. **Fetch values** reads t
 
 - Each source has its own four figures and its own chart. Choose clicks, impressions, CTR or position in either of them, and both charts follow.
 - The table names clicks, change and position at Google and at Bing for each query and page. **Lead at Bing** counts how many places further ahead you stand at Bing.
-- **Ahead at Bing**, **Ahead at Google** and **Bing only** narrow the table. A row counts as ahead from more than one place of difference.
+- **Ahead at Bing**, **Ahead at Google** and **Not reported by Google** narrow the table. A row counts as ahead from more than one place of difference.
 - A click on a row opens the course at both sources beside each other.
 - Below the table stand the pages in the index, the links and the errors Bing met.
 
-Google counts by day, Bing names queries and pages by week. So Bing uses the whole weeks closest to the chosen period. The line at the end names both periods. Pairs of a query and its page, countries and devices come from Google only.
+Google counts by day, Bing names queries and pages by week. So Bing uses the whole weeks closest to the chosen period. The table footer shows whole weeks through the last reported day. Google does not report every query. Pairs of a query and its page, countries and devices come from Google only.
 
 If only Bing is connected, its figures stand alone. The export contains the figures of both sources in separate columns.
 
@@ -73,8 +73,8 @@ Every answer names `bing` as its source, `compare` names both. Periods count bac
 
 The access is free and covers all websites of the installation.
 
-1. Open [Bing Webmaster Tools](https://www.bing.com/webmasters), then **Settings → API Access → OAuth Client**. Read the terms of Microsoft there before you accept them.
-2. Create a client with the redirect address `https://YOUR-ADDRESS/api/v1/bing/callback`.
-3. Enter client ID and client secret under **Settings → Operator → Providers → Bing Webmaster Tools**.
+1. Under **Settings → Operator → Providers** choose **Set up** at Bing. The window opens the page **OAuth Client** at Bing. Read the terms of Microsoft there before you accept them.
+2. Enter the name and the return address the window offers to copy. It is `https://YOUR-ADDRESS/api/v1/bing/callback`.
+3. Copy the client ID and secret back into the window and sign in once yourself. That proves the access.
 
-Bing offers no free connection test for it. The first sign-in shows whether the client is right. If Bing refuses it later, you receive one mail a day. If you remove it, stored values stay readable and new requests end. Microsoft describes the flow in [OAuth for Bing Webmaster](https://learn.microsoft.com/en-us/bingwebmaster/oauth2).
+Before saving a new secret, Crawl Foundry asks Bing to check it against the client ID for free. A rejection, an unclear reply or an outage leaves the existing sign-in unchanged. If sign-in fails, follow the instructions shown when you return. The first successful sign-in confirms the saved version, even if the website is missing. Saving again resets this check. If Bing refuses it later, you receive one mail a day. If you remove it, stored values stay readable and new requests end. Microsoft describes the flow in [OAuth for Bing Webmaster](https://learn.microsoft.com/en-us/bingwebmaster/oauth2).

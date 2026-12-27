@@ -15,6 +15,17 @@
   width: 20px;
   height: 20px;
 }
+.va-mark.small {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 640;
+}
+.va-mark.small svg {
+  width: 16px;
+  height: 16px;
+}
 .va-mark.big {
   width: 46px;
   height: 46px;

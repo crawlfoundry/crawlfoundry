@@ -28,6 +28,79 @@
 .gp-filters > .sub {
   flex-basis: 100%;
 }
+/* What the list says as a whole, beside its pages. */
+.gp-list-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  min-height: 48px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.gp-list-foot > span {
+  padding: 8px 0 8px 16px;
+}
+.gp-list-foot > .pager {
+  flex: 1;
+  border-top: 0;
+}
+.gp-explained {
+  color: var(--sub);
+  text-decoration: underline dotted 1.5px;
+  text-underline-offset: 3px;
+}
+.gp-lost {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.gp-lost > b {
+  min-width: 3.4em;
+  color: var(--viz-bad-text);
+  font-weight: 600;
+  text-align: end;
+}
+.gp-lost > span {
+  flex: 1;
+  height: 6px;
+  max-width: 190px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--inset);
+}
+.gp-lost > span > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--viz-bad);
+}
+@container (min-width: 541px) {
+  .measure-table:not(.sb-both) tr :is(th, td).col-task:nth-child(5) {
+    display: table-cell;
+  }
+}
+@container (max-width: 540px) {
+  .measure-table :is(th, td):is(.col-lost, .col-place),
+  .measure-table th .btn.ghost {
+    overflow-wrap: normal;
+    white-space: normal;
+  }
+  .measure-table .col-lost,
+  .measure-table .col-lost .btn {
+    text-align: end;
+  }
+  .measure-table td.col-name:has(~ .col-lost) {
+    white-space: normal;
+  }
+  .gp-lost {
+    justify-content: end;
+  }
+  .gp-lost > span {
+    display: none;
+  }
+}
 .gp-pin {
   padding-top: 0;
 }

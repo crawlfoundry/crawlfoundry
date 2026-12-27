@@ -39,7 +39,7 @@ You need Node 24 and a model server of your own that accepts OpenAI-compatible c
 ### Prepare agent and key
 
 1. Place of work. Read `environment.revision` from `GET /api/v1/organizations/{org}/agents`. Send it with `PUT /api/v1/organizations/{org}/agent-environment` and `{"kind":"own_computer","revision":0}`, or `own_server` for a server. In the Action Center these are **Your computer** and **Your server**. The choice applies to all agents of the organization and voids earlier assignments.
-2. Agent. Create an agent with `POST /api/v1/organizations/{org}/agents`, or change an existing one with `PATCH …/agents/{agentId}`. Set the model to the exact ID your server uses.
+2. Agent. Create an agent with `POST /api/v1/organizations/{org}/agents`, or change an existing one with `PATCH …/agents/{agentId}`. For a fixed model, enter the exact ID your server uses. A strategist set to **Auto** uses the local model you configured for the client when the task has no model assigned. This also works on a schedule. Auto skips models listed as storing input.
 
    ```json
    {

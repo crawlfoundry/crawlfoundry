@@ -27,6 +27,7 @@ export function DataTable<T>({
   empty,
   detail,
   serverSort,
+  page,
   marked,
   pick,
   foot,
@@ -41,6 +42,7 @@ export function DataTable<T>({
   pick?: (row: T) => void
   // A first line that names groups of neighbouring columns.
   heads?: { id: string; title: ReactNode; span: number }[] | undefined
+  page?: { number: number; size: number }
   serverSort?: {
     column: string
     descending: boolean
@@ -94,6 +96,8 @@ export function DataTable<T>({
     ].join(' ')
   }
   if (!rows.length) return <>{empty}</>
+  const ordered = table.getRowModel().rows
+  const shown = page ? ordered.slice((page.number - 1) * page.size, page.number * page.size) : ordered
   return (
     <Table caption={caption}>
       <thead>
@@ -141,7 +145,7 @@ export function DataTable<T>({
         ))}
       </thead>
       <tbody>
-        {table.getRowModel().rows.map((row) => {
+        {shown.map((row) => {
           const extra = detail?.(row.original)
           return (
             <Fragment key={row.id}>

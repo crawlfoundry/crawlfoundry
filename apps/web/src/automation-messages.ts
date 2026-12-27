@@ -466,6 +466,10 @@ export const automationMessages = {
   autoReasonPermission: ['Ersteller hat keine Berechtigung mehr', 'Creator no longer has permission'],
   autoReasonPreviousRunning: ['Vorheriger Lauf war noch aktiv', 'Previous run was still active'],
   autoReasonPriceChanged: ['Preis hat sich geändert', 'Price changed'],
+  autoReasonPricesUnavailable: [
+    'Die Preise sind gerade nicht abrufbar. Dir wurde nichts berechnet. Beim nächsten Abruf versuchen wir es automatisch erneut.',
+    'Prices are unavailable right now. You were not charged. We’ll retry automatically at the next check.',
+  ],
   autoReasonNoQuote: ['Keine Keywords für einen Preis gefunden', 'No keywords to price'],
   autoReasonNotSupported: [
     'Für dieses Werkzeug noch nicht automatisch',

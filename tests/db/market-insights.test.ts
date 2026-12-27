@@ -3,10 +3,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { competitorInsightService } from '@crawlfoundry/core/competitor-insights'
+import { domainProfileService } from '@crawlfoundry/core/domain-profile'
+import { profileBodies, readGaps } from '@crawlfoundry/contracts/competitor-figures'
 import { domainInsightService } from '@crawlfoundry/core/domain-insights'
 import { linkInsightService } from '@crawlfoundry/core/link-insights'
 import { setup } from '../setup.ts'
-import { date, gap, keyword, ranked, save } from './market-lists-fixture.ts'
+import { date, gap, keyword, market, ranked, save } from './market-lists-fixture.ts'
 
 const domain = 'garten.example'
 const phrases = (rows: { phrase: string }[]) => rows.map((row) => row.phrase)
@@ -135,6 +137,15 @@ await test('competitor views, keyword gaps and link gaps', async (suite) => {
   await using t = await setup()
   const { a, owner, reader, other } = t.fixture
   const rivals = competitorInsightService(t.app)
+  const reports = async (group: 'keywords' | 'backlinks') => {
+    const modules = await domainProfileService(t.app).modules(owner, a, {
+      group,
+      domains: [domain],
+      market,
+      competitionGaps: true,
+    })
+    return profileBodies(modules.documents, domain, market)
+  }
   const links = linkInsightService(t.app)
 
   await suite.test('several competitors change together or not at all', async () => {
@@ -159,6 +170,7 @@ await test('competitor views, keyword gaps and link gaps', async (suite) => {
     gap('eins.example', [
       ['hortensie', 4, 900],
       ['dahlie', 9, 500],
+      ['rosen', 8, 400],
     ]),
   )
   await save(t, a, 'domainReport', 2, gap('zwei.example', [['hortensie', 2, 900]]))
@@ -172,6 +184,8 @@ await test('competitor views, keyword gaps and link gaps', async (suite) => {
   })
 
   await suite.test('gaps name the lists behind them and those nobody fetched', async () => {
+    const saved = readGaps(await reports('keywords'), 'gap').get('eins.example')!
+    assert.deepEqual(phrases(saved.report.rows), ['hortensie', 'dahlie'])
     const gaps = await rivals.keywordGaps(owner, a, {})
     assert.deepEqual(
       gaps.rows.map((row) => [row.phrase, row.rivals.length, row.volume, row.volumeDay, row.own]),
@@ -202,6 +216,8 @@ await test('competitor views, keyword gaps and link gaps', async (suite) => {
     const selection = { kind: 'phrases' as const, phrases: ['Dahlie'] }
     const hide = () => rivals.changeKeywordGaps(owner, a, { selection, action: { do: 'hide' } })
     assert.deepEqual([(await hide()).changed, (await hide()).known], [1, 1])
+    const filtered = readGaps(await reports('keywords'), 'gap').get('eins.example')!
+    assert.deepEqual(phrases(filtered.report.rows), ['hortensie'])
     assert.deepEqual(phrases((await rivals.keywordGaps(owner, a, {})).rows), ['hortensie'])
     assert.deepEqual(phrases((await rivals.keywordGaps(owner, a, { hidden: true })).rows), ['dahlie'])
     await assert.rejects(rivals.changeKeywordGaps(reader, a, { selection, action: { do: 'show' } }), {
@@ -242,6 +258,11 @@ await test('competitor views, keyword gaps and link gaps', async (suite) => {
     })
     assert.equal(marked.changed, 1)
     await links.mark(owner, a, { domains: ['spam.example'], flag: 'ignored' })
+    const saved = readGaps(await reports('backlinks'), 'linkGap').get('eins.example')!
+    assert.deepEqual(
+      saved.report.rows.map((r) => r.domain),
+      ['zeitung.example'],
+    )
     const gaps = await rivals.linkGaps(owner, a, {})
     assert.deepEqual(
       gaps.rows.map((row) => [row.domain, row.authority, row.spam, row.flag, row.note]),

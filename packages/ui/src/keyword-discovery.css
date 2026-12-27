@@ -43,6 +43,20 @@
 .suggest-list [role='option']:hover {
   background: var(--inset);
 }
+.suggest-list [role='option'][aria-checked='false'] > svg {
+  visibility: hidden;
+}
+.suggest-list [role='group'] {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.suggest-group {
+  padding: 10px 10px 4px;
+  color: var(--sub);
+  font-size: 12.5px;
+  font-weight: 560;
+}
 .suggest-note {
   padding: 4px 10px 6px;
   color: var(--sub);
@@ -309,7 +323,10 @@
   gap: 4px;
 }
 /* An active tag needs the room of the labels first. */
-@container (max-width: 88rem) {
+@container (max-width: 98rem) {
+  .kd-area .table-filters.compact :has(> .table-tags.inline) .btn.table-chip b {
+    display: none;
+  }
   .kd-area .table-filters.compact :has(> .table-tags.inline) :is(.table-filter-label, .table-place) {
     position: absolute;
     width: 1px;
@@ -319,7 +336,7 @@
     white-space: nowrap;
   }
 }
-@container (max-width: 78rem) {
+@container (max-width: 88rem) {
   .kd-area .table-filters.compact :is(.table-filter-label, .table-place) {
     position: absolute;
     width: 1px;
@@ -328,11 +345,11 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
+}
+@container (max-width: 78rem) {
   .kd-area .table-filters.compact .table-tags.inline {
     display: none;
   }
-}
-@container (max-width: 68rem) {
   .kd-area .table-filters.compact .table-quick .btn.table-chip b {
     display: none;
   }
@@ -402,6 +419,27 @@
   display: grid;
   min-width: 0;
   font-variant-numeric: tabular-nums;
+}
+.kd-own {
+  display: grid;
+  justify-items: end;
+  font-variant-numeric: tabular-nums;
+  & small {
+    color: var(--sub);
+  }
+  & .weak {
+    color: var(--viz-warn-text);
+  }
+}
+/* On a phone the own clicks fit beside the volume. */
+@container (max-width: 540px) {
+  .kd-table:has(.col-clicks) :is(th, td):not(:first-child) {
+    min-width: 0;
+    padding-inline: 5px;
+  }
+  .kd-table:has(.col-clicks) th:not([aria-sort]) .btn svg {
+    display: none;
+  }
 }
 .kd-open {
   display: inline-block;

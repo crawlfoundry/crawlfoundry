@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { build } from 'esbuild'
 import { AxeBuilder } from '@axe-core/playwright'
 import { TaskDetail } from '@crawlfoundry/contracts/agents'
+import { GithubSetup } from '@crawlfoundry/contracts/provider-settings'
 import {
   GithubAccounts,
   RepositoryAction,
@@ -130,6 +131,7 @@ await test('a person connects a project, approves once and sees when the change 
       'packages/ui/src/theme.css',
       'apps/web/src/agents.css',
       'apps/web/src/repository.css',
+      'apps/web/src/guide.css',
     ].map((path) => resolve(path)),
     bundle: true,
     write: false,
@@ -187,6 +189,21 @@ await test('a person connects a project, approves once and sees when the change 
             projects: [],
             links: [],
             ...shared,
+          }),
+        })
+      if (path === '/api/v1/operator/github/setup')
+        return route.fulfill({
+          json: GithubSetup.parse({
+            provider: 'github',
+            steps: [
+              {
+                id: 'app',
+                state: 'open',
+                reason: view.service === 'off' ? 'unavailable' : null,
+                checkedAt: null,
+                copy: [],
+              },
+            ],
           }),
         })
       if (path.endsWith('/repository/check'))
@@ -418,9 +435,53 @@ await test('a person connects a project, approves once and sees when the change 
     ])
     shared = { accounts: [{ ...account, state: 'all' }] }
     view = settings
+    // Shared as a whole, but nothing is listed yet: one sentence and one button.
+    await mounted({})
+    await open()
+    await button('Projekte laden').waitFor()
+    await says('Melde dich bei GitHub an, dann erscheinen hier alle Projekte, die du dort verwaltest.')
+    assert.equal(await dialog.getByRole('radio').count(), 0)
+    assert.equal(await dialog.getByRole('searchbox').count(), 0)
+    assert.equal(await button('Projekt fehlt').count(), 0)
+    await screens('pick-load')
+    // Right after a sign-in that brought nothing, the same button would only repeat it.
     await mounted({ github: 'choose' })
-    await dialog.getByText(/^Dieses Konto gibt alle Projekte frei/).waitFor()
+    await dialog.getByText(/^GitHub hat kein passendes Projekt bestätigt/).waitFor()
+    await button('Konto hinzufügen').waitFor()
+    assert.equal(await button('Projekte laden').count(), 0)
     assert.equal(await button('Verbinden').isDisabled(), true)
+    // Projects with the same name: the account named like the website decides.
+    shared = {
+      accounts: [
+        { ...account, state: 'all' },
+        { ...account, installationId: 6, account: 'agentur' },
+      ],
+      projects: [{ ...project, installationId: 6, repositoryId: 7, owner: 'agentur' }, project],
+    }
+    await mounted({ github: 'choose' })
+    await dialog.getByRole('group', { name: 'alpenrad' }).getByRole('radio', { checked: true }).waitFor()
+    shared = {
+      accounts: [{ ...account, state: 'all' }],
+      projects: [
+        { ...project, repositoryId: 3, repo: 'alpha', updatedAt: 10 },
+        { ...project, repositoryId: 4, repo: 'zulu', updatedAt: 20 },
+        { ...project, homepageHost: 'www.alpenrad.example' },
+      ],
+    }
+    await mounted({ github: 'choose' })
+    const list = dialog.locator('.gk-list')
+    await list.getByRole('radio', { name: 'website' }).waitFor()
+    assert.deepEqual(await list.locator('label').allTextContents(), ['website', 'zulu', 'alpha'])
+    assert.equal(await list.getByRole('radio', { name: 'website' }).isChecked(), true)
+    await dialog.getByRole('searchbox').fill('zulu')
+    assert.equal(await list.getByRole('radio').count(), 1)
+    await list.getByRole('radio', { name: 'zulu' }).check()
+    await button('Verbinden').click()
+    await says('GitHub für alpenrad.example')
+    assert.deepEqual(sent, [
+      { action: 'choose', installationId: 1, repositoryId: 4, access: 'pull_request', revision: 0 },
+    ])
+    view = settings
     shared = {}
     await mounted({ github: 'taken' })
     await says('Dieses GitHub-Konto ist schon mit einer anderen Organisation verbunden')
@@ -485,6 +546,19 @@ await test('a person connects a project, approves once and sees when the change 
     assert.deepEqual(sent, [
       { action: 'choose', installationId: 1, repositoryId: 2, access: 'merge', revision: 4 },
     ])
+    // Renamed at GitHub: still the chosen project, listed first, and saving takes the name over.
+    shared = {
+      accounts: [{ ...account, state: 'all' }],
+      projects: [
+        { ...project, repositoryId: 3, repo: 'shop', updatedAt: 20 },
+        { ...project, repo: 'neuer-name', updatedAt: 10 },
+      ],
+    }
+    await mounted({ github: 'choose' })
+    await dialog.getByRole('radio', { name: 'neuer-name' }).waitFor()
+    assert.deepEqual(await dialog.locator('.gk-list label').allTextContents(), ['neuer-name', 'shop'])
+    assert.equal(await dialog.getByRole('radio', { name: 'neuer-name' }).isChecked(), true)
+    assert.equal(await button('Speichern').isDisabled(), false)
     // The account is no longer usable. The person decides which project follows.
     shared = {
       accounts: [{ ...account, installationId: 5 }],
@@ -499,10 +573,11 @@ await test('a person connects a project, approves once and sees when the change 
     view = { ...settings, service: 'setup', canSetUp: true }
     await mounted({})
     await open()
-    await dialog.getByRole('button', { name: 'In einer Organisation' }).click()
-    assert.equal(await button('Weiter zu GitHub').isDisabled(), true)
-    await dialog.getByLabel('Name der Organisation bei GitHub').fill('alpenrad')
-    assert.equal(await button('Weiter zu GitHub').isDisabled(), false)
+    await says('App bei GitHub anlegen')
+    await dialog.getByRole('radio', { name: 'In einer Organisation' }).check()
+    assert.equal(await button('Bei GitHub anlegen').count(), 0)
+    await dialog.locator('input[name="guide-account"]').fill('alpenrad')
+    await button('Bei GitHub anlegen').waitFor()
     await screens('setup')
     // The service does not run yet. Only the operator sees the command for the server.
     view = { ...settings, service: 'off', canSetUp: true }
@@ -549,7 +624,7 @@ await test('a person connects a project, approves once and sees when the change 
     assert.equal(await dialog.getByText('GitHub muss neu eingerichtet werden').count(), 1)
     await screens('lost-setup')
     await button('Neu einrichten').click()
-    await says('GitHub einmalig einrichten')
+    await says('App bei GitHub anlegen')
     view = { ...settings, service: 'off', revision: 4, connection }
     await mounted({})
     await open()

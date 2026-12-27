@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import type { Window } from './analytics.ts'
-import type { ImpactMeasurement } from './agents.ts'
+import { impactDays, ImpactMeasurement } from './agents.ts'
 import type { AuditSummary } from './audit.ts'
-import { Report } from './documents.ts'
+import { Report, type ReportChart } from './documents.ts'
 import { belongsTo } from './market-snapshots.ts'
 import { VitalMetric, vitalReading, type Vitals } from './monitoring.ts'
 import {
@@ -57,7 +57,8 @@ export type ReportPart = {
   key: ReportPartKey
   period: Window
   section: ReportSection
-  // Daily clicks or visits for the chart.
+  // Keep the unit fixed across the chart.
+  viewsOnly?: boolean
   days?: { date: string; value: number | null }[]
   // A comparison was wanted, and the stored days before do not suffice for it.
   uncompared?: boolean
@@ -553,21 +554,109 @@ export function reportWork<T extends ReportWorkItem>(
   return rows
 }
 
-// Finished measurements of implemented tasks (ImpactMeasurement), dated by the day
-// their later window was complete. Interim values never enter a report.
-export type ReportImpactItem = Pick<ImpactMeasurement, 'state' | 'readAt' | 'before' | 'after'>
+export const ReportImpact = ImpactMeasurement.pick({
+  state: true,
+  readAt: true,
+  before: true,
+  after: true,
+}).extend({
+  number: z.int().positive().optional(),
+  liveAt: ImpactMeasurement.shape.liveAt.optional(),
+  dueAt: ImpactMeasurement.shape.dueAt.optional(),
+  days: ImpactMeasurement.shape.days.optional(),
+  reason: ImpactMeasurement.shape.reason.optional(),
+})
+export type ReportImpactItem = z.infer<typeof ReportImpact>
+// done: the day the change went live. due: the day its result is final, while that lies ahead.
+type ImpactRow = { date: string; number?: number; done?: string } & (
+  | { before: { clicks: number }; after: { clicks: number }; change: number; reason: null }
+  | { reason: 'measuring' | 'missing_days' | 'no_pages'; due?: string }
+)
+
 // A result belongs to the day it became final, so one that arrives late is still reported once.
 export function reportImpact(
   site: Pick<ReportWorkSite, 'modules'>,
   measurements: readonly ReportImpactItem[],
   includes: (date: string) => boolean,
+  now = Date.now(),
 ) {
   if (!site.modules?.includes('googleSearch')) return []
-  return measurements.flatMap(({ state, readAt, before, after }) =>
-    state === 'done' && readAt && before && after && includes(day(readAt))
-      ? [{ date: day(readAt), change: after.clicks - before.clicks }]
-      : [],
+  const rows: ImpactRow[] = []
+  for (const { state, readAt, liveAt, dueAt, number, days, reason, before, after } of measurements) {
+    const at = state === 'done' ? readAt : liveAt
+    if (state === 'ended' || !at || !includes(day(at))) continue
+    const base = { date: day(at), ...(number && { number }), ...(liveAt && { done: day(liveAt) }) }
+    // Older snapshots only contained done rows. The database requires both windows for done.
+    const complete = !days || (days.before === impactDays && days.after === impactDays)
+    if (state === 'done' && complete && before && after) {
+      rows.push({
+        ...base,
+        before: { clicks: before.clicks },
+        after: { clicks: after.clicks },
+        change: after.clicks - before.clicks,
+        reason: null,
+      })
+    } else
+      rows.push({
+        ...base,
+        reason: reason ?? (state === 'measuring' ? 'measuring' : 'missing_days'),
+        ...(state === 'measuring' && dueAt && dueAt > now && { due: day(dueAt) }),
+      })
+  }
+  return rows
+}
+
+// A chart holds at most as many.
+const impactRows = 24
+// Each task keeps its own two figures. Two tasks may share a page, so nothing is added up.
+// The chart holds the same rows as numbers, the document draws them into the table.
+function impactLists(all: ImpactRow[], language: ReportLanguage) {
+  const t = reportText(language)
+  const missing = {
+    measuring: 'rpImpactPending',
+    no_pages: 'rpImpactNoPage',
+    missing_days: 'rpImpactIncomplete',
+  } as const
+  const date = (value: string) =>
+    new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeZone: 'UTC' }).format(Date.parse(value))
+  const count = (value: number) => value.toLocaleString(language)
+  const rows = all.slice(0, impactRows)
+  const names = rows.map(({ number, done, date: reported }) =>
+    !number
+      ? date(done ?? reported)
+      : done
+        ? t('rpImpactName', { number, date: date(done) })
+        : '#' + number,
   )
+  const table = {
+    columns: [
+      ...[t('rpImpactTask'), t('rpImpactBefore'), t('rpImpactAfter')],
+      ...[t('rpImpactChange'), t('rpImpactNote')],
+    ],
+    numeric: [1, 2, 3],
+    rows: rows.map((row, i) => {
+      const task = names[i] ?? ''
+      if (row.reason)
+        return [
+          ...[task, '–', '–', '–'],
+          row.due ? t('rpImpactFrom', { date: date(row.due) }) : t(missing[row.reason]),
+        ]
+      const change = row.change.toLocaleString(language, { signDisplay: 'exceptZero' })
+      return [task, count(row.before.clicks), count(row.after.clicks), change, '–']
+    }),
+    ...(all.length > impactRows && { total: all.length }),
+  }
+  const values = (side: 'before' | 'after') =>
+    rows.map((row) => (row.reason === null ? row[side].clicks : null))
+  const chart: ReportChart = {
+    kind: 'bars',
+    labels: names,
+    series: [
+      { name: t('rpImpactBefore'), values: values('before') },
+      { name: t('rpImpactAfter'), values: values('after') },
+    ],
+  }
+  return { table, chart }
 }
 
 export function workPart(
@@ -615,17 +704,19 @@ export function workPart(
       })
   }
   // Tasks are counted, not clicks: two tasks may share a page.
-  if (impact.length)
+  const measured = impact.filter((item) => item.reason === null)
+  if (measured.length)
     metrics.push(
-      { label: t('rpImpact'), value: count(impact.length) },
-      { label: t('rpImpactMore'), value: count(impact.filter((item) => item.change > 0).length) },
-      { label: t('rpImpactFewer'), value: count(impact.filter((item) => item.change < 0).length) },
+      { label: t('rpImpact'), value: count(measured.length) },
+      { label: t('rpImpactMore'), value: count(measured.filter((item) => item.change > 0).length) },
+      { label: t('rpImpactFewer'), value: count(measured.filter((item) => item.change < 0).length) },
     )
   return {
     key: 'work',
     period: { from, to },
     section: {
       part: 'work',
+      ...(impact.length > 0 && impactLists(impact, language)),
       heading: t('rpWork'),
       source: t('rpSourceWork'),
       date: to,

@@ -260,6 +260,7 @@ export function openConnection(
   actor: Principal,
   wanted?: string,
 ): Promise<OpenConnection | undefined> {
+  if (actor.kind === 'own_agent') return Promise.reject(new Fault('forbidden'))
   return db.read(actor, async (tx) => {
     const name = wanted === undefined ? undefined : nameOf(wanted)
     const known = name && name.length <= 253 && !name.includes('\0') ? name : undefined

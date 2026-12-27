@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { Client } from 'pg'
 import { SearchWorkPackage } from '@crawlfoundry/contracts/evidence'
 import { googleFixture } from '../google.ts'
+import { googled } from './guide.ts'
 import { product } from './product.ts'
 import { checkReportEvidence } from './report-evidence.ts'
 
@@ -12,10 +13,7 @@ await test('a Search Console loss enters the plan without an audit, requires app
   const { page, site, click, accept, dialog, visible, screens } = p
   const root = site.origin + '/#/action?site=' + site.fixture.a
   await page.goto(site.origin + '/#/uebersicht?tab=google&site=' + site.fixture.a)
-  await click('Search Console verbinden')
-  await accept('Mit Google anmelden')
-  await accept('Verbinden')
-  await dialog.waitFor({ state: 'hidden' })
+  await googled(page)
   await visible('rosen pflegen')
   const pg = new Client({ connectionString: site.urls.migrate })
   await pg.connect()
@@ -57,6 +55,7 @@ await test('a Search Console loss enters the plan without an audit, requires app
   await card.getByText(url).waitFor()
   assert.equal(await page.getByText('Behoben', { exact: true }).count(), 0)
   await card.locator('.ac-open').click()
+  await click('Aufgabe öffnen')
   await visible('Nachprüfung steht aus')
   // The measurement is approved once on the task page, with its target and price.
   const commands: string[] = []

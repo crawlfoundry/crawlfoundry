@@ -1,7 +1,8 @@
 import { useId, useState } from 'react'
-import { FillBar, Table, type ChartSource } from '@crawlfoundry/ui'
+import { FillBar, Share, Table, type ChartSource } from '@crawlfoundry/ui'
 import type { ReportChart, ReportTable } from '@crawlfoundry/contracts/documents'
 import { formatDay } from './analytics-labels.ts'
+import { reportText } from '@crawlfoundry/contracts/shared-reports'
 import type { Locale } from './messages.ts'
 
 const day = /^\d{4}-\d{2}-\d{2}$/
@@ -54,13 +55,16 @@ export function ReportChartView({
       </figure>
     )
   }
-  const line = values
-    .map((v, i) => (v === null ? null : point(v, i).join(',')))
-    .filter(Boolean)
-    .join(' ')
-  const first = values.findIndex((v) => v !== null)
-  const last = values.length - 1 - [...values].reverse().findIndex((v) => v !== null)
-  const area = line && `${first * step},${height} ${line} ${last * step},${height}`
+  const segments: { first: number; last: number; points: string[] }[] = []
+  values.forEach((v, i) => {
+    if (v === null) return
+    const segment = segments.at(-1)
+    const xy = point(v, i).join(',')
+    if (segment && segment.last === i - 1) {
+      segment.last = i
+      segment.points.push(xy)
+    } else segments.push({ first: i, last: i, points: [xy] })
+  })
   return (
     <figure className="rp-chart" aria-label={title} data-viz={source}>
       <figcaption>
@@ -86,8 +90,28 @@ export function ReportChartView({
               <stop className="rp-chart-stop" offset="1" stopOpacity={0} />
             </linearGradient>
           </defs>
-          {area && <polygon points={area} fill={'url(#' + fill + ')'} />}
-          <polyline className="rp-chart-line" points={line} fill="none" />
+          {segments.map(({ first, last, points }) => {
+            const line = points.join(' ')
+            if (first === last)
+              return (
+                <circle
+                  key={first}
+                  className="rp-chart-dot"
+                  cx={first * step}
+                  cy={point(values[first]!, first)[1]}
+                  r={4}
+                />
+              )
+            return (
+              <g key={first}>
+                <polygon
+                  points={[first * step + ',' + height, line, last * step + ',' + height].join(' ')}
+                  fill={'url(#' + fill + ')'}
+                />
+                <polyline className="rp-chart-line" points={line} fill="none" />
+              </g>
+            )
+          })}
           {values.map((v, i) =>
             v === null ? null : (
               <rect
@@ -225,31 +249,132 @@ function Cell({ text }: { text: string }) {
   )
 }
 
-export function ReportTableView({ table, caption }: { table: ReportTable; caption: string }) {
+// A chart of two series holds the figures of the table before and after, row by row.
+export const comparesRows = (chart: ReportChart, table: ReportTable) =>
+  chart.kind === 'bars' &&
+  chart.series.length === 2 &&
+  chart.labels.length === table.rows.length &&
+  table.columns.length === 5
+
+// Every row shows its two figures as bars. Without them it says why.
+function ComparedRows({
+  table,
+  chart,
+  language,
+}: {
+  table: ReportTable
+  chart: ReportChart
+  language: Locale
+}) {
+  const [name, before, after, change] = table.columns
+  const [first, second] = chart.series
+  const highest = Math.max(1, ...chart.series.flatMap(({ values }) => values.map((v) => v ?? 0)))
+  const bar = (label: string | undefined, value: number, now?: boolean) => (
+    <span className={now ? 'now' : undefined}>
+      <span className="sr">{label}</span>
+      <Share className="rp-bar" value={(value / highest) * 100} />
+      <b>{value.toLocaleString(language)}</b>
+    </span>
+  )
+  return (
+    <>
+      <thead>
+        <tr>
+          <th scope="col">{name}</th>
+          <th scope="col" className="rp-pair-key">
+            <span>
+              <i aria-hidden="true" />
+              {before}
+            </span>
+            <span className="now">
+              <i aria-hidden="true" />
+              {after}
+            </span>
+          </th>
+          <th scope="col" className="num">
+            {change}
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {table.rows.map((row, i) => {
+          const a = first?.values[i] ?? null
+          const b = second?.values[i] ?? null
+          return (
+            <tr key={i}>
+              <td>
+                <bdi>{row[0]}</bdi>
+              </td>
+              <td>
+                {a === null || b === null ? (
+                  <span className="sub">{row[4]}</span>
+                ) : (
+                  <span className="rp-pair">
+                    {bar(before, a)}
+                    {bar(after, b, true)}
+                  </span>
+                )}
+              </td>
+              <td className="num">
+                <Cell text={row[3] ?? '–'} />
+              </td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </>
+  )
+}
+
+function PlainRows({ table }: { table: ReportTable }) {
+  return (
+    <>
+      <thead>
+        <tr>
+          {table.columns.map((c, i) => (
+            <th key={i} scope="col" className={table.numeric.includes(i) ? 'num' : undefined}>
+              {c}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {table.rows.map((row, r) => (
+          <tr key={r}>
+            {row.map((cell, i) => (
+              <td key={i} className={table.numeric.includes(i) ? 'num' : undefined}>
+                {table.numeric.includes(i) ? <Cell text={cell} /> : <bdi>{cell}</bdi>}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </>
+  )
+}
+
+export function ReportTableView({
+  table,
+  chart,
+  caption,
+  language,
+}: {
+  table: ReportTable
+  // Its figures stand in the rows (comparesRows).
+  chart?: ReportChart | undefined
+  caption: string
+  language: Locale
+}) {
   return (
     <div className="rp-table">
       <Table caption={caption}>
-        <thead>
-          <tr>
-            {table.columns.map((c, i) => (
-              <th key={i} scope="col" className={table.numeric.includes(i) ? 'num' : undefined}>
-                {c}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {table.rows.map((row, r) => (
-            <tr key={r}>
-              {row.map((cell, i) => (
-                <td key={i} className={table.numeric.includes(i) ? 'num' : undefined}>
-                  {table.numeric.includes(i) ? <Cell text={cell} /> : <bdi>{cell}</bdi>}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
+        {chart ? <ComparedRows {...{ table, chart, language }} /> : <PlainRows table={table} />}
       </Table>
+      {table.total && table.total > table.rows.length && (
+        <small>
+          {reportText(language)('rsTableCount', { shown: table.rows.length, total: table.total })}
+        </small>
+      )}
     </div>
   )
 }

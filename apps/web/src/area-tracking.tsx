@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ActionMenu, Button, Dialog, Loading, Notice, PageHeader, PagePeriod } from '@crawlfoundry/ui'
 import {
   areaMaxKeywords,
-  localOverviewRows,
+  type LocalOverview,
   type AreaRunNow,
   type LocalOverviewPlace,
   type LocalOverviewRow,
@@ -26,7 +26,8 @@ import { liveReadings, placeCode, type Device } from './area-view.ts'
 import { LocalWindow, type LocalWindowProps, type WindowStep } from './area-window.tsx'
 import { BusinessProfiles } from './business-profiles.tsx'
 import { usePage, type Search } from './context.ts'
-import { Pages, RemoveDocument } from './documents.tsx'
+import { collectPages } from './collect-pages.ts'
+import { RemoveDocument } from './documents.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
 import { useMarketExport } from './market-export.tsx'
@@ -49,23 +50,25 @@ type Open =
 const deviceOf = ({ device }: Search): Device | undefined =>
   device === 'mobile' || device === 'desktop' ? device : undefined
 
-type Ask = { place?: string | undefined; document?: string | undefined; page?: number }
+type Ask = { place?: string | undefined; document?: string | undefined }
 // All places with the keywords of one of them. Looks again while a measurement is due or running.
-function useOverview(surface: LocalSurface, { place, document, page = 1 }: Ask) {
+function useOverview(surface: LocalSurface, { place, document }: Ask) {
   const { client, search } = usePage()
   const device = deviceOf(search)
   return useSiteQuery(
-    ['documents', { part: 'local-overview:' + surface, place, document, device, page }],
-    (signal) =>
-      client.localOverview(
-        {
-          ...{ surface, page },
-          ...(place && { place }),
-          ...(document && { document }),
-          ...(device && { device }),
+    ['documents', { part: 'local-overview:' + surface, place, document, device }],
+    async (signal) => {
+      let overview: LocalOverview | undefined
+      const items = await collectPages<LocalOverviewRow>(
+        async (page) => {
+          const part = await client.localOverview({ surface, page, place, document, device }, signal)
+          if (page === 1) overview = part
+          return { total: part.rows.total, rows: part.rows.items, stamp: part.chosen ?? '' }
         },
-        signal,
-      ),
+        (row) => row.id ?? row.phrase,
+      )
+      return { ...overview!, rows: { total: items.length, items } }
+    },
     true,
     ({ places }) =>
       places.some(({ schedule }) => schedule && (!!schedule.running || startsNow(schedule))),
@@ -81,10 +84,7 @@ function useOpened(surface: LocalSurface) {
   const [owners, own] = useState<Record<string, string>>({})
   const { areaDoc } = search
   const place = search.arPlace ?? (areaDoc && owners[areaDoc])
-  const [sheet, turn] = useState<{ place: string | undefined; page: number }>()
-  const page = sheet && sheet.place === place && !areaDoc ? sheet.page : 1
-
-  const query = useOverview(surface, { place, document: place ? undefined : areaDoc, page })
+  const query = useOverview(surface, { place, document: place ? undefined : areaDoc })
   const { data } = query
   const current = data?.places.find(({ key }) => key === data.chosen)
   const rows = data?.rows.items ?? []
@@ -132,7 +132,6 @@ function useOpened(surface: LocalSurface) {
       kept.current = undefined
       move({ arPlace: current ? placeCode(current.key) : place })
     },
-    sheet: { page, turn: (next: number) => turn({ place, page: next }) },
   }
 }
 type Opened = ReturnType<typeof useOpened>
@@ -238,7 +237,7 @@ function Content({
   act: ReturnType<typeof usePlaceActions>['act']
 }) {
   const { t, search } = usePage()
-  const { surface, areaDoc, query, record, current, rows, doc, shown, sheet, inside } = opened
+  const { surface, areaDoc, query, record, current, rows, doc, shown, inside } = opened
   const { move, choose, openRow, openDocument, back } = opened
   const { data } = query
   const lost = areaDoc !== undefined && record.data === null
@@ -299,9 +298,6 @@ function Content({
         device={(device) => move({ arPlace: search.arPlace, device })}
         add={() => edit(current, 'words')}
       />
-      {data.rows.total > localOverviewRows && (
-        <Pages page={sheet.page} total={data.rows.total} limit={localOverviewRows} change={sheet.turn} />
-      )}
     </>
   )
 }
@@ -363,22 +359,23 @@ function useFinished(
   tell: (cost: string | null) => void,
 ) {
   const { t, locale } = usePage()
-  const watched = useRef<{ id: string; before: string }>(undefined)
-  const id = run?.open ? run.scheduleId : undefined
-  const last = ended ? [ended.scheduleId, ended.at, ended.state].join() : ''
-  const done = useRef<() => void>(undefined)
-  done.current =
-    ended?.state === 'ready' || ended?.state === 'partial'
-      ? () => tell(runFacts(ended, t, locale).cost ?? null)
-      : undefined
+  const watched = useRef<{ id: string; at: number | null; before: string }>(undefined)
   useEffect(() => {
-    if (id) watched.current = { id, before: last }
-    // The report of the run that was open arrives a moment after its end.
-    else if (watched.current && last !== watched.current.before && last.startsWith(watched.current.id)) {
-      watched.current = undefined
-      done.current?.()
+    // The report can arrive before the grid stops showing the same run as open.
+    const last = ended ? [ended.scheduleId, ended.at, ended.state].join() : ''
+    const active = watched.current
+    if (run?.open) {
+      if (active?.id !== run.scheduleId || active.at !== run.at)
+        watched.current = { id: run.scheduleId, at: run.at, before: last }
+      return
     }
-  }, [id, last])
+    if (!active || !ended || active.id !== ended.scheduleId) return
+    // Only a waiting run has no acceptance time yet.
+    if (active.at === null ? active.before === last : active.at !== ended.at) return
+    watched.current = undefined
+    if (ended.state === 'ready' || ended.state === 'partial')
+      tell(runFacts(ended, t, locale).cost ?? null)
+  }, [run, ended, tell, t, locale])
 }
 
 // Without the service nothing that is due will start.

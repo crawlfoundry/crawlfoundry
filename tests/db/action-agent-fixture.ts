@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { buildCatalog, type CatalogData } from '@crawlfoundry/core/agent-model-catalog-source'
 import {
+  agentModels,
+  type Database,
   type agents,
   bind,
   listScopes,
@@ -10,6 +14,15 @@ import {
 import { PackageId, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import { AgentId, AgentRunId, type ConfigureAgent } from '@crawlfoundry/contracts/agents'
 import { type TestSystem } from '../setup.ts'
+
+export async function installAgentCatalog(db: Database) {
+  const file = new URL('../fast/agent-model-catalog-fixture.json', import.meta.url)
+  const data = JSON.parse(readFileSync(file, 'utf8')) as CatalogData
+  const { catalog } = buildCatalog(data, [], null, Date.now())!
+  if (!(await db.entry((tx) => agentModels.save(tx, catalog, null))))
+    throw new Error('Expected an empty catalog')
+  return catalog
+}
 
 export const day = 86_400_000
 const digest = 'a'.repeat(64)

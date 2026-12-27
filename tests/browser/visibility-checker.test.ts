@@ -99,3 +99,105 @@ await test('checker pages through saved explorer results without ordering or fal
     )
   })
 })
+await test('answers without sources remain readable and unknown destinations are separate', async () => {
+  await withComponent(
+    `
+    import {createRoot} from 'react-dom/client'
+    import {PageContext} from './context.ts'
+    import {AiCheckerResult} from './ai-checker-result.tsx'
+    import {PromptResult} from './prompt-result.tsx'
+    const row={question:'Which shop?',engine:'google',answer:'Foundry shop',sources:[],months:[],volume:null}
+    const sources=['https://a.example','https://a.example/'].map(url=>({url,domain:'a.example'}))
+    const none={engine:'gemini',answer:null,failed:true,names:[],sources:[],searches:[]}
+    createRoot(document.body).render(<PageContext.Provider value={{locale:'en',t:key=>key}}>
+      <section id="noSources"><AiCheckerResult domain="a.example" report={{rows:[row]}}/></section>
+      <section id="some"><AiCheckerResult domain="a.example" report={{rows:[row,{...row,sources}]}}/></section>
+      <section id="noReplies"><PromptResult domain="a.example" brand="Foundry" answers={[none]}/></section>
+    </PageContext.Provider>)`,
+    async (page, mount) => {
+      await mount()
+      const empty = page.locator('#noSources')
+      await empty.getByText('tcNoSources').waitFor()
+      await empty.locator('summary').click()
+      await empty.getByText('Foundry shop').waitFor()
+      const mixed = page.locator('#some')
+      await mixed.getByText('tcWithoutSources').waitFor()
+      await mixed.getByText('tcUnknownPage').first().waitFor()
+      await mixed.getByText('/', { exact: true }).first().waitFor()
+      await mixed.getByText('tcRankCount').waitFor()
+      const lead = await page.locator('#noReplies .tl-lead').innerText()
+      assert.match(lead, /tpUnanswered/)
+      assert.doesNotMatch(lead, /tpNobody|tpOwnNone/)
+    },
+  )
+})
+
+await test('related Google questions stay out of searches and failed queries offer retry', async () => {
+  await withComponent(
+    `
+    import {createRoot} from 'react-dom/client'
+    import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
+    import {PageContext} from './context.ts'
+    import {Searched} from './visibility-overview.tsx'
+    const sample=(id)=>{
+      const client={
+        measuredQuestions:async()=>{
+          if(id==='questions') throw new Error('failed')
+          if(id==='loading') return new Promise(()=>{})
+          return {workspaceId:id,rows:[{cells:['google_ai_mode','google_ai_overview','gemini'].map(id=>({answer:{id}}))}]}
+        },
+        answerDetail:async provider=>{
+          if(id==='answers') throw new Error('failed')
+          return {workspaceId:id,provider,record:{body:{followUps:[provider]}}}
+        }
+      }
+      return <section id={id} key={id}><PageContext.Provider value={{site:{workspaceId:id},client,locale:'en',t:key=>key}}>
+        <Searched/>
+      </PageContext.Provider></section>
+    }
+    createRoot(document.body).render(<QueryClientProvider client={new QueryClient()}>
+      {['questions','loading','answers','ready'].map(sample)}
+    </QueryClientProvider>)`,
+    async (page, mount) => {
+      await mount()
+      await page.locator('#ready').getByText('gemini').waitFor()
+      assert.equal(await page.locator('#ready li').count(), 1)
+      for (const id of ['questions', 'answers']) {
+        const area = page.locator('#' + id)
+        await area.getByRole('alert').waitFor()
+        await area.getByRole('button').waitFor()
+      }
+      assert.equal(await page.getByText('kvNoSearches').count(), 0)
+    },
+  )
+})
+
+await test('read-only sources are unrated and the trend explains changes', async () => {
+  await withComponent(
+    `
+    import {createRoot} from 'react-dom/client'
+    import {PageContext} from './context.ts'
+    import {BrandCourse} from './visibility-course.tsx'
+    import {Linked} from './visibility-sources.tsx'
+    const row={answers:1,percent:50,change:null}
+    const data={answers:2,groups:{own:row,other:row},points:[],comparison:{state:'none'}}
+    const brands=[{domain:'a.example',name:'Shop',own:true,mentionedPercent:50}]
+    const points=['old','new'].map((model,i)=>({at:Date.UTC(2026,1,1+i),brands,
+      questionsChanged:!!i,assistantsChanged:!!i,assistants:[{model,provider:'openai',origin:'api'}]}))
+    createRoot(document.body).render(<PageContext.Provider value={{site:{domain:'a.example'},locale:'en',t:key=>key}}>
+      <Linked data={data} rivals={false} read/>
+      <BrandCourse names={brands} title="Trend" brands={brands} points={points}/>
+    </PageContext.Provider>)`,
+    async (page, mount) => {
+      await mount()
+      await page.locator('.kv-verdict').getByText('kvReadNote').waitFor()
+      assert.equal(await page.locator('.kv-named .kv-good').count(), 0)
+      await page.locator('svg .monitor-event').waitFor()
+      const cursor = page.getByRole('slider')
+      await cursor.press('End')
+      const note = await cursor.getAttribute('aria-valuetext')
+      for (const key of ['kvQuestionsChanged', 'kvAssistantsChanged', 'kvModelChanged'])
+        assert.ok(note?.includes(key))
+    },
+  )
+})

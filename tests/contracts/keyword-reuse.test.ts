@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Detail, Library, MutationResult } from '@crawlfoundry/contracts/keywords'
 import { KeywordOrder, type KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
-import { keyword, keywordOrderService } from '@crawlfoundry/core'
+import { keyword, keywordBatches, keywordOrderService, keywordRefresh } from '@crawlfoundry/core'
 import { processKeywordOrder } from '@crawlfoundry/core/worker'
 import type { Transport } from '@crawlfoundry/core/providers'
 import { ok } from '../features.ts'
@@ -22,7 +22,8 @@ await test('a complete metric is readable on a later device in the same private 
   const q = await offer(mobile)
   assert.equal((await order(q)).status, 202)
   const worker = await t.worker()
-  const simulate: Transport = (request) => Promise.resolve(metrics(request))
+  const at = clock(-45 * 86_400_000)
+  const simulate: Transport = (request) => Promise.resolve(metrics(request, { at }))
   assert.equal(await processKeywordOrder(worker, message(q), { rates, simulate }), 'completed')
   const desktop = await add(['SONNENBLUMEN'], 'desktop')
   const reuse = await offer(desktop)
@@ -33,11 +34,26 @@ await test('a complete metric is readable on a later device in the same private 
   const detail = Detail.parse(await ok(await user.call('keywords/' + target.id)))
   assert.equal(detail.entry.metrics?.value.volume, 40)
   assert.equal(detail.metricsHistory[0]?.observedAt, reuse.items[0]?.measuredAt)
+  assert.equal(reuse.items[0]?.measuredAt, Date.parse(at))
+  assert.ok(reuse.items[0]?.fetchedAt && reuse.items[0].fetchedAt >= q.createdAt)
   assert.equal(detail.entry.version, 0)
   await expectProblem(await order(reuse), 409)
   assert.ok((await offer(desktop, { fresh: true })).maximumCents > 0)
   assert.ok((await offer(desktop, { kind: 'serp', depth: 10 })).maximumCents > 0)
   const { owner, a, b } = site.fixture
+  const orders = keywordOrderService(site.db, rates)
+  const batches = keywordBatches(orders)
+  const refresh = await keywordRefresh(orders, batches).preview(owner, a, {
+    filter: { text: 'sonnenblumen' },
+  })
+  assert.deepEqual([refresh.total, refresh.due, refresh.batch], [2, 0, null])
+  const batch = await batches.quote(owner, a, {
+    kind: 'metrics',
+    depth: null,
+    fresh: false,
+    selection: { kind: 'ids', ids: [target.id] },
+  })
+  assert.deepEqual([batch.reused, batch.maximumCents, batch.quotes], [1, 0, []])
   const search = { page: 1, order: 'volume', desc: true, device: 'desktop' }
   const result = Library.parse(await ok(await user.call('keywords/search', search)))
   assert.equal(result.withMetrics, 1)

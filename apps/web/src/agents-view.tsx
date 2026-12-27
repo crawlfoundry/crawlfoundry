@@ -8,7 +8,8 @@ import {
 } from '@crawlfoundry/contracts/agents'
 import type { PackageId } from '@crawlfoundry/contracts/access'
 import type { AgentModelsView } from '@crawlfoundry/contracts/agent-model-catalog'
-import { AgentModelSelect, ModelsNeeded, resolveModel } from './agent-models.tsx'
+import type { AgentStart } from '@crawlfoundry/contracts/agents'
+import { ModelsNeeded, useModelLine } from './agent-models.tsx'
 import {
   Button,
   DataTable,
@@ -17,29 +18,37 @@ import {
   GhostList,
   GhostTable,
   Icon,
-  Notice,
   Panel,
   Select,
   Share,
   type Column,
 } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
-import { usePage } from './context.ts'
+import { displayDate, usePage } from './context.ts'
 import { useReadFailure } from './action-failure.tsx'
 import { useCommand } from './evidence.tsx'
-import { Missing, useAgentCommands, useAgentModels, useAgents, useBasics } from './action-api.ts'
+import {
+  Missing,
+  useAgentCommands,
+  useAgentModels,
+  useAgents,
+  useAgentSchedule,
+  useBasics,
+} from './action-api.ts'
+import { pauseState, refusedState, stateTitle, type AgentState } from './agent-reasons.ts'
+import { ModelWindow } from './agent-fixes.tsx'
+import { AgentStateLine, AgentStateNotice, useAgentState } from './agent-state.tsx'
 import {
   AddAgent,
   BudgetDialog,
   configureOf,
-  displayName,
-  ModelDialog,
   RemoveAgentDialog,
   RightsDots,
   rightOf,
 } from './agents-dialogs.tsx'
 import {
   agentRole,
+  displayName,
   environmentLabel,
   initials,
   paceLabel,
@@ -48,8 +57,8 @@ import {
   rightLevels,
   when,
 } from './agents-labels.ts'
-import { ScheduleButton } from './agents-schedule.tsx'
-import { StartNow } from './task-dialogs.tsx'
+import { ScheduleButton, useLastStart } from './agents-schedule.tsx'
+import { StartNow } from './task-start.tsx'
 import { KnowledgeBasics } from './knowledge-basics.tsx'
 import { topicTitle } from './knowledge-topics.ts'
 import { RepositoryCard } from './repository-connect.tsx'
@@ -97,6 +106,8 @@ function Budget({ agent }: { agent: AgentRow }) {
 
 type Task = { packageId: PackageId; title: string }
 export type NextTask = (agent: AgentRow) => Task | undefined
+// Opens the window for a new task for this agent.
+type Write = ((agentId: string) => void) | undefined
 type Open =
   | { kind: 'model' | 'budget' | 'remove'; agent: AgentRow }
   | { kind: 'knowledge' }
@@ -110,6 +121,9 @@ function Cards({ view, show }: { view: View; show: (open: Open) => void }) {
   const providers = [
     ...new Set(view.models.filter((m) => m.available).map((m) => t(providerLabel[m.provider]))),
   ]
+  const provider = providers.length
+    ? providers.join(' + ')
+    : t(view.models.some((m) => m.available === null) ? 'agAvailabilityUnknown' : 'agOurAgent')
   const rules = basics?.topics.reduce((sum, topic) => sum + topic.ruleCount, 0) ?? 0
   const shown = basics?.topics.slice(0, 3).map((topic) => topicTitle(topic, locale)) ?? []
   const more = (basics?.topics.length ?? 0) - shown.length
@@ -140,7 +154,7 @@ function Cards({ view, show }: { view: View; show: (open: Open) => void }) {
             </span>
           </div>
           <p className="sub ac-card-foot">
-            {providers.length ? providers.join(' + ') : t('agOurAgent')} · {t(hint)}
+            {provider} · {t(hint)}
           </p>
         </div>
       </Panel>
@@ -233,10 +247,13 @@ function useAgentChange(agent: AgentRow) {
 function CellProblem({ error }: { error: unknown }) {
   const { t } = usePage()
   if (error === undefined) return null
+  const refused = refusedState(error)
   return (
     <span className="ac-state bad" role="alert">
       <Icon name="warning" />
-      {t(error instanceof Missing ? 'acNotReady' : errorLabel(error))}
+      {refused
+        ? stateTitle(t, refused.reason)
+        : t(error instanceof Missing ? 'awGone' : errorLabel(error))}
     </span>
   )
 }
@@ -245,8 +262,7 @@ function PaceCell({ agent, view }: { agent: AgentRow; view: View }) {
   const { t } = usePage()
   const { command, change } = useAgentChange(agent)
   if (agent.stopping) return <span className="sub">{t('agStopping')}</span>
-  if (agent.state === 'paused') return <span className="sub">{t('agPaused')}</span>
-  if (!view.canManage) return <>{t(paceLabel[agent.pace])}</>
+  if (agent.state === 'paused' || !view.canManage) return <>{t(paceLabel[agent.pace])}</>
   return (
     <span className="stack compact">
       <Select
@@ -261,29 +277,85 @@ function PaceCell({ agent, view }: { agent: AgentRow; view: View }) {
   )
 }
 
-// Starts the next open task this agent would take. The dialog names its cost first.
-function StartCell({
+// Only these keep one agent back. What concerns all of them stands above the table.
+const single = (agent: AgentRow): AgentState | undefined =>
+  agent.state === 'paused' ? pauseState(agent) : undefined
+
+// When this agent works next, or what keeps it from that. An agent that can work offers the
+// next open task it would take. The dialog names its cost first.
+function NextCell({
   agent,
+  start,
+  source,
+  common,
   next,
   show,
+  write,
 }: {
   agent: AgentRow
+  start: AgentStart | undefined
+  source: Parameters<ReturnType<typeof useLastStart>>[1]
+  common: AgentState | undefined
   next: NextTask
   show: (open: Open) => void
+  write: Write
 }) {
-  const { t, site } = usePage()
+  const { t, locale, site } = usePage()
+  const lastStart = useLastStart()
+  const own = useAgentState(agent.agentId).state
   const task = next(agent)
-  if (!site.canStart) return null
+  const at = start ? start.nextStartAt : agent.nextStartAt
+  // Without a confirmed schedule the agent works as soon as somebody starts it.
+  const byHand = !at && (!start || start.reason === 'off')
+  const planned: AgentState | undefined =
+    start?.reason && start.reason !== 'off'
+      ? { reason: start.reason, agentId: agent.agentId }
+      : undefined
+  const state = single(agent) ?? (own?.reason === common?.reason ? undefined : own) ?? planned
+  const alone = state && state.reason !== common?.reason
+  const last =
+    lastStart(start?.last ?? null, source) ??
+    (agent.lastRunAt && t('agLastRun', { time: when(t, locale, agent.lastRunAt) }))
   return (
-    <Button
-      icon="play"
-      aria-label={t('agStartOf', { agent: displayName(t, agent) })}
-      title={task ? task.title : t('acNothingToStart')}
-      disabled={!task || agent.state === 'paused'}
-      onClick={() => task && show({ kind: 'start', task })}
-    >
-      {t('agStart')}
-    </Button>
+    <span className="cell-label ac-next-start">
+      {agent.stopping ? (
+        <strong>{t('agStopping')}</strong>
+      ) : alone ? (
+        <AgentStateLine state={state} />
+      ) : common ? (
+        <span className="sub">{t('awHeld')}</span>
+      ) : (
+        <strong>{at ? when(t, locale, at) : byHand ? t('awByHand') : '–'}</strong>
+      )}
+      {last && <span className="sub">{last}</span>}
+      {!agent.stopping && !alone && site.canStart && (
+        <>
+          {task && !common && (
+            <Button
+              icon="play"
+              aria-label={t('agStartOf', { agent: displayName(t, agent) })}
+              title={task.title}
+              onClick={() => show({ kind: 'start', task })}
+            >
+              {t('agStart')}
+            </Button>
+          )}
+          {!task && !common && start?.last?.reason !== 'nothing_to_do' && (
+            <span className="sub">{t('acNothingToStart')}</span>
+          )}
+          {/* A task can be written before the agents can start. */}
+          {!task && write && (
+            <Button
+              icon="plus"
+              aria-label={t('naNewFor', { agent: displayName(t, agent) })}
+              onClick={() => write(agent.agentId)}
+            >
+              {t('naNew')}
+            </Button>
+          )}
+        </>
+      )}
+    </span>
   )
 }
 
@@ -295,21 +367,24 @@ function ActionsCell({ agent, show }: { agent: AgentRow; show: (open: Open) => v
   return (
     <span className="stack compact">
       <span className="actions">
-        <Button
-          className="icon-only"
-          icon={paused ? 'play' : 'clock'}
-          aria-label={t(paused ? 'agResume' : 'agPause', { agent: displayName(t, agent) })}
-          title={t(paused ? 'agResumeShort' : 'agPauseShort')}
-          disabled={command.busy}
-          onClick={() =>
-            command.run(() =>
-              commands.setState(agent.agentId, {
-                state: paused ? 'active' : 'paused',
-                revision: agent.revision,
-              }),
-            )
-          }
-        />
+        {/* A used up budget offers its change in the same row, going on by hand has no effect. */}
+        {!(paused && agent.pausedBy === 'budget') && (
+          <Button
+            className="icon-only"
+            icon={paused ? 'play' : 'clock'}
+            aria-label={t(paused ? 'agResume' : 'agPause', { agent: displayName(t, agent) })}
+            title={t(paused ? 'agResumeShort' : 'agPauseShort')}
+            disabled={command.busy}
+            onClick={() =>
+              command.run(() =>
+                commands.setState(agent.agentId, {
+                  state: paused ? 'active' : 'paused',
+                  revision: agent.revision,
+                }),
+              )
+            }
+          />
+        )}
         <Button
           className="icon-only"
           icon="close"
@@ -323,30 +398,41 @@ function ActionsCell({ agent, show }: { agent: AgentRow; show: (open: Open) => v
   )
 }
 
-// A model outside the selection of the team is offered in the setup only.
+// The full name of the model and what is new about it. The choice opens in a window.
 function ModelCell({
   agent,
+  view,
   models,
   disabled,
+  show,
 }: {
   agent: AgentRow
-  models: AgentModelsView
+  view: View
+  models: AgentModelsView | undefined
   disabled: boolean
+  show: (open: Open) => void
 }) {
   const { t } = usePage()
-  const { command, change } = useAgentChange(agent)
+  const line = useModelLine()
+  const { model } = agent
+  const own = model.policy === 'fixed' ? model.fixedModel : undefined
+  const listed = view.models.find((m) => m.provider === own?.provider && m.model === own.model)
+  const { name, news, stopped } =
+    models && (!own || own.provider === 'crawlfoundry')
+      ? line(models, model, agent.type === 'strategist')
+      : { name: own ? (listed?.label ?? own.model) : t('agAuto') }
   return (
-    <span className="stack compact as-model">
-      <AgentModelSelect
-        view={models}
-        selection={models.selection}
-        agent={displayName(t, agent)}
-        value={agent.model}
-        disabled={disabled || command.busy}
-        change={(next) => change({ model: resolveModel(models.selection, next) })}
-      />
-      <CellProblem error={command.error} />
-    </span>
+    <Button className="ac-model" disabled={disabled} onClick={() => show({ kind: 'model', agent })}>
+      <span className="am-line">
+        <span className="sr">{t('agModelOf', { agent: displayName(t, agent) })}: </span>
+        <span>{name}</span>
+        {news && (
+          <span className="sub" data-tone={stopped ? 'bad' : undefined}>
+            {news}
+          </span>
+        )}
+      </span>
+    </Button>
   )
 }
 
@@ -368,27 +454,60 @@ function named(columns: Column<AgentRow>[]): Column<AgentRow>[] {
   )
 }
 
-function Table({ view, next, show }: { view: View; next: NextTask; show: (open: Open) => void }) {
-  const list = useAgentModels().data
-  const models = list?.models
-  const { t, locale, data, go } = usePage()
-  // Without a tested list only the built-in models are on offer.
-  const outdated =
-    models === null && view.environment.kind === 'crawlfoundry' && !!data.directory?.operator
+// The list of the installation. An own computer brings its own models.
+function useTeamModels(view: View | undefined) {
+  const own = !!view && view.environment.kind !== 'crawlfoundry'
+  const { data, isLoading } = useAgentModels(!!view && !own)
+  return { models: own ? undefined : (data?.models ?? undefined), isLoading }
+}
+
+// What keeps every agent of this website back, said once above the table.
+function useCommonState(agents: AgentRow[], starts: AgentStart[]): AgentState | undefined {
+  const { state } = useAgentState()
+  // Every agent has a budget of its own, so its row says when that is used up.
+  if (state?.reason === 'agent_budget') return undefined
+  if (state) return agents.length > 1 || !state.agentId ? state : undefined
+  const reasons = new Set(starts.map((start) => start.reason ?? undefined))
+  const [reason] = reasons
+  const shared = reasons.size === 1 && agents.length > 1 && agents.every((agent) => !single(agent))
+  return shared && reason && reason !== 'off' ? { reason } : undefined
+}
+
+function Table({
+  view,
+  next,
+  show,
+  write,
+}: {
+  view: View
+  next: NextTask
+  show: (open: Open) => void
+  write: Write
+}) {
+  const { models, isLoading } = useTeamModels(view)
+  const { t, locale, site } = usePage()
   const agents = view.agents.filter((agent) => agent.state !== 'removed')
+  const schedule = useAgentSchedule(view.canManage).data
+  const starts = schedule?.starts.filter((row) => row.workspaceId === site.workspaceId) ?? []
+  const common = useCommonState(agents, starts)
   return (
     <Panel
       className="ac-agents-table"
       title={t('acAgents')}
       tools={
         view.canManage && (
-          <>
-            <ScheduleButton view={view} />
+          <div className="actions">
+            <ScheduleButton />
             <AddAgentButton view={view} />
-          </>
+          </div>
         )
       }
     >
+      {common && (
+        <div className="aw-common">
+          <AgentStateNotice state={common} primary />
+        </div>
+      )}
       <DataTable
         caption={t('acAgents')}
         rows={agents}
@@ -432,26 +551,15 @@ function Table({ view, next, show }: { view: View; next: NextTask; show: (open: 
           {
             id: 'model',
             title: t('agModel'),
-            display: (agent) =>
-              models && view.environment.kind === 'crawlfoundry' ? (
-                <ModelCell agent={agent} models={models} disabled={!view.canManage} />
-              ) : (
-                <Button
-                  className="ac-model"
-                  icon={agent.model.policy === 'auto' ? 'plus' : 'bot'}
-                  disabled={!view.canManage}
-                  onClick={() => show({ kind: 'model', agent })}
-                >
-                  {agent.model.policy === 'auto'
-                    ? t('agAuto')
-                    : (view.models.find(
-                        (m) =>
-                          agent.model.policy === 'fixed' &&
-                          m.provider === agent.model.fixedModel.provider &&
-                          m.model === agent.model.fixedModel.model,
-                      )?.label ?? agent.model.fixedModel.model)}
-                </Button>
-              ),
+            display: (agent) => (
+              <ModelCell
+                agent={agent}
+                view={view}
+                models={models}
+                disabled={!view.canManage || isLoading}
+                show={show}
+              />
+            ),
           },
           {
             id: 'budget',
@@ -475,23 +583,15 @@ function Table({ view, next, show }: { view: View; next: NextTask; show: (open: 
             title: t('agNextStart'),
             mobile: true,
             display: (agent) => (
-              <span className="cell-label ac-next-start">
-                <strong data-tone={agent.pausedBy === 'budget' ? 'warn' : undefined}>
-                  {agent.stopping
-                    ? t('agStopping')
-                    : agent.state === 'paused'
-                      ? t(agent.pausedBy === 'budget' ? 'agPausedBudget' : 'agPaused')
-                      : agent.nextStartAt
-                        ? when(t, locale, agent.nextStartAt)
-                        : '—'}
-                </strong>
-                {agent.lastRunAt && (
-                  <span className="sub">
-                    {t('agLastRun', { time: when(t, locale, agent.lastRunAt) })}
-                  </span>
-                )}
-                <StartCell agent={agent} next={next} show={show} />
-              </span>
+              <NextCell
+                agent={agent}
+                start={starts.find((row) => row.agentId === agent.agentId)}
+                source={schedule?.source ?? null}
+                common={common}
+                next={next}
+                show={show}
+                write={write}
+              />
             ),
           },
           ...(view.canManage
@@ -505,7 +605,7 @@ function Table({ view, next, show }: { view: View; next: NextTask; show: (open: 
             : []),
         ])}
       />
-      {models && view.environment.kind === 'crawlfoundry' && (
+      {models && (
         <div className="as-needed">
           <ModelsNeeded
             view={models}
@@ -518,30 +618,26 @@ function Table({ view, next, show }: { view: View; next: NextTask; show: (open: 
           />
         </div>
       )}
-      {outdated && (
-        <div className="as-needed">
-          <Notice
-            icon="bot"
-            title={t('atOlder')}
-            description={t('atOlderHint')}
-            action={
-              <Button icon="play" onClick={() => go('/betreiber', { s: 'providers' })}>
-                {t('atStart')}
-              </Button>
-            }
-          />
-        </div>
-      )}
-      <p className="data-summary sub">{t('agFoot', { count: agents.length })}</p>
+      <p className="data-summary sub">
+        {t('agFoot', { count: agents.length })}
+        {models?.checkedAt && (
+          <>
+            {' · '}
+            <span data-tone={models.stale ? 'warn' : undefined}>
+              {t('amListFrom', { date: displayDate(models.checkedAt, locale) })}
+            </span>
+          </>
+        )}
+      </p>
     </Panel>
   )
 }
 
-export function AgentsView({ next }: { next: NextTask }) {
+export function AgentsView({ next, write }: { next: NextTask; write: Write }) {
   const { t, site, openSite } = usePage()
   const query = useAgents()
   const [open, show] = useState<Open>()
-  const view = query.data?.view
+  const view = query.data?.view ?? undefined
   const agents = view?.agents.filter((agent) => agent.state !== 'removed') ?? []
   const failure = useReadFailure(query.error, () => query.refetch().catch(() => undefined))
   if (!view || !agents.length)
@@ -566,11 +662,6 @@ export function AgentsView({ next }: { next: NextTask }) {
         }
         backdrop={
           <>
-            <GhostGrid columns="repeat(3, minmax(0, 1fr))">
-              <GhostList label={t('agWhere')} rows={2} />
-              <GhostList label={t('agTogether')} rows={3} />
-              <GhostList label={t('agKnowledge')} rows={2} />
-            </GhostGrid>
             <GhostTable
               label={t('acAgents')}
               columns={[
@@ -583,18 +674,27 @@ export function AgentsView({ next }: { next: NextTask }) {
               ]}
               rows={6}
             />
+            <GhostGrid columns="repeat(3, minmax(0, 1fr))">
+              <GhostList label={t('agWhere')} rows={2} />
+              <GhostList label={t('agTogether')} rows={3} />
+              <GhostList label={t('agKnowledge')} rows={2} />
+            </GhostGrid>
           </>
         }
       />
     )
+  // Another change of the same agent may have been saved while the window was open.
+  const edited =
+    open?.kind === 'model'
+      ? (agents.find((agent) => agent.agentId === open.agent.agentId) ?? open.agent)
+      : undefined
   return (
     <div className="stack ac-agents">
-      <Cards view={view} show={show} />
+      {/* Who can work right now comes first, how they are set up after it. */}
+      <Table {...{ view, next, show, write }} />
       <Rights agents={agents} />
-      <Table view={view} next={next} show={show} />
-      {open?.kind === 'model' && (
-        <ModelDialog agent={open.agent} view={view} close={() => show(undefined)} />
-      )}
+      <Cards view={view} show={show} />
+      {edited && <ModelWindow agent={edited} close={() => show(undefined)} />}
       {open?.kind === 'budget' && <BudgetDialog agent={open.agent} close={() => show(undefined)} />}
       {open?.kind === 'remove' && <RemoveAgentDialog agent={open.agent} close={() => show(undefined)} />}
       {open?.kind === 'start' && <StartNow {...open.task} close={() => show(undefined)} />}

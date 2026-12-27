@@ -11,6 +11,8 @@ A [connected program](mcp.md) reads the grids that measure Google Search or Goog
 
 ## Tools
 
+With `local_businesses` and `view: profiles`, `hours` gives the opening times and `weeklyHours` the weekly total. Opening from 00:00 to 00:00 counts as 24 hours that day. Overlapping hours count once. `attributes` lists stated features. Missing information is `null`. `comparedAttributes` includes only features that at least one of the selected profiles reports.
+
 | Tool               | What it does                                                                                                                                                                                                                                      | Right   |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | `local_get`        | `summary` per place, `timeline`, `measurements`, one `measurement` with its `points`, `competitors` and `compare`, saved `grids`, one `grid` and its `runs`                                                                                       | `read`  |
