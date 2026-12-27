@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { Setup, OperatorDiagnostics, type SetupInput } from '@crawlfoundry/contracts/session'
 import { installation, type Database, type Principal } from '@crawlfoundry/database'
 import { Fault, digest } from './access.ts'
@@ -30,9 +31,17 @@ export async function requireOperator(db: Database, actor: Principal) {
     throw new Fault('forbidden')
 }
 
+// Deliveries and repairs also write system events. The page lists only the ones it can name.
+const Recorded = z.looseObject({ events: z.array(z.looseObject({ event: z.string() })) })
+const named = OperatorDiagnostics.shape.events.element.shape.event
+
 export async function operatorStatus(db: Database, actor: Principal, release?: string) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const status = await installation.operatorStatus(db, actor, release)
   if (!status) throw new Fault('not_found')
-  return OperatorDiagnostics.parse(status)
+  const { events, ...rest } = Recorded.parse(status)
+  return OperatorDiagnostics.parse({
+    ...rest,
+    events: events.filter(({ event }) => named.safeParse(event).success),
+  })
 }
