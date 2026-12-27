@@ -1,6 +1,11 @@
 import { instant } from '@crawlfoundry/contracts/agent/common'
-import type { RankColumns, RankFilter } from '@crawlfoundry/contracts/agent/rankings'
-import { ExportQuery, rankingPageLimit, RankingQuery } from '@crawlfoundry/contracts/rankings'
+import type { Measured, RankColumns, RankFilter } from '@crawlfoundry/contracts/agent/rankings'
+import {
+  ExportQuery,
+  rankingPageLimit,
+  RankingQuery,
+  type FigureSource,
+} from '@crawlfoundry/contracts/rankings'
 import { addresses, findKeyword } from '@crawlfoundry/core'
 import { programInput } from '../transport.ts'
 import { omit } from './measuring.ts'
@@ -10,6 +15,21 @@ import type { Call } from './registry.ts'
 export const link = addresses.sitePaths.rankings
 export const time = (at: number | null | undefined) => (at ? instant(at) : null)
 export const newest = (times: (number | null)[]) => Math.max(0, ...times.map((at) => at ?? 0)) || null
+
+// Who measured a figure and when, beside it. Left out where nobody noted it.
+export const measuredBy = <K extends 'volume' | 'cpc'>(figure: K, source: FigureSource | undefined) => {
+  if (!source) return {}
+  const measured: Measured = {
+    by:
+      source.source === 'provider'
+        ? (source.supplier ?? 'dataforseo')
+        : source.source === 'research'
+          ? 'research'
+          : 'entered',
+    at: instant(source.observedAt),
+  }
+  return { [figure + 'Measured']: measured } as { [Name in `${K}Measured`]?: Measured }
+}
 
 // One keyword, by its ID or its phrase.
 export const named = ({ db, actor, site }: Call, reference: string) =>

@@ -71,11 +71,11 @@ export function toolFailure(error: unknown, tool: string, elsewhere?: string) {
     (problem.reason === 'consent_missing'
       ? `Repeating the call does not help. ${problem.fields ? connecting.second : connecting.consent}`
       : code === 'not_configured' && problem.fields?.some(({ path }) => path === 'crawler')
-        ? 'Repeating the call does not help. The operator of this installation has to start the crawler, see the admin area under System. Tell the user.'
+        ? 'Repeating the call does not help. The operator of this installation has to start the crawler, see the settings under Operator, System. Tell the user.'
         : code === 'not_configured' && problem.fields
           ? `Repeating the call does not help, this installation has no service for it.${problem.fields.some(({ allowed }) => allowed) ? ' Use one of the allowed values.' : ''} The operator can set the service up.`
           : code === 'not_configured'
-            ? `Repeating the call does not help. The operator of this installation has to set up the source of this data in the admin area under Providers. Tell the user.` +
+            ? `Repeating the call does not help. The operator of this installation has to set up the source of this data in the settings under Operator, Providers. Tell the user.` +
               (elsewhere ? ' ' + elsewhere : '')
             : code === 'not_found' && problem.fields
               ? problem.fields.some(({ path }) => path === 'site')

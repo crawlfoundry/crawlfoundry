@@ -36,7 +36,8 @@ export const Invoice = z
   .refine((v) => !v.grant || !v.checks)
 
 const line = z.strictObject({
-  provider,
+  provider: provider.or(z.literal('seranking')),
+  credits: z.int().positive().nullish(),
   hash: digest.nullable(),
   usd: usd.nullable(),
   base: usd.nullish(),
@@ -192,7 +193,9 @@ function validateOrder(o: Order, flag: Flag) {
   // A stopped, unspent approval can therefore have no supplier line at all.
   if (
     (!o.lines?.length && !(o.source === 'agent' && o.agent && !o.pending && o.charged === 0)) ||
-    (o.usd === null && !['agent', 'explorer', 'discovery'].includes(o.source))
+    (o.usd === null &&
+      !['agent', 'explorer', 'discovery'].includes(o.source) &&
+      !(o.source === 'connect' && o.lines?.every((l) => l.provider === 'seranking')))
   )
     flag('unknown')
 }
@@ -309,7 +312,7 @@ function discoveryGaps(o: Order) {
   let unknownCost = 0
   let known = 0n
   for (const line of o.lines ?? []) {
-    if (line.hash && line.usd !== null) continue
+    if (line.hash && (line.usd !== null || line.credits)) continue
     if (line.eur == null) unknownCost++
     else {
       const amount = units(line.eur)
@@ -351,6 +354,12 @@ export function compareInvoice(invoice: z.infer<typeof Invoice>, input: unknown)
     let all = !!o.lines?.length
     const batches = new Map<number, { actual: bigint; expected: string }>()
     for (const l of o.lines ?? []) {
+      // A credit receipt is reconciled in EUR against its frozen tariff, outside the USD invoice.
+      if (l.provider === 'seranking') {
+        if (!l.hash || !l.credits) report('unknown')
+        all = false
+        continue
+      }
       if (!l.hash) {
         validateMeter(o, l, report)
         report('unknown')

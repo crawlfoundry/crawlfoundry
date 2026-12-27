@@ -14,6 +14,16 @@ export function currentPlace(
   sites: { workspaceId: string; organizationId: string }[],
 ): Place {
   const { route, search } = place
+  // Both used to be pages of one website. The tools ask for the website themselves now.
+  if (route === '/ki/explorer' || route === '/ki/checker') {
+    const { site, check } = search
+    const tool = route === '/ki/explorer' ? 'prompts' : 'checker'
+    const org = sites.find((own) => own.workspaceId === site)?.organizationId
+    return { route: '/tools', search: { tool, site, ...(check && org && { check, org }) } }
+  }
+  // The list of notes was all there was. A page or a filter of it still means that list.
+  if (route === '/wissen' && !search.entry && !search.status && (search.page || search.filter))
+    return { route, search: { ...search, status: 'note' } }
   if ((route !== '/org' && route !== '/org/kunden') || (route === '/org/kunden' && search.kunde))
     return place
   const chosen = organizations.find((o) => o.organizationId === search.org)

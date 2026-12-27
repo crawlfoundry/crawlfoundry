@@ -23,7 +23,7 @@ import { connectCloud, value } from './connect-link-fixture.ts'
 // The key of Crawl Foundry. A test may sign a statement of its own with it.
 export const secret = identity()
 const cloudOrigin = 'https://app.crawlfoundry.com'
-const config = relayConfig({
+const settings = {
   cloud: cloudOrigin,
   key: exportKey(secret.privateKey),
   nextPublicKey: null,
@@ -32,7 +32,7 @@ const config = relayConfig({
   rateValidUntil: '2099-01-01',
   dataforseo: { login: 'test@example.com', password: 'not-real' },
   openrouter: null,
-})
+}
 // What happens to a request on its way. `forward` lets the relay answer it.
 type Line = (action: string, forward: () => Promise<Response>) => Promise<Response>
 export const straight: Line = (_, forward) => forward()
@@ -72,7 +72,10 @@ export async function linkedInstallation(
   products: string[],
   send: Transport,
   uses = ['wallet', 'connect', 'app', 'export'],
+  // The access of Crawl Foundry to the second supplier.
+  seranking?: { account: string; apiKey: string },
 ) {
+  const config = relayConfig({ ...settings, seranking })
   const cloud = stack.use(await connectCloud())
   const own = stack.use(await setup())
   const { org, owner } = cloud.fixture

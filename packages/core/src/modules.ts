@@ -1,9 +1,11 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   ArrangedOverview,
   ArrangeOverview,
   Modules,
+  type ModuleEffects,
   Toggle,
   type Feature,
 } from '@crawlfoundry/contracts/modules'
@@ -17,9 +19,33 @@ import {
 } from '@crawlfoundry/database'
 import { requireBuyer, workspaceQuery, workspaceCommand, Fault } from './access.ts'
 
+// New work only. Watch schedules still run, skipping disabled inputs (jobs.watch_facts).
+// Already pending notifications are independent of admission (jobs.pending_automation_alerts).
+export const effects: ModuleEffects = {
+  keywords: { schedules: 'paused', fetches: 'paused', notifications: 'partial', agents: 'continues' },
+  monitoring: { schedules: 'partial', fetches: 'paused', notifications: 'partial', agents: 'continues' },
+  googleSearch: {
+    schedules: 'partial',
+    fetches: 'paused',
+    notifications: 'partial',
+    agents: 'continues',
+  },
+  competition: { schedules: 'none', fetches: 'paused', notifications: 'partial', agents: 'continues' },
+  backlinks: { schedules: 'paused', fetches: 'paused', notifications: 'partial', agents: 'continues' },
+  visibility: { schedules: 'paused', fetches: 'paused', notifications: 'partial', agents: 'continues' },
+  knowledge: { schedules: 'none', fetches: 'paused', notifications: 'none', agents: 'continues' },
+  // Mails already written still leave, a planned single dispatch does not (app.claim_report_send).
+  reports: { schedules: 'paused', fetches: 'none', notifications: 'partial', agents: 'continues' },
+  content: { schedules: 'none', fetches: 'none', notifications: 'none', agents: 'continues' },
+  agents: { schedules: 'paused', fetches: 'paused', notifications: 'partial', agents: 'paused' },
+}
+
 export function getModules(db: Database, actor: Principal, id: WorkspaceId) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
-  return workspaceQuery(db, actor, WorkspaceId.parse(id), Modules, modules.selection)
+  return workspaceQuery(db, actor, WorkspaceId.parse(id), Modules, async (tx, s) => ({
+    ...(await modules.selection(tx, s)),
+    effects,
+  }))
 }
 
 export function changeModule(db: Database, actor: Principal, id: WorkspaceId, input: Toggle) {
@@ -31,7 +57,7 @@ export function changeModule(db: Database, actor: Principal, id: WorkspaceId, in
       throw new Fault('forbidden')
     const result = await modules.change(tx, s, change)
     if (!result) throw new Fault('conflict')
-    return result
+    return Modules.parse({ ...result, effects })
   })
 }
 
@@ -69,7 +95,8 @@ export async function moduleQuery<S extends z.ZodType>(
   const workspace = WorkspaceId.parse(id)
   if (db.prepareRead) db = { ...db, read: await db.prepareRead() }
   // Another change to the same website, such as a finished order, only repeats the
-  // read. A withdrawn access or feature still ends it at once.
+  // read. A withdrawn access or feature still ends it at once. Several orders that arrive
+  // together change it many times within a second, so the later reads wait a moment.
   for (let attempt = 1; ; attempt++) {
     let stamp = ''
     let revision = -1
@@ -87,7 +114,8 @@ export async function moduleQuery<S extends z.ZodType>(
       return s.revision === revision
     })
     if (settled) return value
-    if (attempt === 3) throw new Fault('conflict')
+    if (attempt === 6) throw new Fault('conflict')
+    if (attempt > 1) await delay(25 * 2 ** attempt)
   }
 }
 export function moduleCommand<T>(

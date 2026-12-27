@@ -15,6 +15,7 @@ import {
   type LinkCall,
   type RefusalReason,
 } from '@crawlfoundry/contracts/connect-link'
+import { CreditTariff } from '@crawlfoundry/contracts/supplier-contract'
 import { digest } from '../digest.ts'
 import { ProviderError, Unsettled, type PartReason } from '../fault.ts'
 import { apiRoot, resultRoot } from '../providers/dataforseo-products.ts'
@@ -155,6 +156,7 @@ export function linkClient(
   return {
     status: (confirmedEpoch = false) =>
       call(LinkStatus, { action: 'status', ...(confirmedEpoch && { confirmedEpoch }) }),
+    ranking: () => call(CreditTariff.nullable(), { action: 'ranking' }),
     uses: () => call(LinkUses, { action: 'uses' }),
     rotate: async (next: Identity) =>
       (await call(state, { action: 'rotate', publicKey: next.publicKey })).state,

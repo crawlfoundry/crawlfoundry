@@ -38,8 +38,15 @@ const without =
   }
 
 type Compared = ReturnType<typeof compareResults>
-const reading = ({ own, others, compared, measures, topics }: Compared): ComparisonReading => ({
-  ...{ compared, measures, topics },
+const reading = ({
+  own,
+  others,
+  compared,
+  measures,
+  topics,
+  coverage,
+}: Compared): ComparisonReading => ({
+  ...{ compared, measures, topics, coverage },
   missing: [own, ...others].map((row) => row?.missingTopics ?? null),
 })
 const shown = ({ page, figures }: Compared['others'][number]) => {

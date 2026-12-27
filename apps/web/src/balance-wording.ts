@@ -16,6 +16,5 @@ export const balanceWording = {
   mlRate: 'cnRate',
   kdOperatorCost: 'kdFromBalance',
   rkOperatorCost: 'cnCost',
-  rkOperatorPerMeasurement: 'cnPerMeasurement',
   odBudgetNote: 'cnBudgetNote',
 } as const

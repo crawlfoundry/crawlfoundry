@@ -17,7 +17,8 @@ export function RepositoryReturn() {
   const back = ['choose', 'ready', 'taken'].includes(search.github ?? '')
   const team = useTeam()
   const view = useRepository(back).data
-  if (!back || !view) return null
+  if (!back) return <RepositoryFailed />
+  if (!view) return null
   return (
     <RepositoryDialog
       view={view}
@@ -96,9 +97,16 @@ function Card({ view }: { view: RepositoryView }) {
   )
 }
 
-// GitHub or the service refused the return. It lands on the dashboard.
+// The original page, or the dashboard when the session no longer has a destination.
 export function RepositoryFailed() {
   const { t, search } = useSessionPage()
+  if (search.github === 'ready') return <Notice title={t('ghAppReady')} />
+  if (search.github === 'cancelled')
+    return <Notice tone="amber" icon="warning" title={t('ghCancelled')} />
+  if (search.github === 'empty') return <Notice tone="amber" icon="warning" title={t('ghNoAccess')} />
+  if (search.github === 'requested')
+    return <Notice title={t('ghRequested')} description={t('ghRequestedHint')} />
+  if (search.github === 'saved') return <Notice title={t('ghSaved')} description={t('ghSavedHint')} />
   if (search.github !== 'failed') return null
   return <Notice tone="amber" icon="warning" title={t('ghFailed')} description={t('ghFailedHint')} />
 }

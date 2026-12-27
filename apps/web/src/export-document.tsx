@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
-import { BrandFrame, Share, Table } from '@crawlfoundry/ui'
+import { BrandFrame, Share, Table, Trend } from '@crawlfoundry/ui'
 import type { ReportBrand } from '@crawlfoundry/contracts/documents'
 import type { PdfStyle } from '@crawlfoundry/contracts/organization'
 import './export-document.css'
+import './export-report.css'
 import { BrandMark, brandStyle } from './report-brand.tsx'
 import {
   fitting,
@@ -38,7 +39,7 @@ const families: Record<ReportBrand['font'], string> = {
   technical: "'IBM Plex Mono', monospace",
 }
 export const documentFont = (font: ReportBrand['font'], size = 11) => `${size}px ${families[font]}`
-// The headings of style 3, as in export-document.css.
+// The headings of style 3, as in export-report.css.
 export const serifFont = "400 46px 'Source Serif 4', Georgia, 'Times New Roman', serif"
 function textMeasure(font: string) {
   const context = document.createElement('canvas').getContext('2d')
@@ -126,6 +127,7 @@ function CellText({
   return n(value)
 }
 const isText = (column: PageColumn) => column.kind === 'text' || column.kind === 'path'
+const courseWidth = 56
 function Rows({
   caption,
   columns,
@@ -180,7 +182,11 @@ function Rows({
               )}
               {columns.map((column) => (
                 <td key={column.key} className={side(column)}>
-                  <CellText column={column} value={row.cells[column.key] ?? null} n={n} top={top} />
+                  {column.kind === 'course' && row.course ? (
+                    <Trend label={column.label} values={row.course} />
+                  ) : (
+                    <CellText column={column} value={row.cells[column.key] ?? null} n={n} top={top} />
+                  )}
                 </td>
               ))}
               {notes && <td className="ex-note" />}
@@ -567,7 +573,11 @@ function fitColumns(columns: PageColumn[], rows: PageRow[], font: ReportBrand['f
             // Tables set every digit as wide as a zero.
             return Math.max(most, measure(shown.replaceAll(/\d/g, '0')) + mark)
           },
-          Math.max(24, label(column.label), label(column.unit ?? '')),
+          Math.max(
+            column.kind === 'course' ? courseWidth : 24,
+            label(column.label),
+            label(column.unit ?? ''),
+          ),
         ) + 16,
   )
   const rest = reportWidth - widths.reduce((sum, width) => sum + width, 0)

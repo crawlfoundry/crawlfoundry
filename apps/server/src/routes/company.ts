@@ -15,6 +15,30 @@ import {
   DecideCompany,
   WriteCompanyBrief,
 } from '@crawlfoundry/contracts/company'
+import {
+  AnalysisInput,
+  AnalysisLookup,
+  AnalysisPreview,
+  AnalysisStatus,
+  CancelAnalysis,
+  StartAnalysis,
+  AddStatement,
+  ProposeStatements,
+  ProposedStatements,
+  ReviewStatements,
+  ReviewedStatements,
+  Statement,
+  StatementQuery,
+  Statements,
+} from '@crawlfoundry/contracts/website-knowledge'
+import {
+  type analysisService,
+  analysisStatus,
+  addStatement,
+  listStatements,
+  proposeStatements,
+  reviewStatements,
+} from '@crawlfoundry/core/website-knowledge'
 import { Fault } from '@crawlfoundry/core'
 import { beginCompanyAnalysis, companyOverview, decideCompany } from '@crawlfoundry/core/company'
 import type { CompanyBriefs } from '@crawlfoundry/core/company-brief'
@@ -23,7 +47,11 @@ import { input, respond, type FailureStatus } from '../transport.ts'
 
 // The company profile between strategist and person. Signed-in browser
 // sessions only. An agent, API key or MCP client can never confirm it.
-export function companyRoutes({ actor, db }: Services, briefs: CompanyBriefs) {
+export function companyRoutes(
+  { actor, db }: Services,
+  briefs: CompanyBriefs,
+  analysis: ReturnType<typeof analysisService>,
+) {
   const site = (raw: string | undefined) => input(WorkspaceId, raw)
   return (
     new Hono()
@@ -66,6 +94,131 @@ export function companyRoutes({ actor, db }: Services, briefs: CompanyBriefs) {
             CompanyDecided,
             await decideCompany(
               db,
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/statements',
+        validator('json', (raw) => input(StatementQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            Statements,
+            await listStatements(
+              db,
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/statements/add',
+        validator('json', (raw) => input(AddStatement, raw)),
+        async (c) =>
+          respond(
+            c,
+            Statement,
+            await addStatement(
+              db,
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/statements/propose',
+        validator('json', (raw) => input(ProposeStatements, raw)),
+        async (c) =>
+          respond(
+            c,
+            ProposedStatements,
+            await proposeStatements(
+              db,
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/statements/review',
+        validator('json', (raw) => input(ReviewStatements, raw)),
+        async (c) =>
+          respond(
+            c,
+            ReviewedStatements,
+            await reviewStatements(
+              db,
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/website/preview',
+        validator('json', (raw) => input(AnalysisInput, raw)),
+        async (c) =>
+          respond(
+            c,
+            AnalysisPreview,
+            await analysis.preview(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/website/start',
+        validator('json', (raw) => input(StartAnalysis, raw)),
+        async (c) =>
+          respond(
+            c,
+            AnalysisStatus,
+            await analysis.start(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/website/status',
+        validator('json', (raw) => input(AnalysisLookup, raw)),
+        async (c) =>
+          respond(
+            c,
+            AnalysisStatus,
+            await analysisStatus(
+              db,
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/website/cancel',
+        validator('json', (raw) => input(CancelAnalysis, raw)),
+        async (c) =>
+          respond(
+            c,
+            AnalysisStatus,
+            await analysis.cancel(
               await actor(c.req.raw),
               site(c.req.param('workspaceId')),
               c.req.valid('json'),

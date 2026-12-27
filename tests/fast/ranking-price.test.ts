@@ -91,6 +91,54 @@ await test('ranking previews bind to the request, revisions, billed searches and
   }
 })
 
+await test('an agreed maximum allows an offer of less, never of more', () => {
+  const agreed = (change: object, billable = 1) =>
+    matchesPrice(
+      { ...preview, data: MeasurePrice.parse({ ...data, ...change }) },
+      ...([key, offer, billable, until, now, true] as const),
+    )
+  assert.ok(agreed({}))
+  // Keywords being measured already leave the offer.
+  assert.ok(agreed({ keywords: 3, orders: 2, operatorCost: { usd: '0.006', cents: 3 } }))
+  assert.ok(agreed({ keywords: 3 }, 0))
+  for (const change of [
+    { operatorCost: { usd: '0.001999999999999999', cents: 1 } },
+    { operatorCost: { usd: '0.002', cents: 0 } },
+    { operatorCost: null },
+    { orders: 0 },
+    { depth: 10 },
+    { channel: 'cloud' },
+    { simulated: true },
+  ])
+    assert.ok(!agreed(change), JSON.stringify(change))
+  assert.ok(!agreed({}, 2))
+  // Without that agreement the same smaller offer is still another price.
+  const more = MeasurePrice.parse({ ...data, operatorCost: { usd: '0.006', cents: 3 } })
+  assert.ok(!matchesPrice({ ...preview, data: more }, key, offer, 1, until, now))
+  // Euro from a balance follow the same rule.
+  const cloud = MeasureQuotes.parse({
+    ...offer,
+    maximumCents: 3,
+    operatorCost: null,
+    quotes: offer.quotes.map((q) => ({
+      ...q,
+      availability: undefined,
+      channel: 'cloud',
+      externalUsd: null,
+      maximumCents: 3,
+    })),
+  })
+  const euros = (maximumCents: number) =>
+    matchesPrice(
+      {
+        ...preview,
+        data: MeasurePrice.parse({ ...data, channel: 'cloud', operatorCost: null, maximumCents }),
+      },
+      ...([key, cloud, 1, until, now, true] as const),
+    )
+  assert.deepEqual([euros(4), euros(3), euros(2)], [true, true, false])
+})
+
 await test('ranking batches compare exact USD totals and sum the individual EUR ceilings', () => {
   const quotes = [...offer.quotes, ...offer.quotes]
   assert.ok(matchesOperator(quotes, { usd: '0.0040', cents: 2 }))

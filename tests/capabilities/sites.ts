@@ -41,6 +41,7 @@ export const plainTexts: PlainTexts = {
   'sites.list': { 'organization.name': own },
   'sites.overview': { 'areas.figures.name': 'the name of a figure in this server' },
   'sites.context': { 'website.organization': own, next: 'a sentence this server writes' },
+  'sites.connections': { providers: 'the services this server knows' },
   'sites.connection': { label: own, 'organization.name': own },
   'sites.card': { 'organization.name': own },
 }

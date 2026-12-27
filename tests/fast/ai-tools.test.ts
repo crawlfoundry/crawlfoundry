@@ -21,6 +21,7 @@ import {
   storedAnswersRequest,
   webMoodRequest,
 } from '@crawlfoundry/core/dataforseo-ai-tools'
+import { VISIBILITY_MODEL_DEFAULTS } from '../../packages/core/src/providers/visibility-models.ts'
 import * as recorded from '../fixtures/ai-answers.ts'
 
 const place = { market: 'DE', language: 'de' } as const
@@ -126,6 +127,10 @@ await test('requests name their highest price and escape supplier syntax', () =>
   assert.equal(body.location_code, 2276)
   assert.equal(liveAnswerRequest('perplexity', '100 %?', place, 't').body[0].user_prompt, '100 %?')
   assert.equal(webMoodRequest('A "B" \\', 'b.example', 't').body[0].keyword, '"A B"')
+  // Claude is asked with the model the rest of the product uses, at the same highest price.
+  const claude = liveAnswerRequest('claude', 'seo', place, 't')
+  assert.equal(claude.body[0].model_name, VISIBILITY_MODEL_DEFAULTS.anthropic.defaultModel)
+  assert.equal(claude.maximumUsd, '0.100')
   // Without it the supplier adds a paid check that the highest price above does not contain.
   const overview = liveAnswerRequest('aiOverview', 'seo', place, 't')
   assert.equal(overview.body[0].resolve_poisoned_results, false)

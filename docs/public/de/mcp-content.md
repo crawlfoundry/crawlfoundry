@@ -4,6 +4,16 @@ Ein [verbundenes Programm](mcp.md) findet heraus, welche Seiten Arbeit brauchen,
 
 Die Zahlen stammen aus dem letzten [Site Audit](site-audit.md) und aus der Search Console. Jede Antwort hier ist kostenlos.
 
+## Von der Chance zur Wirkung
+
+Die Pfade beginnen mit `/api/v1/sites/{siteId}`. Beim Lesen nutzt du gespeicherte Daten. Eine neue Prüfung oder frische Suchergebnisse beauftragst du separat.
+
+1. Rufe `content_inventory` mit `view=opportunities` oder `GET /content/opportunities` auf. Filtere mit `reason`, `search` oder `maxScore`, oder liste mit `scope=all` jede Seite auf. Wähle die Reihenfolge mit `sort` und `direction`. Mit dem Cursor blätterst du weiter. `counts` und `potentials` zählen alle Treffer vor der Auswahl eines Grundes, `summary` die ganze Website. Eine Anzahl ist null, wenn sich die Gruppe nicht prüfen ließ, und `countReasons` nennt den Grund. Es zählt der erste passende Grund in dieser Reihenfolge: Verlust, Position über 10 bis 20, seit mindestens einem Jahr derselbe Text, gemeinsame Suchanfrage, wenig Inhalt. Gespeicherte Keywords, um die es auf keiner Seite geht, erscheinen unter `missing`. `pageId` liefert eine einzelne Seite, egal was die anderen Filter sagen. Seiten, die nur Google kennt oder die die Prüfung nicht lesen konnte, haben keine Bewertung. Prüfe vor dem Anlegen, ob die Prüfung vollständig war.
+2. Nutze `view=score` mit `pageId` oder `GET /content/scores/{pageId}`. Lies die [Bewertungsregeln](content.md#bewertung-von-inhalten) und die nächsten Schritte. Übergib die gewünschten Schritte über `content_decide` mit `action=step_task` oder `POST /content/step-tasks` an das Action Center. `actions` wählt einzelne aus, sonst zählen alle. Dieselben Schritte einer Seite ergeben nie eine zweite Aufgabe. Beim bestehenden Vergleich mit Seite 1 nennt `coverage` die Trefferpositionen je gemeinsamem Thema. Prüfe, welche Treffer gelesen wurden.
+3. Nutze `content_briefs` mit `view=plan` oder `POST /content/plan` mit dem Keyword und auf Wunsch Adresse und Gliederung. Prüfe Ziel, Aufbau, Fakten und Linkziele. `outlineFrom` sagt, ob der Aufbau von dir stammt oder aus gespeicherten Fragen der Suchenden. Ohne beides bleibt er leer. `pageOne` nennt Länge und gemeinsame Themen der ersten Treffer, wenn du sie schon verglichen hast. `missingFacts` nennt die Fragen, die kein bestätigter Fakt beantwortet. Beantworte eine über `content_decide` mit `action=fact` oder `POST /content/facts` mit `keyword`, `question`, `text` und optional `origin`. Du brauchst Schreibrechte im Wissen. Derselbe Eintrag wird nur einmal gespeichert, auch wenn du ihn erneut sendest. Ein Mensch bestätigt Einträge von Agenten. Lade danach den Plan erneut.
+4. Speichere den gewählten Aufbau mit `content_brief_save` oder `POST /content/briefs`. Übergib die ID als `briefId` an `content_decide` mit `action=brief_task` oder `POST /content/tasks`. Du brauchst Schreibrechte im Action Center. Dort kann der Agent die Aufgabe übernehmen. Das Anlegen startet keinen kostenpflichtigen Lauf.
+5. Lies nach Veröffentlichung und neuer Prüfung die Bewertung erneut. Vergleiche `change`, `history` mit den Punkten je Teil in `values` und die zwei vergleichbaren Klickzeiträume in `clickHistory`. `content_inventory` mit `view=clicks` oder `POST /content/clicks` ergänzt die Klicks je Woche für `3m`, `6m` oder `12m` aus gespeicherten Zeiträumen. Mit `load` wird ein fehlender einmal kostenlos bei Google geholt. Dafür braucht das Programm das Recht, die Search Console auszuführen. Fehlende Vergleiche bleiben leer.
+
 ## So fragst du
 
 - „Welche Seiten sollte ich zuerst überarbeiten und warum?“
@@ -56,4 +66,6 @@ Alle Pfade stehen unter `/api/v1/sites/{siteId}`.
 | `PATCH /content/link-suggestions/{suggestionId}`, `POST /content/link-suggestions/bulk`           | Über Linkvorschläge entscheiden                                     |
 | `POST /content/briefs/preview`, `GET` und `POST /content/briefs`, `GET /content/briefs/{briefId}` | Briefings vorbereiten, speichern, auflisten und lesen               |
 | `DELETE /content/briefs/{briefId}`, `POST /content/briefs/{briefId}/restore`                      | 30 Tage Papierkorb und zurück                                       |
+| `GET /content/opportunities`, `GET /content/scores/{pageId}`, `POST /content/clicks`              | Chancen, Bewertung und Klicks je Woche einer Seite                  |
+| `POST /content/step-tasks`, `POST /content/tasks`                                                 | Aufgabe aus den Schritten einer Seite oder aus einem Briefing       |
 | `GET /content/export`                                                                             | Seiten, Pflegeliste, Überschneidungen oder Linkvorschläge als Datei |

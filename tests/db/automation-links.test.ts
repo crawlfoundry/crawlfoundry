@@ -463,8 +463,20 @@ await test('scheduled backlink checks', async (suite) => {
     await t.admin.query("UPDATE app.organization SET disabled_modules='{backlinks}' WHERE id=$1", [org])
     await weekLater()
     const before = await orders()
-    const run = await runAt(plan.id, await start(plan.id))
-    assert.partialDeepStrictEqual(run, { status: 'skipped', reason: 'permission' })
+    const at = await start(plan.id)
     assert.equal(await orders(), before)
+    const schedule = await t.admin.query(
+      'SELECT state,next_run_at=$2 AS waiting FROM jobs.automation_schedule WHERE id=$1',
+      [plan.id, at],
+    )
+    assert.deepEqual(schedule.rows, [{ state: 'active', waiting: true }])
+    await t.admin.query(
+      "UPDATE app.organization SET disabled_modules='{content}',modules_version=modules_version+1 WHERE id=$1",
+      [org],
+    )
+    await runAutomationPlannerTick(worker, undefined, Date.now, getMarket)
+    const resumed = await runAt(plan.id, at)
+    assert.notEqual(resumed.reason, 'creator_permission')
+    assert.notEqual(resumed.reason, 'permission')
   })
 })

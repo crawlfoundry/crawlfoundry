@@ -25,6 +25,7 @@ import {
 import { localFetch } from './fetch-client.ts'
 import { readIndexList } from './index-lists.ts'
 import { labsIdle, storePerformance } from './lab-metrics.ts'
+import { readKnowledgePages } from '@crawlfoundry/core/website-knowledge'
 import { readCompanyPage } from '@crawlfoundry/core/company-brief'
 import { readLinkCheck } from '@crawlfoundry/core/link-checks'
 import { readBenchmarkPage } from '@crawlfoundry/core/serp-benchmarks'
@@ -33,10 +34,12 @@ import {
   processAreaSchedule,
   processKeywordOrder,
   reconcileKeywordReceipt,
+  redeliverBlockedOrder,
   resumeAccountOrders,
   processVisibilityApps,
   emptyTrash,
   expireExports,
+  noticeVisibility,
   noticeWebmasters,
   warnAgreements,
   warnSupply,
@@ -50,7 +53,7 @@ import { reportDelivery, sharedReports, type ConnectClient } from '@crawlfoundry
 import { researchWorker, type ResearchOptions } from './discovery.ts'
 import { finishPurchases } from '@crawlfoundry/core/purchase-stop'
 import { setTimeout as delay } from 'node:timers/promises'
-import { withLogContext } from '@crawlfoundry/core/log'
+import { backgroundStarted, withLogContext } from '@crawlfoundry/core/log'
 import {
   auditPerformance,
   closures,
@@ -73,6 +76,7 @@ export { suggestionWorker } from './suggestions.ts'
 export { printWorker } from './print.ts'
 
 function poll(
+  kind: string,
   reconcile: () => Promise<void>,
   interval: number,
   onError: (error: unknown) => void,
@@ -80,7 +84,9 @@ function poll(
 ) {
   let pending: Promise<void> | undefined
   const tick = () => {
-    pending ??= reconcile()
+    if (pending) return
+    backgroundStarted(kind)
+    pending = reconcile()
       .catch(onError)
       .finally(() => {
         pending = undefined
@@ -96,12 +102,13 @@ function poll(
 
 // Poll independently so waiting for a SERP receipt never blocks other orders.
 function pollAreas(reconcile: () => Promise<void>) {
-  return poll(reconcile, 15000, logged('area.reconcile_failed'), 'now')
+  return poll('areas', reconcile, 15000, logged('area.reconcile_failed'), 'now')
 }
 
 // Questions to the apps of ChatGPT and Gemini. Their answers arrive minutes or hours later.
 function pollApps(db: Database, hub: ProviderHub, stop: AbortSignal) {
   return poll(
+    'visibility',
     () =>
       processVisibilityApps(
         db,
@@ -119,13 +126,19 @@ function pollApps(db: Database, hub: ProviderHub, stop: AbortSignal) {
 
 // Checks of any domain. Their order lies in the database, so this needs no queue.
 function pollChecks(db: Database, source: () => CheckAccount | undefined, stop: AbortSignal) {
-  return poll(checkRunner(db, source, stop), 3000, logged('check.reconcile_failed'), 'now')
+  return poll('checks', checkRunner(db, source, stop), 3000, logged('check.reconcile_failed'), 'now')
 }
 
 // The lists of towns belong to the installation, so any account it may use reads them.
 async function pollPlaces(db: Database, source: PlaceSource, stop: AbortSignal) {
   await placeWorker(db, source, stop)
-  return poll(() => renewPlaces(db, source), placeRenewalInterval, logged('places.renew_failed'), 'now')
+  return poll(
+    'places',
+    () => renewPlaces(db, source),
+    placeRenewalInterval,
+    logged('places.renew_failed'),
+    'now',
+  )
 }
 
 // Search volume of towns. It also runs without an account, so an order still ends.
@@ -136,15 +149,17 @@ async function pollVolume(
   former?: MarketAccount,
 ) {
   const tick = await localVolumeWorker(db, stop, source, former)
-  return poll(tick, 3000, logged('local_volume.reconcile_failed'), 'now')
+  return poll('local_volume', tick, 3000, logged('local_volume.reconcile_failed'), 'now')
 }
 
 // Without a mail service nobody could be warned, so its worker asks once an hour.
 export function contractWarnings(db: Database) {
   return poll(
+    'contracts',
     async () => {
       await warnAgreements(db)
       await noticeWebmasters(db)
+      await noticeVisibility(db)
       if (db.serviceMode === 'cloud') await warnSupply(db)
     },
     3600000,
@@ -194,7 +209,7 @@ export async function runCloudWorker(
     resolve: (grant: string) => hub.supplierByGrant(grant),
   }
   const market = account && (await marketWorker(db, shutdown.signal, account, 'defer'))
-  const stopMarket = market && poll(market, 3000, logged('supplier.reconcile_failed'), 'now')
+  const stopMarket = market && poll('market', market, 3000, logged('supplier.reconcile_failed'), 'now')
   const stopResearch = hub && (await researchWorker(db, hub, research))
   const stopAreas = pollAreas(() =>
     processAreaSchedule(db, () => Promise.resolve(source), shutdown.signal),
@@ -222,7 +237,7 @@ async function runMetricsWorker(
   stopOther?: () => Promise<unknown> | undefined,
 ) {
   const keywords = await keywordWorker(db, shutdown.signal, source, 'defer')
-  const stop = poll(keywords, 10000, logged('supplier.reconcile_failed'), 'now')
+  const stop = poll('keywords', keywords, 10000, logged('supplier.reconcile_failed'), 'now')
   return async () => {
     shutdown.abort()
     await closeWorker(db, [stop(), stopOther?.()])
@@ -253,8 +268,18 @@ export async function runSupplierWorker(
       research?.hub ?? providerHub(db, undefined, { marketSupplier: config }),
       research,
     )
-    const stopMarket = poll(market, 3000, onError, 'now')
-    const stopKeywords = poll(keywords, 10000, onError, 'now')
+    const stopMarket = poll('market', market, 3000, onError, 'now')
+    const stopKeywords = poll('keywords', keywords, 10000, onError, 'now')
+    const stopRecovery = poll(
+      'recovery',
+      async () => {
+        if (source?.rates.direct)
+          await redeliverBlockedOrder(db, source, () => Promise.resolve(true), shutdown.signal)
+      },
+      60000,
+      onError,
+      'now',
+    )
     const stopChecks = pollChecks(db, () => checkAccount(config, false), shutdown.signal)
     const stopPlaces = await pollPlaces(db, () => checkAccount(config, false), shutdown.signal)
     const stopVolume = await pollVolume(db, shutdown.signal, { config })
@@ -278,6 +303,7 @@ export async function runSupplierWorker(
       await closeWorker(db, [
         stopMarket(),
         stopKeywords(),
+        stopRecovery(),
         stopAreas?.(),
         stopResearch(),
         stopChecks(),
@@ -390,13 +416,29 @@ export async function runInstallationSupplier(
       await resumeAccountOrders(db, all, resolve, shutdown.signal)
       await review(all)
     }
-    const stopMarket = poll(markets, 3000, onError, 'now')
-    const stopKeywords = poll(keywords, 10000, onError, 'now')
+    const stopMarket = poll('market', markets, 3000, onError, 'now')
+    const stopKeywords = poll('keywords', keywords, 10000, onError, 'now')
+    // A ticket batch can take minutes. Keep it off the normal dispatch loop.
+    const recover = async () => {
+      await hub.refresh()
+      for (const scope of await hub.scopes()) {
+        if (shutdown.signal.aborted) return
+        const config = hub.supplier(scope)
+        const source = sourceOf(config)
+        if (!source) continue
+        const current = async () => {
+          await hub.refresh()
+          return hub.supplier(scope) === config
+        }
+        await redeliverBlockedOrder(db, source, current, shutdown.signal)
+      }
+    }
+    const stopRecovery = poll('recovery', recover, 60000, onError, 'now')
     const stopChecks = pollChecks(db, () => hub.checkAccount(), shutdown.signal)
     const stopPlaces = await pollPlaces(db, freshAccount(hub), shutdown.signal)
     const stopVolume = await pollVolume(db, shutdown.signal, account, formerAccount)
     const stopApps = pollApps(db, hub, shutdown.signal)
-    const stopLink = link && poll(link, 30_000, logged('connect.upkeep_failed'), 'now')
+    const stopLink = link && poll('connect', link, 30_000, logged('connect.upkeep_failed'), 'now')
     const stopAreas = pollAreas(() => {
       let refreshed: Promise<boolean> | undefined
       return processAreaSchedule(
@@ -414,6 +456,7 @@ export async function runInstallationSupplier(
       await closeWorker(db, [
         stopMarket(),
         stopKeywords(),
+        stopRecovery(),
         stopAreas(),
         stopResearch(),
         stopChecks(),
@@ -539,18 +582,22 @@ export async function runWorker(
   // Performance counts follow publication. The lab sample runs in the background.
   const audit = (id: OperationId) => () =>
     withLogContext({ operationId: id }, async () => {
+      backgroundStarted('audit')
       await processAudit(db, source, id, Date.now, shutdown.signal)
+      backgroundStarted('performance')
       await storePerformance(db, id, shutdown.signal, onError).catch(onError)
     })
   // Due, expired or lost runs start beside queue deliveries, each into a free slot.
   // A run with a journal continues where its lost process stopped.
   async function reconcile() {
+    backgroundStarted('audit.reconcile')
     for (const id of await work.due(db, Date.now(), slots.ids())) {
       if (shutdown.signal.aborted) return
       slots.run(id, audit(id), false)?.catch(onError)
     }
   }
   // Report the fetch service first. Lost crawls continue only while it is known.
+  backgroundStarted('heartbeat')
   await pulse()
   await reconcile()
   await daily.consume(db, shutdown.signal)
@@ -599,6 +646,7 @@ export async function runWorker(
     await expireExports(db)
     await reportDelivery.sendDue(db, shutdown.signal)
   }
+  backgroundStarted('cleanup')
   await cleanup()
   await printWorker(db, shutdown.signal)
   // One delivery per slot. Only wait between polls once the backlog is empty.
@@ -617,12 +665,13 @@ export async function runWorker(
       await slots.run(message.operationId, audit(message.operationId), true)
     },
   )
-  const stopHeartbeat = poll(pulse, 10000, onError)
-  const stopKeywords = reconcileOrders && poll(reconcileOrders, 10000, onError)
-  const stopAutomation = poll(automationTick, 5000, onError)
-  const stopCleanup = poll(cleanup, 60000, onError)
+  const stopHeartbeat = poll('heartbeat', pulse, 10000, onError)
+  const stopKeywords = reconcileOrders && poll('orders', reconcileOrders, 10000, onError)
+  const stopAutomation = poll('automation', automationTick, 5000, onError)
+  const stopCleanup = poll('cleanup', cleanup, 60000, onError)
   // Websites, customers, organizations and accounts after their period in the trash.
   const stopErasure = poll(
+    'erasure',
     () => closures.eraseDue(db, { signal: shutdown.signal }),
     60000,
     logged('closure.erase_failed'),
@@ -633,12 +682,19 @@ export async function runWorker(
   const readPages = async () => {
     while (await readCompanyPage(db, fetchPage, shutdown.signal));
   }
-  const stopPages = Array.from({ length: 4 }, () => poll(readPages, 2000, onError))
+  const stopPages = Array.from({ length: 4 }, () => poll('company', readPages, 2000, onError))
+  // Ten pages at a time for the statements about a company. That takes up to three minutes.
+  const readStatements = async () => {
+    while (await readKnowledgePages(db, fetchPage, shutdown.signal));
+  }
+  const stopStatements = Array.from({ length: 4 }, () =>
+    poll('knowledge', readStatements, 2000, onError),
+  )
   // Sitemaps of websites with a watched Google index, each once a day.
   const readLists = async () => {
     while (await readIndexList(db, fetchPage, shutdown.signal));
   }
-  const stopLists = Array.from({ length: 2 }, () => poll(readLists, 15000, onError))
+  const stopLists = Array.from({ length: 2 }, () => poll('index', readLists, 15000, onError))
   // Pages with a link to a website, for the free check whether it still stands.
   const readLinks = async () => {
     while (await readLinkCheck(db, fetchPage, shutdown.signal));
@@ -647,15 +703,18 @@ export async function runWorker(
   const readBenchmarks = async () => {
     while (await readBenchmarkPage(db, fetchPage, shutdown.signal));
   }
-  const stopBenchmarks = Array.from({ length: 3 }, () => poll(readBenchmarks, 2000, onError))
+  const stopBenchmarks = Array.from({ length: 3 }, () =>
+    poll('benchmarks', readBenchmarks, 2000, onError),
+  )
   // Pages of a website beside pages of its competitors.
   const readCompared = async () => {
     while (await readComparedPage(db, fetchPage, shutdown.signal));
   }
-  const stopCompared = Array.from({ length: 3 }, () => poll(readCompared, 2000, onError))
-  const stopLinks = Array.from({ length: 3 }, () => poll(readLinks, 5000, onError))
+  const stopCompared = Array.from({ length: 3 }, () => poll('comparison', readCompared, 2000, onError))
+  const stopLinks = Array.from({ length: 3 }, () => poll('links', readLinks, 5000, onError))
   let verifying: Promise<void> | undefined
   const timer = setInterval(() => {
+    if (publicProfile && !verifying) backgroundStarted('ownership')
     if (publicProfile)
       verifying ??= checkOwnershipFile(db, publicProfile, shutdown.signal)
         .catch(onError)
@@ -677,9 +736,14 @@ export async function runWorker(
       stopHeartbeat(),
       stopCleanup(),
       stopErasure(),
-      ...[...stopPages, ...stopLists, ...stopLinks, ...stopBenchmarks, ...stopCompared].map((stop) =>
-        stop(),
-      ),
+      ...[
+        ...stopPages,
+        ...stopStatements,
+        ...stopLists,
+        ...stopLinks,
+        ...stopBenchmarks,
+        ...stopCompared,
+      ].map((stop) => stop()),
       pending,
       verifying,
     ])

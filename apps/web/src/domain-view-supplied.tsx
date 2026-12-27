@@ -21,8 +21,8 @@ import { sourced, useCompared, displayDay } from './supplied-figures.ts'
 import { SecondOrder } from './supplied-order.tsx'
 import { firstDay, FromFirst } from './supplied-title.tsx'
 
-// Where the values of two suppliers meet in the domain overview. Everything here stays silent
-// while only one supplier is connected.
+// Where the values of two suppliers meet in the domain overview. While only one is connected its
+// values name their source and their day in the tip, and nothing else shows.
 type Supplied = NonNullable<Shared['supplied']>
 export const firstColor = 'var(--viz-info)'
 export const secondColor = 'var(--viz-domain-5)'
@@ -169,20 +169,19 @@ export function useShownKpis(
 ): ShownKpi[] {
   const { tip, compared } = useCompared()
   const { figures, supplied, docs } = shared
-  if (!supplied) return figures
   const day = (k: Kpi) => {
-    const first = supplied.main === 'seranking' ? supplied.beside : docs
+    const first = supplied?.main === 'seranking' ? supplied.beside : docs
     const date = k.block === 'links' ? first.linkTotals?.date : first.totals?.date
-    return date ? Date.parse(date) : supplied.at.dataforseo
+    return date ? Date.parse(date) : (supplied?.at.dataforseo ?? Number.NaN)
   }
   return figures.map((first) => {
     const name = title(first.key)
-    const other = supplied.figures.get(first.key)
+    const other = supplied?.figures.get(first.key)
     const side = (supplier: DataSupplier, value: number, at: number) =>
       sourced(supplier, value, format(first.key, value), at)
     const own = first.value === null ? undefined : side('dataforseo', first.value, day(first))
     const far = other?.value == null ? undefined : side('seranking', other.value, other.at)
-    const foreign = !!far && (!own || supplied.main === 'seranking')
+    const foreign = !!far && (!own || supplied?.main === 'seranking')
     const used = foreign ? far : own
     if (!used) return first
     const against = foreign ? own : far
@@ -190,7 +189,7 @@ export function useShownKpis(
     return {
       ...shown,
       foreign,
-      only: !foreign && supplied.shown === 'seranking',
+      only: !foreign && supplied?.shown === 'seranking',
       // A course the chosen supplier has not measured yet is drawn from the other one.
       ...(foreign && shown.series.length < 2 && { series: [] }),
       tip: tip(name, against ? [used, against] : [used]),
@@ -209,8 +208,10 @@ const monthly = (rows: [string, number][]) => {
 // Whose list a card shows, when it was measured, and whether the other supplier has one too. Each
 // list has its own day, which is not the one of the key figures.
 type Listed = 'keywords' | 'competitors' | 'pages' | 'bands'
-function listOf(supplied: Supplied, part: Listed) {
-  const { main, other, docs, beside, data } = supplied
+function listOf({ supplied, docs: only }: Shared, part: Listed) {
+  const alone = { main: 'dataforseo', other: 'seranking', docs: only, beside: only } as const
+  const { main, other, docs, beside } = supplied ?? alone
+  const data = supplied?.data
   const second = data?.[part === 'competitors' ? 'competitors' : 'keywords']
   // Without a list of its own the one of the first supplier stays.
   const from: DataSupplier = main === 'seranking' && !second ? 'dataforseo' : main
@@ -223,18 +224,18 @@ function listOf(supplied: Supplied, part: Listed) {
         first.ranked
   const day = Date.parse(document?.date ?? '')
   const at = {
-    dataforseo: Number.isFinite(day) ? day : supplied.at.dataforseo,
-    seranking: second?.observedAt ?? supplied.at.seranking,
+    dataforseo: Number.isFinite(day) ? day : (supplied?.at.dataforseo ?? Number.NaN),
+    seranking: second?.observedAt ?? supplied?.at.seranking ?? Number.NaN,
   }
-  const both = supplied.both && from === main && !!(other === 'seranking' ? second : document)
-  return { from, other, beside, both, at }
+  const both = !!supplied?.both && from === main && !!(other === 'seranking' ? second : document)
+  return { from, other, docs, beside, both, at }
 }
 
 // How many keywords the other supplier counts per band, while both are on display. Only a
 // complete list can be counted.
-export function useSecondBands({ supplied }: Shared, active: boolean) {
-  if (!active || supplied?.shown !== 'both') return undefined
-  const { beside, other, both, from, at } = listOf(supplied, 'bands')
+export function useSecondBands(shared: Shared, active: boolean) {
+  if (!active || shared.supplied?.shown !== 'both') return undefined
+  const { beside, other, both, from, at } = listOf(shared, 'bands')
   if (!both || (other === 'seranking' && !wholeList(beside))) return undefined
   const values = bands(beside, rankedRows(beside.ranked), 'keywords')
   return values && { values, supplier: other, at: at[other], from, since: at[from] }
@@ -273,12 +274,9 @@ type PageField = 'traffic' | 'keywords'
 export function usePageSource(shared: Shared) {
   const { t } = usePage()
   const { tip, compared } = useCompared()
-  const { supplied } = shared
-  if (!supplied)
-    return Object.assign((_: PageRow, __: PageField, value: ReactNode) => value, { ranges: false })
-  const { from, other, beside, at, both } = listOf(supplied, 'pages')
+  const { from, other, docs, beside, at, both } = listOf(shared, 'pages')
   // Counted from keywords, so both lists have to be complete.
-  const comparable = both && [beside, supplied.docs].every((docs) => !!docs.pages || wholeList(docs))
+  const comparable = both && [beside, docs].every((list) => !!list.pages || wholeList(list))
   const pages = comparable ? pagesOf(beside) : new Map<string, PageRow>()
   const read = (page: PageRow, field: PageField, value: ReactNode) => {
     const own = page[field]
@@ -309,9 +307,7 @@ const keywordFields = { volume: 'dvsVolume', traffic: 'dvTraffic', difficulty: '
 export function useKeywordSource(shared: Shared) {
   const { t } = usePage()
   const { tip, compared } = useCompared()
-  const { supplied } = shared
-  if (!supplied) return undefined
-  const { from, other, beside, at, both } = listOf(supplied, 'keywords')
+  const { from, other, beside, at, both } = listOf(shared, 'keywords')
   const far = new Map(
     both ? rankedRows(beside.ranked).map((row) => [normalize(row.phrase), row]) : undefined,
   )
@@ -344,9 +340,7 @@ export function useKeywordSource(shared: Shared) {
 export function useRivalSource(shared: Shared) {
   const { t } = usePage()
   const { tip, compared } = useCompared()
-  const { supplied } = shared
-  if (!supplied) return (_: { domain: string }, __: number | undefined, value: ReactNode) => value
-  const { from, other, beside, at, both } = listOf(supplied, 'competitors')
+  const { from, other, beside, at, both } = listOf(shared, 'competitors')
   const report = both && beside.rivals?.report
   const far = new Map(
     report && report.type === 'rivals'

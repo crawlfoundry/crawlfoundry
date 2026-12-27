@@ -5,6 +5,7 @@ import {
   type ChooseDataSource,
   type SuppliedData,
 } from '@crawlfoundry/contracts/data-suppliers'
+import { CreditPrice } from '@crawlfoundry/contracts/supplier-contract'
 import { KeywordId, type Statistics } from '@crawlfoundry/contracts/keywords'
 import { Preferences } from '@crawlfoundry/contracts/settings'
 import type { Scope } from './access.ts'
@@ -32,9 +33,18 @@ export const Binding = z.strictObject({
   validUntil: z.int().positive(),
   eurPer1000Units: z.string(),
   accountHash: z.string(),
+  sale: CreditPrice.extend({ channel: z.enum(['cloud', 'connect']) }).optional(),
 })
 export type Binding = z.infer<typeof Binding>
-const Offer = z.object({ binding: Binding, epoch: z.uuid() })
+const Offer = z.object({
+  binding: Binding,
+  epoch: z.uuid(),
+  available: z.coerce.number().nullable().optional(),
+})
+export async function metricOffer(tx: Tx, s: Scope) {
+  const { rows } = await tx.execute(sql`SELECT data.metric_offer(${s.site}) AS value`)
+  return rows[0]?.value == null ? undefined : Offer.parse(rows[0].value)
+}
 // Undefined: no account, or this person may not buy here.
 export async function offer(tx: Tx, s: Scope) {
   const { rows } = await tx.execute(sql`SELECT data.supplier_offer(${s.site}) AS value`)
@@ -118,7 +128,7 @@ export async function settle(
   lease: string,
   step: number,
   units: number,
-  evidence: { after: number | null; measured: boolean },
+  evidence: { after: number | null; measured: boolean; proof?: string },
 ) {
   const { rows } = await tx.execute(
     sql`SELECT data.supplier_settle(${task},${lease},${step},${units},${JSON.stringify(evidence)}::jsonb) AS ok`,

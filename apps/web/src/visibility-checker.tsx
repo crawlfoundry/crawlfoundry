@@ -1,5 +1,6 @@
-import { createContext, useContext, useState } from 'react'
-import { Button, Field, Notice, PageHeader, Segments, Select } from '@crawlfoundry/ui'
+import { useState } from 'react'
+import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
+import { Button, Field, Icon, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
 import { DomainAnswer } from './domain-field.tsx'
 import { foundDomain } from './domain-input.ts'
 import { promptLimit, type Visibility } from '@crawlfoundry/contracts/visibility'
@@ -13,72 +14,67 @@ import { checkerCopy } from './visibility-checker-copy.ts'
 import { CheckerReport, type Entry } from './visibility-checker-report.tsx'
 import './visibility-checker-style.css'
 
-const Comparison = createContext(false)
+type Peers = { domains: string[]; change: (domains: string[]) => void }
 
-function Reports({ entries }: { entries: Entry[] }) {
+// Further domains beside the own one, judged by the same answers.
+function Compare({ domains, change }: Peers) {
   const { site, locale, t } = usePage()
   const c = checkerCopy[locale]
-  const compare = useContext(Comparison)
-  const [domains, setDomains] = useState<string[]>([])
   const [input, setInput] = useState('')
   const [invalid, warn] = useState(false)
-
   const found = foundDomain(input)
   const known = found === site.domain || domains.includes(found ?? '')
-  const add = () => {
-    if (!found || known) return warn(true)
-    setDomains([...domains, found])
-    setInput('')
-    warn(false)
-  }
+  return (
+    <form
+      className="vc-compare"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!found || known) return warn(true)
+        change([...domains, found])
+        setInput('')
+        warn(false)
+      }}
+    >
+      <Field
+        type="text"
+        label={c.compare}
+        placeholder={c.example}
+        value={input}
+        change={(value) => {
+          setInput(value)
+          warn(false)
+        }}
+        maxLength={2048}
+      />
+      <Button type="submit" icon="plus" className="icon-only" aria-label={c.add} title={c.add} />
+      <DomainAnswer t={t} value={input} change={setInput} row tried={invalid} />
+      {invalid && known && <Notice tone="amber" title={c.known} />}
+      {domains.map((domain) => (
+        <Button
+          key={domain}
+          icon="close"
+          title={c.remove}
+          onClick={() => change(domains.filter((item) => item !== domain))}
+        >
+          {domain}
+        </Button>
+      ))}
+    </form>
+  )
+}
+
+function Report({ entries, peers }: { entries: Entry[]; peers: Peers }) {
+  const { site, locale } = usePage()
   return (
     <>
-      {compare && (
-        <>
-          <div className="feature-row">
-            <Field
-              label={c.domain}
-              value={input}
-              change={(value) => {
-                setInput(value)
-                warn(false)
-              }}
-              maxLength={2048}
-            />
-            <Button icon="plus" onClick={add}>
-              {c.add}
-            </Button>
-            <small>{c.same}</small>
-          </div>
-          <DomainAnswer t={t} value={input} change={setInput} row tried={invalid} />
-          {invalid && known && <Notice tone="amber" title={c.known} />}
-          {domains.length > 0 && (
-            <div className="feature-row">
-              {domains.map((domain) => (
-                <Button
-                  key={domain}
-                  onClick={() => setDomains(domains.filter((item) => item !== domain))}
-                >
-                  {domain} · {c.remove}
-                </Button>
-              ))}
-            </div>
-          )}
-        </>
-      )}
-      {!entries.length && <Notice title={c.empty} />}
-      <CheckerReport
-        entries={entries}
-        domain={site.domain}
-        locale={locale}
-        peers={compare ? domains : []}
-      />
+      <Compare {...peers} />
+      <CheckerReport entries={entries} domain={site.domain} locale={locale} peers={peers.domains} />
     </>
   )
 }
 
-function Saved({ data }: { data: Visibility }) {
-  const { locale, t } = usePage()
+function Saved({ data, peers }: { data: Visibility; peers: Peers }) {
+  const { site, locale, t, openSite } = usePage()
   const c = checkerCopy[locale]
   const [key, choose] = useState('')
   const choices = new Map(
@@ -113,7 +109,7 @@ function Saved({ data }: { data: Visibility }) {
   })
   return (
     <>
-      {value && (
+      {value && choices.size > 1 && (
         <Select
           label={c.campaign}
           value={value}
@@ -127,26 +123,55 @@ function Saved({ data }: { data: Visibility }) {
           title={t('visLimited', { shown: data.observations.length, total: data.observationsTotal })}
         />
       )}
-
-      <Reports entries={entries} />
+      {entries.length ? (
+        <Report entries={entries} peers={peers} />
+      ) : (
+        <Notice
+          icon="bot"
+          title={c.empty}
+          action={
+            <Button variant="link" onClick={() => openSite(site, '/ki/tracking')}>
+              {t('aiTracking')}
+            </Button>
+          }
+        />
+      )}
     </>
   )
 }
 
-function ExplorerResults() {
-  const { client, site, locale } = usePage()
+// Questions from before the shared explorer keep their answers here.
+function useEarlier(page: number) {
+  const { client, site } = usePage()
+  return useSiteQuery(
+    ['visibility-checker', 'explorer', page],
+    async (signal) => {
+      const data = await client.visibilityRuns({ action: 'explorer-status', page }, signal)
+      const runs = data.explorations ?? []
+      if (
+        data.workspaceId !== site.workspaceId ||
+        runs.some((run) => run.workspaceId !== site.workspaceId)
+      )
+        throw new RequestError('proxy')
+      return { runs, total: data.explorationTotal ?? runs.length }
+    },
+    site.canStart,
+  )
+}
+
+function Earlier({
+  query,
+  page,
+  go,
+  peers,
+}: {
+  query: ReturnType<typeof useEarlier>
+  page: number
+  go: (page: number) => void
+  peers: Peers
+}) {
+  const { locale } = usePage()
   const [id, choose] = useState('')
-  const [page, go] = useState(1)
-  const query = useSiteQuery(['visibility-checker', 'explorer', page], async (signal) => {
-    const data = await client.visibilityRuns({ action: 'explorer-status', page }, signal)
-    const runs = data.explorations ?? []
-    if (
-      data.workspaceId !== site.workspaceId ||
-      runs.some((run) => run.workspaceId !== site.workspaceId)
-    )
-      throw new RequestError('proxy')
-    return { runs, total: data.explorationTotal ?? runs.length }
-  })
   return (
     <ResultPanel query={{ ...query, data: query.isPlaceholderData ? undefined : query.data }}>
       {({ runs, total }) => {
@@ -177,7 +202,8 @@ function ExplorerResults() {
                 }))}
               />
             )}
-            <Reports
+            <Report
+              peers={peers}
               entries={
                 run?.results.map((result) => ({
                   id: result.provider,
@@ -196,39 +222,31 @@ function ExplorerResults() {
   )
 }
 
-function Checker() {
-  const { site, locale, openSite } = usePage()
+// Free of charge: the answers a website has already stored, read for the links to its domain.
+export function SavedCitations({ sites }: { sites: WorkspaceOverview[] }) {
+  const { site, locale, t, go } = usePage()
   const c = checkerCopy[locale]
-  const [mode, setMode] = useState('single')
-  const [source, select] = useState('saved')
-  const [page, go] = useState(1)
-  const saved = source === 'saved' || !site.canStart
-  const query = useVisibility({ page, includeSources: true }, saved)
+  const [source, select] = useState<'saved' | 'explorer'>('saved')
+  const [page, turn] = useState(1)
+  const [domains, change] = useState<string[]>([])
+  const peers = { domains, change }
+  const query = useVisibility({ page, includeSources: true })
+  const [past, turnPast] = useState(1)
+  const earlier = useEarlier(past)
   return (
-    <Comparison.Provider value={mode === 'compare'}>
-      <div className="visibility-checker">
-        <PageHeader
-          title={c.title}
-          tabs={{
-            label: c.title,
-            selected: mode,
-            change: setMode,
-            items: [
-              { id: 'single', label: c.single },
-              { id: 'compare', label: c.compare },
-            ],
-          }}
-          actions={
-            site.canStart && (
-              <Button variant="primary" icon="plus" onClick={() => openSite(site, '/ki/explorer')}>
-                {c.new}
-              </Button>
-            )
-          }
-        />
-        <div className="vc-body">
-          <b className="vc-site">{site.domain}</b>
-          {site.canStart && (
+    <Panel
+      className="visibility-checker"
+      title={
+        <>
+          {t('bcOwn')}
+          <span className="vc-method" title={[c.scope, c.hint, c.other].join(' ')}>
+            <Icon name="info" />
+          </span>
+        </>
+      }
+      tools={
+        <>
+          {(source === 'explorer' || !!earlier.data?.total) && (
             <Segments
               label={c.source}
               value={source}
@@ -239,33 +257,29 @@ function Checker() {
               ]}
             />
           )}
-          {saved ? (
-            <ResultPanel query={query}>
-              {(data) => (
-                <>
-                  <Saved data={data} />
-                  <Pages page={page} change={go} limit={promptLimit} total={data.total} />
-                </>
-              )}
-            </ResultPanel>
-          ) : (
-            <ExplorerResults />
-          )}
-          <details className="vc-method">
-            <summary>{c.method}</summary>
-            {saved && c.scope} {c.hint} {c.other}
-          </details>
-        </div>
+          <Select
+            label={t('site')}
+            value={site.workspaceId}
+            options={sites.map((own) => ({ value: own.workspaceId, label: own.domain }))}
+            change={(own) => go('/tools', { tool: 'checker', site: own }, true)}
+          />
+        </>
+      }
+    >
+      <div className="vc-body">
+        {source === 'explorer' ? (
+          <Earlier query={earlier} page={past} go={turnPast} peers={peers} />
+        ) : (
+          <ResultPanel query={query}>
+            {(data) => (
+              <>
+                <Saved data={data} peers={peers} />
+                <Pages page={page} change={turn} limit={promptLimit} total={data.total} />
+              </>
+            )}
+          </ResultPanel>
+        )}
       </div>
-    </Comparison.Provider>
-  )
-}
-
-export function VisibilityChecker() {
-  const { site, t } = usePage()
-  return site.modules?.includes('visibility') ? (
-    <Checker key={site.workspaceId} />
-  ) : (
-    <Notice title={t('notAvailable')} />
+    </Panel>
   )
 }

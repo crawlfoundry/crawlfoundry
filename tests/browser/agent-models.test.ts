@@ -131,6 +131,17 @@ await test('the operator tests new models and agents start from cards and the li
   await main.getByText('Bestanden', { exact: true }).first().waitFor()
   await screens('agent-models-done')
 
+  const maker = main.getByRole('combobox', { name: 'Erstellen', exact: true })
+  await maker.waitFor()
+  const path = '/api/v1/operator/agent-models'
+  await page.route('**' + path, (route) => route.abort(), { times: 1 })
+  const refreshed = page.waitForResponse(
+    (response) => response.url().endsWith(path) && response.request().method() === 'GET',
+  )
+  await maker.selectOption({ index: 1 })
+  assert.ok((await refreshed).ok())
+  assert.equal(await maker.inputValue(), '')
+
   await page.goto(site.origin + '/#/action?site=' + a + '&action=agenten')
   await main
     .getByRole('button', { name: /^Jetzt starten/ })

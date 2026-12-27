@@ -128,7 +128,7 @@ function refusalStatus(code: number) {
 
 export type AppSubmission =
   | { state: 'receipt'; tasks: visibilityApp.AppReceipt[] }
-  | { state: 'refused'; http: number }
+  | { state: 'refused'; http: number; code?: number }
   | { state: 'unclear' }
 const unclear = { state: 'unclear' } as const
 
@@ -143,7 +143,7 @@ function readReceipt(
   if (body.status_code !== 20000) {
     const http = refusalStatus(body.status_code)
     const certain = rejected(body) && !rows.length && http !== 400
-    return certain ? { state: 'refused', http } : unclear
+    return certain ? { state: 'refused', http, code: body.status_code } : unclear
   }
   if (rows.length !== questions.length || (body.tasks_count ?? rows.length) !== rows.length)
     return unclear

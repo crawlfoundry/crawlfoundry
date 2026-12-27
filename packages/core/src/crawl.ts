@@ -298,6 +298,7 @@ function crawlReport(queue: CrawlQueue, discovery: Discovery, resolve: (path: st
       details,
       coverage: limited ? 'partial' : 'complete',
       crawl,
+      profiles: pages.map((page) => signals.get(page.path)?.profile ?? null),
       external,
       keys,
       http,

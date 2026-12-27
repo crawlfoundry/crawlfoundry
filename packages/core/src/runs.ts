@@ -16,6 +16,7 @@ import {
   linkChecks,
   listScopes,
   runs,
+  websiteKnowledge,
   type Database,
   type Principal,
   type Tx,
@@ -162,9 +163,11 @@ function details({ entry, progress, state }: runs.RunRow, active: boolean): Deta
       }
     }
     case 'companyBrief':
-    case 'reviewAnswer': {
+    case 'reviewAnswer':
+    case 'websiteAnalysis': {
       const { result, ...detail } = entry.detail
-      return { ...detail, subject: null, parts: null, reason: result, open: false }
+      const open = active && entry.kind === 'websiteAnalysis'
+      return { ...detail, subject: null, parts: null, reason: result, open }
     }
     case 'localVolume': {
       const { place, requested, delivered, failure, externalUsd, actualUsd, ...detail } = entry.detail
@@ -374,6 +377,11 @@ export function runService(db: Database) {
         if (done === 'forbidden' || done === 'not_found') throw new Fault(done)
         break
       }
+      case 'websiteAnalysis':
+        // Its groups that were not sent yet. A group on its way is still paid.
+        if (goesOn(run.state))
+          await workspaceCommand(db, actor, site, (tx, s) => websiteKnowledge.cancel(tx, s, id))
+        break
       case 'companyBrief':
       case 'reviewAnswer':
         if (run.state === 'running') throw new Fault('conflict', { reason: 'already_sent' })

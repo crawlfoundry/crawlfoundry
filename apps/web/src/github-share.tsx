@@ -13,6 +13,8 @@ import type { Locale } from './messages.ts'
 // first request. After the way through GitHub a cookie of this browser stands in.
 const secret = location.hash.slice(1)
 if (location.hash) history.replaceState(null, '', location.pathname)
+// A customer changed the shared projects at GitHub long after using the link.
+const saved = location.search === '?github=saved'
 
 const Address = z.object({ url: z.url() })
 const post = (path: string, body?: unknown) =>
@@ -95,6 +97,7 @@ export function GithubShare() {
   const content = () => {
     if (state.phase === 'loading') return <Loading label={t('loading')} />
     if (state.phase === 'failed') return <Notice title={t('networkError')} tone="red" />
+    if (state.phase === 'missing' && saved) return box(t('ghSaved'), <p>{t('gkGuestSaved')}</p>)
     if (state.phase === 'missing') return box(t('gkGuestGone'), <p>{t('gkGuestGoneText')}</p>)
     const { organization, domain, account } = state.guest
     switch (state.guest.state) {
@@ -134,6 +137,14 @@ export function GithubShare() {
           <>
             <p>{t('gkGuestEmptyText', { domain })}</p>
             {button('gkAtGithub')}
+          </>,
+        )
+      case 'failed':
+        return box(
+          t('ghFailed'),
+          <>
+            <p>{t('ghFailedHint')}</p>
+            {button('ghSetupGo')}
           </>,
         )
       case 'taken':

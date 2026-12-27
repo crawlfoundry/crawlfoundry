@@ -18,6 +18,7 @@ import {
 } from './repository-api.ts'
 import { PreviewKey, RemoveKey, type ConnectedSite } from './repository-key.tsx'
 import { Add, Frame, NewLink, RepositoryDialog, SetUp, useOutage } from './repository-dialogs.tsx'
+import { RepositoryFailed } from './repository-connect.tsx'
 
 const problems = {
   ready: null,
@@ -111,6 +112,7 @@ function SiteProject({ place, team, close }: { place: Place; team: Organization;
 
 type Open =
   | { kind: 'add' }
+  | { kind: 'invite' }
   | { kind: 'setup' }
   | { kind: 'remove'; account: Account }
   | { kind: 'site'; place: Place }
@@ -213,16 +215,18 @@ function Accounts({
   team,
   view,
   places,
-  taken,
+  result,
 }: {
   team: Organization
   view: GithubAccounts
   places: [Place, ...Place[]]
-  taken: boolean
+  result: OrganizationPage['search']['github']
 }) {
   const { t, locale } = useSessionPage()
   const name = useName()
-  const [open, show] = useState<Open>()
+  const [open, show] = useState<Open | undefined>(
+    result === 'invite' && view.canManage && view.service === 'ready' ? { kind: 'invite' } : undefined,
+  )
   const command = useCommand('github-accounts')
   const { remove, withdraw } = useAccountCommands(team)
   const [first] = places
@@ -240,8 +244,14 @@ function Accounts({
   const targets = (free.length ? free : places) as [Place, ...Place[]]
   const atGithub = () => command.run(() => authorize(true))
   const dialog =
-    open?.kind === 'add' ? (
-      <Add places={targets} from="settings" canInvite={view.canManage} close={close} />
+    open?.kind === 'add' || open?.kind === 'invite' ? (
+      <Add
+        places={targets}
+        from="settings"
+        canInvite={view.canManage}
+        inviteOnly={open.kind === 'invite'}
+        close={close}
+      />
     ) : open?.kind === 'setup' ? (
       <SetUp view={view} place={first} from="settings" close={close} />
     ) : open?.kind === 'remove' ? (
@@ -257,7 +267,11 @@ function Accounts({
     ) : null
   const notices = (
     <>
-      {taken && (
+      <RepositoryFailed />
+      {result === 'choose' && view.accounts.some((account) => account.state === 'ready') && (
+        <Notice title={t('ghLinked')} />
+      )}
+      {result === 'taken' && (
         <Notice icon="warning" tone="amber" title={t('ghTaken')} description={t('ghTakenHint')} />
       )}
       <AgentProblem error={command.error} />
@@ -464,12 +478,7 @@ export function GithubSettings({ page }: { page: OrganizationPage }) {
     <ResultPanel query={query}>
       {(accounts) =>
         accounts ? (
-          <Accounts
-            team={team}
-            view={accounts}
-            places={[first, ...rest]}
-            taken={search.github === 'taken'}
-          />
+          <Accounts team={team} view={accounts} places={[first, ...rest]} result={search.github} />
         ) : (
           <Notice title={t('notAvailable')} />
         )

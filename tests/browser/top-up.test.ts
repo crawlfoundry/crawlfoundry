@@ -72,7 +72,7 @@ async function buyer(site: Local, pay: (session: string) => string) {
   }
   return { until, read, buy }
 }
-// The customer asks on the balance page, the operator answers in the admin area.
+// The customer asks on the balance page, the operator answers in the settings.
 function refunds(p: Awaited<ReturnType<typeof product>>, amount: string) {
   const { page, site, dialog, click, accept } = p
   const list = page.getByRole('table', { name: 'Aufladungen' })

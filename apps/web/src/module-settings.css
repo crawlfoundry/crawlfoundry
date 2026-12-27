@@ -1,0 +1,65 @@
+.modules .panel-title h2 {
+  display: grid;
+  gap: 2px;
+}
+.modules .panel-title h2 .sub {
+  font-size: 13px;
+  font-weight: 420;
+}
+.module-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.module-rows > li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding: 10px var(--pad);
+}
+.module-rows > li + li {
+  border-top: 1px solid var(--line);
+}
+.module-rows > li > div {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.module-rows label {
+  justify-self: start;
+  font-size: 14px;
+  font-weight: 570;
+  cursor: pointer;
+}
+.module-rows .sub {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.module-rows .btn {
+  min-height: 0;
+  padding: 0;
+  font-size: 13px;
+}
+.module-rows > [data-off] label {
+  color: var(--sub);
+}
+.module-rows > [data-off] .end-mark {
+  background: var(--inset);
+  color: var(--sub);
+}
+.module-rests {
+  font-weight: 560;
+  color: var(--viz-warn-text);
+}
+.module-failed {
+  font-weight: 560;
+  color: var(--viz-bad-text);
+}
+.module-hint,
+.module-rests {
+  text-decoration: underline dotted 1.5px color-mix(in srgb, currentColor 55%, transparent);
+  text-underline-offset: 4px;
+  cursor: help;
+}

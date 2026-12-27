@@ -9,7 +9,6 @@ import {
   GhostTable,
   Icon,
   Loading,
-  PageHeader,
   Pager,
   Segments,
   SelectionBar,
@@ -66,10 +65,7 @@ function filterOf(search: Search): CheckedFilter {
 
 // A few figures for many domains and pages: every checked one once, with its lists and the day
 // of its check, as a table or between authority and visitors.
-export function BulkChecks<T extends string>({
-  title,
-  tabs,
-}: Pick<Parameters<typeof PageHeader<T>>[0], 'title' | 'tabs'>) {
+export function BulkChecks() {
   const { t, site, search, go, path } = usePage()
   const api = useEvaluations()
   const query: CheckQuery = {
@@ -105,36 +101,6 @@ export function BulkChecks<T extends string>({
   )
   return (
     <div className="stack kd-area dc">
-      <PageHeader
-        title={title}
-        tabs={tabs}
-        status={
-          watch.running.length > 0 ? (
-            <span className="audit-live-line cr-bar pending" role="img" aria-label={t('evRuns')} />
-          ) : undefined
-        }
-        actions={
-          site.canStart && data && !none ? (
-            <>
-              <Button
-                icon={load.pending ? 'loading' : 'refresh'}
-                className="dc-again"
-                disabled={load.pending || !data.total}
-                title={list ? t('dcAgainList', { list: listName(list.name, t) }) : t('dcAgainAll')}
-                onClick={() =>
-                  load.run(
-                    () => api.checkTargets(filterOf(search)),
-                    ({ targets }) => again(targets),
-                  )
-                }
-              >
-                <span>{t('dcAgainAll')}</span>
-              </Button>
-              {start}
-            </>
-          ) : undefined
-        }
-      />
       {load.problem}
       {result.isError ? (
         <LoadProblem query={result} />
@@ -143,7 +109,26 @@ export function BulkChecks<T extends string>({
       ) : none ? (
         <Nothing running={watch.running.length > 0} start={start} />
       ) : (
-        <Checks {...{ data, query, change, trash, watch }} again={site.canStart ? again : undefined} />
+        <Checks {...{ data, query, change, trash, watch }} again={site.canStart ? again : undefined}>
+          {site.canStart && (
+            <>
+              <Button
+                icon={load.pending ? 'loading' : 'refresh'}
+                className="icon-only"
+                disabled={load.pending || !data.total}
+                aria-label={t('dcAgainAll')}
+                title={list ? t('dcAgainList', { list: listName(list.name, t) }) : t('dcAgainAll')}
+                onClick={() =>
+                  load.run(
+                    () => api.checkTargets(filterOf(search)),
+                    ({ targets }) => again(targets),
+                  )
+                }
+              />
+              {start}
+            </>
+          )}
+        </Checks>
       )}
       {(!data || none) && <OrderLines watch={watch}>{trash.line}</OrderLines>}
       {wanted && (
@@ -253,6 +238,7 @@ function Checks({
   again,
   trash,
   watch,
+  children,
 }: {
   data: CheckPage
   query: CheckQuery
@@ -260,6 +246,8 @@ function Checks({
   again: ((targets: string[]) => void) | undefined
   trash: ReturnType<typeof useEvaluationTrash>
   watch: Watch
+  // The start of a further check, last in the tools of the table.
+  children: ReactNode
 }) {
   const { t, locale, search, site, openSite, href, data: account } = usePage()
   const api = useEvaluations()
@@ -539,6 +527,7 @@ function Checks({
               title={t('klExport')}
               onClick={() => setExporting('all')}
             />
+            {children}
           </>
         }
       />

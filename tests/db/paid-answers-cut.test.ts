@@ -67,6 +67,23 @@ await test('a kept answer with shortened addresses arrives once and costs nothin
   }
 })
 
+await test('a change of modules does not hold back a kept answer', async () => {
+  await using t = await system()
+  try {
+    const before = await t.money()
+    await t.admin.query('UPDATE app.organization SET modules_version=modules_version+1 WHERE id=$1', [
+      t.fixture.org,
+    ])
+    await t.start()
+    assert.partialDeepStrictEqual(await row(t, t.id), { state: 'complete', failure: null })
+    assert.equal((await t.stored()).length, 1)
+    assert.deepEqual(t.bought, [domain])
+    assert.deepEqual(await t.money(), before)
+  } finally {
+    await t.close()
+  }
+})
+
 await test('a kept answer whose consent ended is not published', async (suite) => {
   for (const [name, end, waits] of [
     [
@@ -77,14 +94,6 @@ await test('a kept answer whose consent ended is not published', async (suite) =
     [
       'after a restore',
       (t) => t.admin.query('UPDATE jobs.market_order SET epoch=$1', [randomUUID()]),
-      true,
-    ],
-    [
-      'after a change of modules',
-      (t) =>
-        t.admin.query('UPDATE app.organization SET modules_version=modules_version+1 WHERE id=$1', [
-          t.fixture.org,
-        ]),
       true,
     ],
     ['after the buyer left', (t) => member(t, false), true],

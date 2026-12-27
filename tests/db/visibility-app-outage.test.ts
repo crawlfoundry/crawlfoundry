@@ -246,7 +246,7 @@ await test('an order to the apps survives failures without a second purchase', a
     const refused = 'I'.repeat(texts - 1) + '?'
     state.receipt = (row) =>
       String((row.data as { keyword: string }).keyword).endsWith(' ' + refused)
-        ? { ...row, status_code: 40200, cost: 0 }
+        ? { ...row, status_code: 40202, cost: 0 }
         : row
     await start([bad, good], 'chatgpt_app')
     for (let n = 0; n < 5; n++) {
@@ -263,6 +263,25 @@ await test('an order to the apps survives failures without a second purchase', a
     assert.partialDeepStrictEqual(run.lines[0], { delivered: 1, costMicros: 2400 })
     const failed = (await asks()).find((row) => row.state === 'failed')
     assert.partialDeepStrictEqual(failed, { attempts: 3, micros: 0 })
+  })
+
+  await suite.test('an empty account is named at once and asked no second time', async () => {
+    for (const [code, reason] of [
+      [40210, 'balance'],
+      [40203, 'provider_limit'],
+    ] as const) {
+      sent.length = 0
+      state.receipt = (row) => ({ ...row, status_code: code, cost: 0 })
+      await start([await fresh()], 'chatgpt_app')
+      await pass()
+      await later()
+      await pass()
+      state.receipt = (row) => row
+      assert.equal(sent.length, 1)
+      assert.partialDeepStrictEqual(await asks(), [{ state: 'failed', reason, micros: 0 }])
+      await t.admin.query('UPDATE jobs.supplier_lane SET paused_until=NULL,strikes=0')
+      await settle()
+    }
   })
 
   await suite.test('a refused call is no attempt and pauses the account', async () => {
@@ -284,7 +303,13 @@ await test('an order to the apps survives failures without a second purchase', a
         await later()
       }
       assert.equal(sent.length, 1)
-      assert.partialDeepStrictEqual(await asks(), [{ state: 'waiting', attempts: 0 }])
+      const reason = code === 40200 ? 'balance' : 'busy'
+      assert.partialDeepStrictEqual(await asks(), [{ state: 'waiting', attempts: 0, reason }])
+      // The notice to the operator reads it here.
+      const [last] = await rows<{ failure: string }>(
+        'SELECT failure FROM data.visibility_run ORDER BY started_at DESC LIMIT 1',
+      )
+      assert.equal(last?.failure, reason)
       assert.deepEqual(
         (await paused()).map((row) => row.supplier),
         lanes,

@@ -288,10 +288,10 @@ export const repositoryMessages = {
   ],
   ghSetupTitle: ['GitHub einmalig einrichten', 'Set up GitHub once'],
   ghSetupText: [
-    'Crawl Foundry legt bei GitHub eine eigene Anwendung für deine Installation an. Du bestätigst sie dort mit einem Klick.',
-    'Crawl Foundry creates its own GitHub app for your installation. You confirm it there with one click.',
+    'Du legst bei GitHub einmalig eine App für Crawl Foundry an.',
+    'Create a GitHub app for Crawl Foundry once.',
   ],
-  ghSetupWhere: ['Wo liegen die Projekte?', 'Where are the projects?'],
+  ghSetupWhere: ['Wo legst du die App an?', 'Where will you create the app?'],
   ghSetupMine: ['In meinem Konto', 'In my account'],
   ghSetupOrg: ['In einer Organisation', 'In an organization'],
   ghSetupName: ['Name der Organisation bei GitHub', 'Name of the organization on GitHub'],
@@ -319,9 +319,32 @@ export const repositoryMessages = {
     'The person who runs this installation turns GitHub on. After that you can connect your website.',
   ],
   ghFailed: ['Die Verbindung mit GitHub ist nicht zustande gekommen', 'The connection to GitHub failed'],
+  ghLinked: ['GitHub-Konto verbunden', 'GitHub account connected'],
+  ghAppReady: [
+    'Die App ist angelegt. Verbinde dein Konto in den GitHub-Einstellungen.',
+    'App created. Connect your account in GitHub settings.',
+  ],
+  ghCancelled: [
+    'Du hast die Freigabe abgebrochen. Starte die Verbindung erneut, wenn du bereit bist.',
+    'You cancelled access. Start again when you’re ready.',
+  ],
+  ghNoAccess: [
+    'GitHub hat kein passendes Projekt bestätigt. Wähle ein Projekt, das du verwaltest.',
+    'GitHub confirmed no matching project. Choose a project you manage.',
+  ],
+  ghRequested: ['Anfrage bei GitHub gesendet', 'Request sent on GitHub'],
+  ghRequestedHint: [
+    'Ein Verwalter der GitHub-Organisation muss noch zustimmen. Füge das Konto danach hier hinzu.',
+    'An owner of the GitHub organization still has to approve it. Then add the account here.',
+  ],
+  ghSaved: ['Auswahl bei GitHub gespeichert', 'Selection saved on GitHub'],
+  ghSavedHint: [
+    'Neue Projekte erscheinen, sobald du in den Einstellungen unter GitHub das Konto noch einmal hinzufügst.',
+    'New projects appear once you add the account again in the settings under GitHub.',
+  ],
   ghFailedHint: [
-    'Es wurde nichts geändert. Starte die Verbindung noch einmal.',
-    'Nothing was changed. Start the connection again.',
+    'Die Freigabe ließ sich nicht bestätigen. Starte die Verbindung im selben Browser erneut.',
+    'We couldn’t verify access. Try connecting again in the same browser.',
   ],
 
   // Accounts of an organization
@@ -508,6 +531,7 @@ export const repositoryMessages = {
     'Es ist bei Crawl Foundry schon mit einer anderen Organisation verbunden. Sag {organization} Bescheid.',
     'It is already connected to another organization on Crawl Foundry. Let {organization} know.',
   ],
+  gkGuestSaved: ['Du kannst dieses Fenster schließen.', 'You can close this window.'],
   gkGuestGone: ['Dieser Link gilt nicht mehr', 'This link is no longer valid'],
   gkGuestGoneText: [
     'Bitte die Person, die ihn dir geschickt hat, um einen neuen Link.',

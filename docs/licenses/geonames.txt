@@ -1,0 +1,11 @@
+Orte: GeoNames, CC BY 4.0
+Places: GeoNames, CC BY 4.0
+https://www.geonames.org/
+https://creativecommons.org/licenses/by/4.0/
+
+GeoNames cities500 and postal codes for Germany, Austria and Switzerland
+https://download.geonames.org/export/dump/
+https://download.geonames.org/export/zip/
+
+Crawl Foundry filters, combines, indexes and compresses these data for offline
+place search. The changes are described in tools/places.mjs.

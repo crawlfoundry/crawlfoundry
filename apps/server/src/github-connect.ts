@@ -4,7 +4,7 @@ import type { GithubGuest, GithubManifest } from '@crawlfoundry/contracts/reposi
 import { addresses, Fault } from '@crawlfoundry/core'
 import type { GithubConnection } from '@crawlfoundry/core/github-forge'
 import type { z } from 'zod'
-import { callback } from './github-runtime-http.ts'
+import { authorizationCode, callback } from './github-runtime-http.ts'
 import type { GithubCall } from './github-runtime.ts'
 import type { StoreProfile } from './github-protocol.ts'
 import type { repositorySession } from './routes/repository.ts'
@@ -24,7 +24,9 @@ type Step = {
   verifier: string
   place: Place | null
   // Choose accounts and projects at GitHub after this sign-in.
-  more: boolean
+  more?: boolean | undefined
+  // A customer will share the project, so the new app is not installed right away.
+  customer?: boolean | undefined
   // The installation GitHub named. It only counts once GitHub lists it as well.
   hint?: number | undefined
 }
@@ -53,16 +55,20 @@ export function createGithubConnect(config: {
 }) {
   const { origin, call, profile, now = Date.now } = config
   const steps = new Map<string, Step>()
+  // Where a step started, kept a little longer to name the result there. It never
+  // completes a step.
+  const destinations = new Map<string, { owner: string; place: Place; created: number }>()
   const guests = new Map<string, Guest>()
   const at = (path: string) => addresses.appUrl(origin, path)
 
   function tidy() {
-    for (const [key, row] of guests) if (now() - row.created >= guestLifetime) guests.delete(key)
+    for (const rows of [guests, destinations])
+      for (const [key, row] of rows) if (now() - row.created >= guestLifetime) rows.delete(key)
     for (const [key, row] of steps)
       if (now() - row.created >= (row.place || row.kind === 'register' ? lifetime : guestLifetime))
         steps.delete(key)
   }
-  function open(kind: Kind, owner: string, row: Pick<Step, 'place' | 'more' | 'hint'>) {
+  function open(kind: Kind, owner: string, row: Pick<Step, 'place' | 'more' | 'customer' | 'hint'>) {
     tidy()
     // A new attempt replaces the open one of the same person.
     for (const [key, step] of steps) if (step.kind === kind && step.owner === owner) steps.delete(key)
@@ -70,24 +76,33 @@ export function createGithubConnect(config: {
     const state = randomBytes(32).toString('base64url')
     const verifier = randomBytes(32).toString('base64url')
     steps.set(state, { ...row, kind, owner, created: now(), verifier })
+    if (row.place) {
+      if (destinations.size >= 1024) destinations.delete(destinations.keys().next().value!)
+      destinations.set(state, { owner, place: row.place, created: now() })
+    }
     return { state, verifier }
   }
-  // Without a state GitHub came back from its own settings.
-  function find(kind: Kind, state: string | null, owner: string) {
+  // GitHub drops the state on the way through its own settings: after a changed
+  // selection and for an account that already has the app. Then the open installation
+  // of this person counts. Every other step needs its state.
+  function find(kind: Kind, args: URLSearchParams, owner: string) {
     tidy()
+    const state = args.get('state')
     for (const [key, step] of steps)
-      if (step.kind === kind && step.owner === owner && (state === null || state === key)) return key
+      if (
+        step.kind === kind &&
+        step.owner === owner &&
+        (state === key || (state === null && kind === 'install'))
+      )
+        return key
     return null
   }
-  function take(kind: Kind, args: URLSearchParams, owner: string) {
-    const state = args.get('state') ?? ''
-    const code = args.get('code') ?? ''
-    const key = find(kind, state, owner)
+  function take(kind: 'register' | 'authorize', args: URLSearchParams, owner: string) {
+    const key = find(kind, args, owner)
     const step = key && steps.get(key)
-    if (!step || args.getAll('state').length !== 1) throw new Fault('forbidden')
+    if (!step) throw new Fault('forbidden')
     steps.delete(key)
-    if (args.size !== 2 || !/^[a-zA-Z0-9_-]{1,512}$/.test(code)) throw new Fault('forbidden')
-    return { ...step, code }
+    return { ...step, code: authorizationCode(args) }
   }
   async function app() {
     const current = await profile()
@@ -115,21 +130,37 @@ export function createGithubConnect(config: {
   }
   async function installUrl(owner: string, place: Place | null) {
     const { slug } = await app()
-    const { state } = open('install', owner, { place, more: false })
+    const { state } = open('install', owner, { place })
     return `https://github.com/apps/${slug}/installations/new?state=${state}`
   }
   // GitHub warns that anyone can call the setup address with any installation.
   // Only the open step of this browser counts. The number is no more than a hint.
   async function afterInstall(args: URLSearchParams, owner: string) {
-    const key = find('install', args.get('state'), owner)
+    // The owner of the GitHub organization has to agree first. There is no number yet.
+    const requested = args.get('setup_action') === 'request'
+    const hint = /^[1-9]\d{0,14}$/.exec(args.get('installation_id') ?? '')?.[0]
+    const key = find('install', args, owner)
     const step = key && steps.get(key)
-    if (!step) return null
+    if (!step && args.has('state')) throw new Fault('forbidden')
+    if (requested) {
+      if (key) steps.delete(key)
+      return { state: 'requested' as const }
+    }
+    // The person changed the selection at GitHub without starting here. Nothing to link.
+    if (!step) return { state: 'saved' as const }
+    if (!hint) throw new Fault('forbidden')
     steps.delete(key)
-    const hint = /^[1-9]\d{0,15}$/.exec(args.get('installation_id') ?? '')?.[0]
-    return authorizeUrl(owner, { place: step.place, more: false, hint: hint ? Number(hint) : undefined })
+    return { url: await authorizeUrl(owner, { place: step.place, hint: Number(hint) }) }
   }
 
   return {
+    // Only names the result where the person started, or last started without a state.
+    destination(args: URLSearchParams, session: Session) {
+      tidy()
+      const state = args.get('state')
+      const own = [...destinations].filter(([, row]) => row.owner === personal(session))
+      return own.findLast(([key]) => state === null || state === key)?.[1].place ?? null
+    },
     async service() {
       return profile().then(
         (current) => (current ? ('ready' as const) : ('setup' as const)),
@@ -155,9 +186,10 @@ export function createGithubConnect(config: {
       session: Session,
       account: string | undefined,
       place: Place | null,
+      customer?: boolean,
     ): Promise<z.infer<typeof GithubManifest>> {
       if (await profile()) throw new Fault('conflict')
-      const { state } = open('register', personal(session), { place, more: false })
+      const { state } = open('register', personal(session), { place, customer })
       const base = account
         ? `https://github.com/organizations/${account}/settings/apps/new`
         : 'https://github.com/settings/apps/new'
@@ -184,11 +216,13 @@ export function createGithubConnect(config: {
       return { url: base + '?state=' + state, manifest: JSON.stringify(manifest) }
     },
     async registered(args: URLSearchParams, session: Session) {
-      const { code, place } = take('register', args, personal(session))
+      const { code, place, customer } = take('register', args, personal(session))
       await call({ op: 'register', code })
       if (!(await profile())) throw new Fault('unavailable')
-      return place
+      return { place, customer }
     },
+    // A new app is installed nowhere, so nobody has to sign in first.
+    install: (session: Session, place: Place) => installUrl(personal(session), place),
     // add: another account or more projects. GitHub first asks which login to use.
     begin: (session: Session, place: Place, add: boolean) =>
       authorizeUrl(personal(session), { place, more: add }, add),
@@ -199,18 +233,25 @@ export function createGithubConnect(config: {
       if (!place) throw new Fault('forbidden')
       const actorId = session.subject
       const { accounts, grant } = await call({ op: 'choices', actorId, verifier, code })
+      let added = false
       return {
         place,
         accounts,
+        // GitHub does not list the installation the person comes from.
+        missing: hint !== undefined && !accounts.some((row) => row.installationId === hint),
         // Whether the account the person just chose is missing among the accepted ones.
         taken: (accepted: number[]) =>
           accounts.length > 0 &&
           (!accepted.length ||
             accounts.some((row) => row.installationId === hint && !accepted.includes(hint))),
-        share: (organizationId: string, person: string, installations: number[]) =>
-          call({ op: 'share', actorId, grant, organizationId, person, installations }),
-        // Nothing to choose from yet: GitHub asks for account and projects.
-        next: more || !accounts.length ? () => installUrl(personal(session), place) : null,
+        share: async (organizationId: string, person: string, installations: number[]) => {
+          const known = await call({ op: 'known', organizationId, installations })
+          added = known.length < installations.length
+          return call({ op: 'share', actorId, grant, organizationId, person, installations })
+        },
+        // GitHub asks for account and projects, unless this sign-in already brought an
+        // account installed before. For that one GitHub only shows its settings.
+        next: () => (!accounts.length || (more && !added) ? installUrl(personal(session), place) : null),
       }
     },
     release: (organizationId: string, installationId: number) =>
@@ -232,16 +273,14 @@ export function createGithubConnect(config: {
       },
       // Whether this return from GitHub belongs to the customer or to a session.
       expects: (kind: 'install' | 'authorize', args: URLSearchParams, { id }: Guest) =>
-        find(kind, args.get('state'), id) !== null,
+        find(kind, args, id) !== null,
       begin: ({ id }: Guest) => installUrl(id, null),
       installed: (args: URLSearchParams, { id }: Guest) => afterInstall(args, id),
       async redeem(args: URLSearchParams, { id, actorId }: Guest) {
         const { code, verifier, hint } = take('authorize', args, id)
         const { accounts, grant } = await call({ op: 'choices', actorId, verifier, code })
         return {
-          account:
-            accounts.find((row) => row.installationId === hint) ??
-            (accounts.length === 1 ? accounts[0] : undefined),
+          account: accounts.find((row) => row.installationId === hint),
           share: (organizationId: string, person: string, installations: number[]) =>
             call({ op: 'share', actorId, grant, organizationId, person, installations }),
         }

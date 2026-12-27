@@ -236,12 +236,13 @@ function List({ rows, total, pending }: { rows: Row[]; total: number; pending: b
 
 // No report yet: the first report as it would look from the stored data.
 function FirstReport({ create }: { create: () => void }) {
-  const { t, site, locale, openSite } = usePage()
-  const [depth, setDepth] = useState<'changes' | 'full'>('changes')
+  const { t, site, locale } = usePage()
+  const [depth, setDepth] = useState<'changes' | 'full'>('full')
   const [layout, setLayout] = useState<'letter' | 'ledger' | 'cards'>('cards')
   const draft = useReportDraft({ ...defaultReportSettings(locale), depth, layout })
   if (draft.loading) return <Loading label={t('loading')} />
-  if (!draft.body)
+  // Without changes there is still a full report, so only that one decides.
+  if (!draft.body && depth === 'full')
     return (
       <EmptyState
         state="connect"
@@ -257,16 +258,11 @@ function FirstReport({ create }: { create: () => void }) {
         title={t('rsNothingMeasured')}
         action={
           site.canStart ? (
-            <Button
-              variant="primary"
-              icon="link"
-              onClick={() => openSite(site, '/uebersicht', { tab: 'google' })}
-            >
-              {t('msSearchSetup')}
+            <Button variant="primary" icon="plus" onClick={create}>
+              {t('rpCreate')}
             </Button>
           ) : undefined
         }
-        fine={site.canStart ? t('esFree') : undefined}
       />
     )
   return (
@@ -293,7 +289,7 @@ function FirstReport({ create }: { create: () => void }) {
           ]}
         />
         <ol className="rs-first-chapters">
-          {draft.body.sections.map((section, i) => (
+          {draft.body?.sections.map((section, i) => (
             <li key={i}>{section.heading}</li>
           ))}
         </ol>
@@ -304,7 +300,17 @@ function FirstReport({ create }: { create: () => void }) {
         )}
       </div>
       <div className="rs-first-preview">
-        <ReportPage domain={site.domain} locale={locale} title={draft.title} body={draft.body} preview />
+        {draft.body ? (
+          <ReportPage
+            domain={site.domain}
+            locale={locale}
+            title={draft.title}
+            body={draft.body}
+            preview
+          />
+        ) : (
+          <Notice icon="chart" title={t('rsNoChanges')} />
+        )}
       </div>
     </Panel>
   )

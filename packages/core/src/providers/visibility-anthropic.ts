@@ -207,6 +207,7 @@ export async function askAnthropicVisibility(
   }
 
   const res = await dispatchJsonPost({
+    directAi: true,
     url: `${origin}/v1/messages`,
     headers: {
       'x-api-key': config.apiKey,

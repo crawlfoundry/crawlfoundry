@@ -5,8 +5,9 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
-import { addresses, startAudit } from '@crawlfoundry/core'
+import { addresses, dashboard, startAudit } from '@crawlfoundry/core'
 import { setup, standard } from '../setup.ts'
+import { due, erase } from './closure-fixture.ts'
 
 const code = async (run: () => Promise<unknown>) => {
   try {
@@ -16,6 +17,128 @@ const code = async (run: () => Promise<unknown>) => {
     return (error as { code?: string }).code ?? String(error)
   }
 }
+
+await test('organization and workspace start without a slug change or correction', async () => {
+  await using t = await setup()
+  const { org, a } = t.fixture
+  const { rows } = await t.admin.query(
+    `SELECT slug_changed_at, slug_corrected FROM app.organization WHERE id=$1
+     UNION ALL
+     SELECT slug_changed_at, slug_corrected FROM app.workspace WHERE id=$2`,
+    [org, a],
+  )
+  assert.deepEqual(rows, [
+    { slug_changed_at: null, slug_corrected: false },
+    { slug_changed_at: null, slug_corrected: false },
+  ])
+})
+
+await test('only one correction is allowed and it preserves the original 30-day deadline', async () => {
+  await using t = await setup()
+  const { owner, org, a } = t.fixture
+  const team = (slug: string) => addresses.renameOrganization(t.app, owner, org, { slug })
+  const site = (slug: string) => addresses.renameWorkspace(t.app, owner, a, { slug })
+  const first = (await team('nord')).slugWindow
+  assert.ok(first?.correctionUntil)
+  assert.equal(first.nextChangeAt - first.correctionUntil, 30 * 86400000 - 3600000)
+  assert.deepEqual((await team('nord')).slugWindow, first)
+  assert.deepEqual((await team('studio-nord')).slugWindow, {
+    nextChangeAt: first.nextChangeAt,
+    correctionUntil: null,
+  })
+  assert.equal(await code(() => team('nord')), 'limit_reached')
+  await t.admin.query(
+    'UPDATE app.organization SET slug_changed_at=app.slug_now()-2592000000 WHERE id=$1',
+    [org],
+  )
+  const renewed = (await team('nord')).slugWindow
+  assert.ok(renewed?.correctionUntil)
+
+  await site('garten')
+  await t.admin.query('UPDATE app.workspace SET slug_changed_at=app.slug_now()-3600000 WHERE id=$1', [a])
+  assert.equal(await code(() => site('garten-example')), 'limit_reached')
+  await t.admin.query('UPDATE app.workspace SET slug_changed_at=app.slug_now()-2592000000 WHERE id=$1', [
+    a,
+  ])
+  const next = (await site('garten-example')).slugWindow
+  assert.ok(next?.correctionUntil)
+  const attempts = await Promise.all(['garten-a', 'garten-b'].map((slug) => code(() => site(slug))))
+  assert.deepEqual(attempts.sort(), ['limit_reached', 'ok'])
+  const view = await dashboard(t.app, owner)
+  assert.deepEqual(view.sites.find((s) => s.workspaceId === a)?.slugWindow, {
+    nextChangeAt: next.nextChangeAt,
+    correctionUntil: null,
+  })
+  assert.deepEqual(
+    view.directory?.organizations.find((o) => o.organizationId === org)?.slugWindow,
+    renewed,
+  )
+})
+
+await test('erasure reserves current and former names without retaining a redirect', async () => {
+  await using t = await setup()
+  const { org, foreignOrg, owner, other, a, b } = t.fixture
+  await addresses.renameWorkspace(t.app, owner, a, { slug: 'garten' })
+  await addresses.renameOrganization(t.app, owner, org, { slug: 'nord' })
+  const site = await due(t, 'site', a, org, owner.subject)
+  assert.equal((await erase(t, site)).state, 'erased')
+  for (const slug of ['garten-example', 'garten']) {
+    assert.equal(await code(() => addresses.renameWorkspace(t.app, owner, b, { slug })), 'conflict')
+    assert.equal(
+      await code(() => addresses.resolveAddress(t.app, owner, { org: 'nord', ws: slug })),
+      'not_found',
+    )
+  }
+  const team = await due(t, 'organization', org, org, owner.subject)
+  assert.equal((await erase(t, team)).state, 'children')
+  const children = await t.admin.query<{ id: string }>('SELECT id FROM app.closure WHERE parent=$1', [
+    team,
+  ])
+  for (const child of children.rows) assert.equal((await erase(t, child.id)).state, 'erased')
+  assert.equal((await erase(t, team)).state, 'erased')
+  for (const slug of ['studio-nord', 'nord'])
+    assert.equal(
+      await code(() => addresses.renameOrganization(t.app, other, foreignOrg, { slug })),
+      'conflict',
+    )
+  assert.equal(
+    (await t.admin.query('SELECT FROM app.slug_history WHERE organization_id=$1', [org])).rowCount,
+    0,
+  )
+})
+
+await test('research in progress and supplier observations block only their own transfer', async () => {
+  await using t = await setup()
+  const { a, b, org, customerA, foreignOrg, owner } = t.fixture
+  const blocks = async (id: string) =>
+    (
+      await t.admin.query<{ reasons: string[] }>(
+        'SELECT app.transfer_blocks(w,$2,$3) AS reasons FROM app.workspace w WHERE id=$1',
+        [id, foreignOrg, owner.subject],
+      )
+    ).rows[0]!.reasons
+  const before = await blocks(b)
+  assert.ok(!(await blocks(a)).includes('jobs'))
+  await t.admin.query(
+    `INSERT INTO data.discovery_task(id,workspace_id,organization_id,customer_id,kind,state,plan,
+      maximum_cents,actor,idempotency,created_at,expires_at,accepted_at,attempts)
+     VALUES(gen_random_uuid(),$1,$2,$3,'supplier_domain','running','{}',1,$4,gen_random_uuid(),1,3,2,1)`,
+    [a, org, customerA, owner.subject],
+  )
+  assert.ok((await blocks(a)).includes('jobs'))
+  await t.admin.query("UPDATE data.discovery_task SET state='completed' WHERE workspace_id=$1", [a])
+  assert.ok(!(await blocks(a)).includes('jobs'))
+  assert.ok(!(await blocks(a)).includes('rankings'))
+  await t.admin.query(
+    `INSERT INTO data.supplier_domain(organization_id,customer_id,workspace_id,domain,market,
+       supplier,part,observed_at,task_id,value,skipped)
+     SELECT organization_id,customer_id,workspace_id,'garten.example','DE','seranking','overview',4,id,'{}',0
+     FROM data.discovery_task WHERE workspace_id=$1`,
+    [a],
+  )
+  assert.ok((await blocks(a)).includes('rankings'))
+  assert.deepEqual(await blocks(b), before)
+})
 
 await test('slugs, numbers and lookups follow membership and survive renames and transfers', async () => {
   await using t = await setup()

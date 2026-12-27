@@ -36,6 +36,7 @@ import { ProviderError, problem } from '../sources.ts'
 import { result, asJson, ProviderResponse, type Transport } from './provider-http.ts'
 import { batch, dayName, dayMs, dashboardWindows, lastDay } from './periods.ts'
 import { inspected } from './search-console-inspection.ts'
+import { collectTermDays, termDayCount, termRowLimit, type TermRequest } from './search-console-terms.ts'
 
 export const SEARCH_ROW_PAGE_LIMIT = 25_000
 export const SEARCH_ROW_MAX_ROWS = 50_000
@@ -394,6 +395,27 @@ export function searchConsole(accessToken: string, send: Transport) {
       complete = rows.length < rowLimit
     }
     return { pages, complete }
+  }
+  async function termDays(target: string, website: string, input: TermRequest, now: number) {
+    const domain = checkedDomain(website)
+    await ensure(target, domain)
+    const url = api + '/' + encodeURIComponent(target) + '/searchAnalytics/query'
+    const [earliest, first] = [historyStart(now), shiftDay(input.through, 1 - termDayCount)]
+    const from = first < earliest ? earliest : first
+    const to = input.through < finalDay(now) ? input.through : finalDay(now)
+    if (to < from) throw new ProviderError('empty')
+    const site = siteFilter(target, domain)
+    return collectTermDays({ from, to }, input.terms, async (expression, startRow) => {
+      const chosen = { dimension: 'query', operator: 'includingRegex', expression }
+      const body = asJson({
+        ...{ startDate: from, endDate: to, type: 'web', dataState: 'final', rowLimit: termRowLimit },
+        ...(startRow && { startRow }),
+        dimensions: ['date', 'query'],
+        dimensionFilterGroups: [{ filters: [site, chosen] }],
+      })
+      const { rows = [] } = await result(request, { url, method: 'POST', ...body }, Results)
+      return rows.map((row) => ({ keys: row.keys, ...metrics(row) }))
+    })
   }
   type Match = { page?: string | undefined; query?: string | undefined }
   async function measurements(
@@ -960,6 +982,7 @@ export function searchConsole(accessToken: string, send: Transport) {
   }
 
   return {
-    ...{ sites, report, impact, inspect, inspectEach, pageClicks, maps, history, owner, streamRows },
+    ...{ sites, report, impact, inspect, inspectEach, pageClicks, maps, history, owner },
+    ...{ streamRows, termDays },
   }
 }

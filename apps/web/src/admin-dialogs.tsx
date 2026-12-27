@@ -74,6 +74,7 @@ export function Form({
         if (!running.current) close()
       }}
       closeLabel={t('close')}
+      settled={finished}
     >
       {finished ? (
         <div className="stack">

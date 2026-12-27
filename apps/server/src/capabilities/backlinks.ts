@@ -1,17 +1,23 @@
 import type { z } from 'zod'
 import {
   CheckExportInput,
+  DomainsInput,
   LinkChangesInput,
   LinkExportInput,
+  LinkPackages,
   sample,
+  SingleLinksInput,
   SourcesInput,
   TableInput,
   UnlinkedInput,
   VerificationInput,
 } from '@crawlfoundry/contracts/agent/backlinks'
+import { instant } from '@crawlfoundry/contracts/agent/common'
 import { FileReady } from '@crawlfoundry/contracts/agent/items'
-import type { BacklinkTableName } from '@crawlfoundry/contracts/backlinks'
+import { partOf } from '@crawlfoundry/contracts/agent/market'
+import { BacklinkQuery, type BacklinkTableName } from '@crawlfoundry/contracts/backlinks'
 import type { CheckTable } from '@crawlfoundry/core/check-rows'
+import { backlinkGaps } from './competitors.ts'
 import { wrong } from './execute.ts'
 import { asFile } from './items.ts'
 import {
@@ -68,8 +74,8 @@ import { secondLinks } from './second-source.ts'
 
 // ---------------------------------------------------------------- files
 const files = {
-  domains: fileOf(TableInput, tableFile('domains')),
-  links: fileOf(TableInput, tableFile('links')),
+  domains: fileOf(DomainsInput, tableFile('domains')),
+  links: fileOf(SingleLinksInput.omit({ referrer: true, anchor: true }), tableFile('links')),
   anchors: fileOf(TableInput, tableFile('anchors')),
   pages: fileOf(TableInput, tableFile('pages')),
   changes: fileOf(LinkChangesInput, changeQuery),
@@ -122,6 +128,40 @@ const checkFile = capability({
   },
 })
 
+// Saved, but not for this connection.
+const listState = (state: 'fresh' | 'stale' | 'never' | 'withheld') =>
+  state === 'withheld' ? ('not_shared' as const) : state
+
+const packages = capability({
+  id: 'backlinks.packages',
+  right: 'read',
+  title: { de: 'Preise der Linkpakete', en: 'Backlink package prices' },
+  text: {
+    de: 'Zeigt Stand und Höchstpreis je Paket. Du kannst aktuelle Listen kostenlos nutzen.',
+    en: 'Shows dates and ceilings per package. Current lists are reused for free.',
+  },
+  input: BacklinkQuery.pick({ domain: true }).partial(),
+  output: LinkPackages,
+  rest: { method: 'GET', path: '/backlinks/packages' },
+  example: {},
+  async run(call, { domain = own(call) }) {
+    const states = await call.purchases.backlinkPackages(call.actor, call.site.id, domain)
+    return {
+      data: {
+        domain,
+        packages: states.map((item) => ({
+          ...{ id: item.id, day: item.date, state: listState(item.state), running: item.running },
+          ...{ maximumCents: item.maximumCents, unavailable: item.unavailable },
+          parts: item.parts.map(({ date: day, module, state, failure, ...part }) => ({
+            ...{ ...part, day, part: partOf[module], state: listState(state) },
+            failure: failure && { reason: failure.reason, at: instant(failure.at) },
+          })),
+        })),
+      },
+    }
+  },
+})
+
 export const backlinks = area(
   'backlinks',
   { de: 'Backlinks', en: 'Backlinks' },
@@ -139,6 +179,7 @@ export const backlinks = area(
         {
           view: {
             summary,
+            packages,
             history,
             composition,
             fetches,
@@ -162,6 +203,7 @@ export const backlinks = area(
         {
           view: {
             domains,
+            gaps: backlinkGaps,
             links,
             anchors,
             pages: linkedPages,

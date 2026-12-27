@@ -114,7 +114,8 @@ await test('single and whole refusals name the reason and cost nothing', async (
     [40202, 429],
   ] as const) {
     s.state.refused = code
-    assert.deepEqual(await s.submit('chatgpt_app', 'standard', [ask()]), { state: 'refused', http })
+    const result = await s.submit('chatgpt_app', 'standard', [ask()])
+    assert.deepEqual(result, { state: 'refused', http, code })
   }
 })
 

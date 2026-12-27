@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import { z } from 'zod'
 import { UrlOrder, UrlKind } from '@crawlfoundry/contracts/reader'
+import { BacklinkOrigin, LinkKind, LinkPlace } from '@crawlfoundry/contracts/backlinks'
 import { AuditCriterion } from '@crawlfoundry/contracts/audit-insights'
 import { TrashWho } from '@crawlfoundry/contracts/trash'
 import { StructuredType } from '@crawlfoundry/contracts/evidence'
@@ -24,7 +25,12 @@ import { CheckQuery, ListingKey, ReviewShow, TrendShow } from '@crawlfoundry/con
 import { CheckList } from '@crawlfoundry/contracts/agent/bulk-checks'
 import { SearchTerm } from '@crawlfoundry/contracts/agent/common'
 import { AnswerOrigin } from '@crawlfoundry/contracts/visibility-summary'
-import { Assistant, CitationOwner, CitationSort } from '@crawlfoundry/contracts/visibility-citations'
+import { CitationOwner } from '@crawlfoundry/contracts/visibility-citations'
+import {
+  AssistantKey,
+  MeasuredQuestionSort,
+  MeasuredSourceSort,
+} from '@crawlfoundry/contracts/visibility-measured'
 import { DocumentReportType } from '@crawlfoundry/contracts/market-reports'
 import { TargetLinkReportType, TargetReportType } from '@crawlfoundry/contracts/target-report'
 import {
@@ -72,6 +78,12 @@ export const searchSchema = z.object({
   areaDoc: z.uuid().optional().catch('invalid'),
   // Local rankings: Google Maps or the business profiles instead of organic results (path).
   arSurface: z.enum(['maps', 'profiles']).optional().catch(undefined),
+  // The place whose keywords the list shows, by the beginning of its key.
+  arPlace: z
+    .string()
+    .regex(/^[0-9a-f]{8}$/)
+    .optional()
+    .catch(undefined),
   linkDoc: z.uuid().optional().catch('invalid'),
   // One saved additional module of the domain overview. Both values open it together.
   reportDoc: z.uuid().optional().catch('invalid'),
@@ -111,6 +123,19 @@ export const searchSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional()
     .catch(undefined),
+  // The tab of the area and the list of its opportunities (path).
+  blView: z.enum(['links', 'chances']).optional().catch(undefined),
+  blWin: z.enum(['lost', 'pages']).optional().catch(undefined),
+  // Further filters of a list: authority by tens, kind and place of a link and its source.
+  blBand: z
+    .enum(['0', '10', '20', '30', '40', '50', '60', '70', '80', '90'])
+    .optional()
+    .catch(undefined),
+  blKind: LinkKind.optional().catch(undefined),
+  blPlace: LinkPlace.optional().catch(undefined),
+  blOrigin: BacklinkOrigin.optional().catch(undefined),
+  // The row whose links stand beside the list.
+  blOpen: z.string().max(1000).optional().catch(undefined),
   // Competitor analysis: the view, the pair of a duel (path), the keyword comparison
   // and the metric of the history (ADR 0010).
   cpView: z.enum(['topics', 'keywords', 'duel']).optional().catch(undefined),
@@ -140,6 +165,26 @@ export const searchSchema = z.object({
     .catch(undefined),
   cpScale: z.enum(['log']).optional().catch(undefined),
   cpGroup: z.enum(['topic', 'list', 'term']).optional().catch(undefined),
+  // Content: the briefings (path, their keyword is term), the map instead of the list, one
+  // reason, every page of the audit, the sort column (minus: descending) and the part of a score.
+  coView: z.literal('planning').optional().catch(undefined),
+  coLook: z.literal('map').optional().catch(undefined),
+  coWhy: z.enum(['lost', 'near', 'stale', 'overlap', 'thin', 'missing']).optional().catch(undefined),
+  coAll: z.literal('1').optional().catch(undefined),
+  coSort: z
+    .string()
+    .regex(/^-?(potential|score|clicks|position|title)$/)
+    .optional()
+    .catch(undefined),
+  coSize: z.coerce
+    .number()
+    .pipe(z.union([z.literal(10), z.literal(25), z.literal(50), z.literal(100)]))
+    .optional()
+    .catch(undefined),
+  coPart: z
+    .enum(['topics', 'intent', 'structure', 'readability', 'freshness', 'links', 'sources'])
+    .optional()
+    .catch(undefined),
   // Every page reads the value as one of the six fixed-day steps (period.ts), or the
   // calendar months of the stored reports.
   zeit: z.preprocess(
@@ -196,6 +241,7 @@ export const searchSchema = z.object({
       'rueckgaenge',
       'bestand',
       'papierkorb',
+      'schluessel',
     ])
     .optional()
     .catch(undefined),
@@ -257,7 +303,10 @@ export const searchSchema = z.object({
   // The return from Bing (bing-connection.tsx).
   bing: BingOutcome.optional().catch(undefined),
   // The return from GitHub (repository-connect.tsx).
-  github: z.enum(['choose', 'ready', 'failed', 'taken']).optional().catch(undefined),
+  github: z
+    .enum(['choose', 'ready', 'failed', 'taken', 'cancelled', 'invite', 'empty', 'requested', 'saved'])
+    .optional()
+    .catch(undefined),
   entry: z.string().max(64).optional().catch('invalid'),
   // The program whose guide is open in the settings of an organization.
   guide: z.enum(guideWords).optional().catch(undefined),
@@ -408,32 +457,30 @@ export const searchSchema = z.object({
   kwLanguage: Market.shape.language.optional().catch(undefined),
   kwDevice: Market.shape.device.optional().catch(undefined),
   kwLocation: Market.shape.location.unwrap().optional().catch(undefined),
-  // AI citations: origin of the answers, assistant, kind of link, group, search and table.
-  ztView: z.literal('domains').optional().catch(undefined),
+  // Where the answers of the website overview come from.
   ztOrigin: AnswerOrigin.optional().catch(undefined),
-  ztSource: Assistant.optional().catch(undefined),
+  // AI visibility: the one assistant its figures are about.
+  ztSource: AssistantKey.optional().catch(undefined),
+  // Its questions: which ones, search and table. The open question is the entry.
+  kfShow: z.enum(['missing', 'won', 'lost', 'open', 'paused']).optional().catch(undefined),
+  kfText: z.string().max(200).optional().catch(undefined),
+  kfSort: MeasuredQuestionSort.optional().catch(undefined),
+  kfSize: z.enum(['10', '50', '100']).optional().catch(undefined),
+  // Its sources: pages or websites, kind of link, group, search and table, and the open one.
+  ztView: z.literal('domains').optional().catch(undefined),
   ztKind: z.literal('read').optional().catch(undefined),
   ztOwner: CitationOwner.optional().catch(undefined),
   ztText: z.string().max(200).optional().catch(undefined),
-  ztSort: CitationSort.optional().catch(undefined),
+  ztSort: MeasuredSourceSort.optional().catch(undefined),
   ztSize: z.enum(['25', '50', '100']).optional().catch(undefined),
-  // Topics of the AI tracking: the shown topic, or the questions without one, and only marked topics.
+  ztItem: z.string().min(1).max(2048).optional().catch(undefined),
+  // Its topics: the shown one, or the questions without one, and only marked topics.
   kiView: z.literal('topics').optional().catch(undefined),
   kiTopic: Topic.optional().catch(undefined),
   kiWithout: z.literal('topic').optional().catch(undefined),
   kiMark: z.literal('important').optional().catch(undefined),
   kiSort: z
-    .enum([
-      'important',
-      'topic',
-      'weight',
-      'searches',
-      'questions',
-      'answers',
-      'mentioned',
-      'cited',
-      'share',
-    ])
+    .enum(['important', 'topic', 'searches', 'questions', 'share', 'change'])
     .optional()
     .catch(undefined),
   // Rankings table: quick filter, sort, page size and column filters (ADR 0010).
@@ -669,11 +716,11 @@ export const pageTitles = {
   '/freigaben': 'vaApprovals',
   '/domain': 'domainOverview',
   '/domains': 'competition',
-  '/ki/prompts': 'aiPrompts',
+  '/ki/prompts': 'visibility',
   '/ki/explorer': 'aiExplorer',
   '/ki/checker': 'aiCheck',
   '/ki/tracking': 'visibility',
-  '/ki/zitate': 'ztTitle',
+  '/ki/zitate': 'visibility',
   '/tools': 'tools',
   '/papierkorb': 'tbTitle',
 } as const satisfies Record<Route, Label>
@@ -691,8 +738,6 @@ export const optionalPages: Partial<Record<Route, Feature>> = {
   '/berichte': 'reports',
   '/domains': 'competition',
   '/ki/prompts': 'visibility',
-  '/ki/explorer': 'visibility',
-  '/ki/checker': 'visibility',
   '/ki/tracking': 'visibility',
   '/ki/zitate': 'visibility',
 }

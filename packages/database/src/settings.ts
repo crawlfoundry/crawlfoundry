@@ -1,9 +1,15 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { ConnectionOverview } from '@crawlfoundry/contracts/connections'
+import { WorkspaceId, type OrganizationId } from '@crawlfoundry/contracts/access'
 import { Preferences, Settings, Reader, type AccessRequest } from '@crawlfoundry/contracts/settings'
 import { StorageError, type Tx } from './connection.ts'
 import type { Scope } from './access.ts'
+
+export async function connections(tx: Tx, team: OrganizationId, search: string) {
+  const result = await tx.execute(sql`SELECT app.service_overview(${team},${search}) AS value`)
+  return ConnectionOverview.shape.items.parse(result.rows[0]?.value)
+}
 
 export async function preferences(tx: Tx, s: Scope) {
   const result = await tx.execute(sql`SELECT app.preferences(${s.site}) AS value`)

@@ -6,6 +6,7 @@ import {
   SetModelSelection,
   type AgentModelCatalog,
 } from '@crawlfoundry/contracts/agent-model-catalog'
+import { AgentRole } from '@crawlfoundry/contracts/agents'
 import { agentModels, agents, type Database, type Principal, type Tx } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import { team } from './agents.ts'
@@ -141,11 +142,16 @@ async function control(tx: Tx, eurPerUsd: string | null, channel: ModelChannel) 
   const all = catalog?.models.map((m) => m.model) ?? []
   return AgentModelsControl.parse({
     rules,
+    selfhost: channel === 'selfhost',
     checkedAt: catalog?.fetchedAt ?? null,
     failed: probes.flatMap((p) => (p.passed ? [] : [{ release: p.release, failure: p.failure }])),
     options:
       catalog && eurPerUsd
-        ? modelOptions(catalog, { rules, eurPerUsd, channel }, [...all, ...rules.blocked])
+        ? modelOptions(catalog, { rules, eurPerUsd, channel }, [
+            ...all,
+            ...rules.blocked,
+            ...Object.values(rules.byRole ?? {}),
+          ])
         : [],
   })
 }
@@ -159,6 +165,17 @@ export async function setModelRules(db: Database, actor: Principal, hub: Hub, ra
   const input = SetModelRules.parse(raw)
   const rate = await modelRate(hub)
   return db.write(actor, async (tx) => {
+    if (input.byRole) {
+      if (channelOf(db) !== 'selfhost') throw new Fault('forbidden')
+      const current = await control(tx, rate, 'selfhost')
+      for (const role of AgentRole.options) {
+        const model = input.byRole[role]
+        if (!model || current.rules.byRole?.[role] === model) continue
+        const option = current.options.find((o) => o.model === model)
+        if (!option || option.state !== 'offered' || option.storage.kind !== 'none')
+          throw new Fault('conflict')
+      }
+    }
     const { status } = await agentModels.setRules(tx, input)
     if (status === 'conflict') throw new Fault('conflict')
     if (status === 'invalid') throw new Fault('invalid_request')

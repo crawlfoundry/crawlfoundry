@@ -49,7 +49,9 @@ import {
   keywordOrders,
   keywords,
   modules,
+  purchaseCover,
   rankings,
+  serpLookups,
   settings,
   type Database,
   type Principal,
@@ -59,7 +61,8 @@ import {
 import { decimal, units } from './amount.ts'
 import { trackingChunks } from './automation.ts'
 import { keywordBatches } from './keyword-order-batch.ts'
-import { price, purchaseKey, rateScope } from './keyword-quote.ts'
+import { blockingOf, budgetOf } from './keyword-discovery-quote.ts'
+import { price, purchaseKey, rateScope, sumLines } from './keyword-quote.ts'
 import { clickRates, depthQueries, pageTwo, serpTypes, traffic } from './rankings-depth.ts'
 import { diagnosisQuery } from './ranking-diagnosis.ts'
 import { lossQueries } from './ranking-losses.ts'
@@ -173,12 +176,14 @@ const feature = (value: string | null) =>
 
 type Extras = {
   sparklines?: Awaited<ReturnType<typeof rankings.sparklines>>
-  volumes?: Map<string, number>
+  market?: Awaited<ReturnType<typeof rankings.marketMetrics>>
   search?: Map<string, rankings.SearchConsoleRow>
   phrases?: Map<string, string>
-  prices?: Map<string, { minor: number; currency: string }>
 }
 function row(raw: rankings.RawRow, extra: Extras): z.input<typeof RankingRow> {
+  const { volumes, volumeSources, prices, priceSources } = extra.market ?? {}
+  const volumeSource = volumeSources?.get(raw.id)
+  const cpcSource = priceSources?.get(raw.id)
   const normalized = extra.phrases?.get(raw.id)
   return {
     id: raw.id,
@@ -207,9 +212,11 @@ function row(raw: rankings.RawRow, extra: Extras): z.input<typeof RankingRow> {
     change: raw.change,
     flags: RankFlag.array().parse(raw.flags),
     features: { ai: feature(raw.ai), snippet: feature(raw.snippet), local: feature(raw.local) },
-    volume: extra.volumes?.get(raw.id) ?? raw.volume,
-    cpc: extra.prices?.get(raw.id) ?? null,
-    traffic: traffic(extra.volumes?.get(raw.id) ?? raw.volume, raw.pos, raw.observed_at !== null),
+    volume: volumes?.get(raw.id) ?? raw.volume,
+    ...(volumeSource && { volumeSource }),
+    cpc: prices?.get(raw.id) ?? null,
+    ...(cpcSource && { cpcSource }),
+    traffic: traffic(volumes?.get(raw.id) ?? raw.volume, raw.pos, raw.observed_at !== null),
     serp: serpTypes(raw.serp),
     searchConsole: (normalized && extra.search?.get(normalized)) || null,
     sparkline: extra.sparklines?.get(raw.id) ?? [],
@@ -220,10 +227,25 @@ function row(raw: rankings.RawRow, extra: Extras): z.input<typeof RankingRow> {
 async function enrich(tx: Tx, s: Scope, period: RankingQuery['period'], raws: rankings.RawRow[]) {
   const ids = raws.map((r) => r.id)
   const sparklines = await rankings.sparklines(tx, s, period, ids)
-  const { volumes, prices } = await rankings.marketMetrics(tx, s, ids)
+  const market = await rankings.marketMetrics(tx, s, ids)
   const phrases = await rankings.phrases(tx, s, ids)
   const search = await rankings.searchConsole(tx, s, [...new Set(phrases.values())])
-  return raws.map((raw) => row(raw, { sparklines, volumes, phrases, search, prices }))
+  return raws.map((raw) => row(raw, { sparklines, market, phrases, search }))
+}
+
+// What a purchase of that many cents would meet now: the money limits of the person and, where
+// the balance pays, the balance. A preview only, the admission checks both again.
+async function coverOf(tx: Tx, s: Scope, card: RateCard, cents: number) {
+  const budget = await budgetOf(tx, s)
+  const wallet = card.channel !== 'selfhost' && !card.connectTest
+  const covered = !wallet || (await purchaseCover(tx, s, cents)).coveredCents >= cents
+  // Null for people without billing access.
+  const balance = card.connectTest ? null : await serpLookups.spendable(tx, s)
+  const rests = [wallet ? balance : null, budget.remainingCents].filter((rest) => rest !== null)
+  return {
+    availableCents: balance === null || !rests.length ? null : Math.min(...rests),
+    blocked: blockingOf(budget, cents) ? ('limit' as const) : covered ? null : ('balance' as const),
+  }
 }
 
 function previousPeriod(period: RankingQuery['period']) {
@@ -788,6 +810,15 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
               return { depth, maximumCents: step.maximumCents, operatorCents: step.operatorCents }
             }),
           }),
+          // Only a signed-in person reads limits and balance here, programs use rankings.preview.
+          ...(q.count !== undefined &&
+            actor.kind === 'session' && {
+              offer: {
+                lines: sumLines(prices.map((p) => p.lines ?? [])),
+                eurPerUsd: card.channel === 'selfhost' ? card.eurPerUsd : null,
+                ...(await coverOf(tx, s, card, operatorCents ?? maximumCents)),
+              },
+            }),
           validUntil: card.validUntil,
         }
       })

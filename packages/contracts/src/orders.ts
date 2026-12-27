@@ -15,6 +15,11 @@ import { VisibilityRunLine, VisibilityRunStatus } from './visibility-schedule.ts
 
 // Reasons of a visibility run with their family (visibility_providers.sql).
 export const visibilityFailureFamily = {
+  balance: 'operator',
+  access: 'operator',
+  // The limit the operator set at the provider, or a quota it does not explain.
+  provider_limit: 'operator',
+  busy: 'transient',
   unavailable: 'transient',
   invalid: 'internal',
   interrupted: 'transient',
@@ -33,6 +38,7 @@ export const OrderKind = z.enum([
   'visibility',
   'companyBrief',
   'reviewAnswer',
+  'websiteAnalysis',
   'localVolume',
 ])
 export type OrderKind = z.infer<typeof OrderKind>
@@ -198,13 +204,14 @@ export const Order = z.discriminatedUnion('kind', [
   // The text about the company, written for the setup of the agents. With a price
   // version the balance paid, otherwise the provider account of the installation.
   // review: the answer of the company to a review of Google Maps.
+  // analysis: statements about the company, read from the pages of its website.
   z.strictObject({
     ...base,
-    kind: z.enum(['companyBrief', 'reviewAnswer']),
+    kind: z.enum(['companyBrief', 'reviewAnswer', 'websiteAnalysis']),
     status: z.enum(['running', 'completed', 'failed', 'unresolved']),
     detail: z.strictObject({
       channel: z.literal('brief'),
-      source: z.enum(['stored', 'address', 'document', 'review']),
+      source: z.enum(['stored', 'address', 'document', 'review', 'analysis']),
       result: z.enum(['ready', 'little', 'failed']).nullable(),
       maximumCents: count,
       chargedCents: cents,

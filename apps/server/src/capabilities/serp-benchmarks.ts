@@ -110,14 +110,14 @@ export const page = capability({
   right: 'read',
   title: { de: 'Ein Vergleich mit den Treffern', en: 'One comparison with the results' },
   text: {
-    de: 'Eigene Seite und die ersten zehn im Vergleich, mit Seitenart (kind) und ihrem Merkmal (sign). Der Median kommt aus Seiten derselben Art, mit basis all aus allen. gap nennt, was bis zu ihm fehlt, topics fehlende Wörter. Solange state running ist, fehlen noch Seiten.',
-    en: 'The own page and the first ten side by side, with the kind of each page and the sign it was read from. The median comes from pages of the same kind, with basis all from all. gap is what is missing to it, topics are missing words. While state is running, pages are still missing.',
+    de: 'Eigene Seite und die ersten zehn im Vergleich, mit Seitenart (kind) und ihrem Merkmal (sign). Der Median kommt aus Seiten derselben Art, mit basis all aus allen. gap nennt, was bis zu ihm fehlt, topics fehlende Wörter, coverage die Treffer je Thema. Solange state running ist, fehlen noch Seiten.',
+    en: 'The own page and the first ten side by side, with the kind of each page and the sign it was read from. The median comes from pages of the same kind, with basis all from all. gap is what is missing to it, topics are missing words, coverage lists results by topic. While state is running, pages are still missing.',
   },
   input: BenchmarkRead,
   output: BenchmarkView,
   rest: { method: 'GET', path: '/serp-benchmarks/{benchmarkId}' },
   untrusted: [
-    ...['phrase', 'location', 'url', 'topics.word'],
+    ...['phrase', 'location', 'url', 'topics.word', 'coverage.word'],
     ...['own.url', 'own.title', 'own.outline.text'],
     ...['pages.url', 'pages.title', 'pages.outline.text'],
   ],

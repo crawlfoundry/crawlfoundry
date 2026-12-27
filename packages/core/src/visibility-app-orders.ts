@@ -90,7 +90,8 @@ export async function processVisibilityApps(
       const result = await appSupplier(account, send).submit(provider, queue, call.tasks)
       try {
         if (result.state === 'receipt') await call.step('receipt', { tasks: result.tasks })
-        else if (result.state === 'refused') await call.step('refused', { http: result.http })
+        else if (result.state === 'refused')
+          await call.step('refused', { http: result.http, code: result.code })
         else await call.step('unclear')
       } catch (error) {
         logError('visibility.app_receipt_failed', error)

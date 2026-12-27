@@ -82,10 +82,9 @@ export function Price({ cents }: { cents: number }) {
   )
 }
 
-// Where the checks stand: all of an organization under Tools or those of one website.
+// Whose checks stand here: those of an organization or those of one website.
 export type Area = {
   site: WorkspaceOverview | null
-  route: '/tools' | '/ki/explorer'
   query: (number: number) => Search
   open: (number: number) => void
   back: () => void
@@ -102,8 +101,16 @@ export function useCheckClients(team: Organization, area: Area) {
   return area.site ? [] : clients
 }
 
+// The website a question belongs to. Another one keeps what is already typed.
+export type WebsiteChoice = {
+  sites: WorkspaceOverview[]
+  chosen: WorkspaceOverview | null
+  choose: (site: WorkspaceOverview | null, draft: Draft) => void
+}
+
 export type Form = {
   sites: KnownSite[]
+  websites?: WebsiteChoice | undefined
   // Whom a check can be for. None inside the area of one website.
   clients: Customer[]
   kind: CheckKind
@@ -166,6 +173,25 @@ export function Lead({
   )
 }
 
+export function Website({ form: { websites, draft } }: { form: Form }) {
+  const { t } = useSessionPage()
+  if (!websites?.sites.length) return null
+  const { sites, chosen, choose } = websites
+  return (
+    <Labeled name={t('site')}>
+      <Select
+        label={t('site')}
+        value={chosen?.workspaceId ?? ''}
+        options={[
+          { value: '', label: t('ckNoSite') },
+          ...sites.map((site) => ({ value: site.workspaceId, label: site.domain })),
+        ]}
+        change={(id) => choose(sites.find((site) => site.workspaceId === id) ?? null, draft)}
+      />
+    </Labeled>
+  )
+}
+
 export function LeadAnswer({ form }: { form: Form }) {
   const { t } = useSessionPage()
   const { kind, draft, change, tried } = form
@@ -211,6 +237,7 @@ export function Options({
     <Panel className="dc-query">
       {children}
       <div className="dc-options">
+        <Website form={form} />
         {kind === 'mentions' && field('topic', 'ckTopic', 'ckTopicHint')}
         {kind === 'prompt' && (
           <Labeled name={t('tlBrandOrSite')}>

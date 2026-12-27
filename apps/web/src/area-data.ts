@@ -1,23 +1,6 @@
-import type { AreaInfo, DocumentInfo } from '@crawlfoundry/contracts/documents'
-import { normalize } from '@crawlfoundry/contracts/keywords'
+import { areaMaxKeywords, hasOperator } from '@crawlfoundry/contracts/documents'
+import { normalize, Phrase } from '@crawlfoundry/contracts/keywords'
 import type { Locale } from './messages.ts'
-export {
-  areaStats,
-  averageRank,
-  areaCsvFileName,
-  areaCsvRows,
-  compareAreaMeasurements,
-  extractedCompetitors,
-  fraction,
-  pairedArea,
-  rankText,
-  type AreaStats,
-  type Band,
-  type ComparisonPointRow,
-  type Marker,
-} from '@crawlfoundry/contracts/documents'
-
-export type AreaRecord = DocumentInfo & { area: AreaInfo }
 
 export function parseAreaKeywords(text: string) {
   const seen = new Set<string>()
@@ -33,6 +16,26 @@ export function parseAreaKeywords(text: string) {
   return items
 }
 
+// Adds typed phrases, one or several separated by commas or lines. Says what cannot be measured.
+export function addWords(words: readonly string[], text: string) {
+  const known = new Set(words.map(normalize))
+  const next = [...words]
+  let refused: { reason: 'operator' | 'invalid' | 'full'; phrase: string } | undefined
+  for (const raw of parseAreaKeywords(text)) {
+    // New input is stored in one form of its umlauts.
+    const phrase = raw.normalize('NFC')
+    if (known.has(normalize(phrase))) continue
+    if (next.length >= areaMaxKeywords) refused ??= { reason: 'full', phrase }
+    else if (hasOperator(normalize(phrase))) refused ??= { reason: 'operator', phrase }
+    else if (!Phrase.safeParse(phrase).success) refused ??= { reason: 'invalid', phrase }
+    else {
+      known.add(normalize(phrase))
+      next.push(phrase)
+    }
+  }
+  return { words: next, refused }
+}
+
 export function areaTime(at: number, locale: Locale) {
   return (
     new Intl.DateTimeFormat(locale, {
@@ -41,9 +44,4 @@ export function areaTime(at: number, locale: Locale) {
       timeZone: 'UTC',
     }).format(at) + ' UTC'
   )
-}
-
-export function formatAverage(avg: number | null, locale: Locale) {
-  if (avg === null) return '–'
-  return avg.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 }

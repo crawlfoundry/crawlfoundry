@@ -61,7 +61,7 @@ export function DashboardEmpty() {
           close={() => setOpen(false)}
           closeLabel={t('close')}
         >
-          <ConnectionPanel owner={owner} />
+          <ConnectionPanel />
         </Dialog>
       )}
     </>

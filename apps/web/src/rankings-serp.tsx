@@ -9,6 +9,7 @@ import { Bar } from './rankings-heatmap.tsx'
 import { serpIcon, serpLabel, serpShort } from './rankings-serp-types.ts'
 import { priceText, useMeasurePrice, type Measure } from './rankings-measure.tsx'
 import { KeywordSearch, RankPager } from './rankings-table.tsx'
+import { OriginFigure } from './supplier-value.tsx'
 import type { Label } from './messages.ts'
 
 type Item = SerpKeywords['items'][number]
@@ -413,7 +414,13 @@ function SerpTable({
       title: t('rkVolume'),
       numeric: true,
       display: (item) =>
-        item.volume === null ? <span className="rk-nil">–</span> : item.volume.toLocaleString(locale),
+        item.volume === null ? (
+          <span className="rk-nil">–</span>
+        ) : (
+          <OriginFigure field="volume" source={item.volumeSource}>
+            {item.volume.toLocaleString(locale)}
+          </OriginFigure>
+        ),
     },
     {
       id: 'position',

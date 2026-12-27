@@ -3,6 +3,8 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { RouteObjects } from './route-access-objects.ts'
 import { auditRequests } from './route-access-audit.ts'
 import { automationRequests } from './route-access-automation.ts'
+import { companyRequests } from './route-access-company.ts'
+import { contentRequests } from './route-access-content.ts'
 import { evaluationRequests } from './route-access-evaluations.ts'
 import { indexRequests } from './route-access-index.ts'
 import { keywordPurchases } from './route-access-keywords.ts'
@@ -10,6 +12,7 @@ import { signupRequests } from './route-access-signup.ts'
 import { reportRequests } from './route-access-reports.ts'
 import { resultRequests } from './route-access-results.ts'
 import { taskRequests } from './route-access-tasks.ts'
+import { visibilityRequests } from './route-access-visibility.ts'
 
 // One valid request per route. `site` and `team` stand for the website and the
 // organization in the path. Other path parameters come from the prepared objects by their
@@ -115,9 +118,8 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     ...taskRequests(x),
     ...reportRequests(x, period),
     // Organization
-    'POST team/site-transfers': {
-      body: { revision: x.revision, change: { action: 'issue', replace: null } },
-    },
+    'POST team/connection-overview': { body: {} },
+    'POST team/site-handovers': { body: { revision: x.revision, change: { action: 'list' } } },
     'POST team/billing-report': {
       body: { customerId: x.customerId, month: day(0).slice(0, 7), markupBps: 0 },
     },
@@ -345,6 +347,8 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'GET site/keywords/places': { query: '?market=DE&for=results&q=Muster' },
     'POST site/keywords/places': { body: { market: 'DE' } },
     'GET site/keywords/businesses': {},
+    'POST site/keywords/businesses/locations': { body: { q: '51.25, 6.98' } },
+    'POST site/keywords/businesses/resolve': { body: { reference: '12345' } },
     'POST site/keywords/businesses': {
       body: {
         action: 'save',
@@ -501,6 +505,7 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
       body: { phrase: 'hochbeet', market: 'DE', language: 'de' },
     },
     ...resultRequests(x),
+    ...contentRequests(x),
     // Rankings
     ...Object.fromEntries(
       [
@@ -545,7 +550,9 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'POST site/competitors/prices': { body: { domains: [rival], market, ...period } },
     'POST site/backlinks/view': { body: { domain, span: 30 } },
     'POST site/backlinks/table': { body: { domain, span: 30, table: 'links' } },
+    ...x.backlink,
     'POST site/backlinks/prices': { body: { domain } },
+    'POST site/backlinks/prices/links': { body: { domain, referrers: ['magazin.example'] } },
     'POST team/checks/terms': { body: { kind: 'links' } },
     'POST team/checks/list': { body: { kind: 'links', page: 1, site: null } },
     'POST team/checks/quote': {
@@ -661,6 +668,7 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     },
     'POST site/company/profile': { body: { documentId: x.profileId, text: 'Neuer Text' } },
     'POST site/company/analysis': { body: {} },
+    ...companyRequests(x.analysisId),
     // Repository
     'POST site/repository': { body: { action: 'disconnect', revision: 1 } },
     'POST site/repository/authorize': { body: connection },
@@ -676,36 +684,7 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'GET /api/v1/github/registered': { bare: true, query: '?code=x&state=y' },
     'GET /api/v1/github/installed': { bare: true },
     // Knowledge, reports and purchased data
-    'POST site/documents/visibility-runs': { body: { action: 'status', prompt: x.promptId } },
-    'POST site/documents/visibility-schedule': { body: {} },
-    'POST site/documents/visibility': { body: { page: 1 } },
-    'POST site/documents/visibility-summary': { body: { period } },
-    'POST site/documents/visibility-results': { body: { period } },
-    'POST site/documents/visibility-changes': { body: { period } },
-    'POST site/documents/visibility-answer': { body: { id: x.answerId } },
-    'POST site/documents/visibility-history': { body: { prompts: [x.promptId] } },
-    'POST site/documents/visibility-brand-report': { body: { brand: 'Garten' } },
-    'POST site/documents/visibility-citations': { body: { period } },
-    'POST site/documents/visibility-citation': {
-      body: { period, view: 'domains', item: 'garten.example' },
-    },
-    'POST site/documents/visibility-citation-export': { body: { period } },
-    'POST site/documents/visibility-answer-export': { body: { page: 1 } },
-    'POST site/documents/visibility-rivals': { body: { domains: [rival] } },
-    'POST site/documents/visibility-topics': { body: { period } },
-    'POST site/documents/visibility-voice': { body: { period, interval: 'week' } },
-    'POST site/documents/visibility-topic-move': { body: { topics: ['Beete'], to: 'Garten' } },
-    'POST site/documents/visibility-topic-mark': { body: { topics: ['Beete'], important: true } },
-    'POST site/documents/visibility-topic-assign': { body: { prompts: [x.promptId], topic: 'Beete' } },
-    'POST site/documents/visibility-topic-undo': {
-      body: { from: 'Beete', back: [{ topic: null, prompts: [x.promptId] }] },
-    },
-    'POST site/documents/visibility-brand': { body: {} },
-    'POST site/documents/visibility-brand-save': { body: { version: null, names: [], excludes: [] } },
-    'POST site/documents/visibility-rival-names': { body: {} },
-    'POST site/documents/visibility-rival-rename': {
-      body: { id: x.competitorId, version: 1, names: ['Beet'] },
-    },
+    ...visibilityRequests(x, period),
     'POST site/documents/market-offers': { body: selection },
     'POST site/documents/quote-market': { body: { selection, refresh: true } },
     'POST site/documents/market-series': { body: { page: 1 } },
@@ -717,12 +696,13 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     },
     'POST site/documents/area-schedules': { body: { page: 1 } },
     'POST site/documents/preview-area-schedule': {
-      body: { config: area, cadence: 'weekly', maximumRuns: 2 },
+      body: { config: area, centerConfirmed: true, cadence: 'weekly', maximumRuns: 2 },
     },
     'POST site/documents/change-area-schedule': {
       body: {
         action: 'save',
         config: area,
+        centerConfirmed: true,
         cadence: 'weekly',
         maximumRuns: 2,
         firstAt: null,
@@ -731,6 +711,19 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
       },
     },
     'POST site/documents/area-now': { body: { document: absent } },
+    'POST site/documents/preview-area-now': {
+      body: {
+        ...{ id: x.areaGridId, version: 1, keywords: ['hochbeet'], devices: ['mobile'] },
+        centerConfirmed: true,
+      },
+    },
+    'POST site/documents/local-overview': { body: { surface: 'organic' } },
+    'POST site/documents/local-days': {
+      body: { from: '2025-11-01', to: '2025-11-30', surface: 'organic' },
+    },
+    'POST site/documents/local-suggestions': { body: {} },
+    'POST site/documents/local-rivals': { body: { id: x.measurementId, band: 'all' } },
+    'POST site/documents/local-task': { body: { measurementId: x.measurementId } },
     'POST site/documents/measure-area': {
       body: {
         ...{ id: x.areaGridId, version: 1, keywords: ['hochbeet'], devices: ['mobile'] },

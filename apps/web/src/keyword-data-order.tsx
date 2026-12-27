@@ -317,12 +317,15 @@ function purchaseLines(
       units: second.units,
       price: shortPrice(second.eurPer1000Units, locale, 'EUR'),
     })
+    const price = second.markupPercent
+      ? units + ' ' + t('kdoMarkup', { percent: second.markupPercent })
+      : units
     lines.push({
       label: t(filling ? 'kdoGaps' : 'kdoFigures'),
       quantity: second.keywords,
       amount: euro(second.maximumCents, locale),
       upTo: true,
-      note: filling ? units + ' ' + t('kdoNoGaps') : units,
+      note: filling ? price + ' ' + t('kdoNoGaps') : price,
     })
   }
   return lines
@@ -430,8 +433,12 @@ function Review({
   const day = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(at)
   const lines = purchaseLines(t, locale, { quote, gaps, fees: batch.fees })
   const keywords = first?.keywords ?? second?.keywords ?? 0
-  const own = t('ppOwnAccess')
-  const payer = !first || batch.payer === own ? own : second ? batch.payer + ' · ' + own : batch.payer
+  const payer =
+    quote.second?.channel === 'connect'
+      ? t('cnBalanceAt')
+      : first || quote.second?.channel === 'cloud'
+        ? batch.payer
+        : t('ppOwnAccess')
   const reason = first ? batch.reason : undefined
   const blocked = !first && !second
   return (
@@ -448,8 +455,14 @@ function Review({
           lines={lines}
           reused={freeOf(t, day, quote, stays)}
           payer={payer}
-          available={first ? (linked ? undefined : batch.available) : quote.remainingCents}
-          daily={!first}
+          available={
+            first && !quote.second?.channel
+              ? linked
+                ? undefined
+                : batch.available
+              : quote.remainingCents
+          }
+          daily={!first && !quote.second?.channel}
           supplier={first && batch.own ? { maximumUsd: batch.own.usd, budget: batch.budget } : undefined}
           expiresAt={expiresAt}
           blocked={!!reason || batch.unpriced || !!quote.blocked}

@@ -68,6 +68,7 @@ const linkKinds = new Set(['anchor', 'referrer', 'linkPage', 'linkGap', 'link'])
 const exportFeature = {
   links: 'backlinks',
   backlinks: 'backlinks',
+  linkGaps: 'backlinks',
   report: 'reports',
   keywords: 'keywords',
   visibility: 'visibility',

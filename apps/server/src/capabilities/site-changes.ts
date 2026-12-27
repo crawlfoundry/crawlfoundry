@@ -1,3 +1,4 @@
+import { instant } from '@crawlfoundry/contracts/agent/common'
 import {
   ChangedCustomer,
   ChangedSite,
@@ -43,7 +44,7 @@ export const card = capability({
     const { organization, customer, sites } = await agentContext.connectionWebsites(db, actor)
     const website = sites.find(({ id }) => id === site.id)
     if (!website) throw new Fault('not_found')
-    const more = await siteCard(db, actor, site.id)
+    const { addressTiming, ...more } = await siteCard(db, actor, site.id)
     const { id, domain, name, market, language } = website
     return {
       data: {
@@ -51,6 +52,12 @@ export const card = capability({
         customer,
         organization,
         ...more,
+        addressTiming: addressTiming && {
+          lastChangeAt: instant(addressTiming.lastChangeAt),
+          nextChangeAt: instant(addressTiming.nextChangeAt),
+          correctionUntil:
+            addressTiming.correctionUntil === null ? null : instant(addressTiming.correctionUntil),
+        },
         rights: connection.rights,
       },
       source: 'entered',

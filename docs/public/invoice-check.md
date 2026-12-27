@@ -30,7 +30,7 @@ Create a UTF-8 file with every line of the provider for the period, including fa
 - `fromMs` counts, `untilMs` no longer does, both in UTC milliseconds. The time of the order decides, not that of the receipt.
 - Amounts are exact decimal numbers including the base fee. Give `baseFeeUsd` only if the provider lists it separately. Leave out deposits.
 - Checks under [Tools](tools.md) that belong to no website need a file of their own. Add `"checks": true` and name any website of the organization as `workspace`. The file then contains only the lines of these checks.
-- Purchases from your [balance at Crawl Foundry](connect.md) do not appear. No provider bills you for them, you find them in the admin area under **Connect**.
+- Purchases from your [balance at Crawl Foundry](connect.md) do not appear. No provider bills you for them, you find them under **Settings** → **Operator** → **Providers** → **Connect**.
 - One check covers at most 31 days, 500 orders, 5,000 lines and 2 MiB.
 
 ## Run the check

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AgentArea } from '@crawlfoundry/contracts/agent/common'
+import { presetRights } from '@crawlfoundry/contracts/agent/connections'
 import { lineNotes, PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { Purchases } from '@crawlfoundry/contracts/agent/sites'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
@@ -212,6 +213,61 @@ await test('a program asks the apps its saved questions', async (suite) => {
     assert.partialDeepStrictEqual(await price(program, wish), {
       ...{ state: 'nothing_to_buy', running: bought.runs },
     })
+  })
+})
+
+await test('a program buys new questions together with their first answers', async (suite) => {
+  await using resources = new AsyncDisposableStack()
+  const t = await appShop(resources)
+  const { a, owner } = t.fixture
+  const program = await t.server.connect('mcp')
+  await t.agree(program)
+  const price = pricing(t)
+  const draft = (text: string) => ({
+    ...{ id: DocumentId.parse(randomUUID()), text, brand: 'GartenHaus', tracked: true },
+    ...({ market: 'US', language: 'en' } as const),
+  })
+  const saved = async () =>
+    (await t.admin.query("SELECT id FROM data.document WHERE workspace_id=$1 AND kind='prompt'", [a]))
+      .rows.length
+  const drafts = [draft('Who sells raised beds?'), draft('Who builds raised beds?')]
+
+  await suite.test('the preview stores nothing, the purchase stores and asks them once', async () => {
+    const offer = await price(program, { drafts, providers: apps })
+    assert.partialDeepStrictEqual(offer, { state: 'ready', items: [{ quantity: 2 }, { quantity: 2 }] })
+    assert.equal(await saved(), 0)
+    const bought = await t.confirm(program, offer.previewId)
+    assert.deepEqual([bought.state, bought.runs.length, await saved()], ['accepted', 1, 2])
+    assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+    assert.equal(await saved(), 2)
+    await t.work()
+    assert.equal(t.service.sent.flat().length, 4)
+  })
+  await suite.test('known questions are named, and a refused purchase stores nothing', async () => {
+    const twin = draft(' who sells RAISED beds? ')
+    const again = await t.server.call(program, 'ai_preview', {
+      ...{ action: 'questions', drafts: [twin], providers: apps },
+    })
+    assert.deepEqual(refused(again), [409, 'duplicate'])
+    assert.deepEqual(issues(again), [[twin.id, 'duplicate']])
+    // Somebody adds the same question between the preview and the purchase.
+    const late = draft('Who rents raised beds?')
+    const offer = await price(program, { drafts: [draft('Who moves beds?'), late], providers: apps })
+    const other = { ...late, id: DocumentId.parse(randomUUID()) }
+    await changeQuestions(t.app, owner, a, { action: 'add', questions: [other] })
+    const wallet = await t.wallet()
+    const failed = await t.server.call(program, 'purchases_confirm', { previewId: offer.previewId })
+    assert.deepEqual(refused(failed), [409, 'duplicate'])
+    assert.equal(await saved(), 3)
+    assert.deepEqual(await t.wallet(), wallet)
+  })
+  await suite.test('without the right to write no question is offered', async () => {
+    const rights = { ...presetRights('buy'), ai_visibility: ['read' as const, 'run' as const] }
+    const buyer = await t.server.connect('mcp', { rights })
+    const call = await t.server.call(buyer, 'ai_preview', {
+      ...{ action: 'questions', drafts: [draft('Who cares?')], providers: apps },
+    })
+    assert.deepEqual(refused(call), [403, 'forbidden'])
   })
 })
 

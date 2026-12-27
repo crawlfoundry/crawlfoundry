@@ -150,4 +150,5 @@ export const activityMessages = {
   actvShared: ['nur intern → freigegeben', 'internal only → shared'],
   actvUnshared: ['freigegeben → nur intern', 'shared → internal only'],
   actvMarketData: ['betrifft Marktdaten', 'affects market data'],
+  actvAiAnswers: ['betrifft KI-Sichtbarkeit', 'affects AI visibility'],
 } as const

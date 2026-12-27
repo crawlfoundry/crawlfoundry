@@ -1,22 +1,12 @@
 import { useState } from 'react'
-import {
-  Button,
-  ChoiceCard,
-  DataTable,
-  Field,
-  Icon,
-  Loading,
-  PageHeader,
-  Panel,
-  State,
-} from '@crawlfoundry/ui'
+import { Button, ChoiceCard, DataTable, Field, Icon, Loading, Panel, State } from '@crawlfoundry/ui'
 import {
   ConnectProduct,
   type ConnectOrder,
   type ConnectView,
   type SupplyArea,
 } from '@crawlfoundry/contracts/connect-installation'
-import { Row, Two } from './admin-parts.tsx'
+import { Row, SubHead, Two } from './admin-parts.tsx'
 import { errorLabel } from './api.ts'
 import { allConnectOrders, useConnectOrders, type Connect } from './connect-api.ts'
 import {
@@ -225,7 +215,12 @@ export function AdminConnect({ connect }: { connect: Connect }) {
   const link = liveLink(view)
   return (
     <>
-      <PageHeader title={t('cnTitle')} />
+      <SubHead
+        to={{ s: 'providers' }}
+        back={t('cnToProviders')}
+        title={t('cnName')}
+        sub={t('cnPitch')}
+      />
       {query.isError && !view ? (
         <Panel>
           <State

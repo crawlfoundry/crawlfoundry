@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import {
   MarketPlan,
+  referringFilters,
   marketObstacle,
   type MarketSelection,
   type QuoteMarket,
@@ -16,7 +17,7 @@ import { markupPercent } from './wallet-purchase.ts'
 import { targetRequest } from './providers/dataforseo-target.ts'
 import { supplierScope, type MarketSupplier } from './providers/market-supplier.ts'
 
-type Part = Pick<MarketPlan, 'position' | 'lost'>
+type Part = Pick<MarketPlan, 'position' | 'lost' | 'linkScope'>
 // Changing pages, report periods or views cannot bypass an outstanding purchase.
 // Each module, including each compared rival, has its own outstanding purchase.
 function purchaseKey(
@@ -41,7 +42,14 @@ function purchaseKey(
             ...(report.target ? [targetKey(report.target)] : []),
             ...next,
           ]
-        : [kind, domain, scope, ...(part.lost ? ['lost'] : []), ...next],
+        : [
+            kind,
+            domain,
+            scope,
+            ...(part.lost ? ['lost'] : []),
+            ...(part.linkScope ? [part.linkScope] : []),
+            ...next,
+          ],
     ),
   )
 }
@@ -75,9 +83,14 @@ export function canVary(c: MarketSupplier) {
 // Default quantity of an order below the operator cap. Organic ranked keywords
 // feed the domain overview and competition, so they default to 500 keywords.
 // History covers twelve months. Daily series cover the longest period and the
-// one before it. Other lists keep their earlier standard of 100 rows.
+// one before it. Whole backlink lists default to 1000 rows.
 export function standardRows(kind: MarketSelection['kind'], report?: MarketReport) {
   const type = report?.type
+  if (
+    kind === 'marketLinks' &&
+    (!type || ['referrers', 'anchors', 'linkPages', 'linkGap'].includes(type))
+  )
+    return 1000
   if (!type) return kind === 'domainSnapshot' ? 500 : 100
   if (type === 'history' || type === 'linkHistory') return 12
   if (type === 'linkDays' || type === 'linkChanges') return 960
@@ -106,6 +119,11 @@ export function historyRows(rows: number, day: string, stored?: StoredMonths) {
 const continues = ({ kind }: MarketSelection, report?: MarketReport) =>
   kind === 'marketLinks' && (!report || ['referrers', 'anchors', 'linkPages'].includes(report.type))
 
+function linkRequest(scope?: string): Pick<MarketPlan, 'filters' | 'mode'> {
+  if (!scope) return {}
+  return scope === 'one_per_domain' ? { mode: scope } : { filters: referringFilters(scope) }
+}
+
 type Terms = Pick<QuoteMarket, 'selection' | 'refresh' | 'rows' | 'report'> &
   Part &
   Pick<MarketPlan, 'order' | 'filters' | 'mode'>
@@ -116,7 +134,7 @@ const passed = ({ order, filters, mode }: Passed) => ({
   ...(mode && { mode }),
 })
 export function terms(
-  { selection, refresh, rows: requested, report, position, lost, ...rest }: Terms,
+  { selection, refresh, rows: requested, report, position, lost, linkScope, ...rest }: Terms,
   c: MarketSupplier,
   day = new Date().toISOString().slice(0, 10),
   stored?: StoredMonths,
@@ -124,7 +142,7 @@ export function terms(
   const rate = c[selection.kind]
   if (!rate) throw new Fault('unavailable')
   if (!reportFits(selection.kind, report)) throw new Fault('invalid_request')
-  if ((report || position || lost) && !canVary(c)) throw new Fault('unavailable')
+  if ((report || position || lost || linkScope) && !canVary(c)) throw new Fault('unavailable')
   if (lost && (selection.kind !== 'marketLinks' || report)) throw new Fault('invalid_request')
   if (position && (!continues(selection, report) || (position.token && report)))
     throw new Fault('invalid_request')
@@ -146,10 +164,7 @@ export function terms(
     host: new URL(c.origin).hostname,
     simulated: c.simulated,
     scope: supplierScope(c),
-    key: purchaseKey(selection, !!c.dataforseo, report, {
-      ...(position && { position }),
-      ...(lost && { lost }),
-    }),
+    key: purchaseKey(selection, !!c.dataforseo, report, { position, lost, linkScope }),
     grantId: c.grantId,
     rows,
     maximumCents: price ? price.maximumCents : rate.maximumCents,
@@ -158,6 +173,8 @@ export function terms(
     ...(channel && { wallet: { channel, markupPercent: markupPercent[channel] } }),
     ...(position && { position }),
     ...(lost && { lost }),
+    ...(linkScope && { linkScope }),
+    ...linkRequest(linkScope),
     // Only passed on, so an order that waits keeps the request it was approved with.
     ...passed(rest),
     priceVersion: c.priceVersion,
@@ -170,6 +187,7 @@ export function frozen({ selection, report }: Terms, c: MarketSupplier) {
   if (!c.dataforseo) return {}
   // The list of a whole domain asks for the keywords with the most traffic, like its parts.
   if (!report && selection.kind === 'domainSnapshot') return { order: 'traffic' as const }
+  if (!report && selection.kind === 'marketLinks') return { order: 'strength' as const }
   if (!report?.target || !hasTarget(report.type)) return {}
   if (!fetchable(report.target)) throw new Fault('invalid_request')
   return targetRequest(report.type, selection.domain, report.target)

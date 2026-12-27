@@ -181,7 +181,7 @@ export async function broken(t: TestSystem) {
 export type Person = TestSystem['fixture']['owner']
 export const quoted = (v: unknown) =>
   v === null ? 'NULL' : `'${(typeof v === 'string' ? v : JSON.stringify(v)).replaceAll("'", "''")}'`
-export const call = (t: TestSystem, who: Person, text: string) =>
+export const call = (t: Pick<TestSystem, 'app'>, who: Person, text: string) =>
   t.app.write(
     who,
     async (tx) =>
@@ -194,7 +194,7 @@ export const resting = (t: TestSystem, who: Person, text: string) =>
     return (await tx.execute(`SELECT ${text} AS value`)).rows[0]?.value as Record<string, unknown> | null
   })
 export async function change(
-  t: TestSystem,
+  t: Pick<TestSystem, 'app' | 'admin'>,
   who: Person,
   team: string,
   cmd: object,

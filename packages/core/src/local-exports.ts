@@ -248,7 +248,7 @@ export function localExports(db: Database): ExportSource[] {
           for (const id of ids) {
             const read = await readLocalRivals(db, actor, siteOf(owner), { id, band })
             await permit(actor, siteOf(owner), [id])
-            yield [{ ...read.own, declared: false }, ...read.rivals].map((row) => ({
+            yield [{ ...read.own, declared: false, portal: false }, ...read.rivals].map((row) => ({
               ...read.measurement,
               ...row,
             }))

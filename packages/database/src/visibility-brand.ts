@@ -67,6 +67,12 @@ export async function questions(tx: Tx, s: Scope, prompts?: readonly DocumentId[
       ${prompts ? sql`AND d.id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(prompts)}::jsonb))` : sql``}`)
   return z.array(Question).parse(rows)
 }
+export async function mayAddQuestions(tx: Tx, s: Scope) {
+  const { rows } = await tx.execute(sql`SELECT app.channel()='app'
+    OR app.grant_allows(${s.site},'ai_visibility','write') AS allowed`)
+  return rows[0]?.allowed === true
+}
+
 export async function watched(tx: Tx, s: Scope) {
   const { rows } = await tx.execute(sql`SELECT count(*) AS watched FROM data.document d
     WHERE d.workspace_id=${s.site} AND d.kind='prompt' AND d.body->>'tracked'='true'`)

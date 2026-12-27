@@ -215,7 +215,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
 
   async function save(lease: Lease, found: Found[], current?: Tx) {
     const { rows } = merge([], found)
-    if (!rows.length) return 0
+    if (!rows.length) return { inserted: 0, changed: false }
     const insert = (tx: Tx) =>
       store.upsertCandidates(
         tx,
@@ -291,11 +291,18 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     let failuresInRow = 0
     let batch: Found[] = []
     const flush = async () => {
-      found = Math.min(runLimits.candidates, found + (await save(lease, batch)))
+      const { inserted, changed } = await save(lease, batch)
+      found = Math.min(runLimits.candidates, found + inserted)
       batch = []
       await beat(lease, {}, found)
       await lease.inLease((tx) =>
-        store.updateRun(tx, task.workspaceId, run.id, { sources: progress(false) }, Date.now()),
+        store.updateRun(
+          tx,
+          task.workspaceId,
+          run.id,
+          { sources: progress(false), resultsChanged: changed },
+          Date.now(),
+        ),
       )
     }
     for (const item of items) {
@@ -750,7 +757,9 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
           }
         )
       })
-      await store.upsertMetrics(tx, task.workspaceId, run.market, run.language, rows)
+      const changed = await store.upsertMetrics(tx, task.workspaceId, run.market, run.language, rows)
+      if (changed && 'id' in run)
+        await store.updateRun(tx, task.workspaceId, run.id, { resultsChanged: true }, at)
       return 0
     }
     // The purchase that delivered a row stays in its provenance (filter "order").
@@ -866,7 +875,10 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
             },
             Date.now(),
           )
-          const total = Math.min(runLimits.candidates, found + (await save(lease, candidates, tx)))
+          const { inserted, changed } = await save(lease, candidates, tx)
+          if (changed)
+            await store.updateRun(tx, task.workspaceId, run.id, { resultsChanged: true }, Date.now())
+          const total = Math.min(runLimits.candidates, found + inserted)
           if (!(await store.beat(tx, task.id, lease.id, next, total))) throw new LeaseLost()
           return total
         })

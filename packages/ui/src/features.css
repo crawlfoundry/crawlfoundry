@@ -622,9 +622,6 @@ label.check-control input[type='checkbox'] {
 dialog:has(.source-flow) {
   width: min(670px, calc(100vw - 28px));
 }
-dialog:has(.source-choose) {
-  width: min(910px, calc(100vw - 28px));
-}
 .source-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -837,8 +834,29 @@ dialog:has(.source-choose) {
     width: 18px;
     height: 18px;
   }
+  /* One line for each source, so all of them fit without scrolling. */
+  .source-grid {
+    gap: 8px;
+  }
   .source-grid > .btn.row {
-    padding: 12px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 10px 12px;
+  }
+  .source-grid > .btn.row .feature-row {
+    display: contents;
+  }
+  .source-grid > .btn.row .badge {
+    order: 1;
+  }
+  .source-grid > .btn.row .sub {
+    order: 2;
+    grid-column: 1 / -1;
+  }
+  .source-grid > .btn.row:not([aria-pressed='true']) .sub {
+    display: none;
   }
 }
 

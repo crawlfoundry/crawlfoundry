@@ -8,7 +8,11 @@ import { keywordOrderService } from '@crawlfoundry/core'
 import { keywordSource } from '@crawlfoundry/core/dataforseo'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
-import { processKeywordOrder, redeliverKeywordOrder } from '@crawlfoundry/core/worker'
+import {
+  processKeywordOrder,
+  redeliverBlockedOrder,
+  redeliverKeywordOrder,
+} from '@crawlfoundry/core/worker'
 import { keywordWork } from '@crawlfoundry/database'
 import { maintain } from '@crawlfoundry/database/operator'
 import { RoleEvidence } from '../../deploy/recovery-roles.ts'
@@ -38,9 +42,10 @@ await test('supplement settled rankings only through their original GET, without
   })
   const mock = rankings()
   const restored: string[] = []
-  let mode: 'initial' | 'echo' | 'free' | 'conflict' | 'group' | 'settled' = 'initial'
+  let mode: 'initial' | 'echo' | 'cheap' | 'free' | 'conflict' | 'group' | 'settled' = 'initial'
   const originalTimes = new Map<string, string>()
   let staleAmount = false
+  let silent: string[] = []
   const transport = async (req: ProviderRequest) => {
     if (mode !== 'initial' && mode !== 'group') {
       assert.equal(req.method, 'GET')
@@ -67,7 +72,7 @@ await test('supplement settled rankings only through their original GET, without
       }[]
     }
     const key = envelope.tasks[0]?.data.keyword
-    if (mode === 'settled' && key === 'Timeout') throw Error('timeout')
+    if ((mode === 'settled' && key === 'Timeout') || silent.includes(key ?? '')) throw Error('timeout')
     const price =
       mode === 'group'
         ? 0.00465
@@ -79,7 +84,9 @@ await test('supplement settled rankings only through their original GET, without
             ? 0
             : mode === 'conflict'
               ? 0.001
-              : 0.0006
+              : mode === 'cheap'
+                ? 0.0003
+                : 0.0006
     envelope.cost = price * envelope.tasks.length
     for (const task of envelope.tasks) {
       task.cost = price
@@ -342,10 +349,83 @@ await test('supplement settled rankings only through their original GET, without
   })
   assert.equal(again.items.filter((row) => row.unit === null).length, 2)
   assert.equal(mock.calls.filter((method) => method === 'POST').length, 3)
-  const revoked = await order('Wiese')
+  await ctx.test('a blocked order is fetched in rounds, each result once, with GET only', async () => {
+    mode = 'initial'
+    const quote = await service.quote(owner, a, {
+      targets: await f.add(['Klee', 'Mohn']),
+      kind: 'tracking',
+      depth: 10,
+      fresh: true,
+    })
+    await service.admit(owner, a, randomUUID(), confirmation(quote))
+    const blocked = KeywordDelivery.parse({ v: 1, id: quote.id, organizationId: org, workspaceId: a })
+    assert.equal(await processKeywordOrder(worker, blocked, source), 'waiting')
+    await db.query('UPDATE jobs.keyword_order SET next_check_at=0 WHERE id=$1', [quote.id])
+    const claim = await keywordWork.claim(worker, blocked, source.rates)
+    assert.ok(claim?.receipt)
+    assert.equal(
+      await keywordWork.save(worker, blocked, claim.generation, {
+        action: 'blocked',
+        proof: claim.receipt,
+        progress: null,
+        readings: [],
+      }),
+      'blocked',
+    )
+    const [before] = await settled(quote.id)
+    const calls = mock.calls.length
+    const recover = () => redeliverBlockedOrder(worker, source, authorize)
+    const later = () =>
+      db.query('UPDATE jobs.keyword_order SET redelivery_at=redelivery_at-21600000 WHERE id=$1', [
+        quote.id,
+      ])
+
+    // During an outage nothing is lost. The next try waits.
+    mode = 'echo'
+    silent = ['Klee', 'Mohn']
+    assert.equal(await recover(), null)
+    assert.equal(await recover(), null)
+    assert.equal(mock.calls.length, calls + 2)
+    assert.deepEqual(await settled(quote.id), [before])
+
+    // One result arrives, at a lower final cost than its receipt.
+    await later()
+    mode = 'cheap'
+    silent = ['Mohn']
+    assert.partialDeepStrictEqual(await recover(), { saved: 1, adjusted: 1, unavailable: 1 })
+    assert.deepEqual(await settled(quote.id), [{ ...before, state: 'partial', delivered: 1 }])
+
+    // Two workers fetch the rest once. The charge stays as it was settled.
+    await later()
+    silent = []
+    const both = await Promise.all([recover(), recover()])
+    assert.equal(both.filter(Boolean).length, 1)
+    assert.deepEqual(await settled(quote.id), [{ ...before, state: 'completed', delivered: 2 }])
+    await later()
+    assert.equal(await recover(), null)
+    assert.deepEqual(mock.calls.slice(calls), Array(5).fill('GET'))
+    const { rows } = await db.query(
+      `SELECT j.failure,(SELECT count(*)::int FROM data.keyword_reading WHERE order_id=j.id) AS readings,
+         (SELECT count(*)::int FROM jobs.keyword_adjustment WHERE order_id=j.id) AS adjustments
+       FROM jobs.keyword_order j WHERE j.id=$1`,
+      [quote.id],
+    )
+    assert.deepEqual(rows, [{ failure: null, readings: 2, adjustments: 2 }])
+  })
+  const withdrawn = await order('Wiese')
   mode = 'echo'
-  await db.query('UPDATE app.workspace SET access_revision=access_revision+1 WHERE id=$1', [a])
+  const member = (active: boolean) =>
+    db.query('UPDATE app.membership SET active=$3 WHERE user_id=$1 AND organization_id=$2', [
+      owner.subject,
+      org,
+      active,
+    ])
+  await member(false)
   const count = restored.length
-  assert.equal(await redeliverKeywordOrder(worker, revoked, source, authorize), null)
+  assert.equal(await redeliverKeywordOrder(worker, withdrawn, source, authorize), null)
   assert.equal(restored.length, count)
+  // Coming back changes the stamps of the rights. The paid result still arrives.
+  await member(true)
+  await db.query('UPDATE app.workspace SET access_revision=access_revision+1 WHERE id=$1', [a])
+  assert.equal((await redeliverKeywordOrder(worker, withdrawn, source, authorize))?.saved, 1)
 })

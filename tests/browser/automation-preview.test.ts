@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import type { Route } from 'playwright'
 import { SaveSchedule, SchedulePreview, SchedulePreviewInput } from '@crawlfoundry/contracts/schedules'
 import { featureClient, ok } from '../features.ts'
+import { stepsFit, windowEverywhere } from './checks.ts'
 import { product } from './product.ts'
 
 const keywords = {
@@ -31,10 +32,17 @@ await test('only a current tracking price unlocks its draft, including after a f
   await ok(await owner.call('keywords/import', keywords))
   await page.goto(site.origin + '/jobs/schedules')
   await click('Neuer Zeitplan')
-  await dialog.getByText('Monatskontingent', { exact: false }).first().waitFor()
-  await accept('Rank-Tracking')
-  const save = dialog.locator('.auto-modal-foot .primary')
-  const binding = dialog.getByText(/Preis verbindlich bis/)
+  const tool = dialog.getByRole('combobox', { name: 'Werkzeug', exact: true })
+  assert.equal(await tool.inputValue(), 'audit')
+  // An audit is part of the plan: two steps, the second one with what the month still holds.
+  await accept('Weiter')
+  await dialog.getByRole('heading', { name: /Monatskontingent/ }).waitFor()
+  await accept('Zurück')
+  await tool.selectOption({ label: 'Rank-Tracking' })
+  await accept('Weiter')
+  await accept('Weiter')
+  const save = dialog.locator('.step-form .actions [type=submit]')
+  const binding = dialog.locator('.auto-cost-box > div', { hasText: /Preis gültig bis.*\d/s })
   const cap = dialog.getByLabel('Max. pro Monat (EUR)', { exact: true })
   const ready = async () => {
     await binding.waitFor()
@@ -51,7 +59,11 @@ await test('only a current tracking price unlocks its draft, including after a f
   const delayed = Promise.withResolvers<Route>()
   await page.route(endpoint, (route) => delayed.resolve(route), { times: 1 })
   const pending = page.waitForRequest(endpoint)
+  await accept('Zurück')
+  await accept('Zurück')
   await dialog.getByRole('combobox', { name: 'Suchtiefe' }).selectOption('100')
+  await accept('Weiter')
+  await accept('Weiter')
   await blocked()
   await pending
   const older = await delayed.promise
@@ -89,7 +101,11 @@ await test('only a current tracking price unlocks its draft, including after a f
     await accept('Erneut versuchen')
   }
   await retryWith(() => ({ previewId: null, expiresAt: null, problems: ['no_price'] }))
-  await dialog.getByText(/fehlt ein gültiger Preis/).waitFor()
+  // The step with the price says why there is none, and so does the first one.
+  await dialog
+    .getByText(/fehlt ein gültiger Preis/)
+    .filter({ visible: true })
+    .waitFor()
   await blocked()
   await retryWith(() => ({ expiresAt: Date.now() - 1 }))
   await dialog.getByText(/Dieses Angebot ist abgelaufen/).waitFor()
@@ -104,14 +120,12 @@ await test('only a current tracking price unlocks its draft, including after a f
       ] as NonNullable<typeof expected.lines>,
     },
   }))
-  // The items of the dialog for measuring now. The note stands at the second measurement.
+  // The items of the dialog for measuring now. The second measurement explains itself.
   const item = (text: string | RegExp) => dialog.locator('.auto-cost-box > div', { hasText: text })
   await item(/Messung · 120\s×/).waitFor()
   assert.match(await item('Schutz vor gekürzten Listen').innerText(), /120\s×.*0,02\s€/s)
-  assert.match(
-    await item('Zweite Messung').innerText(),
-    /bis 9\s×.*wird es einmal nachgemessen.*bis\s0,01\s€/s,
-  )
+  assert.match(await item('Zweite Messung').innerText(), /bis 9\s×.*bis\s0,01\s€/s)
+  assert.match((await item('Zweite Messung').getAttribute('title')) ?? '', /wird es einmal nachgemessen/)
   await ready()
 
   // Keep the field mounted while typing. The valid draft reaches the transport exactly once.
@@ -148,4 +162,49 @@ await test('only a current tracking price unlocks its draft, including after a f
   assert.deepEqual([limits.perRunCents, limits.perMonthCents], [321, 1950])
   assert.equal(scope?.kind === 'tracking' && scope.depth, 100)
   p.clean()
+})
+
+// Every tool a schedule can have, in both languages. Nothing in the window ever scrolls.
+await test('the schedule window shows every tool in short steps that fit each screen', async () => {
+  await using p = await product(undefined, undefined, undefined, { simulateKeywords: true })
+  const { page, site, dialog, clean } = p
+  const owner = await featureClient(site, 'owner')
+  const phrase = 'winterharte kletterrosen für halbschattige balkone richtig pflanzen und pflegen'
+  await ok(await owner.call('keywords/import', { ...keywords, entries: [{ phrase, topic: 'Balkon' }] }))
+  const steps = { audit: 2, tracking: 3, metrics: 3, watch: 2 }
+  for (const [lang, start, tool] of [
+    ['de', 'Neuer Zeitplan', 'Werkzeug'],
+    ['en', 'New schedule', 'Tool'],
+  ] as const) {
+    await page.evaluate((lang) => localStorage.setItem('cf.lang', lang), lang)
+    await page.goto(site.origin + '/jobs/schedules')
+    await page.reload()
+    for (const [kind, count] of Object.entries(steps)) {
+      const priced = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/automation/preview') &&
+          SchedulePreviewInput.parse(response.request().postDataJSON()).tool === kind,
+      )
+      await page.getByRole('button', { name: start, exact: true }).first().click()
+      await dialog.getByRole('combobox', { name: tool, exact: true }).selectOption(kind)
+      await (await priced).finished()
+      assert.equal(await dialog.locator('.step-stage > section').count(), count)
+      if (kind === 'metrics') {
+        // Nothing was bought yet, so there is nothing to renew and no way to the price.
+        assert.ok(await dialog.locator('.step-form .actions [type=submit]').isDisabled())
+        await windowEverywhere(page, `zeitplan-${kind}-${lang}`)
+      } else await stepsFit(page, `zeitplan-${kind}-${lang}`)
+      // A click beside the window never loses the choice, and Escape asks first.
+      if (kind === 'tracking') {
+        await page.mouse.click(4, 4)
+        assert.equal(await page.locator('dialog[open]').count(), 1)
+      }
+      await page.keyboard.press('Escape')
+      const discard = page.getByRole('button', { name: /^(Verwerfen|Discard)$/ })
+      await discard.or(page.locator('body:not(:has(dialog[open]))')).first().waitFor()
+      if (await discard.isVisible()) await discard.click()
+      await dialog.waitFor({ state: 'detached' })
+    }
+  }
+  clean()
 })

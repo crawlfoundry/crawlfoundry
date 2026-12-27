@@ -5,9 +5,9 @@ import { OAuthClientName, OAuthRequestToken } from '../oauth.ts'
 import { Budget, ConfirmBudget } from './budgets.ts'
 import { AgentArea, AgentRight, ConnectionId } from './common.ts'
 
-// A connection lets one program act for one person: for one customer, on the
-// chosen websites of that customer and with the chosen rights per area.
 export { ConnectionId }
+export const SiteSelection = z.enum(['selected', 'allCurrent', 'allIncludingFuture'])
+export type SiteSelection = z.infer<typeof SiteSelection>
 export const ConnectionRights = z
   .partialRecord(AgentArea, z.array(AgentRight).min(1).max(AgentRight.options.length))
   .refine((all) => Object.keys(all).length > 0)
@@ -33,6 +33,7 @@ const buying: ReadonlySet<AgentArea> = new Set([
   'ai_visibility',
   'audit',
   'content',
+  'knowledge',
   'automation',
 ])
 export function presetRights(preset: Exclude<ConnectionPreset, 'custom'>): ConnectionRights {
@@ -61,12 +62,30 @@ export const ConnectionLabel = z
   .min(1)
   .max(80)
   .regex(/^[^\p{Cc}\p{Cs}]+$/u)
-export const connectionSiteLimit = 100
+export const connectionSiteLimit = 1000
 const Sites = z
   .array(WorkspaceId)
   .min(1)
   .max(connectionSiteLimit)
   .refine((ids) => new Set(ids).size === ids.length)
+const Customers = z
+  .array(z.uuid())
+  .min(1)
+  .max(connectionSiteLimit)
+  .refine((ids) => new Set(ids).size === ids.length)
+const selectionFields = {
+  selection: SiteSelection.optional(),
+  sites: Sites.optional(),
+  customers: Customers.optional(),
+  excludedSites: Sites.optional(),
+  excludedCustomers: Customers.optional(),
+}
+function validSelection(input: z.infer<z.ZodObject<typeof selectionFields>>) {
+  const { selection, sites, customers, excludedSites, excludedCustomers } = input
+  if (!selection) return !!sites && !customers && !excludedSites && !excludedCustomers
+  if (selection === 'selected') return !!(sites || customers) && !excludedCustomers
+  return !sites && !customers
+}
 // Programs that this app knows by name. A hosted one is known by the address it returns
 // to, which nobody else can answer at. One on the computer of the person returns to
 // that computer, so there its name stays a claim.
@@ -129,8 +148,15 @@ export const Connection = z.strictObject({
   label: ConnectionLabel,
   preset: ConnectionPreset,
   organizationId: OrganizationId,
-  customerId: z.uuid(),
-  sites: z.array(z.strictObject({ id: WorkspaceId, domain: z.string().max(253) })),
+  customerId: z.uuid().nullable(),
+  selection: SiteSelection.optional(),
+  customers: z.array(z.uuid()).optional(),
+  excludedSites: z.array(WorkspaceId).optional(),
+  excludedCustomers: z.array(z.uuid()).optional(),
+  budgetCoversAll: z.boolean().nullable().optional(),
+  sites: z.array(
+    z.strictObject({ id: WorkspaceId, domain: z.string().max(253), customerId: z.uuid().optional() }),
+  ),
   rights: ConnectionRights,
   createdAt: z.int(),
   createdBy: z.string().max(200).nullable(),
@@ -149,10 +175,30 @@ export const ConnectionSpending = z.strictObject({
   waiting: z.int().min(0),
 })
 export type ConnectionSpending = z.infer<typeof ConnectionSpending>
+const Reach = z.strictObject({
+  connectionId: ConnectionId,
+  reason: z.enum(['everywhere', 'customer', 'site']),
+})
 export const ConnectionList = z.strictObject({
   organizationId: OrganizationId,
-  connections: z.array(Connection).max(1000),
-  spending: z.array(ConnectionSpending).max(1000),
+  canChange: z.boolean(),
+  connections: z.array(Connection),
+  spending: z.array(ConnectionSpending),
+  customers: z.array(
+    z.strictObject({
+      customerId: z.uuid(),
+      name: z.string().max(200).nullable(),
+      access: z.array(Reach.extend({ partial: z.boolean() })),
+      sites: z.array(
+        z.strictObject({
+          id: WorkspaceId,
+          domain: z.string().max(253),
+          displayName: z.string().max(100).nullable(),
+          access: z.array(Reach),
+        }),
+      ),
+    }),
+  ),
 })
 export type ConnectionList = z.infer<typeof ConnectionList>
 
@@ -183,14 +229,17 @@ export const ConnectionTargets = z.strictObject({
 })
 export type ConnectionTargets = z.infer<typeof ConnectionTargets>
 
-export const ConnectionScope = z.strictObject({
-  label: ConnectionLabel,
-  customerId: z.uuid(),
-  sites: Sites,
-  rights: ConnectionRights,
-})
+export const ConnectionScope = z
+  .strictObject({
+    label: ConnectionLabel,
+    // The original form sends one customer and its websites without a selection.
+    customerId: z.uuid().optional(),
+    ...selectionFields,
+    rights: ConnectionRights,
+  })
+  .refine((input) => !!input.customerId !== !!input.selection && validSelection(input))
 export type ConnectionScope = z.infer<typeof ConnectionScope>
-export const CreateConnection = ConnectionScope.extend({
+export const CreateConnection = ConnectionScope.safeExtend({
   kind: z.enum(['mcp', 'api']),
   lifetimeDays: z.union([z.literal(30), z.literal(90), z.literal(365)]).nullable(),
   requestId: z.uuid(),
@@ -215,7 +264,7 @@ export const ConnectRequest = z.strictObject({
   ),
 })
 export type ConnectRequest = z.infer<typeof ConnectRequest>
-export const ApproveConnection = ConnectionScope.extend({
+export const ApproveConnection = ConnectionScope.safeExtend({
   request: OAuthRequestToken,
   organizationId: OrganizationId,
   lifetimeDays: z.union([z.literal(30), z.literal(90), z.literal(365)]).nullable(),
@@ -233,8 +282,18 @@ export type CreatedConnection = z.infer<typeof CreatedConnection>
 export const ChangeConnection = z
   .strictObject({
     label: ConnectionLabel.optional(),
-    sites: Sites.optional(),
+    ...selectionFields,
+    removeSites: Sites.optional(),
+    removeCustomers: Customers.optional(),
+    restoreSites: Sites.optional(),
+    restoreCustomers: Customers.optional(),
     rights: ConnectionRights.optional(),
+  })
+  .refine((input) => {
+    const remove = input.removeSites || input.removeCustomers
+    const restore = input.restoreSites || input.restoreCustomers
+    if (input.selection || input.sites) return !remove && !restore && validSelection(input)
+    return !input.customers && !input.excludedSites && !input.excludedCustomers && !(remove && restore)
   })
   .refine((change) => Object.values(change).some((value) => value !== undefined))
 export type ChangeConnection = z.infer<typeof ChangeConnection>
@@ -258,6 +317,14 @@ export const ConnectionCall = z.strictObject({
 export type ConnectionCall = z.infer<typeof ConnectionCall>
 export const ConnectionActivity = z.strictObject({
   id: ConnectionId,
+  events: z
+    .array(
+      z.strictObject({
+        at: z.int(),
+        event: z.enum(['grant_created', 'grant_changed', 'grant_revoked']),
+      }),
+    )
+    .max(200),
   // Every change on its own, the newest first.
   changes: z.array(ConnectionCall).max(200),
   // Reading as a number per day.

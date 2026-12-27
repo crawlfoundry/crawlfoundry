@@ -176,7 +176,7 @@ async function world(resources: AsyncDisposableStack) {
 const leaked: string[] = []
 const field = (page: Page, name: string) => page.getByRole('dialog').getByLabel(name)
 
-await test('one supplier: the pages look as before and name nobody', async () => {
+await test('one supplier: only the tip of a value names it, with its day', async () => {
   await using resources = new AsyncDisposableStack()
   const { page, site, add, measure, clean } = await world(resources)
   const [term, ...rest] = await add([
@@ -191,7 +191,13 @@ await test('one supplier: the pages look as before and name nobody', async () =>
     .getByText(/^ca\. |^ohne Kosten$/)
     .waitFor()
   await page.getByRole('button', { name: 'Daten abrufen' }).waitFor()
-  assert.equal(await page.locator('.src-v').count(), 0)
+  assert.equal(await page.locator('.src-v.marked').count(), 0)
+  assert.doesNotMatch(await table.innerText(), /SE Ranking|DataForSEO/)
+  await table.getByText('33.100', { exact: true }).first().hover()
+  const tip = page.getByRole('tooltip')
+  await tip.getByText('DataForSEO', { exact: true }).waitFor()
+  assert.match(await tip.innerText(), /33\.100\s+\d{2}\.\d{2}\.\d{4}$/)
+  await page.mouse.move(0, 0)
   await shots(page, 'einer-tabelle')
   await page.getByRole('button', { name: /^Filter/ }).click()
   await page
@@ -202,13 +208,7 @@ await test('one supplier: the pages look as before and name nobody', async () =>
   await page.keyboard.press('Escape')
   await page.goto(`${site.origin}/#/keyword?site=${site.fixture.a}&term=${term!.id}`)
   await page.getByText('33.100', { exact: true }).first().waitFor()
-  assert.equal(
-    await page
-      .getByRole('main')
-      .getByText(/SE Ranking|DataForSEO/)
-      .count(),
-    0,
-  )
+  assert.doesNotMatch(await page.getByRole('main').innerText(), /SE Ranking|DataForSEO/)
   assert.equal(await page.getByRole('button', { name: 'Zum Vergleich weitere Werte holen' }).count(), 0)
   await shots(page, 'einer-keyword')
   clean()
@@ -408,6 +408,48 @@ await test('both suppliers from the setup to the comparison', async (suite) => {
     await page.screenshot({ path: folder + 'anbieter-keyword-balken-1440.png' })
     await open('rasen mähen')
     await main.getByText(/^8\.100 vom /).waitFor()
+  })
+
+  await suite.test('paid from a balance, the price and the receipt say so', async () => {
+    const [quotes, orders] = ['**/quotes/data', '**/orders/data']
+    type Quote = { second: object }
+    for (const [channel, markupPercent, payer] of [
+      ['cloud', 50, /^Guthaben von /],
+      ['connect', 40, 'Guthaben bei Crawl Foundry'],
+    ] as const) {
+      await page.route(quotes, async (route) => {
+        const response = await route.fetch()
+        const quote = (await response.json()) as Quote
+        const second = { ...quote.second, channel, markupPercent }
+        await route.fulfill({ response, json: { ...quote, second, remainingCents: 1234 } })
+      })
+      await page.route(orders, async (route) => {
+        const response = await route.fetch()
+        const { items } = (await response.json()) as { items: object[] }
+        await route.fulfill({ response, json: { items: items.map((item) => ({ ...item, channel })) } })
+      })
+      await page.goto(`${site.origin}/#/keyword?site=${a}&term=${id('kompost anlegen')}`)
+      await page.reload()
+      await main.getByRole('button', { name: 'Zum Vergleich weitere Werte holen' }).click()
+      await dialog.getByText(payer).waitFor()
+      await dialog
+        .getByText(`Zuzüglich ${String(markupPercent)} % Aufschlag.`, { exact: false })
+        .waitFor()
+      await dialog.getByText('Aktuell verfügbar').waitFor()
+      await dialog.getByText('12,34 €').waitFor()
+      assert.equal(await dialog.getByText(/SE Ranking|DataForSEO|Tageslimit/).count(), 0)
+      await shots(page, 'vorschau-' + channel, 'dialog[open]')
+      await page.keyboard.press('Escape')
+      await page.goto(site.origin + '/#/datenbank?site=' + a)
+      await main.getByRole('button', { name: /^Datenabrufe/ }).click()
+      await dialog.getByRole('button', { name: 'Fehlende Werte ergänzt' }).click()
+      await dialog.getByText(payer).waitFor()
+      assert.equal(await dialog.getByText('Über dein Konto', { exact: false }).count(), 0)
+      await page.keyboard.press('Escape')
+      await page.unroute(quotes)
+      await page.unroute(orders)
+    }
+    await page.reload()
   })
 
   await suite.test('English and the other scheme', async () => {

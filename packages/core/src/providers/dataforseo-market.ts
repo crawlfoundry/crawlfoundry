@@ -264,6 +264,7 @@ function read(
     const body = readMarketValues(selection, result, day, rows, 'organic', onLinks, {
       ...(offset !== undefined && { offset }),
       ...(plan.lost && { lost: true }),
+      ...(plan.linkScope && { linkScope: plan.linkScope }),
     })
     return body.kind === 'domainSnapshot' && plan.order === 'traffic'
       ? { ...body, order: plan.order }

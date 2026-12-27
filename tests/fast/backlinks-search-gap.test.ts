@@ -13,8 +13,8 @@ import {
   sortSearchGapRows,
 } from '@crawlfoundry/contracts/link-gaps'
 import {
-  gapCsvRows,
   resolveSearchPeriod,
+  sitePageRows,
   storedSearchPeriodRequest,
 } from '../../apps/web/src/backlinks-search-gap-data.ts'
 import { csvCell } from '../../apps/web/src/delimited.ts'
@@ -448,28 +448,20 @@ await test('marketLinks picker prefers latest date and complete global snapshots
 await test('CSV export and localization keys work cleanly in German and English', () => {
   const de = translator('de')
   const en = translator('en')
+  const page = { url: 'https://garten.example/test', clicks: 15, position: 4.2, status: null }
   const rows = [
-    {
-      id: 'garten.example/test',
-      page: 'https://garten.example/test',
-      clicks: 15,
-      impressions: 240,
-      referringDomains: 0 as const,
-    },
+    { ...page, broken: false, links: 0, domains: 0 },
+    { ...page, broken: true, links: 7, domains: 3, clicks: null, position: null },
   ]
-  const csvDe = gapCsvRows(rows, { from: '2026-03-01', to: '2026-03-31' }, de)
-  assert.deepEqual(csvDe[0], ['Seite', 'Klicks', 'Impressionen', 'Verweisende Domains', 'Von', 'Bis'])
-  assert.deepEqual(csvDe[1], ['https://garten.example/test', 15, 240, 0, '2026-03-01', '2026-03-31'])
+  const csvDe = sitePageRows(rows, de)
+  assert.deepEqual(csvDe, [
+    ['Seite', 'Grund', 'Links', 'Verweisende Domains', 'Klicks', 'Platz bei Google'],
+    ['https://garten.example/test', 'Klicks, aber kein Backlink', 0, 0, 15, 4.2],
+    ['https://garten.example/test', 'Links laufen ins Leere', 7, 3, null, null],
+  ])
   assert.equal(csvCell('=SUM(A1)'), '"\'=SUM(A1)"')
 
-  const csvEn = gapCsvRows(rows, { from: '2026-03-01', to: '2026-03-31' }, en)
-  assert.deepEqual(csvEn[0], ['Page', 'Clicks', 'Impressions', 'Referring domains', 'From', 'To'])
-
-  for (const t of [de, en]) {
-    assert.ok(t('blSearchGap'))
-    assert.ok(t('blGapNoSources'))
-    assert.ok(t('blGapNoBacklinks', { domain }))
-    assert.ok(t('blGapNoSearch'))
-    assert.ok(t('blGapEmpty'))
-  }
+  assert.deepEqual(sitePageRows([], en), [
+    ['Page', 'Reason', 'Links', 'Referring domains', 'Clicks', 'Position at Google'],
+  ])
 })

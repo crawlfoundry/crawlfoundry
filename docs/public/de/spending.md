@@ -21,6 +21,6 @@ Der Ausgabenbericht führt jeden Kauf unter seiner Website auf, sobald der Betra
 - Wer vor dem Update Mitglied war, gibt weiter ohne persönliche Grenze aus.
 - Zeitpläne und Agenten geben im Namen der Person aus, die sie angelegt oder den Auftrag erteilt hat. Reicht deren Recht nicht, halten sie an.
 - Der Monat folgt der Zeitzone des Monatslimits der Organisation. Gezählt wird ab dem Update.
-- Ältere Leseschlüssel können nicht kaufen. [Verbundene Agenten](mcp.md#budget-und-einkäufe) kaufen nur innerhalb eines Budgets oder wenn ein Mensch den Kauf freigegeben hat.
+- Ältere Leseschlüssel können nicht kaufen. [Verbundene Programme](mcp.md#budget-und-einkäufe) kaufen nur innerhalb eines Budgets oder wenn ein Mensch den Kauf freigegeben hat.
 
 Ein abgelehnter Kauf antwortet mit `spending_limit`. Reicht das eigene Recht nicht, sieht das Mitglied beim Kauf, wer es erlauben kann, und fragt dort an. Die Anfrage und die Antwort stehen in den **Meldungen**. Ist das Budget der Organisation, des Kunden oder der Website knapper, steht dort stattdessen das. Jede Änderung steht mit Person und Zeitpunkt in der Aktivität der Organisation.

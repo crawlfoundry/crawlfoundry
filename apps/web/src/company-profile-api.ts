@@ -75,7 +75,7 @@ const BriefText = z.union([
 ])
 export type BriefText = z.infer<typeof BriefText>
 
-function useCompanyRoute() {
+export function useCompanyRoute() {
   const { data, site } = usePage()
   const { send } = actionClient(data.identity.session, site, undefined, () => Promise.resolve())
   return (rest = '', options?: Parameters<typeof send>[1]) =>
@@ -155,10 +155,14 @@ export function useCompanyBrief(enabled: boolean, selection: WriteCompanyBrief['
 export function useCompanyCommands() {
   const cache = useQueryClient()
   const send = useCompanyRoute()
-  async function post<T>(path: string, body: unknown, schema: z.ZodType<T>) {
+  async function tell<T>(path: string, body: unknown, schema: z.ZodType<T>) {
     const value = await optional(read(send(path, { method: 'POST', body }), schema))
     // The proposal is gone or the server is older. Never reload the session for it.
     if (value === null) throw new Missing()
+    return value
+  }
+  async function post<T>(path: string, body: unknown, schema: z.ZodType<T>) {
+    const value = await tell(path, body, schema)
     await cache.invalidateQueries({ queryKey: ['feature'] })
     return value
   }
@@ -167,7 +171,8 @@ export function useCompanyCommands() {
     analyse: async () => (await post('/analysis', {}, z.object({ packageId: PackageId }))).packageId,
     confirm: (documentId: string, text: string) =>
       post('/profile', { documentId, text }, z.object({ profileVersion: version })),
+    // The caller reads again once it has told the person.
     decide: (body: CompanyDecision) =>
-      post('/decision', body, z.object({ status: z.enum(['accepted', 'rejected', 'same']) })),
+      tell('/decision', body, z.object({ status: z.enum(['accepted', 'rejected', 'same']) })),
   }
 }

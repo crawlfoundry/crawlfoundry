@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { Feature, OverviewArea } from '../modules.ts'
+import { Feature, ModuleEffects, OverviewArea } from '../modules.ts'
 import { WebsiteDomain } from '../settings.ts'
 import {
   AgentArea,
@@ -30,13 +30,14 @@ export const SiteItem = z.strictObject({
 export const SiteListInput = z.strictObject({
   search: searchTerm(100).optional().describe('Part of the domain or name.'),
 })
+const Client = z.strictObject({ id: Id, name: text.nullable() })
 export const SiteList = z.strictObject({
   organization: z.strictObject({ id: Id, name: text }),
   // Without a name the website belongs to no client yet.
-  customer: z.strictObject({ id: Id, name: text.nullable() }),
+  customer: Client.nullable(),
   // What this connection may do in every area.
   rights: z.partialRecord(AgentArea, z.array(AgentRight)),
-  items: z.array(SiteItem),
+  items: z.array(SiteItem.extend({ customer: Client.optional() })),
 })
 export type SiteList = z.infer<typeof SiteList>
 // The connection behind a key or a signed-in program.
@@ -45,7 +46,7 @@ export const OwnConnection = z.strictObject({
   kind: z.enum(['api', 'mcp']),
   label: text,
   organization: SiteList.shape.organization,
-  customer: SiteList.shape.customer,
+  customer: Client,
   websites: z.array(z.strictObject({ id: Id, domain: Word })),
   rights: SiteList.shape.rights,
   // What it may still spend without asking. Null: every purchase asks a person.
@@ -94,10 +95,18 @@ export const SiteOverview = z.strictObject({ areas: z.array(AreaOverview) })
 
 export const SiteCardInput = z.strictObject({})
 export const SiteCard = SiteItem.omit({ archived: true }).extend({
-  customer: SiteList.shape.customer,
+  customer: Client,
   organization: SiteList.shape.organization,
   // Areas of the product that are switched on for the organization.
   modules: z.array(Feature),
+  effects: ModuleEffects,
+  addressTiming: z
+    .strictObject({
+      lastChangeAt: Instant,
+      nextChangeAt: Instant,
+      correctionUntil: Instant.nullable(),
+    })
+    .nullable(),
   // Connected accounts such as Search Console, without their credentials.
   sources: z.array(Word),
   // The connected GitHub project as owner/name.

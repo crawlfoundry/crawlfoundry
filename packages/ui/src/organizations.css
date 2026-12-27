@@ -19,13 +19,6 @@
 .org-area > * {
   min-width: 0;
 }
-.org-area .tabs {
-  gap: 26px;
-  margin-top: 3px;
-}
-.org-area .tabs > .btn {
-  font-size: 14px;
-}
 .shell.session-shell {
   display: block;
 }
@@ -119,19 +112,6 @@ dialog:has(.site-picker) {
   width: min(380px, calc(100vw - 24px));
 }
 @media (min-width: 1024px) {
-  .org-area > .tabs {
-    gap: 0 22px;
-    margin: 0 0 1px;
-  }
-  .org-area > .tabs .btn.ghost {
-    min-height: 43px;
-    padding: 0 2px;
-    margin-bottom: 0;
-    font-weight: 500;
-  }
-  .org-area > .tabs .btn.active {
-    font-weight: 610;
-  }
   dialog:has(.site-picker) {
     margin: auto 0 auto 240px;
     max-height: 92dvh;
@@ -144,9 +124,6 @@ dialog:has(.site-picker) {
   }
 }
 @media (max-width: 1023px) {
-  .org-area .tabs {
-    gap: 4px 18px;
-  }
   .session-shell .btn.brand {
     margin-inline: 0;
   }
@@ -163,78 +140,7 @@ dialog:has(.site-picker) {
     font-size: 0;
     min-height: 40px;
   }
-  .org-area .tabs > .btn {
-    font-size: 13px;
-    min-height: 38px;
-  }
-  .org-area .tabs {
-    column-gap: 13px;
-  }
   .org-history th:first-child {
     width: 34%;
-  }
-}
-
-.org-sources {
-  container: connections / inline-size;
-}
-.org-sources th {
-  width: 35%;
-}
-.org-sources th:first-child {
-  width: 30%;
-}
-.org-sources :is(td, th) {
-  padding-inline: 12px;
-}
-.org-sources td {
-  vertical-align: top;
-}
-.org-source-value {
-  display: grid;
-  justify-items: start;
-  gap: 2px;
-  min-width: 0;
-}
-.org-source-value .btn.link {
-  min-width: 0;
-  max-width: 100%;
-  min-height: 26px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.org-source-warn {
-  color: var(--viz-warn-text);
-}
-.org-sources .toolbar {
-  border-block: 0;
-  gap: 10px;
-}
-.org-sources .toolbar .field {
-  flex: 1;
-  min-width: min(170px, 100%);
-}
-.org-sources .toolbar .sub {
-  margin-left: auto;
-}
-@container connections (max-width: 555px) {
-  .org-sources tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    padding: 10px var(--pad);
-    border-top: 1px solid var(--line);
-  }
-  .org-sources tr > :is(td, th) {
-    height: auto;
-    width: auto;
-    padding: 3px 6px;
-    border: none;
-  }
-  .org-sources tr > :first-child {
-    grid-column: span 2;
-  }
-  .org-sources tr > td:first-child .btn {
-    font-weight: 620;
-    color: inherit;
   }
 }

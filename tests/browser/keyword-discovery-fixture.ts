@@ -679,7 +679,8 @@ export function discovery(workspaceId: string, release: string) {
     if (path === 'runs/7/save') {
       saved.push(body)
       return json({
-        added: (body.keys as string[]).length,
+        // Every match of the filter when no key is named.
+        added: (body.keys as string[] | undefined)?.length ?? 1,
         existing: 0,
         skipped: 0,
         reason: null,

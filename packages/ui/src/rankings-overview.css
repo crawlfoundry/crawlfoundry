@@ -389,7 +389,7 @@ svg .heat-none {
   width: 6rem;
 }
 
-/* A tight head keeps one row: measuring, exporting and adding show their icons,
+/* A tight head keeps one row: measuring and adding show their icons,
    the device switch shows the chosen device and switches to the other. The head
    itself decides, so an open or folded side bar makes no difference. */
 .rk .page-head {
@@ -421,9 +421,6 @@ svg .heat-none {
   gap: 6px;
 }
 @media (max-width: 1400px) {
-  .rk .page-bar[data-fit='compact'] > .tabs {
-    gap: 0 8px;
-  }
   .rk .page-actions {
     gap: 4px;
   }
@@ -501,7 +498,7 @@ svg .heat-none {
 .rk-add-list {
   display: flex;
   flex-direction: column;
-  height: 15.5rem;
+  min-height: 17.5rem;
   border: 1px solid var(--line);
   border-radius: 9px;
   overflow: hidden;
@@ -517,7 +514,7 @@ svg .heat-none {
   flex: 1;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
+  overflow: hidden;
   list-style: none;
 }
 .rk-add-list li {
@@ -538,12 +535,8 @@ svg .heat-none {
 .rk-add-list li > :nth-child(2) {
   text-align: end;
 }
-/* The column heads of the suggestions stay in view while scrolling. */
 .rk-add-list li.rk-add-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--surface);
+  min-height: 28px;
   border-bottom: 1px solid var(--line);
   color: var(--sub);
   font-size: 0.8rem;

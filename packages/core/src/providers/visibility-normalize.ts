@@ -32,7 +32,7 @@ export type ProviderOutcome =
     }
   | {
       kind: 'failed'
-      issue: 'invalid' | 'unavailable' | 'access' | 'revoked'
+      issue: 'invalid' | 'unavailable' | 'revoked' | AiRefusal
       confirmedUnbilled: boolean
       billedNoAnswerUsd?: string
       receipt?: VisibilityReceipt
@@ -292,8 +292,39 @@ function authorizedTransport(params: JsonTransport, local?: string) {
     : providerHttp(local, params.timeoutMs ?? DEFAULT_TIMEOUT_MS, true, authorize)
 }
 
+export type AiRefusal = 'balance' | 'access' | 'provider_limit' | 'busy'
+// Only a code that names it proves an empty account. insufficient_quota covers every billing
+// error of OpenAI, so it counts as a limit.
+// https://developers.openai.com/api/docs/guides/error-codes
+// https://platform.claude.com/docs/en/api/errors
+const refusals: Partial<Record<string, AiRefusal>> = {
+  credit_balance_exhausted: 'balance',
+  insufficient_credits: 'balance',
+  insufficient_balance: 'balance',
+  insufficient_quota: 'provider_limit',
+  organization_spend_limit_exceeded: 'provider_limit',
+  project_spend_limit_exceeded: 'provider_limit',
+  api_key_spend_limit_exceeded: 'provider_limit',
+  organization_usage_limit_exceeded: 'provider_limit',
+  billing_hard_limit_reached: 'provider_limit',
+  enforced_spend_limit_reached: 'provider_limit',
+  invalid_api_key: 'access',
+  authentication_error: 'access',
+  billing_error: 'access',
+  API_KEY_INVALID: 'access',
+}
+const statuses: Partial<Record<number, AiRefusal>> = {
+  401: 'access',
+  402: 'balance',
+  403: 'access',
+  429: 'busy',
+}
+const aiRefusal = ({ status, diagnostic }: ProviderResponse) =>
+  refusals[diagnostic.errorCode ?? ''] ?? statuses[status]
+
 export async function dispatchJsonPost(
   params: JsonTransport & {
+    directAi?: boolean
     url: string
     headers: Record<string, string>
     body: unknown
@@ -303,7 +334,7 @@ export async function dispatchJsonPost(
   | { ok: true; json: unknown }
   | {
       ok: false
-      issue: 'invalid' | 'unavailable' | 'access'
+      issue: 'invalid' | 'unavailable' | AiRefusal
       confirmedUnbilled: boolean
       receipt?: VisibilityReceipt
     }
@@ -334,15 +365,19 @@ export async function dispatchJsonPost(
     if (error instanceof ProviderResponse) {
       // HTTP 400 / 401 / 403 / 404 / 422 before billable execution = confirmed unbilled;
       // HTTP 429 is also pre-execution rate-limit; HTTP 5xx / network error is ambiguous!
-      const prebill = [400, 401, 403, 404, 422, 429].includes(error.status)
+      const prebill =
+        [400, 401, 403, 404, 422, 429].includes(error.status) ||
+        (params.directAi === true && error.status === 402)
+      const refusal = params.directAi && prebill ? aiRefusal(error) : undefined
       return {
         ok: false,
         issue:
-          error.issue === 'access'
+          refusal ??
+          (error.issue === 'access'
             ? 'access'
             : prebill && error.issue === 'invalid'
               ? 'invalid'
-              : 'unavailable',
+              : 'unavailable'),
         confirmedUnbilled: prebill,
         receipt: { httpStatus: error.status, ...error.diagnostic },
       }

@@ -237,7 +237,8 @@ function AnswerDialog({
     )
   }
   return (
-    <Dialog title={t('lpAnswerTitle')} closeLabel={t('close')} close={close}>
+    // The list keeps the draft, so closing loses nothing.
+    <Dialog title={t('lpAnswerTitle')} closeLabel={t('close')} close={close} settled>
       <div className="lp-answer">
         <section aria-label={t('lpReviews')}>
           <header>

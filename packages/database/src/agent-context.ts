@@ -11,7 +11,7 @@ const Named = z.strictObject({ id: z.uuid(), name: z.string() })
 export const Websites = z.strictObject({
   organization: Named,
   // Without a name the website belongs to no client yet.
-  customer: Named.extend({ name: z.string().nullable() }),
+  customer: Named.extend({ name: z.string().nullable() }).nullable(),
   sites: z.array(
     z.strictObject({
       id: z.uuid(),
@@ -20,6 +20,7 @@ export const Websites = z.strictObject({
       market: z.string(),
       language: z.string(),
       archived: z.boolean(),
+      customer: Named.extend({ name: z.string().nullable() }).optional(),
     }),
   ),
 })
@@ -54,7 +55,7 @@ export async function remarks(
     FROM (SELECT id,title,body->>'category' AS category,body->>'content' AS content,(body->'reviewed')='true'::jsonb AS confirmed,
         body->>'origin' AS origin,body->>'validUntil' AS "validUntil",updated_at AS "updatedAt",
         row_number() OVER (PARTITION BY body->>'category' ORDER BY updated_at DESC,id) AS place
-      FROM data.document WHERE workspace_id=${s.site} AND kind='note' AND body->>'category'=ANY(${sql.param([...noteCategories])}::text[])
+      FROM data.document WHERE workspace_id=${s.site} AND kind='note' AND body->'reviewed'='true'::jsonb AND body->>'category'=ANY(${sql.param([...noteCategories])}::text[])
         AND coalesce(body->>'chamber','client')='client'
         AND coalesce(body->>'validFrom','')<=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD')
         AND coalesce(body->>'validUntil','9999')>=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD')) entry
@@ -86,7 +87,7 @@ export const NoteCounts = z.strictObject({
 export async function noteCounts(tx: Tx, s: Scope) {
   const { rows } = await tx.execute(sql`
     SELECT count(*)::int AS entries,count(*) FILTER (WHERE body->'reviewed'='true'::jsonb)::int AS confirmed,max(updated_at) AS newest
-    FROM data.document WHERE workspace_id=${s.site} AND kind='note'`)
+    FROM data.document WHERE workspace_id=${s.site} AND kind='note' AND body->'reviewed'='true'::jsonb`)
   return NoteCounts.parse(rows[0])
 }
 

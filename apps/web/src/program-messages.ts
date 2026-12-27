@@ -1,17 +1,11 @@
 // Connected programs: connect one, confirm its sign-in, and manage what it may do.
 // Buttons of other programs keep the English names of their manuals.
 export const programMessages = {
-  vaTitle: ['Verbundene Agenten', 'Connected agents'],
-  vaListText: ['Diese Programme arbeiten mit euren Daten.', 'These programs work with your data.'],
+  vaTitle: ['Agenten und API', 'Agents and API'],
   vaOwn: ['Eigener Code', 'Your own code'],
-  vaClient: ['Kunde', 'Client'],
 
   // Connect
   vaConnect: ['Agent verbinden', 'Connect an agent'],
-  vaConnectText: [
-    'Verbinde dein KI-Programm mit {domain}. Dann kennt es alle Daten, beantwortet Fragen und erledigt Aufgaben.',
-    'Connect your AI program to {domain}. It then knows all data, answers questions and does tasks.',
-  ],
   vaNoSites: ['Lege zuerst eine Website an', 'Add a website first'],
   vaNoSitesText: [
     'Ein Agent arbeitet immer mit einer bestimmten Website.',
@@ -23,46 +17,26 @@ export const programMessages = {
   vaLine_codex: ['Im Terminal und in der App', 'In the terminal and in the app'],
   vaLine_grok_build: ['Code-Editor, früher Cursor', 'Code editor, formerly Cursor'],
   vaLine_antigravity: ['Im Terminal, von Google', 'In the terminal, by Google'],
-  vaLine_own: ['Für Skripte und eigene Programme', 'For scripts and your own programs'],
-  vaFast: [
-    'Am schnellsten eingerichtet. Name und Adresse stehen schon da, du musst nichts eintippen.',
-    'The quickest to set up. Name and address are filled in, there is nothing to type.',
-  ],
-  vaFastLocal: [
-    'Läuft auf deinem Rechner und geht deshalb sofort. Einen Befehl einfügen, anmelden, fertig.',
-    'Runs on your computer, so it works right away. Paste one command, sign in, done.',
-  ],
   vaOpenIn: ['In {program} öffnen', 'Open in {program}'],
   vaOpen: ['{program} öffnen', 'Open {program}'],
   vaCopyCommand: ['Befehl kopieren', 'Copy command'],
-  vaMakeKey: ['Schlüssel erstellen', 'Create key'],
-  vaMakeKeyBudget: [
-    'Erstellen und bis {amount} in 30 Tagen erlauben',
-    'Create and allow up to {amount} in 30 days',
+  vaMakeKey: ['Schlüssel anlegen', 'Create key'],
+  vaMakeKeyBudget: ['Anlegen, bis {amount} in 30 Tagen', 'Create, up to {amount} in 30 days'],
+  vaNeedsPublic: ['Braucht öffentliche Adresse', 'Needs a public address'],
+  vaPublicTitle: [
+    '{program} erreicht diese Installation nicht',
+    '{program} cannot reach this installation',
   ],
-  vaNeedsPublic: ['Braucht eine öffentliche Adresse', 'Needs a public address'],
-  vaHow: ['So geht es', 'How it works'],
-  vaPublicTitle: ['{program} braucht eine öffentliche Adresse', '{program} needs a public address'],
   vaPublicText: [
-    '{program} läuft im Internet und erreicht deine Installation unter {host} nicht.',
-    '{program} runs on the internet and cannot reach your installation at {host}.',
+    '{program} läuft im Internet. Deine Installation unter {host} ist von dort nicht erreichbar.',
+    '{program} runs on the internet. Your installation at {host} cannot be reached from there.',
   ],
   vaPublicFix: [
     'Mach deine Installation unter einer öffentlichen Adresse mit HTTPS erreichbar. Danach geht es hier weiter.',
     'Make your installation reachable at a public address with HTTPS. Then continue here.',
   ],
-  vaPublicNow: [
-    'Sofort gehen {programs}. Sie laufen auf deinem Rechner.',
-    '{programs} work right away. They run on your computer.',
-  ],
-  vaAllPrograms: ['Alle Programme', 'All programs'],
+  vaPublicNow: ['Das geht sofort', 'These work right away'],
   vaPrograms: ['Programme', 'Programs'],
-  vaAfter: [
-    'Danach kennt {program} die Daten von {domain} und kann Aufgaben übernehmen. So läuft es ab:',
-    'After that {program} knows the data of {domain} and can take on tasks. This is how it goes:',
-  ],
-  vaConnectTitle: ['{program} verbinden', 'Connect {program}'],
-  vaOwnTitle: ['Eigenen Code verbinden', 'Connect your own code'],
   vaWireOpen: [
     'Crawl Foundry und {program} sind noch nicht verbunden',
     'Crawl Foundry and {program} are not connected yet',
@@ -75,22 +49,13 @@ export const programMessages = {
     'Klicke in Claude auf „Add“. Name und Adresse stehen schon da.',
     'Click “Add” in Claude. Name and address are filled in.',
   ],
-  vaStepConnect: ['Klicke auf „Connect“.', 'Click “Connect”.'],
-  vaStepConfirm: [
-    'Bestätige bei Crawl Foundry, was {program} darf.',
-    'Confirm at Crawl Foundry what {program} may do.',
-  ],
   vaStepTerminal: [
-    'Öffne dein Terminal, füge den Befehl ein und drücke Enter.',
-    'Open your terminal, paste the command and press Enter.',
-  ],
-  vaStepSignIn: [
-    'Melde dich danach mit diesem Befehl an. Der Browser öffnet sich.',
-    'Then sign in with this command. The browser opens.',
+    'Füge diesen Befehl in dein Terminal ein und drücke Enter.',
+    'Paste this command into your terminal and press Enter.',
   ],
   vaStepCodex: [
-    'Der Browser öffnet sich. Wenn nicht, melde dich mit diesem Befehl an.',
-    'The browser opens. If it does not, sign in with this command.',
+    'Kein Browserfenster? Melde dich mit diesem Befehl an.',
+    'No browser window? Sign in with this command.',
   ],
   vaStepAntigravity: [
     'Tippe im Programm „/mcp“ und wähle „Authenticate“. Der Browser öffnet sich.',
@@ -114,20 +79,12 @@ export const programMessages = {
     'Bestätige in Grok Build, dass Crawl Foundry hinzugefügt wird.',
     'Confirm in Grok Build that Crawl Foundry is added.',
   ],
-  vaStepGrokSignIn: ['Melde dich an. Der Browser öffnet sich.', 'Sign in. The browser opens.'],
-  vaNoteClaude: [
-    'Claude weist darauf hin, dass die Angaben von außen kommen. Das ist normal.',
-    'Claude points out that the values come from outside. That is normal.',
-  ],
-  vaNoteChatgpt: [
-    'Laut OpenAI geht das im Browser mit Business, Enterprise und Edu.',
-    'According to OpenAI this works in the browser with Business, Enterprise and Edu.',
-  ],
   vaCompact: ['Zu viele Werkzeuge für {program}?', 'Too many tools for {program}?'],
-  vaCompactNot: [
-    '{program} lädt jetzt nur die wichtigsten Werkzeuge und sucht die anderen selbst. Alle laden?',
-    '{program} now loads only the most important tools and finds the others itself. Load all?',
+  vaCompactHint: [
+    'Mit der kurzen Adresse lädt {program} nur die wichtigsten Werkzeuge und sucht die anderen selbst.',
+    'With the short address {program} loads only the most important tools and finds the others itself.',
   ],
+  vaCompactNot: ['Doch alle Werkzeuge laden?', 'Load all tools after all?'],
   vaTeam: ['Du nutzt Claude im Team oder Unternehmen?', 'Do you use Claude in a team or company?'],
   vaTeamText: [
     'Dort legt ein Inhaber des Claude-Kontos die Verbindung einmal für alle an. Danach klickt jeder in Claude auf „Connect“.',
@@ -152,8 +109,6 @@ export const programMessages = {
     '{program} schließt die Verbindung gerade ab.',
     '{program} is completing the connection.',
   ],
-  vaCopyAgain: ['Befehl noch einmal kopieren', 'Copy command again'],
-  vaOpenAgain: ['Noch einmal öffnen', 'Open again'],
   vaCopied: ['Kopiert', 'Copied'],
   vaCopy: ['Kopieren', 'Copy'],
   vaCopyFailed: ['Bitte von Hand kopieren', 'Please copy by hand'],
@@ -163,52 +118,21 @@ export const programMessages = {
     'Was sollte ich diese Woche für {domain} tun?',
     'What should I do for {domain} this week?',
   ],
-  vaCopyQuestion: ['Satz kopieren', 'Copy sentence'],
   vaAlways: [
     'Fragt {program} vor jedem Schritt nach? Dort kannst du Schritte dauerhaft erlauben.',
     'Does {program} ask before every step? You can allow steps permanently there.',
-  ],
-  vaShowRights: ['Rechte und Budget ansehen', 'View rights and budget'],
-  vaOwnDone: [
-    'Der erste Aufruf ist angekommen. Dein Programm darf jetzt mit {domain} arbeiten.',
-    'The first call arrived. Your program may now work with {domain}.',
   ],
 
   // Keys for own programs
   vaKeyName: ['Name', 'Name'],
   vaKeyOnce: [
-    'Kopiere den Schlüssel. Er wird nur dieses eine Mal gezeigt.',
-    'Copy the key. It is shown only this once.',
+    'Dein Schlüssel. Er steht nur dieses eine Mal hier.',
+    'Your key. It is shown only this once.',
   ],
-  vaKeyExample: [
-    'Führe das Beispiel im Terminal aus. Es listet deine Websites auf.',
-    'Run the example in the terminal. It lists your websites.',
-  ],
+  vaKeyExample: ['Erster Aufruf im Terminal', 'First call in the terminal'],
 
   // What a program may do, as one sentence. A name in brackets is a control in the page.
-  vaSaySite: ['{program} darf für {site}', 'Allow {program} on {site}'],
-  vaSayWhich: ['welche Website?', 'which website?'],
-  vaSayLevel: ['{level} und dabei höchstens', 'to {level} and spend at most'],
-  vaSayLevelNothing: ['{level} und dabei', 'to {level} and spend'],
-  vaSayLevelLabel: ['Stufe', 'Level'],
-  vaSay_view: ['alles ansehen', 'view everything'],
-  vaSay_work: ['mitarbeiten', 'work along'],
-  vaSay_buy: ['mitarbeiten und einkaufen', 'work along and buy'],
-  vaSayMoney: ['{amount} ausgeben.', '{amount}'],
-  vaSayAmount: ['{amount} in 30 Tagen', '{amount} in 30 days'],
-  vaSayNothing: ['nichts', 'nothing'],
-  vaSayNothingAlone: ['nichts von allein', 'nothing on its own'],
-  vaSayOwn: ['{field} € in 30 Tagen', '€ {field} in 30 days'],
-  vaRow_read: ['Alle Daten der Website lesen', 'Read all data of the website'],
-  vaRow_questions: ['Suchbegriffe und KI-Antworten lesen', 'Read keywords and AI answers'],
-  vaRow_edit: ['Listen, Aufgaben und Berichte bearbeiten', 'Edit lists, tasks and reports'],
-  vaRow_check: ['Kostenlose Prüfungen starten', 'Start free checks'],
-  vaRow_buy: ['Marktdaten kaufen', 'Buy market data'],
-  vaMark_yes: ['ja', 'yes'],
-  vaMark_no: ['nein', 'no'],
-  vaMark_part: ['teils', 'partly'],
-  vaMark_ask: ['fragt dich', 'asks you'],
-  vaFineAbout: ['Websites, Bereiche, Beträge, Laufzeit', 'Websites, areas, amounts, duration'],
+  vaFineAbout: ['Bereiche, Löschen, Beträge', 'Areas, deleting, amounts'],
   vaChanges: [
     '{count, plural, one {Eine Änderung} other {# Änderungen}}',
     '{count, plural, one {One change} other {# changes}}',
@@ -217,21 +141,6 @@ export const programMessages = {
 
   // What a program may do
   vaMay: ['Was darf {program}?', 'What may {program} do?'],
-  vaLevel_view: ['Ansehen', 'View'],
-  vaLevel_work: ['Mitarbeiten', 'Work along'],
-  vaLevel_buy: ['Mitarbeiten und einkaufen', 'Work along and buy'],
-  vaLevelText_view: [
-    '{program} liest alle Daten und ändert nichts.',
-    '{program} reads all data and changes nothing.',
-  ],
-  vaLevelText_work: [
-    '{program} pflegt Listen, Aufgaben und Berichte und startet Prüfungen. Es kann Berichte über öffentliche Links teilen und an erlaubte Adressen senden. Käufe gibst du einzeln frei.',
-    '{program} keeps lists, tasks and reports and starts checks. It can share reports through public links and send them to allowed addresses. You approve every purchase.',
-  ],
-  vaLevelText_buy: [
-    '{program} kauft auch Marktdaten wie Suchvolumen oder Rankings, bis dein Budget erreicht ist.',
-    '{program} also buys market data such as search volume or rankings until your budget is reached.',
-  ],
   vaBuyLocked: [
     'Geht hier noch nicht. Einkäufe für Agenten sind nicht freigeschaltet.',
     'Not possible here yet. Purchases for agents are not enabled.',
@@ -239,17 +148,6 @@ export const programMessages = {
   vaCustom: ['Angepasst', 'Customised'],
   vaReset: ['Zurücksetzen', 'Reset'],
   vaFine: ['Genauer einstellen', 'Fine-tune'],
-  vaFineSites: ['Weitere Websites', 'More websites'],
-  vaFineSitesText: [
-    'Nur Websites dieses Kunden. Für andere Kunden legst du eine eigene Verbindung an.',
-    'Only websites of this client. Create a separate connection for other clients.',
-  ],
-  vaFineSitesNow: [
-    '{count, plural, =0 {Keine} one {Eine weitere} other {# weitere}}',
-    '{count, plural, =0 {None} one {One more} other {# more}}',
-  ],
-  vaFineSitesNone: ['Dieser Kunde hat keine weitere Website.', 'This client has no other website.'],
-  vaFineAreas: ['Bereiche', 'Areas'],
   vaFineAreasText: [
     'Lege für jeden Bereich fest, was {program} darf.',
     'Decide for every area what {program} may do.',
@@ -259,8 +157,6 @@ export const programMessages = {
     'Gelöschtes liegt 30 Tage im Papierkorb. So lange kannst du es zurückholen.',
     'Deleted items stay in the trash for 30 days. You can bring them back until then.',
   ],
-  vaFineTrashOn: ['Erlaubt', 'Allowed'],
-  vaFineTrashOff: ['Nicht erlaubt', 'Not allowed'],
   vaFineTrashCheck: ['Darf in den Papierkorb legen', 'May move items to the trash'],
   vaFineMoney: ['Beträge und Laufzeit', 'Amounts and duration'],
   vaFineMoneyText: [
@@ -276,10 +172,10 @@ export const programMessages = {
     'Danach muss neu verbunden werden. Trennen kannst du jederzeit.',
     'After that it has to be connected again. You can disconnect at any time.',
   ],
-  vaEnd_: ['Bis du sie trennst', 'Until you disconnect it'],
-  vaEnd_30: ['Nach 30 Tagen', 'After 30 days'],
-  vaEnd_90: ['Nach 90 Tagen', 'After 90 days'],
-  vaEnd_365: ['Nach einem Jahr', 'After one year'],
+  vaEnd_: ['Nie', 'Never'],
+  vaEnd_30: ['30 Tage', '30 days'],
+  vaEnd_90: ['90 Tage', '90 days'],
+  vaEnd_365: ['1 Jahr', '1 year'],
   vaRight_off: ['Aus', 'Off'],
   vaRight_read: ['Ansehen', 'View'],
   vaRight_write: ['Bearbeiten', 'Edit'],
@@ -304,7 +200,6 @@ export const programMessages = {
 
   // Budget
   vaBudget: ['Budget in 30 Tagen', 'Budget for 30 days'],
-  vaOtherAmount: ['Anderer Betrag', 'Other amount'],
   vaOtherAmountLabel: ['Euro in 30 Tagen', 'Euros for 30 days'],
   vaPerPurchase: ['Je Kauf', 'Per purchase'],
   vaPerPeriod: ['In 30 Tagen', 'In 30 days'],
@@ -317,8 +212,8 @@ export const programMessages = {
   ],
   vaAmountMissing: ['Gib einen Betrag in Euro ein.', 'Enter an amount in euros.'],
   vaNoGroups: [
-    'In keinem Bereich darf eingekauft werden. Erlaube unter „Genauer einstellen“ einen davon oder wähle eine andere Stufe.',
-    'No area allows purchases. Allow one under “Fine-tune” or choose another level.',
+    'In keinem Bereich darf eingekauft werden. Erlaube unter „Genauer einstellen“ einen davon oder wähle „Fragen“.',
+    'No area allows purchases. Allow one under “Fine-tune” or choose “Ask”.',
   ],
   vaBuysNothing: [
     '{program} kauft nichts und ändert nichts.',
@@ -355,13 +250,12 @@ export const programMessages = {
   ],
   vaConfirmAgain: ['Neu bestätigen', 'Confirm again'],
   vaPayConnect: ['Connect-Guthaben', 'Connect balance'],
-  vaAllowUpTo: ['Bis {amount} in 30 Tagen erlauben', 'Allow up to {amount} in 30 days'],
+  vaAllowUpTo: ['Bis {amount} erlauben', 'Allow up to {amount}'],
 
   // Purchases of a program
   vaBuys: ['Einkäufe', 'Purchases'],
   vaBuysNone: ['{program} hat noch nichts gekauft.', '{program} has not bought anything yet.'],
   vaOlderBuys: ['Alle anzeigen', 'Show all'],
-  vaBuyState: ['Stand', 'Status'],
   vaSold_keywords: ['Keyword-Daten', 'Keyword data'],
   vaSold_research: ['Keyword-Recherchen', 'Keyword research'],
   vaSold_research_serps: ['Ergebnisseiten', 'Result pages'],
@@ -379,6 +273,7 @@ export const programMessages = {
   vaSold_ai_visibility: ['Messungen der KI-Sichtbarkeit', 'AI visibility measurements'],
   vaSold_audit: ['Site Audits', 'Site Audits'],
   vaSold_content: ['Prüfungen von Inhalten', 'Content checks'],
+  vaSold_knowledge: ['Auswertung der Website', 'Website analysis'],
   vaSold_automation: ['Zeitpläne', 'Schedules'],
   vaBuy_accepted: ['Gekauft', 'Bought'],
   vaBuy_running: ['Wird geliefert', 'Being delivered'],
@@ -387,9 +282,9 @@ export const programMessages = {
   vaBuy_withdrawn: ['Zurückgezogen', 'Withdrawn'],
   vaBuy_expired: ['Nicht rechtzeitig beantwortet', 'Not answered in time'],
   vaMost: ['Höchstens', 'At most'],
-  vaAllowedBy: ['Erlaubt durch', 'Allowed by'],
-  vaByBudget: ['Budget', 'Budget'],
-  vaByPerson: ['Eine Person', 'A person'],
+  vaAllowedBy: ['erlaubt durch {who}', 'allowed by {who}'],
+  vaByBudget: ['Budget', 'the budget'],
+  vaByPerson: ['eine Person', 'a person'],
   vaCheckBuy: ['Kauf ansehen', 'View purchase'],
   vaOpenBuy: ['Freigabe öffnen', 'Open approval'],
   vaOneWaits: [
@@ -432,6 +327,7 @@ export const programMessages = {
   vaItem_answers_gemini_app: ['Antworten von Gemini-App', 'Answers of Gemini-App'],
   vaItem_answers_local: ['Antworten von Ollama', 'Answers of Ollama'],
   vaItem_longer_answers: ['Reserve für längere Antworten', 'Reserve for longer answers'],
+  vaItem_website_groups: ['Je zehn Seiten der Website', 'Per ten pages of the website'],
   vaLongerNote: [
     'Nur wenn Antworten länger ausfallen als üblich. Was davon nicht gebraucht wird, wird nicht berechnet.',
     'Only if answers turn out longer than usual. What is not needed is not charged.',
@@ -465,6 +361,8 @@ export const programMessages = {
   vaItem_linking_domains: ['Verweisende Domains', 'Linking domains'],
   vaItem_links: ['Backlinks', 'Backlinks'],
   vaItem_lost_links: ['Verlorene Backlinks', 'Lost backlinks'],
+  vaItem_best_links: ['Stärkster Backlink je Domain', 'Strongest backlink per domain'],
+  vaItem_referrer_links: ['Backlinks einer Domain', 'Backlinks of one domain'],
   vaItem_anchors: ['Linktexte', 'Anchor texts'],
   vaItem_linked_pages: ['Verlinkte Seiten', 'Linked pages'],
   vaItem_link_history: ['Verlauf der Backlinks', 'Backlink history'],
@@ -593,25 +491,11 @@ export const programMessages = {
     'It calls itself “{program}” but leads to {host}. Connect it only if you started this yourself just now.',
   ],
   vaSite: ['Website', 'Website'],
-  vaSiteAskText: ['Du hast mehrere. Wähle eine aus.', 'You have several. Choose one.'],
   vaSitePlease: ['Bitte wählen', 'Please choose'],
-  vaSiteMore: [
-    '{domain} und {count, plural, one {eine weitere} other {# weitere}}',
-    '{domain} and {count, plural, one {one more} other {# more}}',
-  ],
-  vaClientOf: ['Kunde {name}', 'Client {name}'],
   vaYouAllow: ['Das erlaubst du', 'What you allow'],
-  vaCanRead: ['Alle Daten von {sites} lesen', 'Read all data of {sites}'],
-  vaCanReadExcept: [
-    'Alle Daten von {sites} lesen, außer {areas}',
-    'Read all data of {sites} except {areas}',
-  ],
-  vaYourSite: ['deiner Website', 'your website'],
+  vaCanRead: ['Alle Daten {where} lesen', 'Read all data {where}'],
+  vaCanReadExcept: ['Alle Daten {where} lesen, ohne {areas}', 'Read all data {where} without {areas}'],
   vaSomeAreas: ['{count} Bereichen', '{count} areas'],
-  vaSitesMany: [
-    '{domain} und {count, plural, one {einer weiteren Website} other {# weiteren Websites}}',
-    '{domain} and {count, plural, one {one more website} other {# more websites}}',
-  ],
   vaCanQuestions: [
     'Auch Suchbegriffe, Fragen an KI-Dienste und deren Antworten lesen. Das verarbeitet {maker}.',
     'Also read keywords, questions to AI services and their answers. {maker} processes them.',
@@ -644,7 +528,6 @@ export const programMessages = {
   vaSumTotal: ['Insgesamt bis {date}', 'In total until {date}'],
   vaSumPayer: ['Bezahlt aus', 'Paid from'],
   vaSumBalance: ['Guthaben von {name}', 'Balance of {name}'],
-  vaMoneyColumn: ['Budget in 30 Tagen', 'Budget for 30 days'],
   vaOf: ['von {most}', 'of {most}'],
   vaPaused: ['Pausiert', 'Paused'],
   vaNoBudget: ['Fragt vor jedem Kauf', 'Asks before every purchase'],
@@ -657,10 +540,7 @@ export const programMessages = {
   vaSumNobody: ['Es wird nichts gekauft', 'Nothing is bought'],
   vaSumDollars: ['in US-Dollar', 'in US dollars'],
   vaGo: ['Verbinden', 'Connect'],
-  vaGoBudget: [
-    'Verbinden und bis {amount} in 30 Tagen erlauben',
-    'Connect and allow up to {amount} in 30 days',
-  ],
+  vaGoBudget: ['Erlauben, bis {amount} in 30 Tagen', 'Allow up to {amount} in 30 days'],
   vaGoSite: ['Erst Website wählen', 'Choose a website first'],
   vaGoAmount: ['Erst Betrag eingeben', 'Enter an amount first'],
   vaAllowMissing: [
@@ -668,8 +548,8 @@ export const programMessages = {
     'Programs may not buy data or read purchased data here yet.',
   ],
   vaAllowPerson: [
-    '{name} kann das im Admin-Bereich freigeben.',
-    '{name} can allow it in the admin area.',
+    '{name} kann das in den Einstellungen unter „Betreiber“ freigeben.',
+    '{name} can allow it in the settings under Operator.',
   ],
   vaAllowAdmin: [
     'Der Admin dieser Installation kann das freigeben.',
@@ -687,8 +567,8 @@ export const programMessages = {
   vaTechBack: ['Führt zurück zu', 'Leads back to'],
   vaTechAddress: ['Adresse der Verbindung', 'Address of the connection'],
   vaConfirmed: [
-    '{program} darf jetzt mit {domain} arbeiten. Ändern oder trennen kannst du das jederzeit in den Einstellungen unter „Verbundene Agenten“.',
-    '{program} may now work with {domain}. You can change or end that at any time in the settings under “Connected agents”.',
+    '{program} darf jetzt {where} arbeiten. Ändern oder trennen kannst du das jederzeit in den Einstellungen unter „Agenten und API“.',
+    '{program} may now work {where}. You can change or end that at any time in the settings under “Agents and API”.',
   ],
   vaBackTo: ['Zurück zu {program}', 'Back to {program}'],
   vaDeclined: ['Nicht verbunden', 'Not connected'],
@@ -726,34 +606,27 @@ export const programMessages = {
 
   // Manage
   vaProgram: ['Programm', 'Program'],
-  vaClientSites: ['Kunde und Websites', 'Client and websites'],
   vaMayColumn: ['Darf', 'May'],
   vaLastUsed: ['Zuletzt genutzt', 'Last used'],
   vaNever_used: ['Noch nie', 'Never'],
-  vaLastUsedShort: ['zuletzt {time}', 'last {time}'],
   vaUnfinished: ['Anmeldung nicht abgeschlossen', 'Sign-in not completed'],
   vaUnfinishedText: [
     'Das Programm hat seinen Zugang nie abgeholt. Verbinde es neu oder trenne die Verbindung.',
     'The program never collected its access. Connect it again or disconnect it.',
   ],
-  vaNameFor: ['{program} für {client}', '{program} for {client}'],
   vaConnection: ['Verbindung', 'Connection'],
-  vaWebsites: [
-    '{count, plural, one {Website} other {Websites}}',
-    '{count, plural, one {Website} other {Websites}}',
-  ],
   vaSince: ['Verbunden', 'Connected'],
   vaSinceBy: ['{date} von {name}', '{date} by {name}'],
-  vaEnds: ['Endet', 'Ends'],
+  vaEnds: ['Läuft ab', 'Expires'],
   vaKind: ['Art', 'Type'],
   vaKindKey: ['Schlüssel für eigenen Code', 'Key for your own code'],
   vaKindForeign: ['Unbekannt, führt zu {host}', 'Unknown, leads to {host}'],
-  vaChange: ['Stufe ändern', 'Change level'],
   vaCut: ['Verbindung trennen', 'Disconnect'],
+  vaCutHere: ['Trennen', 'Disconnect'],
   vaCutTitle: ['{program} trennen?', 'Disconnect {program}?'],
   vaCutText: [
-    '{program} kann die Daten von {client} danach nicht mehr lesen oder bearbeiten. Das gilt sofort.',
-    'After that {program} can no longer read or edit the data of {client}. This applies immediately.',
+    '{program} kann deine Daten danach nicht mehr lesen oder bearbeiten. Das gilt sofort.',
+    'After that {program} can no longer read or edit your data. This applies immediately.',
   ],
   vaCutKeeps: [
     'Alles, was {program} angelegt hat, bleibt erhalten.',
@@ -774,7 +647,7 @@ export const programMessages = {
     'Sie wurde getrennt oder die Adresse stimmt nicht.',
     'It was disconnected or the address is wrong.',
   ],
-  vaBackToList: ['Zu den verbundenen Agenten', 'To the connected agents'],
+  vaBackToList: ['Zu Agenten und API', 'To agents and API'],
   vaActivity: ['Aktivität', 'Activity'],
   vaActivityNone: [
     'Noch nichts passiert. Hier steht später, was {program} tut.',
@@ -790,19 +663,257 @@ export const programMessages = {
   vaToday: ['Heute', 'Today'],
   vaYesterday: ['Gestern', 'Yesterday'],
 
-  vaElsewhere: [
-    'Programme wie Claude oder ChatGPT verbindest du in den Einstellungen der Organisation.',
-    'Connect programs such as Claude or ChatGPT in the settings of the organization.',
+  // Who gets to one website
+  vaSiteAccess: ['Zugriff auf {domain}', 'Access to {domain}'],
+  vaSiteAccessText: [
+    'Programme und Schlüssel, die mit dieser Website arbeiten.',
+    'Programs and keys that work with this website.',
   ],
-
+  vaNameColumn: ['Programm oder Schlüssel', 'Program or key'],
+  vaOnlyOwners: ['Nur Inhaber sehen, wer Zugriff hat', 'Only owners see who has access'],
+  vaWorkHere: [
+    '{count, plural, =0 {Mit dieser Website arbeitet noch kein Programm.} one {1 Programm arbeitet mit dieser Website.} other {# Programme arbeiten mit dieser Website.}}',
+    '{count, plural, =0 {No program works with this website yet.} one {1 program works with this website.} other {# programs work with this website.}}',
+  ],
   // The former keys of one website
   vaOldKeys: ['Ältere Zugänge', 'Earlier access'],
-  vaOldKeysText: [
-    'Diese Schlüssel lesen nur diese Website und gelten weiter. Neue Programme verbindest du unter „Verbundene Agenten“.',
-    'These keys only read this website and stay valid. Connect new programs under “Connected agents”.',
+  vaOldKeysText: ['Lesen nur diese Website', 'Read only this website'],
+
+  // Agents and API: where each one works
+  vaKeys: ['API-Schlüssel', 'API keys'],
+  vaActionsFor: ['Aktionen für {program}', 'Actions for {program}'],
+  vaRightsOf: ['Rechte und Budget von {program}', 'Rights and budget of {program}'],
+  vaRightsBudget: ['Rechte und Budget', 'Rights and budget'],
+  vaActivityBuys: ['Aktivität und Käufe', 'Activity and purchases'],
+  vaShowActivity: ['Ansehen', 'View'],
+  vaMay_view: ['Nur lesen', 'Read only'],
+  vaMay_work: ['Lesen und schreiben', 'Read and write'],
+  vaHintRead: ['{program} liest Daten und ändert nichts.', '{program} reads data and changes nothing.'],
+  vaHintWrite: [
+    '{program} pflegt auch Listen, Aufgaben und Berichte, teilt Berichte und startet kostenlose Prüfungen.',
+    '{program} also keeps lists, tasks and reports, shares reports and starts free checks.',
   ],
-  vaOldKeysNone: [
-    'Für diese Website gibt es keine älteren Zugänge.',
-    'This website has no earlier access.',
+  vaBudgetLabel: ['Budget für Käufe in 30 Tagen', 'Budget for purchases in 30 days'],
+  vaHintBudget: [
+    'Gilt für alle heutigen Websites zusammen. Auf späteren Websites fragt {program} vor jedem Kauf, bis du das Budget ausweitest.',
+    'Applies to all current websites together. On later websites {program} asks before every purchase until you extend the budget.',
   ],
+  vaAsks: ['Fragen', 'Ask'],
+  vaAmount: ['Betrag', 'Amount'],
+  vaGroup_market: ['Suche und Markt', 'Search and market'],
+  vaGroup_measure: ['Messen', 'Measuring'],
+  vaGroup_work: ['Arbeiten', 'Working'],
+  vaReach: ['Reichweite', 'Reach'],
+  vaWhere: ['Wo arbeitet {program}?', 'Where does {program} work?'],
+  vaReachNow: ['{program}: {reach}', '{program}: {reach}'],
+  vaClients: [
+    '{count, plural, one {1 Kunde} other {# Kunden}}',
+    '{count, plural, one {1 client} other {# clients}}',
+  ],
+  vaSites: [
+    '{count, plural, one {1 Website} other {# Websites}}',
+    '{count, plural, one {1 website} other {# websites}}',
+  ],
+  vaEverywhere: ['Überall', 'Everywhere'],
+  vaExcept: ['außer {names}', 'except {names}'],
+  vaFutureToo: ['auch künftige Websites', 'future websites too'],
+  vaNowhere: ['Kein Zugriff', 'No access'],
+  vaNothingOn: ['Noch nichts eingeschaltet', 'Nothing switched on yet'],
+  vaWholeClient: ['Ganzer Kunde', 'Whole client'],
+  vaNoClient: ['Kein Kunde', 'No client'],
+  vaOfClients: [
+    'von {count, plural, one {1 Kunden} other {# Kunden}}',
+    'of {count, plural, one {1 client} other {# clients}}',
+  ],
+  vaAllToday: [
+    '{count, plural, one {Auf der heutigen Website} other {Auf allen # heutigen Websites}}',
+    '{count, plural, one {On the current website} other {On all # current websites}}',
+  ],
+  vaSome: ['Auf {count} von {of} Websites', 'On {count} of {of} websites'],
+  vaOffHere: ['Hier ausgeschaltet, sonst überall', 'Switched off here, on everywhere else'],
+  vaFromAll: ['Gilt überall, also auch hier', 'Applies everywhere, so here too'],
+  vaWholeClientToo: ['Ganzer Kunde, auch künftige Websites', 'Whole client, future websites too'],
+  vaFromClient: ['Gilt für den ganzen Kunden', 'Applies to the whole client'],
+  vaByItself: ['Einzeln eingeschaltet', 'Switched on by itself'],
+  vaOffClient: ['Für den ganzen Kunden ausgeschaltet', 'Switched off for the whole client'],
+  vaOffWhole: [
+    'Hier ausgeschaltet, sonst beim ganzen Kunden',
+    'Switched off here, on for the rest of the client',
+  ],
+  vaMixedAll: [
+    'Auf manchen Websites an, auf anderen aus. Ein Klick schaltet alle ein, auch künftige.',
+    'On for some websites, off for others. One click switches all on, future ones too.',
+  ],
+  vaMixed: [
+    'Teils an: auf {count} von {of} Websites. Ein Klick schaltet alle ein.',
+    'Partly on: for {count} of {of} websites. One click switches all on.',
+  ],
+  vaInheritAll: [
+    'Kommt von „Alle Websites“. Ein Klick macht hier eine Ausnahme.',
+    'Comes from “All websites”. One click makes an exception here.',
+  ],
+  vaInheritClient: [
+    'Kommt vom Kunden. Ein Klick macht hier eine Ausnahme.',
+    'Comes from the client. One click makes an exception here.',
+  ],
+  vaArchivedHint: [
+    'Diese Website liegt im Archiv. Programme arbeiten dort nicht.',
+    'This website is in the archive. Programs do not work there.',
+  ],
+  vaArchivedText: [
+    'Im Archiv. Programme arbeiten hier nicht.',
+    'In the archive. Programs do not work here.',
+  ],
+  vaArchived: ['Im Archiv', 'In the archive'],
+  vaNothingFound: ['Nichts gefunden', 'Nothing found'],
+  vaCardAll: ['Überall', 'Everywhere'],
+  vaCardAllText: [
+    '{sites, plural, one {1 Website} other {# Websites}} und alle künftigen',
+    '{sites, plural, one {1 website} other {# websites}} and all future ones',
+  ],
+  vaCardSome: ['Nur ausgewählte', 'Only selected'],
+  vaCardSomeText: [
+    'Kunden und Websites einzeln einschalten',
+    'Switch on clients and websites one by one',
+  ],
+  vaFindSite: ['Kunde oder Website', 'Client or website'],
+  vaSitesOn: ['{count} von {of} Websites an', '{count} of {of} websites on'],
+  vaClientsHead: ['Kunden', 'Clients'],
+  vaSitesOf: ['Websites von {name}', 'Websites of {name}'],
+  vaSitesHead: ['Websites', 'Websites'],
+  vaCutAll: ['Ganz trennen', 'Disconnect'],
+  vaWhoAll: ['Überall: {names}', 'Everywhere: {names}'],
+  vaWhoAllNone: ['Niemand darf überall arbeiten', 'Nobody may work everywhere'],
+  vaWhoHere: ['Darf hier arbeiten: {names}', 'May work here: {names}'],
+  vaWhoHereNone: ['Hier darf niemand arbeiten', 'Nobody may work here'],
+  vaChanged: ['Inzwischen hat sich etwas geändert', 'Something changed in the meantime'],
+  vaChangedText: [
+    'Hier steht jetzt der neue Stand. Prüfe ihn und bestätige noch einmal.',
+    'This is the new state now. Check it and confirm again.',
+  ],
+  vaScope: ['Gilt für', 'Applies to'],
+  vaAllSites: ['Alle Websites', 'All websites'],
+  vaWholeOne: ['Ganzer Kunde', 'Whole client'],
+  vaPlaceAll: [
+    'Was hier an ist, gilt überall, auch für künftige Websites.',
+    'What is on here applies everywhere, future websites too.',
+  ],
+  vaPlaceClient: [
+    '{count, plural, one {Gilt für 1 Website dieses Kunden und alle künftigen.} other {Gilt für alle # Websites dieses Kunden und alle künftigen.}}',
+    '{count, plural, one {Applies to 1 website of this client and all future ones.} other {Applies to all # websites of this client and all future ones.}}',
+  ],
+  vaPlaceSite: ['Eine Website von {name}', 'A website of {name}'],
+  vaPlaceAlone: ['Eine Website ohne Kunden', 'A website without a client'],
+  vaSumEverywhere: ['überall', 'everywhere'],
+  vaSumExcept: ['überall außer {names}', 'everywhere except {names}'],
+  vaSumOn: ['bei {place}', 'for {place}'],
+  vaSumYours: ['bei deinen Websites', 'for your websites'],
+  vaSum_view: [
+    '{program} darf {where} lesen und nichts ändern.',
+    '{program} may read {where} and change nothing.',
+  ],
+  vaSum_ask: [
+    '{program} darf {where} lesen und schreiben. Vor jedem Kauf fragt es dich.',
+    '{program} may read and write {where}. It asks you before every purchase.',
+  ],
+  vaSum_none: [
+    '{program} darf {where} lesen und schreiben, aber nichts kaufen.',
+    '{program} may read and write {where} but buy nothing.',
+  ],
+  vaSum_buy: [
+    '{program} darf {where} lesen und schreiben und in 30 Tagen höchstens {amount} ausgeben.',
+    '{program} may read and write {where} and spend at most {amount} in 30 days.',
+  ],
+  vaStepAllow: [
+    'Bestätige im Browser, was {program} darf.',
+    'Confirm in the browser what {program} may do.',
+  ],
+  vaTerminal: ['Terminal', 'Terminal'],
+  vaTerminal_unix: ['macOS und Linux', 'macOS and Linux'],
+  vaTerminal_windows: ['Windows', 'Windows'],
+  vaFinish: ['Fertig', 'Done'],
+  vaNotYet: ['Noch nicht verbunden', 'Not connected yet'],
+  vaNoPrograms: ['Verbinde dein KI-Programm', 'Connect your AI program'],
+  vaNoProgramsText: [
+    'Es kennt dann deine Daten, beantwortet Fragen und erledigt Aufgaben. Du bestimmst, wo es arbeitet.',
+    'It then knows your data, answers questions and does tasks. You decide where it works.',
+  ],
+  vaNoKeys: ['Noch kein API-Schlüssel', 'No API key yet'],
+  vaNoKeysText: [
+    'Mit einem Schlüssel nutzen eigene Skripte und Programme deine Daten.',
+    'With a key your own scripts and programs use your data.',
+  ],
+  vaFirstCall: ['Erster Aufruf', 'First call'],
+  vaYourKey: ['DEIN_SCHLÜSSEL', 'YOUR_KEY'],
+  vaKeyNumber: ['API-Schlüssel {number}', 'API key {number}'],
+  vaKeyAgain: ['{name} (neu)', '{name} (new)'],
+  vaKeyStep: ['Schlüssel', 'Key'],
+  vaRightsStep: ['Rechte', 'Rights'],
+  vaKeyWorks: ['Der erste Aufruf ist angekommen', 'The first call arrived'],
+  vaKeyWorksText: ['Dein Schlüssel funktioniert.', 'Your key works.'],
+  vaWaitingKey: [
+    'Führe das Beispiel aus. Diese Seite merkt von selbst, wenn es geklappt hat.',
+    'Run the example. This page notices by itself when it worked.',
+  ],
+  vaKeyLeave: [
+    'Der Schlüssel ist noch nicht kopiert. Danach zeigt ihn niemand mehr an.',
+    'The key is not copied yet. Afterwards nobody can show it again.',
+  ],
+  vaEndsHint: [
+    'Endet am {date}. Eine Woche vorher steht das in der Liste.',
+    'Ends on {date}. The list says so one week before.',
+  ],
+  vaEndsNever: ['Gilt, bis du ihn widerrufst.', 'Valid until you revoke it.'],
+  vaEndsSoon: [
+    '{count, plural, =0 {Endet heute} one {Endet morgen} other {Endet in # Tagen}}',
+    '{count, plural, =0 {Ends today} one {Ends tomorrow} other {Ends in # days}}',
+  ],
+  vaEndsSoonHint: [
+    'Endet am {date}. Danach ist der Zugang zu.',
+    'Ends on {date}. After that the access is closed.',
+  ],
+  vaRenew: ['Erneuern', 'Renew'],
+  vaRenewTitle: ['{name} erneuern', 'Renew {name}'],
+  vaRenewText: [
+    'Du bekommst einen neuen Schlüssel für dieselben Websites. Der alte gilt noch bis zu seinem Ende. Ein Budget legst du neu fest.',
+    'You get a new key for the same websites. The old one stays valid until it ends. You set a new budget.',
+  ],
+  vaCreated: ['Angelegt', 'Created'],
+  vaBudgetPart: ['Budget gilt nicht überall', 'Budget does not apply everywhere'],
+  vaNarrow: [
+    '{count, plural, =0 {Das Budget gilt hier für keine Website.} other {Das Budget gilt für {count} von {of} Websites.}} Auf den anderen fragt {program} vor jedem Kauf.',
+    '{count, plural, =0 {The budget applies to no website here.} other {The budget applies to {count} of {of} websites.}} On the others {program} asks before every purchase.',
+  ],
+  vaWider: ['Auf alle ausweiten', 'Extend to all'],
+  vaWiderOn: [
+    '{of, plural, one {Das Budget gilt mit deiner Zustimmung für die Website.} other {Das Budget gilt mit deiner Zustimmung für alle # Websites.}}',
+    '{of, plural, one {With your consent the budget applies to the website.} other {With your consent the budget applies to all # websites.}}',
+  ],
+  vaWiderOff: ['Doch nicht', 'Undo'],
+  vaRevoke: ['Schlüssel widerrufen', 'Revoke key'],
+  vaRevokeHere: ['Widerrufen', 'Revoke'],
+  vaRevokeTitle: ['{program} widerrufen?', 'Revoke {program}?'],
+  vaRevokeDone: ['{program} ist widerrufen', '{program} is revoked'],
+  vaKeep: ['Behalten', 'Keep'],
+  vaCutLast: [
+    'Das ist die letzte Website von {program}. Ohne Website endet der Zugang.',
+    'This is the last website of {program}. Without a website its access ends.',
+  ],
+  vaAgain: ['Neu verbinden', 'Connect again'],
+  vaAgainTitle: ['{program} arbeitet nur für einen Kunden', '{program} works for one client only'],
+  vaAgainText: [
+    'Diese ältere Verbindung reicht nur bis {client}. Verbinde {program} neu, dann kannst du es überall einschalten.',
+    'This older connection only reaches {client}. Connect {program} again to switch it on everywhere.',
+  ],
+  vaAgainKey: [
+    'Dieser ältere Schlüssel reicht nur bis {client}. Lege einen neuen an, dann kannst du ihn überall einschalten.',
+    'This older key only reaches {client}. Create a new one to switch it on everywhere.',
+  ],
+  vaTeamOf: ['Organisation', 'Organization'],
+  vaTeamFirst: [
+    'Wähle zuerst die Organisation. Sie bestimmt, wer bezahlt.',
+    'Choose the organization first. It decides who pays.',
+  ],
+  vaGoTeam: ['Erst Organisation wählen', 'Choose an organization first'],
+  vaGoAllow: ['Erlauben', 'Allow'],
 } as const satisfies Record<string, readonly [string, string]>

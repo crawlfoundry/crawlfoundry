@@ -190,7 +190,7 @@ export function OverviewSetup({ tiles, data, used }: { tiles: Tiles; data: Data;
       {popup?.kind === 'keywords' && <AddKeywords close={close} done={close} />}
       {popup?.kind === 'competition' && <AddRival close={close} />}
       {popup?.kind === 'hide' && <HideAllDialog hide={missing} done={hidden} close={close} />}
-      {popup?.kind === 'visibility' && <AddPrompt tracked close={close} />}
+      {popup?.kind === 'visibility' && <AddPrompt close={close} />}
     </>
   )
 }

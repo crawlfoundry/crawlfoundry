@@ -18,7 +18,6 @@ import { closureApi, day, period, useClosureChange, type Target, type Team } fro
 import { sameText } from './closure-rows.ts'
 import { useSessionPage } from './context.ts'
 import type { Label } from './messages.ts'
-import { orgApi } from './organization-api.ts'
 import { euro } from './order-money.tsx'
 
 // The frame of every dialog here: text, problem, and a foot that stays in view.
@@ -176,63 +175,6 @@ function Lost({ preview, target, sites }: { preview: ClosurePreview; target: Tar
   )
 }
 
-// A website that is offered to another organization stays where it is until then.
-function Transfer({ org, sites, retry }: { org: Organization; sites: string[]; retry: () => void }) {
-  const { t, data, feed } = useSessionPage()
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState<Label>()
-  const owner = org.role === 'owner'
-  const api = orgApi(data.identity.session, org)
-  const query = useQuery({
-    queryKey: ['closure-transfer', org.organizationId, org.accessRevision, org.revision],
-    queryFn: ({ signal }) => api.transfers(signal),
-    enabled: owner,
-    retry: false,
-    gcTime: 0,
-  })
-  const offer = query.data?.transfers.find(
-    (entry) => entry.source === org.organizationId && sites.includes(entry.domain),
-  )
-  async function withdraw(id: string) {
-    setBusy(true)
-    try {
-      await api.transfer({ action: 'cancel', id })
-      feed.refresh()
-      retry()
-    } catch (error) {
-      setProblem(errorLabel(error))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Notice
-      tone="amber"
-      icon="compare"
-      title={t('arcTransfer')}
-      description={
-        problem
-          ? t(problem)
-          : offer
-            ? t('arcTransferText', { domain: offer.domain, name: offer.targetName })
-            : t('arcTransferAsk')
-      }
-      action={
-        offer && (
-          <Button
-            disabled={busy}
-            onClick={() => {
-              withdraw(offer.id).catch(feed.fail)
-            }}
-          >
-            {t('arcWithdraw')}
-          </Button>
-        )
-      }
-    />
-  )
-}
-
 function Reach({
   target,
   sites,
@@ -324,7 +266,6 @@ export function ClosureDialog({
   const choice = kind === 'customer' && !!preview?.sites.length && canAdminister(org) && reachable
   const all = !choice || chosen
   const sites = kind !== 'customer' || (all && !!preview?.sites.length)
-  const transfer = sites && !!preview?.blocks.includes('transfer')
   const typed = !removes || (sameText(word, name) && (kind !== 'organization' || !!password))
   function submit() {
     const base = {
@@ -350,7 +291,7 @@ export function ClosureDialog({
       label={t(removes ? 'arcToTrash' : 'arcDo')}
       danger={removes}
       busy={busy}
-      blocked={!preview || transfer || !typed}
+      blocked={!preview || !typed}
       problem={problem && t(problem)}
       close={close}
       submit={submit}
@@ -374,15 +315,6 @@ export function ClosureDialog({
         <>
           {choice && (
             <Reach target={target} sites={preview.sites} all={all} change={choose} removes={removes} />
-          )}
-          {transfer && (
-            <Transfer
-              org={org}
-              sites={preview.sites}
-              retry={() => {
-                query.refetch().catch(() => undefined)
-              }}
-            />
           )}
           {removes ? (
             <Lost preview={preview} target={target} sites={sites} />

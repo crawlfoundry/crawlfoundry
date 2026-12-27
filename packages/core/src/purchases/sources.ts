@@ -1,3 +1,4 @@
+import { analysisSource } from '../knowledge-analysis.ts'
 import { questionCheck } from './ai-checks.ts'
 import { domainCheck } from './checks.ts'
 import { siteCrawls } from './crawls.ts'
@@ -34,6 +35,7 @@ const all: ((deps: PurchaseDeps) => PurchaseSource)[] = [
   ...marketSources,
   domainCheck,
   siteCrawls,
+  analysisSource,
 ]
 
 export function purchaseSources(deps: PurchaseDeps): ReadonlyMap<string, PurchaseSource> {

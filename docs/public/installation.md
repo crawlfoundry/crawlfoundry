@@ -48,20 +48,20 @@ node dist/cf.mjs status
 
 The default services are Caddy, the application, PostgreSQL, the worker, the mail worker, the fetch service, the market service and Valkey. Only the local application port is published. After a restart of Docker or the computer they start again unless you stopped them. `status` returns exit code 2 when something needs attention. That includes a new installation without a verified backup.
 
-In the app, **Admin area → System** shows the same state. Only the operator account can open it. A service counts as ready when it reported within the past 45 seconds.
+In the app, **Settings → Operator → System** shows the same state. Only the operator account can open it. A service counts as ready when it reported within the past 45 seconds.
 
 ### When something does not connect
 
-| Message or symptom                                                   | What to do                                                                                                                                                                                               |
-| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Docker was not found                                                 | Install Docker Desktop, or Docker Engine with the Compose plugin, and open a new terminal.                                                                                                               |
-| The Docker engine does not answer                                    | Open Docker Desktop. On Linux start the `docker` service and check that your account may use it.                                                                                                         |
-| Port 3100 is already in use                                          | Stop the other program or install with another port.                                                                                                                                                     |
-| Docker has no free network ranges                                    | Remove unused Docker networks or give Docker another address pool.                                                                                                                                       |
-| An image download fails                                              | Check the internet connection and any proxy of Docker, then repeat the same command. It continues where it stopped.                                                                                      |
-| The page does not open after installation                            | Run `node dist/cf.mjs status` and correct the service it names. Repeat `start`.                                                                                                                          |
-| A crawl reports that the website is not reachable                    | Open the website from the server. The service only connects to public addresses, so a site in your own network or behind a login cannot be crawled. [Upload its HTML files](getting-started.md) instead. |
-| A connection test under **Admin area → Providers** finds no provider | Allow outbound HTTPS on port 443 for the server. Installations from an earlier version enable outside access once, see [SEO data account](#optional-dataforseo-account).                                 |
+| Message or symptom                                                            | What to do                                                                                                                                                                                               |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Docker was not found                                                          | Install Docker Desktop, or Docker Engine with the Compose plugin, and open a new terminal.                                                                                                               |
+| The Docker engine does not answer                                             | Open Docker Desktop. On Linux start the `docker` service and check that your account may use it.                                                                                                         |
+| Port 3100 is already in use                                                   | Stop the other program or install with another port.                                                                                                                                                     |
+| Docker has no free network ranges                                             | Remove unused Docker networks or give Docker another address pool.                                                                                                                                       |
+| An image download fails                                                       | Check the internet connection and any proxy of Docker, then repeat the same command. It continues where it stopped.                                                                                      |
+| The page does not open after installation                                     | Run `node dist/cf.mjs status` and correct the service it names. Repeat `start`.                                                                                                                          |
+| A crawl reports that the website is not reachable                             | Open the website from the server. The service only connects to public addresses, so a site in your own network or behind a login cannot be crawled. [Upload its HTML files](getting-started.md) instead. |
+| A connection test under **Settings → Operator → Providers** finds no provider | Allow outbound HTTPS on port 443 for the server. Installations from an earlier version enable outside access once, see [SEO data account](#optional-dataforseo-account).                                 |
 
 An optional service that fails its startup check does not stop the app. The app starts without it. Correct the fault and repeat `start`.
 
@@ -112,7 +112,7 @@ For Google, use a separate public [browser key restricted to your website and th
 
 ## Optional DataForSEO account
 
-Enter your DataForSEO login and API password under **Admin area → Providers**, then run the connection test. No command on the server is needed. The market service of a new installation starts working a few seconds after you save the account. Saving the account does not place an order. The app container can reach the internet for the connection test. The database, worker and browser cannot.
+Enter your DataForSEO login and API password under **Settings → Operator → Providers**, then run the connection test. No command on the server is needed. The market service of a new installation starts working a few seconds after you save the account. Saving the account does not place an order. The app container can reach the internet for the connection test. The database, worker and browser cannot.
 
 If the market service is not running, the app refuses price quotes before any purchase. Run `start` on the server and check `services.market` with `status`.
 
@@ -126,7 +126,7 @@ This replaces the whole selection of optional sources. Add every source you alre
 
 ## Email delivery
 
-Email delivery stays off until the operator account configures an SMTP server under **Admin area → Providers**. Enter a public SMTP host, port, `STARTTLS` or `TLS`, optional credentials and a sender address, save, and use **Send test email**. Passwords are encrypted and never returned to the browser. **Remove SMTP settings** disables email delivery again.
+Email delivery stays off until the operator account configures an SMTP server under **Settings → Operator → Providers**. Enter a public SMTP host, port, `STARTTLS` or `TLS`, optional credentials and a sender address, save, and use **Send test email**. Passwords are encrypted and never returned to the browser. **Remove SMTP settings** disables email delivery again.
 
 To send through Resend, enter `smtp.resend.com`, port 465 with `TLS` or 587 with `STARTTLS`, the user name `resend`, an API key as password and a sender on a domain verified in Resend.
 
@@ -134,7 +134,7 @@ To send through Resend, enter `smtp.resend.com`, port 465 with `TLS` or 587 with
 
 ## Let people sign up
 
-New people need an invitation at first. Under **Admin area → Sign-up** you can let everybody create an account.
+New people need an invitation at first. Under **Settings → Operator → Sign-up** you can let everybody create an account.
 
 - With a [mail server](#email-delivery) a new person confirms the address with a code of six digits. It works for 15 minutes and five attempts.
 - Without a mail server you approve every account. Nobody has proven the address then, so ask the person first.

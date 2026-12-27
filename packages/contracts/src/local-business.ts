@@ -123,6 +123,48 @@ export const LocalBusinessPage = z.strictObject({
 })
 export type LocalBusinessPage = z.infer<typeof LocalBusinessPage>
 
+export const MapsResolution = z.discriminatedUnion('kind', [
+  z
+    .strictObject({
+      kind: z.literal('identity'),
+      ...identity,
+      name: z.string().max(120),
+      position: position.nullable(),
+    })
+    .refine(identified),
+  z.strictObject({
+    kind: z.literal('search'),
+    name: line(120),
+    place: line(160).nullable(),
+    position: position.nullable(),
+  }),
+])
+export type MapsResolution = z.infer<typeof MapsResolution>
+
+// Only exact Google domains, including the country-specific Maps sites.
+const googleDomains = new Set(
+  `com ad ae com.af com.ag com.ai al am co.ao com.ar as com.au at az ba com.bd com.bh be bf bg
+  com.bn com.bo com.br bs bt co.bw by com.bz ca cd cf cg ch ci co.ck cl cm cn com.co co.cr com.cu
+  cv com.cy cz de dj dk dm com.do dz com.ec ee com.eg es com.et fi com.fj fm fr ga ge gg com.gh
+  com.gi gl gm gr com.gt gy com.hk hn hr ht hu co.id ie co.il im co.in iq is it je com.jm jo co.jp
+  co.ke com.kh ki kg co.kr com.kw kz la com.lb li lk co.ls lt lu lv com.ly co.ma md me mg mk ml
+  com.mm mn com.mt mu mv mw com.mx com.my co.mz com.na com.ng com.ni ne nl no com.np nr nu co.nz
+  com.om com.pa com.pe com.pg com.ph com.pk pl pn com.pr ps pt com.py com.qa ro ru rw com.sa
+  com.sb sc se com.sg sh si sk com.sl sn so sm sr st com.sv td tg co.th com.tj tk tl tm tn to
+  com.tr tt com.tw co.tz com.ua co.ug co.uk com.uy co.uz com.vc co.ve vg co.vi com.vn vu ws rs
+  co.za co.zm co.zw cat`.split(/\s+/),
+)
+
+export function googleMapsUrl(url: URL) {
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return false
+  const domain = /^(?:www\.|maps\.)?google\.(.+)$/.exec(url.hostname)?.[1]
+  return (
+    !!domain &&
+    googleDomains.has(domain) &&
+    (url.pathname === '/' || /^\/(?:maps|search|localservices|local)(?:\/|$)/.test(url.pathname))
+  )
+}
+
 // Reads a CID, a Place ID or a long Google Maps address without any request.
 // The feature ID "0x…:0x…" carries the CID as its second hexadecimal number.
 // A link that names several listings, such as a route, identifies none of them.
@@ -136,14 +178,10 @@ export function readMapsReference(raw: string): MapsIdentity | null {
     return identified(value) ? value : null
   }
   if (/^\d+$/.test(text)) return found(text, null)
-  if (/^(?:ChIJ|GhIJ)[\w-]+$/.test(text)) return found(null, text)
+  if (/^(?:ChIJ|GhIJ|EhI|ElI)[\w-]+$/.test(text)) return found(null, text)
+  if (text.startsWith('place_id:')) return found(null, text.slice(9))
   const url = URL.parse(text)
-  if (
-    !url ||
-    url.protocol !== 'https:' ||
-    !/^(?:www\.|maps\.)?google\.(?:[a-z]{2,3}|com?\.[a-z]{2})$/.test(url.hostname)
-  )
-    return null
+  if (!url || !googleMapsUrl(url)) return null
   // The identifiers are plain ASCII. A name in another encoding stays as it is.
   const place = url.pathname.replace(/%[0-7][0-9a-f]/gi, (code) => decodeURIComponent(code))
   const cids = new Set(
@@ -152,13 +190,14 @@ export function readMapsReference(raw: string): MapsIdentity | null {
     ),
   )
   const ids = new Set(Array.from(place.matchAll(/!19s([\w-]{10,255})/g), (m) => m[1] ?? ''))
+  for (const match of place.matchAll(/!1s((?:ChIJ|GhIJ)[\w-]{6,251})/g)) ids.add(match[1] ?? '')
+  for (const [key, value] of url.searchParams) {
+    if (key === 'cid' || key === 'ludocid') cids.add(value)
+    if (key === 'query_place_id' || key === 'place_id') ids.add(value)
+    if ((key === 'q' || key === 'query') && value.startsWith('place_id:')) ids.add(value.slice(9))
+  }
   if (cids.size > 1 || ids.size > 1) return null
-  const query = url.searchParams
-  const named = /^place_id:([\w-]+)$/.exec(query.get('q') ?? '')?.[1]
-  return found(
-    [...cids][0] ?? query.get('cid'),
-    [...ids][0] ?? query.get('query_place_id') ?? named ?? null,
-  )
+  return found([...cids][0] ?? null, [...ids][0] ?? null)
 }
 
 // A long Google Maps address also names the place and its position. Both only fill
@@ -170,7 +209,7 @@ export function readMapsDetails(raw: string) {
   const lat = Number(only?.[1])
   const lon = Number(only?.[2])
   const position = only && Math.abs(lat) <= 90 && lon >= -180 && lon < 180 ? { lat, lon } : null
-  const label = /\/maps\/place\/([^/@]+)/.exec(path)?.[1]?.replaceAll('+', ' ')
+  const label = /\/maps\/(?:place|search)\/([^/@]+)/.exec(path)?.[1]?.replaceAll('+', ' ')
   let name = ''
   try {
     name = label ? decodeURIComponent(label) : ''

@@ -44,6 +44,25 @@ const questionsPreview = capability({
   // The model on the own computer, the only assistant that tests can offer.
   example: { promptIds: [sample.prompt], providers: ['local'] },
   async run(call, { fresh = false, maxCents, ...choice }) {
+    const { drafts, providers } = choice
+    if (drafts) {
+      if (!call.as('ai_visibility', 'write')) throw new Fault('forbidden')
+      if (choice.promptIds || choice.topic || choice.runId || fresh) throw wrong('drafts', 'custom')
+      if (!providers) throw wrong('providers', 'required')
+      const first = (count: number) => ({
+        drafts: drafts.slice(0, count),
+        questions: drafts
+          .slice(0, count)
+          .map(({ id }) => ({ prompt: id, providers: [...new Set(providers)] })),
+        fresh: false,
+      })
+      if (maxCents === undefined) return previewed(call, 'ai_visibility.questions', first(drafts.length))
+      const choices = [drafts.length, ...fewer(drafts.length)].map((count) => ({
+        input: () => first(count),
+        count,
+      }))
+      return previewedWithin(call, 'ai_visibility.questions', choices, maxCents)
+    }
     const questions = await chosen(call, choice)
     if (!questions.length) throw new Fault('not_found')
     if (maxCents === undefined) return previewed(call, 'ai_visibility.questions', { questions, fresh })
@@ -86,8 +105,8 @@ export const aiPurchases = [
       name: 'ai_preview',
       title: { de: 'Preis für Fragen an KI-Assistenten', en: 'Price of asking AI assistants' },
       text: {
-        de: 'Zeigt vor dem Kauf, was es kostet, KI-Assistenten zu fragen. questions: gespeicherte Fragen, benannte, alle beobachteten, ein Thema oder was ein Lauf offen ließ. check: eine einzelne neue Frage, ausgewertet für die Domain der Website. Antworten, die jünger als ein Tag sind, kosten nichts. maxCents findet, wie viele der Fragen ein Betrag deckt. Kauft nichts.',
-        en: 'Shows before buying what it costs to ask AI assistants now. questions: saved questions from ai_prompts_list, named ones, all watched ones, one topic or what an earlier run left open, asked to the chosen assistants. When the user says ChatGPT or Gemini, take chatgpt_app and gemini_app if ai_visibility_get (view providers) offers them, else openai and gemini. check: one new question that is not saved, read for the domain of the website. Answers less than a day old are reused for free. maxCents finds how many of the questions a given amount pays for. Buys nothing. Then purchases_confirm with previewId within five minutes. runs_get follows the run, ai_answers shows the answers, ai_checks_get with websiteId the check.',
+        de: 'Zeigt vor dem Kauf, was es kostet, KI-Assistenten zu fragen. questions: neue Fragen in drafts beim Kauf speichern oder gespeicherte Fragen, benannte, alle beobachteten, ein Thema oder was ein Lauf offen ließ. check: eine einzelne neue Frage, ausgewertet für die Domain der Website. Antworten, die jünger als ein Tag sind, kosten nichts. maxCents findet, wie viele der Fragen ein Betrag deckt. Kauft nichts.',
+        en: 'Shows before buying what it costs to ask AI assistants now. questions: new drafts saved at confirmation or saved questions from ai_prompts_list, named ones, all watched ones, one topic or what an earlier run left open, asked to the chosen assistants. When the user says ChatGPT or Gemini, take chatgpt_app and gemini_app if ai_visibility_get (view providers) offers them, else openai and gemini. check: one new question that is not saved, read for the domain of the website. Answers less than a day old are reused for free. maxCents finds how many of the questions a given amount pays for. Buys nothing. Then purchases_confirm with previewId within five minutes. runs_get follows the run, ai_answers shows the answers, ai_checks_get with websiteId the check.',
       },
     },
     { action: { questions: questionsPreview, check: checkPreview } },

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Browse, DocumentInfo, KnowledgeSource } from '@crawlfoundry/contracts/documents'
-import { Badge, Button, Check, DataTable } from '@crawlfoundry/ui'
+import { Badge, Button, Check, DataTable, type Column } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
 import { RequestError } from './api.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
@@ -15,6 +15,7 @@ import {
   today,
   validity,
 } from './knowledge-index.ts'
+import { Side } from './knowledge-brief-side.tsx'
 
 export function useToday() {
   const [day, setDay] = useState(today)
@@ -209,54 +210,65 @@ function SourceEntries({
 
 export function SourcesTable({ groups, ...view }: SourceView & { groups: KnowledgeSource[] }) {
   const { t } = usePage()
-  const [expanded, expand] = useState<string>()
+  const [chosen, choose] = useState<string>()
+  const opened = groups.find((group) => sourceKey(group) === chosen)
+  const name = (group: KnowledgeSource) =>
+    group.kind === 'profile' ? t('knManual') : (group.origin ?? t('knNoSource'))
+  const close = () => {
+    choose(undefined)
+    document.querySelector<HTMLElement>('.kn-sources [aria-expanded=true]')?.focus()
+  }
+  const columns: Column<KnowledgeSource>[] = [
+    {
+      id: 'source',
+      title: t('source'),
+      mobile: true,
+      display: (group) => (
+        <Button
+          variant="link"
+          aria-expanded={group === opened}
+          onClick={() => choose(group === opened ? undefined : sourceKey(group))}
+        >
+          <bdi>{name(group)}</bdi>
+        </Button>
+      ),
+    },
+    {
+      id: 'scope',
+      title: t('knChamber'),
+      mobile: true,
+      display: (group) => t(scopeLabel(group.chamber)),
+    },
+    {
+      id: 'review',
+      title: t('knSourceEntries'),
+      display: (group) =>
+        t('knSourceCoverage', {
+          total: group.total,
+          ready: group.ready,
+        }),
+    },
+    {
+      id: 'date',
+      title: t('knChanged'),
+      numeric: true,
+      display: (group) => <Changed at={group.updatedAt} />,
+    },
+  ]
   return (
-    <div className="kn-sources">
+    <div className="kn-sources" data-side={opened && ''}>
       <DataTable
         caption={t('knSources')}
         rows={groups}
         identify={sourceKey}
-        columns={[
-          {
-            id: 'source',
-            title: t('source'),
-            mobile: true,
-            display: (group) => (
-              <Button
-                variant="link"
-                icon={expanded === sourceKey(group) ? 'expand' : 'next'}
-                aria-expanded={expanded === sourceKey(group)}
-                onClick={() => expand(expanded === sourceKey(group) ? undefined : sourceKey(group))}
-              >
-                <bdi>{group.kind === 'profile' ? t('knManual') : (group.origin ?? t('knNoSource'))}</bdi>
-              </Button>
-            ),
-          },
-          {
-            id: 'scope',
-            title: t('knChamber'),
-            mobile: true,
-            display: (group) => t(scopeLabel(group.chamber)),
-          },
-          {
-            id: 'review',
-            title: t('knSourceEntries'),
-            display: (group) =>
-              t('knSourceCoverage', {
-                total: group.total,
-                ready: group.ready,
-              }),
-          },
-          {
-            id: 'date',
-            title: t('knChanged'),
-            numeric: true,
-            display: (group) => <Changed at={group.updatedAt} />,
-          },
-        ]}
-        detail={(group) => expanded === sourceKey(group) && <SourceEntries {...view} group={group} />}
+        columns={opened ? columns.slice(0, 2) : columns}
         empty={null}
       />
+      {opened && (
+        <Side icon="document" title={name(opened)} close={close}>
+          <SourceEntries {...view} group={opened} />
+        </Side>
+      )}
     </div>
   )
 }

@@ -1,8 +1,8 @@
 import {
   pageKey,
   type BacklinkMergedQuery,
+  type BacklinkPrices,
   type BacklinkQuery,
-  type BacklinkTableName,
 } from '@crawlfoundry/contracts/backlinks'
 import { useMemo } from 'react'
 import type { DashboardSpan } from '@crawlfoundry/contracts/monitoring'
@@ -53,9 +53,36 @@ export function useBacklinkView(target: BacklinkTarget) {
   )
 }
 
+// A list that is saved but may not be shown costs again, so it is fetched on purpose only.
+function setApart(prices: BacklinkPrices): BacklinkPrices {
+  const { packages, withheld, domain } = prices
+  if (!packages || !withheld.length) return prices
+  return {
+    ...prices,
+    packages: packages.map((pack) =>
+      !pack.running &&
+      pack.parts.some(
+        (part) =>
+          part.domain === domain &&
+          !part.rival &&
+          part.state !== 'fresh' &&
+          withheld.some((module) => module === part.module),
+      )
+        ? { ...pack, state: 'withheld', selected: false }
+        : pack,
+    ),
+  }
+}
+
 export function useBacklinkPrices(domain: string, enabled: boolean) {
   const api = useBacklinks()
-  return useSiteQuery(['backlinks-prices', domain], (signal) => api.prices(domain, signal), enabled)
+  // A running fetch is read again until it ends, so its results appear by themselves.
+  return useSiteQuery(
+    ['backlinks-prices', domain],
+    async (signal) => setApart(await api.prices(domain, signal)),
+    enabled,
+    ({ packages }) => !!packages?.some(({ running }) => running),
+  )
 }
 
 // Earlier fetches across every checked domain and the merged own sources (entry).
@@ -63,9 +90,18 @@ export function useBacklinkChecks() {
   const api = useBacklinks()
   return useSiteQuery(['backlinks-checks'], (signal) => api.checks(signal))
 }
-export function useBacklinkMerged(query: Required<BacklinkMergedQuery>) {
+// Only the counts and days of the own sources, without their rows.
+export const ownSources = {
+  filter: 'all',
+  sort: 'links',
+  descending: true,
+  text: '',
+  page: 1,
+  size: 10,
+} as const
+export function useBacklinkMerged(query: Required<BacklinkMergedQuery>, enabled = true) {
   const api = useBacklinks()
-  return useSiteQuery(['backlinks-merged', query], (signal) => api.merged(query, signal))
+  return useSiteQuery(['backlinks-merged', query], (signal) => api.merged(query, signal), enabled)
 }
 
 // Address of the page, one of its lists or an earlier day, keeping domain, its part and
@@ -73,9 +109,6 @@ export function useBacklinkMerged(query: Required<BacklinkMergedQuery>) {
 export function backlinkSearch(search: Search, patch: Partial<Search>): Search {
   const { blDomain, zeit, blAt, tgScope, tgPath } = search
   return { blDomain, zeit, blAt, ...(!('blDomain' in patch) && { tgScope, tgPath }), ...patch }
-}
-export function tableSearch(search: Search, table: BacklinkTableName, patch: Partial<Search> = {}) {
-  return backlinkSearch(search, { blTable: table, ...patch })
 }
 
 export const number = (value: number, locale: Locale) => value.toLocaleString(locale)
@@ -103,7 +136,6 @@ export const scoreTone = (value: number): Tone => (value >= 70 ? 'good' : value 
 export const authorityTone = (value: number): Tone =>
   value >= 60 ? 'good' : value >= 30 ? 'warn' : 'bad'
 export const spamTone = (value: number): Tone => (value >= 60 ? 'bad' : value >= 30 ? 'warn' : 'good')
-export const toneWord = { good: 'b2Strong', warn: 'b2Middle', bad: 'b2Weak' } as const
 
 export { pageKey }
 

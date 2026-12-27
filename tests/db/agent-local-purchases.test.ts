@@ -202,8 +202,10 @@ await test('a program measures a place it names', async (suite) => {
     assert.equal(t.supplier.posts, sent)
   })
   await suite.test('a business is measured on Google Maps', async () => {
-    const { id } = await followed(t.app, owner, a)
-    const offer = await price({ businessId: id, keywords: ['garden'], grid: 'ring9' })
+    const { id, position } = await followed(t.app, owner, a)
+    const asked = { businessId: id, keywords: ['garden'], grid: 'ring9' }
+    assert.deepEqual(issues(await ask(asked)), [['center', 'required']])
+    const offer = await price({ ...asked, center: position })
     assert.partialDeepStrictEqual(offer, { state: 'ready', items: [{ quantity: 9 }] })
     await t.confirm(program, offer.previewId)
     const before = t.supplier.posts

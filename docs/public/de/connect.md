@@ -2,11 +2,11 @@
 
 Eine selbst gehostete Installation kann SEO-Daten und Antworten von KI-Modellen über dein Guthaben bei Crawl Foundry kaufen. Du brauchst dann kein eigenes Konto bei einem Datenanbieter. Einmal verbunden, läuft es ohne Ablaufdatum weiter. Connect ist freiwillig, ein [eigenes Anbieterkonto](providers.md) funktioniert weiterhin.
 
-Solange Crawl Foundry den Dienst noch nicht freigeschaltet hat, zeigt der Admin-Bereich keinen Eintrag **Connect**.
+Solange Crawl Foundry den Dienst noch nicht freigeschaltet hat, zeigt **Einstellungen** → **Betreiber** → **Anbieter** keinen Eintrag **Connect**.
 
 ## Verbinden
 
-1. Öffne in deiner Installation **Admin-Bereich** → **Connect** und wähle **Mit Crawl Foundry verbinden**.
+1. Öffne in deiner Installation **Einstellungen** → **Betreiber** → **Anbieter** → **Connect** und wähle **Mit Crawl Foundry verbinden**.
 2. Der Browser öffnet Crawl Foundry. Melde dich dort an, wähle die Organisation, die bezahlt, und lege fest, wie viel die Installation im Monat höchstens ausgeben darf. Bestätigen kann nur ein Inhaber dieser Organisation.
 3. Du landest wieder in deiner Installation. Hast du noch keinen eigenen Zugang für SEO-Daten oder KI-Antworten hinterlegt, nutzt sie dafür ab jetzt dein Guthaben.
 
@@ -35,7 +35,7 @@ Es gilt immer das engste Limit. Eine Organisation ohne eigenes Limit kann nicht 
 
 ## Zwischen Guthaben und eigenem Schlüssel wechseln
 
-Unter **Admin-Bereich** → **Anbieter** steht, woher die SEO-Daten kommen. Mit **Quelle ändern** wechselst du jederzeit, ohne neu zu installieren. Laufende Käufe enden bei der Quelle, bei der sie begonnen haben. Prüfe danach deine Zeitpläne für lokale Rankings und bestätige den neuen Preis.
+Unter **Einstellungen** → **Betreiber** → **Anbieter** steht, woher die SEO-Daten kommen. Mit **Quelle ändern** wechselst du jederzeit, ohne neu zu installieren. Laufende Käufe enden bei der Quelle, bei der sie begonnen haben. Prüfe danach deine Zeitpläne für lokale Rankings und bestätige den neuen Preis.
 
 KI-Antworten haben eine eigene Zeile und eine eigene Quelle:
 
@@ -57,14 +57,14 @@ Crawl Foundry erhält die Adresse deiner Installation, die gesuchten Begriffe, D
 
 ## Wenn etwas nicht läuft
 
-| Anzeige                             | Was sie bedeutet und was hilft                                                                                                                                                         |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Crawl Foundry ist nicht erreichbar  | Vorhandene Daten bleiben sichtbar. Offene Aufträge laufen weiter, sobald die Verbindung steht. Nichts wird doppelt gekauft.                                                            |
-| Wartet auf dich                     | Die Installation wurde aus einer Sicherung wiederhergestellt. Bestätige, dass die frühere nicht mehr läuft.                                                                            |
-| Zweimal aktiv                       | Zwei Kopien derselben Installation kaufen gleichzeitig. Käufe sind angehalten. Beende die Kopie, die nicht weiterlaufen soll, und wähle in der anderen **Wieder verbinden**.           |
-| Angehalten                          | Ein Inhaber der zahlenden Organisation hat Käufe angehalten. Er gibt sie unter **Verbundene Installationen** wieder frei.                                                              |
-| Ein Programm bekommt `not_shared`   | Crawl Foundry hat diese Nutzung noch nicht erlaubt, oder deine Installation hat seither nicht gefragt. Aktualisiere die Installation und öffne einmal **Admin-Bereich** → **Connect**. |
-| Ein Kauf steht auf **wird geprüft** | Der Ausgang ist noch offen. Der Betrag bleibt höchstens 24 Stunden reserviert und wird dann nach dem tatsächlichen Ergebnis abgerechnet. Bestelle bis dahin nicht erneut.              |
+| Anzeige                             | Was sie bedeutet und was hilft                                                                                                                                                                                        |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Crawl Foundry ist nicht erreichbar  | Vorhandene Daten bleiben sichtbar. Offene Aufträge laufen weiter, sobald die Verbindung steht. Nichts wird doppelt gekauft.                                                                                           |
+| Wartet auf dich                     | Die Installation wurde aus einer Sicherung wiederhergestellt. Bestätige, dass die frühere nicht mehr läuft.                                                                                                           |
+| Zweimal aktiv                       | Zwei Kopien derselben Installation kaufen gleichzeitig. Käufe sind angehalten. Beende die Kopie, die nicht weiterlaufen soll, und wähle in der anderen **Wieder verbinden**.                                          |
+| Angehalten                          | Ein Inhaber der zahlenden Organisation hat Käufe angehalten. Er gibt sie unter **Verbundene Installationen** wieder frei.                                                                                             |
+| Ein Programm bekommt `not_shared`   | Crawl Foundry hat diese Nutzung noch nicht erlaubt, oder deine Installation hat seither nicht gefragt. Aktualisiere die Installation und öffne einmal **Einstellungen** → **Betreiber** → **Anbieter** → **Connect**. |
+| Ein Kauf steht auf **wird geprüft** | Der Ausgang ist noch offen. Der Betrag bleibt höchstens 24 Stunden reserviert und wird dann nach dem tatsächlichen Ergebnis abgerechnet. Bestelle bis dahin nicht erneut.                                             |
 
 ### Warum gerade nichts gekauft wird
 
@@ -80,10 +80,10 @@ Kann Crawl Foundry einen Kauf nach deiner Bestätigung nicht annehmen, endet der
 
 ## Das frühere Connect-Profil verlassen
 
-Installationen mit der früheren Kopplung über ein Anbieterprofil wechseln einmalig mit `node cf.mjs release-connect --home DIR`. Ohne `--confirm` ändert der Befehl nichts und nennt, was verloren geht: Es gibt keinen Weg zurück, mit dem früheren Profil gekaufte Kennzahlen werden nicht mehr angezeigt und Zeitpläne brauchen eine neue Bestätigung. Belege bleiben. Wiederhole ihn dann mit `--confirm` und verbinde im Admin-Bereich neu.
+Installationen mit der früheren Kopplung über ein Anbieterprofil wechseln einmalig mit `node cf.mjs release-connect --home DIR`. Ohne `--confirm` ändert der Befehl nichts und nennt, was verloren geht: Es gibt keinen Weg zurück, mit dem früheren Profil gekaufte Kennzahlen werden nicht mehr angezeigt und Zeitpläne brauchen eine neue Bestätigung. Belege bleiben. Wiederhole ihn dann mit `--confirm` und verbinde unter **Einstellungen** → **Betreiber** → **Anbieter** neu.
 
 ## Trennen
 
-Beide Seiten können jederzeit trennen, in der Installation unter **Admin-Bereich** → **Connect** und bei Crawl Foundry unter **Verbundene Installationen**. Neue Käufe enden sofort, laufende werden noch abgerechnet. Dein Guthaben bleibt bei Crawl Foundry.
+Beide Seiten können jederzeit trennen, in der Installation unter **Einstellungen** → **Betreiber** → **Anbieter** → **Connect** und bei Crawl Foundry unter **Verbundene Installationen**. Neue Käufe enden sofort, laufende werden noch abgerechnet. Dein Guthaben bleibt bei Crawl Foundry.
 
 Verbindest du dieselbe Installation später wieder mit derselben Organisation, läuft die alte Verbindung mit ihren Belegen weiter.

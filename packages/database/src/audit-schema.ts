@@ -416,6 +416,8 @@ export const pages = data
       urlId: uuid('url_id').$type<UrlId>().notNull(),
       status: integer().notNull(),
       facts: jsonb().$type<Observations>(),
+      contentProfile: text('content_profile'),
+      contentScore: jsonb('content_score'),
       issues: text().array().$type<Rule[]>().notNull(),
       incoming: integer().notNull().default(0),
       outgoing: integer().notNull().default(0),

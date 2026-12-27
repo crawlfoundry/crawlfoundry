@@ -52,6 +52,7 @@ import { SaveDialog, type SaveRequest } from './keyword-discovery-save.tsx'
 import { DeleteRun, keptRuns, StartPage } from './keyword-discovery-start.tsx'
 import {
   CandidateTable,
+  chosenCount,
   FilterBar,
   noSelection,
   TablePager,
@@ -66,8 +67,9 @@ import {
   type Row,
 } from './keyword-discovery-view.ts'
 import { euro } from './order-money.tsx'
-import { ActionBar } from './keyword-discovery-actions.tsx'
+import { ActionBar, withExceptions } from './keyword-discovery-actions.tsx'
 import { useResearchTown } from './keyword-discovery-local.tsx'
+import { KeywordDatabaseLink } from './keyword-database-link.tsx'
 import { useResearchTabs } from './research-tabs.ts'
 import { SearchTrends } from './search-trends.tsx'
 
@@ -196,7 +198,7 @@ function Research() {
               save={(tracked) =>
                 setSaving({
                   keys: selection.all ? 'all' : selection.keys,
-                  count: selection.all ? (candidates.data?.total ?? 0) : selection.keys.length,
+                  count: chosenCount(selection, candidates.data?.total ?? 0),
                   tracked,
                 })
               }
@@ -287,10 +289,10 @@ function Research() {
             />
           )
         }
-        actions={
+        context={
           <>
             {!selection.all && !selection.keys.length && town.button}
-            <HeadActions
+            <RunActions
               discovery={discovery}
               runs={runs.data?.runs ?? []}
               open={current}
@@ -298,6 +300,7 @@ function Research() {
             />
           </>
         }
+        actions={<KeywordDatabaseLink />}
         status={
           progress ? (
             <span
@@ -382,7 +385,7 @@ function Research() {
         <SaveDialog
           discovery={discovery}
           run={current.number}
-          query={base}
+          query={withExceptions(base, selection)}
           request={saving}
           close={() => setSaving(undefined)}
           saved={(result) => {
@@ -398,9 +401,9 @@ function Research() {
 }
 const fanoutBase = { kind: 'fanout' } as const
 
-// The head stays short: the keyword database, the purchases with their receipts
-// and, inside a run, deleting it on the far right.
-function HeadActions({
+// The purchases with their receipts and, inside a run, deleting it. They stand left of what
+// every tab of the research has, so changing the tab moves nothing.
+function RunActions({
   discovery,
   runs,
   open,
@@ -411,19 +414,10 @@ function HeadActions({
   open: RunSummary | undefined
   purchases: Purchases
 }) {
-  const { t, go, href, site, data } = usePage()
+  const { t, site, data } = usePage()
   const [deleting, setDeleting] = useState<number>()
   return (
     <>
-      <Button
-        variant="ghost"
-        icon="book"
-        className="icon-only"
-        aria-label={t('kdDatabase')}
-        title={t('kdDatabase')}
-        href={href('/datenbank', { site: site.workspaceId })}
-        onClick={() => go('/datenbank', { site: site.workspaceId })}
-      />
       {purchases.hasOrders && (
         <Button
           variant="ghost"

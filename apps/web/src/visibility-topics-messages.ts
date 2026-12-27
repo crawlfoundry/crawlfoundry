@@ -1,27 +1,11 @@
-// Topics of the AI tracking: share of voice, weight, searches and the names that count.
+// Topics of AI visibility: shares, searches and the names that count.
 export const visibilityTopicMessages = {
   ktTopics: ['Themen', 'Topics'],
   ktTopic: ['Thema', 'Topic'],
-  ktVoice: ['Share of Voice', 'Share of voice'],
-  ktNow: ['Anteil jetzt', 'Share now'],
   ktAll: ['Alle Themen', 'All topics'],
   ktWithout: ['Ohne Thema', 'No topic'],
-  ktOrigin: ['Herkunft der Antworten', 'Origin of the answers'],
-  ktFrom_app: ['Aus den Apps', 'From the apps'],
-  ktFrom_search: ['Google-Suche', 'Google Search'],
-  ktFrom_api: ['Direkt vom Modell', 'Straight from the model'],
-  ktFrom_unknown: ['Herkunft unbekannt', 'Unknown origin'],
-  ktAnswers_app: ['Antworten aus den Apps', 'Answers from the apps'],
-  ktAnswers_search: ['Antworten der Google-Suche', 'Answers of Google Search'],
-  ktAnswers_api: ['Antworten direkt vom Modell', 'Answers straight from the model'],
-  ktAnswers_unknown: ['Antworten unbekannter Herkunft', 'Answers of unknown origin'],
-  ktWeight: ['Gewicht', 'Weight'],
   ktSearches: ['Suchen im Monat', 'Monthly searches'],
-  ktCourse: ['Verlauf', 'Trend'],
   ktUnknown: ['nicht bekannt', 'not known'],
-  ktUnder: ['unter 1 %', 'below 1%'],
-  ktRowNote: ['Gewicht {weight}', 'Weight {weight}'],
-  ktWeightTitle: ['{answers} von {total} gezählten Antworten', '{answers} of {total} counted answers'],
   ktSearchesTitle: [
     'Aus {keywords, plural, one {einem Keyword} other {# Keywords}}, davon {measured} mit Suchvolumen',
     'From {keywords, plural, one {one keyword} other {# keywords}}, {measured} of them with a search volume',
@@ -31,55 +15,20 @@ export const visibilityTopicMessages = {
     'Your keyword database holds no keyword for this topic.',
   ],
   ktWorth_answers: [
-    'Hier lohnt sich Arbeit: viel Gewicht, aber ein schwacher Anteil',
-    'Work pays off here: a lot of weight, but a weak share',
+    'Hier lohnt sich Arbeit: viele Fragen, aber ein schwacher Anteil',
+    'Work pays off here: many questions, but a weak share',
   ],
   ktWorth_searches: [
     'Hier lohnt sich Arbeit: viele Suchen, aber ein schwacher Anteil',
     'Work pays off here: many searches, but a weak share',
   ],
   ktWorth_both: [
-    'Hier lohnt sich Arbeit: viel Gewicht und viele Suchen, aber ein schwacher Anteil',
-    'Work pays off here: a lot of weight and many searches, but a weak share',
-  ],
-  ktLegendWorth: ['Hier lohnt sich Arbeit', 'Work pays off here'],
-  ktLegendWorthNote: [
-    'Dein Anteil liegt deutlich unter deinem Schnitt von {share}, und das Thema hat überdurchschnittlich viele Antworten oder Suchen.',
-    'Your share is clearly below your average of {share}, and the topic has more answers or searches than the average one.',
-  ],
-  ktLegendWeight: [
-    'So viele aller {answers} gezählten Antworten gehören zum Thema. Genau so stark zählt es in „Marke genannt“ der Übersicht.',
-    'So many of all {answers} counted answers belong to the topic. It counts exactly this much in “Brand mentioned” of the overview.',
-  ],
-  ktLegendSearches: [
-    'So oft wird jeden Monat nach den Keywords gesucht, die in deiner Keyword-Datenbank dasselbe Thema tragen. Das ändert nichts am Gewicht.',
-    'How often people search each month for the keywords with the same topic in your keyword database. It does not change the weight.',
-  ],
-  ktStand: ['Stand {time}.', 'As of {time}.'],
-  ktStandNote: [
-    'Fragen, die deine Marke schon nennen, zählen beim Share of Voice nicht mit.',
-    'Questions that already name your brand do not count for the share of voice.',
-  ],
-  ktCounting: [
-    '{count, plural, one {Noch eine Antwort wird} other {Noch # Antworten werden}} neu gezählt, die Zahlen ändern sich noch.',
-    '{count, plural, one {One more answer is} other {# more answers are}} being counted again, the figures still change.',
-  ],
-  ktNoAnswers: [
-    'In diesem Zeitraum gibt es dazu noch keine Antworten.',
-    'There are no answers for this in the chosen period yet.',
+    'Hier lohnt sich Arbeit: viele Fragen und viele Suchen, aber ein schwacher Anteil',
+    'Work pays off here: many questions and many searches, but a weak share',
   ],
   ktOneRun: [
     'Eine Messung. Ab der zweiten zeigt sich hier der Verlauf.',
     'One measurement. From the second one on, the trend shows here.',
-  ],
-  ktNoShare: [
-    'Hier nennt noch keine Antwort dich oder einen Wettbewerber.',
-    'No answer names you or a competitor here yet.',
-  ],
-  ktNoName: ['Namen ergänzen', 'Add a name'],
-  ktChange: [
-    'Veränderung gegenüber dem gleich langen Zeitraum davor, in Prozentpunkten',
-    'Change against the period of the same length before, in percentage points',
   ],
   ktSelectAll: ['Alle Themen dieser Seite auswählen', 'Select all topics of this page'],
   ktSelect: ['{name} auswählen', 'Select {name}'],
@@ -142,9 +91,9 @@ export const visibilityTopicMessages = {
     '{count, plural, one {“{name}” is no longer marked as important.} other {# topics are no longer marked as important.}}',
   ],
   ktMarkUndone: ['Die Markierung ist wieder wie vorher.', 'The mark is as it was before.'],
-  ktLegendMark: [
-    'Deine eigene Markierung zum Sortieren und Filtern. Gewicht und Share of Voice bleiben gleich.',
-    'Your own mark to sort and filter. Weight and share of voice stay the same.',
+  ktMarkNote: [
+    'Deine eigene Markierung zum Sortieren und Filtern. An den Zahlen ändert sie nichts.',
+    'Your own mark to sort and filter. It changes none of the figures.',
   ],
   ktAssign: ['Fragen zuordnen', 'Assign questions'],
   ktAssignTitle: ['Fragen einem Thema zuordnen', 'Assign questions to a topic'],
@@ -162,7 +111,6 @@ export const visibilityTopicMessages = {
   ktAssignEvery: ['Alle gezeigten auswählen', 'Select all shown'],
   ktFind: ['Thema suchen', 'Find a topic'],
   ktFindNone: ['Kein Thema passt dazu.', 'No topic matches.'],
-  ktEmpty: ['Noch keine Themen', 'No topics yet'],
   ktBrand: ['Marke', 'Brand'],
   ktSpell: ['Schreibweisen', 'Spellings'],
   ktSpellOwn: ['Deine Marke', 'Your brand'],

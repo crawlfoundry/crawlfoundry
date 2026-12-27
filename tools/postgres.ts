@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'node:net'
 import { Client } from 'pg'
 import { z } from 'zod'
-import type { Connections } from '@crawlfoundry/database/migrate'
+import { schemaLevel, type Connections } from '@crawlfoundry/database/migrate'
+
+const checkpointPattern = /^cf_checkpoint_[0-9a-f]{32}_[1-9]\d{0,6}_[1-9]\d{0,6}$/
 
 const run = promisify(execFile)
 // Recovery syncs the whole data directory, including every local checkpoint.
@@ -134,6 +136,7 @@ export async function developerPostgres(home: string, mode: 'isolated' | 'app' |
       epoch: state.epoch,
       signing: state.signing,
       ...(mode === 'update' ? { checkpoint: pg.checkpoint } : {}),
+      ...(mode === 'app' && !fresh ? { pruneCheckpoints: pg.pruneCheckpoints } : {}),
       close,
       [Symbol.asyncDispose]: close,
     }
@@ -291,7 +294,7 @@ async function cluster(
       fresh ||
       !reconnect ||
       !dbs.has('cf_development') ||
-      !/^cf_checkpoint_[0-9a-f]{32}_[1-9]\d{0,6}_[1-9]\d{0,6}$/.test(name)
+      !checkpointPattern.test(name)
     )
       throw new Error('Unexpected local checkpoint')
     // CREATE DATABASE needs an empty source and a connection to another DB.
@@ -301,6 +304,51 @@ async function cluster(
     )
     await admin.query('REVOKE ALL ON DATABASE ' + name + ' FROM PUBLIC')
     await admin.query('GRANT CONNECT ON DATABASE ' + name + ' TO cf_auth, cf_app, cf_worker')
+  }
+  async function pruneCheckpoints() {
+    if (closed || adminClosed || cleanup || fresh || !reconnect || !dbs.has('cf_development')) return
+    const db = new Client({ connectionString: connection('cf_development').migrate })
+    await db.connect()
+    try {
+      // Hold the active installation stable. DROP runs separately on the launcher connection.
+      await db.query('BEGIN')
+      const active = await db.query(
+        `SELECT FROM app.installation WHERE enabled AND NOT paused AND epoch=$1
+          AND current_database()='cf_development' AND current_user='cf_migrate' FOR SHARE`,
+        [state.epoch],
+      )
+      if (active.rowCount !== 1) return
+      const copies = await db.query<{ name: string; oid: number }>(
+        `WITH matches AS (
+          SELECT d.datname AS name,d.oid,d.datallowconn,d.datdba,d.datistemplate,e.at,
+            count(*) OVER (PARTITION BY e.id) AS names,count(*) OVER (PARTITION BY e.at) AS stamps
+          FROM app.system_event e JOIN pg_database d
+            ON starts_with(d.datname,'cf_checkpoint_'||replace(e.id::text,'-','')||'_')
+          WHERE e.event='update_started' AND e.target=$1 AND e.at>0
+            AND e.at<=extract(epoch FROM statement_timestamp())*1000)
+        SELECT name,oid FROM matches WHERE names=1 AND stamps=1 AND NOT datallowconn
+          AND NOT datistemplate AND datdba='cf_migrate'::regrole ORDER BY at DESC`,
+        [state.epoch],
+      )
+      let kept = 0
+      for (const { name, oid } of copies.rows) {
+        if (!checkpointPattern.test(name)) continue
+        const parts = name.split('_')
+        const from = Number(parts[3])
+        const to = Number(parts[4])
+        if (from >= to || to > schemaLevel) continue
+        if (++kept <= 3) continue
+        const locked = await admin.query(
+          `SELECT FROM pg_database WHERE oid=$1 AND datname=$2 AND NOT datallowconn
+            AND NOT datistemplate AND datdba='cf_migrate'::regrole`,
+          [oid, name],
+        )
+        if (locked.rowCount === 1) await admin.query('DROP DATABASE ' + name)
+      }
+      await db.query('COMMIT')
+    } finally {
+      await db.end()
+    }
   }
   async function create(template?: string) {
     if (template !== undefined && (!databaseName.test(template) || !dbs.has(template)))
@@ -422,7 +470,16 @@ async function cluster(
       }
       await admin.query('ALTER ROLE cf_auth SET search_path = auth,pg_catalog')
     }
-    return { port, create, developer, checkpoint, release, close, [Symbol.asyncDispose]: close }
+    return {
+      port,
+      create,
+      developer,
+      checkpoint,
+      pruneCheckpoints,
+      release,
+      close,
+      [Symbol.asyncDispose]: close,
+    }
   } catch (error) {
     await close()
     throw error

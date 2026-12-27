@@ -645,6 +645,55 @@
       "when": 1798062951980,
       "tag": "0091_repository_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1798286357915,
+      "tag": "0092_address_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1798286544990,
+      "tag": "0093_measurement_delivery",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1798286544991,
+      "tag": "0094_agent_defaults_visibility",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1798287350456,
+      "tag": "0095_organization_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798287350457,
+      "tag": "0096_visibility_assistants",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1798287350458,
+      "tag": "0097_content_scores",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1798287350459,
+      "tag": "0098_connection_reach",
+      "breakpoints": true
     }
   ]
 }

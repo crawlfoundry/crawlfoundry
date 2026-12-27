@@ -33,6 +33,7 @@ import {
   areaScheduleService,
   digest,
   Fault,
+  requireOperator,
   keywordOrderService,
   purchaseService,
   type RateLookup,
@@ -47,7 +48,7 @@ import { openCaller } from './capabilities/execute.ts'
 import { capabilities } from './capabilities/index.ts'
 import { downloadRoutes } from './capabilities/downloads.ts'
 import { capabilityRoutes } from './capabilities/rest.ts'
-import { codeFor, problem, requestContext, respond } from './transport.ts'
+import { codeFor, problem, requestContext, respond, sessionOnly } from './transport.ts'
 import { MapProfile } from '@crawlfoundry/contracts/documents'
 import { auditInsightsRoutes } from './routes/audit-insights.ts'
 import { auditStatsRoutes } from './routes/audit-stats.ts'
@@ -70,6 +71,7 @@ import { humanCheck } from './human.ts'
 import { documentRoutes } from './routes/documents.ts'
 import { visibilityJobs } from './visibility.ts'
 import { marketReaderRoutes } from './routes/market-reader.ts'
+import { contentRoutes } from './routes/content.ts'
 import { measurementReaderRoutes } from './routes/measurement-reader.ts'
 import { visitorGoalRoutes } from './routes/visitor-goals.ts'
 import { organizationRoutes } from './routes/organizations.ts'
@@ -116,6 +118,7 @@ import { mailRoutes } from './routes/mail.ts'
 import { operatorUserRoutes } from './routes/operator-users.ts'
 import { supportRoutes } from './routes/support.ts'
 import { automationRoutes } from './routes/automation.ts'
+import { analysisService, processKnowledge } from '@crawlfoundry/core/website-knowledge'
 import { companyBriefs } from '@crawlfoundry/core/company-brief'
 import { invoiceService } from '@crawlfoundry/core/customer-invoices'
 import { mailKey } from '@crawlfoundry/core/mail'
@@ -383,6 +386,7 @@ export async function createApp(options: ServerOptions) {
     db,
     {
       keywordRates: rates,
+      knowledgeHub: hub,
       research,
       supplier: hub.supplier,
       schedules: {
@@ -520,11 +524,19 @@ export async function createApp(options: ServerOptions) {
     return ((await sendsText(c)) ? records : normal)(c, next)
   }
   app.use('*', limitBody)
+  // The same rules for the request as in every operator route: no query, a session header, no key.
+  const operatorSession = sessionOnly(services.actor)
+  app.use('/api/v1/operator/*', async (c, next) => {
+    // The status route already checks operatorStatus and conceals itself with a 404.
+    if (c.req.path !== '/api/v1/operator') await requireOperator(db, await operatorSession(c.req.raw))
+    await next()
+  })
   // Before every other route: a connection may share a path with the browser.
   app.route('/', capabilityRoutes(services, bound, origin, capabilities))
   app.route('/', downloadRoutes(services, bound, origin))
   if (connect) app.route('/', connectRoutes(services, connect))
   checkSimulations(options, allowed)
+  const visitor = visitorAddress(options.proxyAddress === true)
   const signup = signupService(db, sourceKey, origin, options.proxyAddress)
   app.route(
     '/',
@@ -540,6 +552,7 @@ export async function createApp(options: ServerOptions) {
       options.simulatePayments ? randomBytes(32) : undefined,
       origin,
       signup.invitationWay,
+      visitor,
     ),
   )
   app.route('/', paymentRoutes(services, payments))
@@ -615,7 +628,7 @@ export async function createApp(options: ServerOptions) {
   app.route('/', rankingRoutes(services, rates))
   // The analysis reads the rankings measurement of the same keyword profile as rankings.
   app.route('/', competitorRoutes(services, hub.supplier, rates))
-  app.route('/', backlinkRoutes(services, hub.supplier))
+  app.route('/', backlinkRoutes(services, purchases, hub.supplier))
   app.route('/', domainCheckRoutes(services, hub.checkAccount))
   app.route('/', domainProfileRoutes(services, hub.supplier))
   // Same channel as keyword discovery, for the installation account.
@@ -624,7 +637,7 @@ export async function createApp(options: ServerOptions) {
   // The text about the company fills itself: once per website and audit, for at most
   // automaticBriefCents and only with a tested account and an own allowance.
   const briefs = companyBriefs(db, { hub, send, automatic: true })
-  app.route('/', companyRoutes(services, briefs))
+  app.route('/', companyRoutes(services, briefs, analysisService(db, hub)))
   app.route('/', computerRoutes(services, origin, options.computer))
   app.route('/', taskRoutes(services, origin, options.github?.checks === true))
   const github = options.github
@@ -649,6 +662,7 @@ export async function createApp(options: ServerOptions) {
   )
   app.route('/', marketReaderRoutes(services))
   app.route('/', measurementReaderRoutes(services))
+  app.route('/', contentRoutes(services, sources))
   app.route('/', visitorGoalRoutes(services))
   app.route('/', sourceRoutes(services, sources))
   const finder = googleFinder(db, google, sources)
@@ -703,7 +717,6 @@ export async function createApp(options: ServerOptions) {
       throw error
     }
   })
-  const visitor = visitorAddress(options.proxyAddress === true)
   app.route('/', sessionRoutes(auth, demo, release, services, { signup, visitor }, sellsConnect(db)))
   app.route('/', signupRoutes(auth, services, { signup, visitor, ...humanCheck(sourceKey, signup) }))
   app.get('/api/v1/map-profile', async (c) => {
@@ -811,6 +824,15 @@ export async function createApp(options: ServerOptions) {
       }
     }
   }
+  // Each works on one group of pages, so a slow website holds up no other.
+  const analyses = new Set<Promise<void>>()
+  const knowledgeTimer = setInterval(() => {
+    if (analyses.size >= 4) return
+    const analysis = processKnowledge(db, { hub, send }, halt.signal)
+      .catch(logged('knowledge.analysis_failed'))
+      .finally(() => analyses.delete(analysis))
+    analyses.add(analysis)
+  }, 2000)
   let checkSeries: Promise<void> | undefined
   const seriesTimer = setInterval(() => {
     checkSeries ??= admitSeries()
@@ -828,8 +850,10 @@ export async function createApp(options: ServerOptions) {
       clearInterval(dailyTimer)
       clearInterval(seriesTimer)
       clearInterval(providerTimer)
+      clearInterval(knowledgeTimer)
       await Promise.all([
         reloading,
+        ...analyses,
         checkSeries,
         updates.close(),
         protocol.close(),

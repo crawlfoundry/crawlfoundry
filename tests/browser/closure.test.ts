@@ -32,7 +32,7 @@ await test('a website goes to the archive and the trash and comes back, its clie
   await both('closure-empty')
 
   await page.goto(settings)
-  await visible('Archivieren und löschen')
+  await visible('Website abgeben oder beenden')
   await both('closure-card')
   await button('Archivieren').click()
   await dialog.getByText('garten.example archivieren?').waitFor()

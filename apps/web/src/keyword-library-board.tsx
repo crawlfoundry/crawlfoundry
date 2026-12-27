@@ -1,5 +1,5 @@
 import { useState, type DragEvent, type ReactNode } from 'react'
-import { Button, Dialog, Field, Select } from '@crawlfoundry/ui'
+import { Button, Dialog, Field, Select, SourcedValue } from '@crawlfoundry/ui'
 import {
   stageLimit,
   type Filter,
@@ -13,8 +13,9 @@ import { useCommand } from './feature-state.tsx'
 import { useLibrary } from './keyword-library-query.ts'
 import { useKeywordStages, useStages, type StageLook, type Stages } from './keyword-library-stages.ts'
 import { Swatches } from './keyword-library-tags.tsx'
-import { shortTown } from './local-volume-cells.tsx'
+import { LocalSource, shortTown } from './local-volume-cells.tsx'
 import { placeName } from './place-names.ts'
+import { useSourceTips } from './supplier-value.tsx'
 
 // Cards per page of a column. Every column pages on its own.
 const cardLimit = 8
@@ -428,6 +429,7 @@ function Facts({
   town: string | undefined
 }) {
   const { t, locale } = usePage()
+  const { line } = useSourceTips()
   const volume = row.metrics?.value.volume
   // With a town its figure decides the order, so it stands first and both name their area.
   const local = row.local?.volume
@@ -439,16 +441,25 @@ function Facts({
   return (
     <span className="kb-facts">
       {local != null && (
-        <span title={town && t('lvVolume', { place: town })}>
+        <LocalSource
+          title={town ? t('lvVolume', { place: town }) : t('klVolume')}
+          value={local.toLocaleString(locale)}
+          at={row.local?.observedAt}
+        >
           {local.toLocaleString(locale)}
           <small> {town ? shortTown(town) : t('klVolumeShort')}</small>
-        </span>
+        </LocalSource>
       )}
       {volume != null && (
-        <span title={row.local ? t('lvVolume', { place: country }) : t('klVolume')}>
+        <SourcedValue
+          tip={{
+            title: row.local ? t('lvVolume', { place: country }) : t('klVolume'),
+            rows: [line(row.metrics!, volume.toLocaleString(locale))],
+          }}
+        >
           {volume.toLocaleString(locale)}
           <small> {row.local ? country : t('klVolumeShort')}</small>
-        </span>
+        </SourcedValue>
       )}
       {organic != null && (
         <span className="kb-pos" title={t('kwPosition')}>

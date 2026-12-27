@@ -222,6 +222,21 @@ await test('the settings show every account, what it needs and which website use
     await screens(page, 'none')
     await mounted(empty, { github: 'taken' })
     await says('Dieses GitHub-Konto ist schon mit einer anderen Organisation verbunden')
+    await mounted(empty, { github: 'failed' })
+    await says('Die Verbindung mit GitHub ist nicht zustande gekommen')
+    await mounted(filled, { github: 'choose' })
+    await says('GitHub-Konto verbunden')
+    await mounted(filled, { github: 'requested' })
+    await says('Anfrage bei GitHub gesendet')
+    await mounted(filled, { github: 'saved' })
+    await says('Auswahl bei GitHub gespeichert')
+    await mounted({ ...empty, service: 'setup', canSetUp: true })
+    await page.getByRole('button', { name: 'Konto hinzufügen' }).click()
+    await button('Mein Kunde').click()
+    assert.equal(await button('Mein Kunde').getAttribute('aria-pressed'), 'true')
+    await mounted(empty, { github: 'invite' })
+    await button('Link erstellen').waitFor()
+    assert.equal(await dialog.getByText('Wer kann das Projekt freigeben?').count(), 0)
 
     await mounted(filled)
     await says('Für alpenrad.example')
@@ -368,6 +383,7 @@ await test('a customer sees who asks, for which website and what happens next', 
       ['all', 'Bitte nur ein Projekt freigeben'],
       ['empty', 'Es fehlt noch ein Projekt'],
       ['taken', 'Dieses GitHub-Konto ist schon vergeben'],
+      ['failed', 'Die Verbindung mit GitHub ist nicht zustande gekommen'],
     ] as const
     for (const [step, title] of answers) {
       await page.goto('about:blank')
@@ -379,6 +395,9 @@ await test('a customer sees who asks, for which website and what happens next', 
     await shown('', null)
     await page.getByRole('heading', { name: 'Dieser Link gilt nicht mehr' }).waitFor()
     await screens(page, 'share-gone')
+    await page.goto('about:blank')
+    await shown('?github=saved', null)
+    await page.getByRole('heading', { name: 'Auswahl bei GitHub gespeichert' }).waitFor()
 
     // Without an answer there is no cookie, so the link stays for the next try.
     await page.goto('about:blank')

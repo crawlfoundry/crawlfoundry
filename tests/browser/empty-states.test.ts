@@ -64,9 +64,11 @@ await test('empty areas show the shared state with a real first step and no exam
   // Areas without data: the same state, no example rows.
   for (const [path, title] of [
     [ws + '/rankings', 'Noch kein Keyword wird beobachtet'],
-    [ws + '/content', 'Noch keine Seiten geprüft'],
-    [ws + '/ai/prompts', 'Noch keine Prompts'],
-    [ws + '/knowledge', 'Noch kein Wissen hinterlegt'],
+    [ws + '/content', 'Welche Seiten lohnen sich?'],
+    [ws + '/content/planning', 'Welche Seiten fehlen dir?'],
+    [ws + '/ai/prompts', 'Nennen dich ChatGPT und Google?'],
+    [ws + '/knowledge', 'Was macht dein Unternehmen aus?'],
+    [ws + '/knowledge/notes', 'Noch keine Notizen'],
     [ws + '/domain', undefined],
   ] as const) {
     await open(path)

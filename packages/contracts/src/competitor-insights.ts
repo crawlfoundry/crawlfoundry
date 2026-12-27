@@ -126,6 +126,8 @@ export type KeywordGapQuery = z.input<typeof KeywordGapQuery>
 const GapRow = z.strictObject({
   phrase: z.string().min(1).max(200),
   volume: count.nullable(),
+  // The day of the purchased list the volume came from.
+  volumeDay: Day.optional(),
   difficulty: z.number().min(0).max(100).nullable(),
   intent: Intent.nullable(),
   // Estimated visits the competitors get together. Null: their lists name none.
@@ -150,6 +152,7 @@ export const KeywordGaps = z.strictObject({
 export const missingGap = (row: KeywordGapRow): GapRow => ({
   phrase: row.phrase,
   volume: row.volume,
+  ...(row.volumeDay && { volumeDay: row.volumeDay }),
   difficulty: row.stats?.difficulty ?? null,
   intent: row.stats?.intent ?? null,
   traffic: row.traffic,

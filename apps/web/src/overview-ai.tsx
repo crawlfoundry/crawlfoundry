@@ -111,7 +111,7 @@ export function OverviewAi({ head }: { head: (period: boolean) => ReactNode }) {
         />
       )}
       {popup?.kind === 'install' && <InstallScript initial={popup.state} close={close} />}
-      {popup?.kind === 'question' && <AddPrompt tracked close={close} />}
+      {popup?.kind === 'question' && <AddPrompt close={close} />}
     </div>
   )
 }

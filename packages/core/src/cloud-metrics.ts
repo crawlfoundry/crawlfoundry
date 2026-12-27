@@ -134,10 +134,16 @@ export function checkedCloudTerms(card: unknown, supplier: unknown, origin: stri
 }
 
 // The dedicated worker opens the account and derives each customer's grant.
-export function cloudMarketAccount(raw: unknown, origin: string, epoch: string, db: Database) {
+export function cloudMarketAccount(
+  raw: unknown,
+  origin: string,
+  epoch: string,
+  db: Database,
+  providerKey?: Buffer,
+) {
   const { rates, account } = cloudSupplier(raw, origin, epoch)
   if (!cloudBinding(rates, db)) throw new Error('Expected a Cloud installation')
-  return providerHub(db, undefined, {
+  return providerHub(db, providerKey && { providerKey }, {
     hosted: { scope: rateScope(rates), supplier: cloudMarket(rates, account) },
   })
 }

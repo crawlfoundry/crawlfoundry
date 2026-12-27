@@ -29,8 +29,7 @@ await test('a finding of an audit becomes a task somebody can read and work on',
   })
   await gardenAudit(t)
   const known = pages['/balkon']!
-  pages['/balkon'] = known.replace(/<title>.*?<\/title>/, '')
-  await gardenAudit(t).finally(() => (pages['/balkon'] = known))
+  await gardenAudit(t, { ...pages, '/balkon': known.replace(/<title>.*?<\/title>/, '') })
   await using server = await agentServer(t)
   const program = await server.connect('mcp')
   const call = (tool: string, args: object = {}) => server.call(program, tool, { site, ...args })

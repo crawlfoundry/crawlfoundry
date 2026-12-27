@@ -14,6 +14,7 @@ export const keywordDataMessages = {
   kdoFigures: ['Kennzahlen', 'Metrics'],
   kdoGaps: ['Fehlende Werte ergänzen', 'Fill missing values'],
   kdoGapsDone: ['Fehlende Werte ergänzt', 'Missing values filled'],
+  kdoMarkup: ['Zuzüglich {percent, number} % Aufschlag.', 'Plus a {percent, number}% markup.'],
   kdoUnits: [
     'Höchstens {units, number} Punkte zu {price} je 1.000.',
     'At most {units, number} credits at {price} per 1,000.',

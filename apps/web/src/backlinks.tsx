@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Button,
   DataTable,
@@ -23,7 +23,6 @@ import {
 import { Market } from '@crawlfoundry/contracts/keywords'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import type { Settings } from '@crawlfoundry/contracts/settings'
-import { searchTarget } from './target-search.ts'
 import { usePage, useSessionPage } from './context.ts'
 import { MarketFields } from './keyword-dialogs.tsx'
 import { regionParams } from './keyword-region.ts'
@@ -51,9 +50,10 @@ import { BacklinkReport, ChangedLinks } from './backlinks-report.tsx'
 import { auditSource, linkAudit } from './backlinks-audit.ts'
 import { useObservedPages } from './content-source.tsx'
 import { useLatestBacklinks } from './backlinks-source.ts'
-import { BacklinksSearchGap } from './backlinks-search-gap.tsx'
-import { BacklinkSituation } from './backlinks-situation.tsx'
-import { BacklinkEntry } from './backlinks-entry.tsx'
+import { AutomationToolView } from './automation-tool.tsx'
+import { BacklinkArea } from './backlinks-area.tsx'
+import { AreaHead, OtherDomain } from './backlinks-head.tsx'
+import { backlinkSearch, useBacklinkTarget } from './backlinks-state.ts'
 
 const scopeLabels = {
   domain: 'blDomainScope',
@@ -777,40 +777,53 @@ function ImportedLinks() {
   )
 }
 
-// The own website always opens the entry (E1) with its situation below. Another domain,
-// one folder or page, an earlier day or a full list opens the situation (B2) with a way back. Saved imports,
-// the website's own link list and pages without links keep their addresses.
+// The area answers for every domain. Saved imports and the website's own link list keep their
+// addresses, and the former page of own pages without links leads to the chances.
 export function Backlinks() {
-  const { search, site } = usePage()
-  const legacy =
-    search.ansicht === 'seiten' ||
+  const { search, go } = usePage()
+  const moved = search.ansicht === 'seiten'
+  useEffect(() => {
+    if (moved)
+      go(
+        '/backlinks',
+        backlinkSearch(search, { blView: 'chances', blWin: 'pages', blAt: undefined }),
+        true,
+      )
+  }, [moved])
+  if (moved) return null
+  if (search.ansicht === 'automation') return <Schedule />
+  const stored =
     search.ansicht === 'links' ||
     search.ansicht === 'bestand' ||
     search.term !== undefined ||
     search.linkDoc !== undefined ||
     search.entry !== undefined ||
     search.url !== undefined
-  if (legacy) return <Inventories />
-  const own =
-    !search.blDomain || marketDomain(search.blDomain.trim().toLowerCase()) === marketDomain(site.domain)
-  return !own || search.blTable || search.blAt || searchTarget(search) ? (
-    <BacklinkSituation />
-  ) : (
-    <BacklinkEntry />
+  return stored ? <Inventories /> : <BacklinkArea />
+}
+
+// The schedule of the regular check, its runs and its alert (backlink_schedules.sql).
+function Schedule() {
+  const target = useBacklinkTarget()
+  const [looking, look] = useState(false)
+  return (
+    <div className="stack ln-area">
+      <AreaHead target={target} shown={null} looking={() => look(true)} />
+      <AutomationToolView tool="links" />
+      {looking && <OtherDomain close={() => look(false)} />}
+    </div>
   )
 }
 
 function Inventories() {
   const { site, t, search, openSite } = usePage()
   const view =
-    search.ansicht === 'seiten'
-      ? 'searchGap'
-      : search.ansicht === 'links' || search.term !== undefined || search.linkDoc !== undefined
-        ? 'market'
-        : 'website'
+    search.ansicht === 'links' || search.term !== undefined || search.linkDoc !== undefined
+      ? 'market'
+      : 'website'
   return (
     <div className="stack">
-      <PageHeader<'website' | 'market' | 'searchGap'>
+      <PageHeader<'website' | 'market'>
         title={t('blTitle')}
         tabs={{
           label: t('blInventories'),
@@ -818,24 +831,17 @@ function Inventories() {
           items: [
             { id: 'website', label: t('blSiteLinks') },
             { id: 'market', label: t('blMarketLinks') },
-            { id: 'searchGap', label: t('blSearchGap') },
           ],
           change: (id) => {
             if (id !== view)
               openSite(site, '/backlinks', {
                 ...linkContext(search),
-                ansicht: id === 'market' ? 'links' : id === 'searchGap' ? 'seiten' : 'bestand',
+                ansicht: id === 'market' ? 'links' : 'bestand',
               })
           },
         }}
       />
-      {view === 'searchGap' ? (
-        <BacklinksSearchGap />
-      ) : view === 'market' ? (
-        <ImportedLinks />
-      ) : (
-        <WebsiteLinks />
-      )}
+      {view === 'market' ? <ImportedLinks /> : <WebsiteLinks />}
     </div>
   )
 }

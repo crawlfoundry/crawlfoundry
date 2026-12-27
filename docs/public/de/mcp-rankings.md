@@ -29,6 +29,8 @@ Fehlen Klicks, nennt die Antwort den Grund. Die Search Console ist nicht verbund
 
 Wo ein einzelnes Keyword gemeint ist, genügt sein Text statt der Kennung. Passt der Text auf mehrere Keywords, etwa für Mobil und Desktop, nennt der Fehler jedes mit seiner Kennung.
 
+Neben einem Suchvolumen steht `volumeMeasured`, neben einem Klickpreis `cpcMeasured`. `by` nennt, wer gemessen hat: `dataforseo`, `seranking`, `entered` für eingetragene oder importierte Werte oder `research` für Werte aus einer Keyword-Recherche, die keinen Anbieter speichert. `at` ist der Zeitpunkt. Ist die Herkunft nicht bekannt, fehlen beide. In `table` fragst du es mit `fields` ab.
+
 Veränderungen vergleichen mit dem Stand zu Beginn des Zeitraums. Ein erst später gemessenes Keyword zählt als neu. Bei `7d` oder mit `baseline=previous` vergleichen sie mit der vorletzten Messung. Beginnen die Messungen erst im Zeitraum, macht `movers` das ebenso. `movers` und die Tabelle nennen den benutzten Vergleich. Der Satz von `summary` zählt Gewinner und Verlierer mit `sinceStart`. `sinceLast` zählt sie gegen die vorletzte Messung und nennt deren Tag.
 
 Alle diese Ansichten zählen nur beobachtete Keywords. Eine einzelne Messung eines anderen Keywords ändert keine der Kennzahlen. `filter` mit `tracked: false` liest die übrigen.

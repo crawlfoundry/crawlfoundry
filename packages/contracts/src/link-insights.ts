@@ -82,6 +82,13 @@ export const LinkChangeQuery = z
     ...Paging,
   })
   .refine(inOrder, { path: ['from'] })
+export const LostTaskQuery = z
+  .strictObject({
+    domains: z.array(WebsiteDomain).min(1).max(20),
+    from: Day.optional(),
+    to: Day.optional(),
+  })
+  .refine(inOrder, { path: ['from'] })
 export type LinkChangeQuery = z.input<typeof LinkChangeQuery>
 const Stand = z.strictObject({ day: Day, rows: count, whole: z.boolean() })
 export const LinkChanges = z.strictObject({

@@ -316,6 +316,13 @@ await test('rankings data depth', async (suite) => {
     // Rival 1 is first in every list: behind three times, alone once.
     assert.deepEqual(grid.relations, { ahead: 0, behind: 3, onlyThem: 1, onlyUs: 0 })
     assert.equal(row?.volume, 1000)
+    const typed = { source: 'manual', observedAt: at(today - 30) }
+    assert.deepEqual(row?.volumeSource, typed)
+    // Nobody knows a volume, so nobody measured one.
+    assert.deepEqual(
+      grid.rows.filter((r) => r.volume === null).map((r) => 'volumeSource' in r),
+      [false, false, false],
+    )
     assert.equal(row?.relation, 'behind')
     const alone = await service.competitorHeatmap(owner, a, { ...base, relation: 'onlyThem' })
     assert.deepEqual([alone.total, alone.rows.map((r) => r.id)], [1, [baum]])
@@ -384,6 +391,7 @@ await test('rankings data depth', async (suite) => {
       [rosen],
     )
     assert.equal(changed.items[0]?.volume, 1000)
+    assert.deepEqual(changed.items[0]?.volumeSource, { source: 'manual', observedAt: at(today - 30) })
     assert.deepEqual(changed.items[0]?.added, ['ai_overview', 'featured_snippet'])
     assert.deepEqual(changed.items[0]?.removed, [])
     assert.deepEqual(changed.items[0]?.changes, [
@@ -551,6 +559,18 @@ await test('rankings data depth', async (suite) => {
         [
           [rosen, 1000, { minor: 250, currency: 'USD' }],
           [hecke, 700, null],
+        ],
+      )
+      // Every figure names its own source, also where the volume and the click price differ.
+      const [first, second] = [
+        { source: 'manual', observedAt: at(today - 30) },
+        { source: 'research', observedAt: at(today - 2) },
+      ]
+      assert.deepEqual(
+        table.items.map(({ volumeSource, cpcSource }) => [volumeSource, cpcSource]),
+        [
+          [first, second],
+          [second, undefined],
         ],
       )
       assert.deepEqual((await service.table(owner, a, query)).items, table.items)

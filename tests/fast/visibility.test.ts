@@ -1,17 +1,10 @@
-import { modelTrends } from '../../apps/web/src/visibility-tracking-data.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { Question, type Observation } from '@crawlfoundry/contracts/visibility'
 import { answerDifferences } from '@crawlfoundry/contracts/visibility-export'
-import {
-  byAssistant,
-  campaignKey,
-  dailyMentions,
-  promptResults,
-  summary,
-} from '../../apps/web/src/visibility-data.ts'
+import { byAssistant, campaignKey, promptResults, summary } from '../../apps/web/src/visibility-data.ts'
 
 const prompt = DocumentId.parse(randomUUID())
 const second = DocumentId.parse(randomUUID())
@@ -77,15 +70,7 @@ await test('a weekly change requires complete, comparable weeks and uses the lat
   assert.equal(byAssistant([response(), first])[0]?.week, -1)
 })
 
-await test('calendar gaps stay empty and zero is measured', () => {
-  const row = (day: string, mentioned: number) => ({ day, answers: 2, mentioned, cited: 0 })
-  const days = [row('2026-12-12', 0), row('2026-12-14', 1)]
-  assert.deepEqual(dailyMentions(days), [
-    { date: '2026-12-12', value: 0 },
-    { date: '2026-12-13', value: null },
-    { date: '2026-12-14', value: 1 },
-  ])
-  assert.equal(dailyMentions([row('2026-10-25', 1), ...days]).length, 28)
+await test('no answer is unknown and an answer without links is zero', () => {
   assert.equal(promptResults(question, []).sources, null)
   assert.equal(promptResults(question, [response()]).sources, 0)
 })
@@ -126,32 +111,4 @@ await test('tracking compares only matching pairs and excludes newer or equal ba
   assert.deepEqual(answerDifferences([old], [row]), [])
   assert.deepEqual(answerDifferences([row], [row]), [])
   assert.equal(answerDifferences([response()], [old])[0]?.mention, -1)
-})
-
-await test('model lines keep gaps unknown and end with the chosen day', () => {
-  const point = (day: string, answers: number, mentioned: number) => ({
-    day,
-    answers,
-    mentioned,
-    cited: 0,
-  })
-  const results = {
-    days: ['2026-12-14', '2026-12-13'],
-    day: null,
-    trends: [
-      { model: 'Alpha', points: [point('2026-12-13', 1, 0), point('2026-12-14', 2, 1)] },
-      { model: 'Beta', points: [point('2026-12-13', 1, 1)] },
-    ],
-  }
-  const values = (metric: 'mentioned' | 'cited', day: string | null = null) =>
-    modelTrends({ ...results, day }, metric).map((s) => [s.label, s.points.map((p) => p.value)])
-  assert.deepEqual(values('mentioned'), [
-    ['Alpha', [0, 50]],
-    ['Beta', [100, null]],
-  ])
-  assert.deepEqual(values('cited'), [
-    ['Alpha', [0, 0]],
-    ['Beta', [0, null]],
-  ])
-  assert.deepEqual(values('mentioned', '2026-12-13')[0], ['Alpha', [0]])
 })

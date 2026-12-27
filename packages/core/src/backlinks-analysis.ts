@@ -57,8 +57,20 @@ type Saved<T extends LinkReportType> = {
 type Excerpt = { parts: number; rows: number }
 type Observations = {
   reports: { [T in LinkReportType]: Saved<T>[] }
-  // gone: the list names them itself as links that no longer stand.
-  links: (MarketLinks & { date: string; excerpt?: Excerpt; gone: MarketLinks['links'] })[]
+  links: LinkList[]
+  // Lists of nothing but lost links.
+  lost: LinkList[]
+  // The strongest link per domain or the links of one referring domain. They name links and say
+  // nothing about others, so only singleLinks reads them.
+  selected: LinkList[]
+}
+type LinkList = MarketLinks & {
+  date: string
+  // The saved links of the whole list.
+  held: number
+  excerpt?: Excerpt
+  // The list names them itself as links that no longer stand.
+  gone: MarketLinks['links']
 }
 
 export function sort(
@@ -74,7 +86,9 @@ export function sort(
     linkDays: [],
     linkChanges: [],
   }
-  const links: Observations['links'] = []
+  const links: LinkList[] = []
+  const lost: LinkList[] = []
+  const selected: LinkList[] = []
   for (const pages of group(
     rows,
     (row) => row.workspace_id + row.list + row.kind + typeOf(row.body),
@@ -86,17 +100,20 @@ export function sort(
         const parsed = MarketLinks.safeParse(page.body)
         return parsed.success && parsed.data.domain === domain ? [parsed.data] : []
       })
+      const [first] = read
+      if (!first) continue
       const rows = once(
         read.flatMap((page) => page.links),
-        (link) => link.from + '\n' + link.to,
+        linkKey,
       )
-      if (read[0])
-        links.push({
-          ...read[0],
-          ...sizeOf(row, read),
-          links: rows.filter((link) => !link.lost),
-          gone: rows.filter((link) => link.lost),
-        })
+      const lists = first.linkScope ? selected : lostOnly(row, first) ? lost : links
+      lists.push({
+        ...first,
+        ...sizeOf(row, read),
+        held: row.stored,
+        links: rows.filter((link) => !link.lost),
+        gone: rows.filter((link) => link.lost),
+      })
       continue
     }
     const read = pages.flatMap((page) => {
@@ -107,7 +124,66 @@ export function sort(
     const report = joined(read.map((page) => page.report))
     ;(reports[report.type] as Saved<LinkReportType>[]).push({ ...sizeOf(row, read), report })
   }
-  return { reports, links }
+  return { reports, links, lost, selected }
+}
+
+export const linkKey = ({ from, to }: { from: string; to: string }) => from + '\n' + to
+// As data.domain_module names a saved list. A thinned one keeps what the whole list was.
+const lostOnly = ({ thinned }: LinkRow, list: MarketLinks & { delivery?: unknown }) =>
+  !!list.lostOnly ||
+  (!thinned &&
+    list.delivery !== 'purchase' &&
+    list.links.length > 0 &&
+    list.links.every((link) => !!link.lost))
+
+// Every single link the saved lists name up to a day, each once. The newest list that names it
+// says whether it still stands. That a list does not name it proves a loss only between two whole
+// lists of the domain.
+export function singleLinks({ links, lost, selected }: Observations, at: string) {
+  const current = newest(links, at)
+  const previous = current && before(links, current.date)
+  const whole = (list?: LinkList) => !!list && !list.partial
+  const gone = newest(lost, at)
+  const lists = [
+    ...(current ? [current] : []),
+    // A whole list that is as new already holds every link of a selection that still stands.
+    ...selected.filter(({ date }) => date <= at && !(whole(current) && current && current.date >= date)),
+    ...(gone ? [gone] : []),
+  ].toSorted((a, b) => b.date.localeCompare(a.date))
+  const found = new Map<string, { link: MarketLinks['links'][number]; lost: boolean }>()
+  const add = (rows: MarketLinks['links'], isLost: boolean) => {
+    for (const link of rows)
+      if (!found.has(linkKey(link))) found.set(linkKey(link), { link, lost: isLost })
+  }
+  for (const list of lists) {
+    add(list.links, false)
+    add(list.gone, true)
+  }
+  if (previous && whole(previous) && whole(current)) add(previous.links, true)
+  return {
+    current,
+    date: current?.date ?? lists[0]?.date ?? null,
+    // The newest list that names a standing link.
+    day: lists.find((list) => list.links.length)?.date ?? null,
+    links: [...found.values()],
+  }
+}
+
+export type Beside = Pick<Observations, 'lost' | 'selected'>
+// What the lost links and the selections name beside a long list of that day, each link once. A
+// newer list knows better than the long one whether a link stands.
+export function besides({ lost, selected }: Beside, at: string, day: string) {
+  const gone = newest(lost, at)
+  const lists = [...selected.filter(({ date }) => date <= at), ...(gone ? [gone] : [])].toSorted(
+    (a, b) => b.date.localeCompare(a.date),
+  )
+  const found = new Map<string, { link: MarketLinks['links'][number]; lost: boolean; newer: boolean }>()
+  for (const { links, gone, date } of lists)
+    for (const [rows, isLost] of [[links, false] as const, [gone, true] as const])
+      for (const link of rows)
+        if (!found.has(linkKey(link)))
+          found.set(linkKey(link), { link, lost: isLost, newer: date > day })
+  return found
 }
 
 type LinkRow = Awaited<ReturnType<typeof backlinks.linkDocuments>>[number]
@@ -116,6 +192,7 @@ const typeOf = (body: unknown) =>
 // A list of one page says itself how complete it is. A longer one is whole only when every
 // saved page was read and nothing is missing.
 function sizeOf(row: LinkRow, read: { partial: boolean; total?: number | undefined }[]) {
+  if (row.thinned) return { date: row.day, total: row.total ?? undefined, partial: !row.whole }
   const total = row.total ?? undefined
   const all = read.length === row.parts
   return {
@@ -336,6 +413,7 @@ function totalsOf(saved: Saved<'linkTotals'> | undefined) {
     links: row.links,
     authority: authorityOf(row.rank),
     nofollow: row.nofollow ?? null,
+    nofollowDomains: row.nofollowDomains ?? null,
     broken: row.broken ?? null,
     brokenPages: row.brokenPages ?? null,
     spam: row.spam ?? null,
@@ -466,9 +544,24 @@ function monthly(data: Observations, window: Read['window']) {
   }
 }
 
-// The twelve months up to the day read, offered beside a daily course.
-function twelveMonths({ data, at }: Read) {
-  return monthly(data, windowEnding(Date.parse(at) - dayMs, 365))
+// End on the last completed calendar month, including when a daily series is absent.
+function historyCourse({ data, at }: Read) {
+  const end = Date.parse(at.slice(0, 7) + '-01') - dayMs
+  const course = monthly(data, windowEnding(end, 731))
+  return course && { ...course, points: course.points.slice(-24), previous: course.previous.slice(-24) }
+}
+
+// The last 24 months of one domain as its newest history has them, for the comparison.
+export function monthLine({ reports }: Observations, at: string) {
+  const history = reports.linkHistory[0]
+  const rows = history?.report.rows.filter((row) => row.date <= at).slice(-24) ?? []
+  return {
+    date: history?.date ?? null,
+    points: rows.map((row) => ({
+      ...{ date: row.date, domains: row.domains ?? null, links: row.links },
+      authority: authorityOf(row.rank),
+    })),
+  }
 }
 
 type Totals = NonNullable<ReturnType<typeof totalsOf>>
@@ -742,6 +835,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
           links: first.links,
           authority: first.authority,
           nofollow: null,
+          nofollowDomains: null,
           broken: null,
           brokenPages: null,
           spam: null,
@@ -813,7 +907,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
       since: changesSince,
     },
     course: shape,
-    months: shape?.unit === 'day' ? twelveMonths(read) : null,
+    months: historyCourse(read),
     score: score && { ...score, change: scoreChange(read, facts, earlierTotals) },
     map: domains.rows
       .toSorted(

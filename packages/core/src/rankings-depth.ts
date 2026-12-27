@@ -31,6 +31,15 @@ async function depths(tx: Tx, s: Scope, q: rankings.RowsInput, rows: { id: strin
   const points = ids.length ? await rankingDepth.scatter(tx, s, { ...q, filter: { ids } }) : []
   return new Map(points.map(({ id, depth }) => [id, depth]))
 }
+// The source of each volume in a list, read once for all of its rows.
+export async function volumesFrom(tx: Tx, s: Scope, rows: { id: string }[]) {
+  const ids = rows.map(({ id }) => id)
+  const { volumeSources } = await rankings.marketMetrics(tx, s, ids)
+  return ({ id, volume }: { id: string; volume: number | null }) => {
+    const volumeSource = volume === null ? undefined : volumeSources.get(id)
+    return volumeSource && { volumeSource }
+  }
+}
 
 // Data depth of the rankings read model (docs/rankings-read.md, "Data depth").
 
@@ -419,6 +428,7 @@ export function depthQueries(query: Query) {
       const q = CompetitorHeatmapQuery.parse(input)
       return query(actor, id, CompetitorHeatmap, async (tx, s) => {
         const data = await rankingDepth.competitorGrid(tx, s, q)
+        const from = await volumesFrom(tx, s, data.rows)
         return {
           workspaceId: s.site,
           period: q.period,
@@ -436,6 +446,7 @@ export function depthQueries(query: Query) {
             id: KeywordId.parse(r.id),
             phrase: r.phrase,
             volume: r.volume,
+            ...from(r),
             relation: r.relation,
             gap: r.gap,
             own: r.measured ? heatCell(r.pos, r.depth) : null,
@@ -471,6 +482,7 @@ export function depthQueries(query: Query) {
         const bit = q.type === undefined ? undefined : SerpType.options.indexOf(q.type)
         const data = await rankingDepth.serpKeywords(tx, s, { ...q, bit })
         const measured = await depths(tx, s, q, data.rows)
+        const from = await volumesFrom(tx, s, data.rows)
         const changes = new Map<string, { day: string; type: SerpType; change: 'added' | 'removed' }[]>()
         const span = new Map<string, { start: bigint; end: bigint }>()
         for (const [keyword, day, now, before] of data.changes) {
@@ -508,6 +520,7 @@ export function depthQueries(query: Query) {
             measuredAt: r.measuredAt,
             types: serpTypes(r.serp),
             volume: r.volume,
+            ...from(r),
             ...delta(r.id),
             owners: r.owners
               .filter((o) => o.shows)

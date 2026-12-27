@@ -1,58 +1,51 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Field, Icon, PageHeader, Panel } from '@crawlfoundry/ui'
+import { Button, Field, Icon, Panel } from '@crawlfoundry/ui'
 import { explorationAnswers } from '@crawlfoundry/contracts/ai-exploration'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
 import type { Exploration, VisibilityState } from '@crawlfoundry/contracts/visibility'
 import { RequestError, workspaceApi } from './api.ts'
+import type { Draft } from './checks-data.ts'
 import { displayDate, usePage } from './context.ts'
 import { Pages } from './documents.tsx'
 import { DomainCheck, type FillQuestion } from './domain-check.tsx'
-import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
-import { available, language, loadLanguage } from './language.ts'
+import type { WebsiteChoice } from './domain-check-form.tsx'
+import { ResultPanel, useCommand } from './feature-state.tsx'
 import { euro } from './order-money.tsx'
 import { PromptResult } from './prompt-result.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { AddPrompt } from './visibility-editor.tsx'
+import { useQuestionIdeas } from './visibility-ideas.ts'
 import { directPayer } from './visibility-payer.ts'
+import { refusalHints } from './visibility-run-hint.ts'
 
-const library = { order: 'volume', desc: true, page: 1 } as const
+const refusals = {
+  ...refusalHints,
+  limit: 'vsGapBusy',
+  request: 'vsGapRequest',
+  searchFailure: undefined,
+} as const
+
 // The strongest saved keywords of the website as ready questions.
 function QuestionIdeas({ choose }: { choose: FillQuestion }) {
-  const { t, client, site } = usePage()
-  const saved = useSiteQuery(
-    ['library', library],
-    async (signal) => {
-      const report = await client.library(library, signal)
-      if (report.workspaceId !== site.workspaceId) throw new RequestError('proxy')
-      // Without its file an idea is phrased in a language that is here.
-      await Promise.allSettled(report.items.slice(0, 3).map((row) => loadLanguage(row.language)))
-      return report
-    },
-    Boolean(site.modules?.includes('keywords')),
-  )
-  const rows = saved.data?.items.slice(0, 3) ?? []
-  if (!rows.length) return null
+  const { t } = usePage()
+  const ideas = useQuestionIdeas(3)
+  if (!ideas.length) return null
   return (
     <Panel title={t('visWebsiteIdeas')}>
       <div className="feature-list">
-        {rows.map(({ id, phrase, market, language: spoken }) => {
-          const question = phrase.endsWith('?')
-            ? phrase
-            : language(available(spoken))('visExampleFrom', { topic: phrase })
-          return (
-            <Button
-              key={id}
-              variant="row"
-              onClick={() => choose({ question, brand: null, market, language: spoken })}
-            >
-              <span>
-                <bdi>{question}</bdi>
-              </span>
-              <Icon name="next" />
-            </Button>
-          )
-        })}
+        {ideas.map(({ id, question, market, language }) => (
+          <Button
+            key={id}
+            variant="row"
+            onClick={() => choose({ question, brand: null, market, language })}
+          >
+            <span>
+              <bdi>{question}</bdi>
+            </span>
+            <Icon name="next" />
+          </Button>
+        ))}
       </div>
     </Panel>
   )
@@ -71,7 +64,7 @@ function AskInTracking({ place }: { place: Pick<Prompt, 'market' | 'language'> }
           {t('visAdd')}
         </Button>
       </div>
-      {adding && <AddPrompt text="" preset={place} close={() => setAdding(false)} />}
+      {adding && <AddPrompt preset={place} close={() => setAdding(false)} />}
     </Panel>
   )
 }
@@ -211,9 +204,7 @@ function EarlierQuestion({
             {savedPromptId && (
               <Button
                 variant="link"
-                onClick={() =>
-                  openSite(site, '/ki/prompts', { entry: savedPromptId, origin: 'research' })
-                }
+                onClick={() => openSite(site, '/ki/prompts', { entry: savedPromptId })}
               >
                 {t('tpOpenTracked')}
               </Button>
@@ -251,6 +242,7 @@ function EarlierQuestion({
       {command.problem}
       <PromptResult
         answers={explorationAnswers(shown)}
+        failures={shown.results.map(({ refusal }) => refusal && refusals[refusal])}
         brand={shown.brand}
         domain={site.domain}
         {...(savedPromptId ? { track: 'done' as const } : trackable && !busy && { track })}
@@ -259,40 +251,37 @@ function EarlierQuestion({
   )
 }
 
-// The shared explorer with the opened website and its market already filled in.
-export function PromptExplorer() {
-  const { t, site } = usePage()
+// The questions of one website: its name and market are filled in, ideas come from its own
+// keywords and what was asked for it stands below.
+export function SitePrompts({ begin, websites }: { begin: Partial<Draft>; websites: WebsiteChoice }) {
+  const { site } = usePage()
   const options = useSiteOptions()
   const [earlier, setEarlier] = useState<Exploration | null>(null)
   const row = earlier?.workspaceId === site.workspaceId ? earlier : null
-  return (
-    <div className="stack">
-      <PageHeader title={t('aiExplorer')} />
-      {row ? (
-        <EarlierQuestion
-          key={row.id}
-          row={row}
-          canBuy={options.data?.canBuy ?? false}
-          close={() => setEarlier(null)}
-        />
-      ) : (
-        <ResultPanel query={options}>
-          {(settings) => (
-            <DomainCheck
-              key={site.workspaceId}
-              kind="prompt"
-              tied
-              place={settings}
-              below={(fill) => (
-                <>
-                  {fill ? <QuestionIdeas choose={fill} /> : <AskInTracking place={settings} />}
-                  <EarlierQuestions open={setEarlier} />
-                </>
-              )}
-            />
+  return row ? (
+    <EarlierQuestion
+      key={row.id}
+      row={row}
+      canBuy={options.data?.canBuy ?? false}
+      close={() => setEarlier(null)}
+    />
+  ) : (
+    <ResultPanel query={options}>
+      {(settings) => (
+        <DomainCheck
+          kind="prompt"
+          tied
+          begin={begin}
+          websites={websites}
+          place={settings}
+          below={(fill) => (
+            <>
+              {fill ? <QuestionIdeas choose={fill} /> : <AskInTracking place={settings} />}
+              <EarlierQuestions open={setEarlier} />
+            </>
           )}
-        </ResultPanel>
+        />
       )}
-    </div>
+    </ResultPanel>
   )
 }

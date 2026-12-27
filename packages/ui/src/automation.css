@@ -90,56 +90,76 @@
   font-size: 11px;
 }
 
-/* Schedule dialog (final-2.png): schedule and scope left, notifications right, cost below */
-dialog:has(.auto-modal-shell) {
-  width: min(1080px, calc(100vw - 28px));
-}
-dialog:has(.auto-modal-shell) > .dialog-content {
-  padding: 0;
-}
-.auto-modal-shell > .notice {
-  margin: 14px 20px 0;
-}
-.auto-modal-grid {
+/* The schedule window in steps: two columns of fields, one on a phone. Every row keeps its
+   place, whatever is chosen, so nothing moves and no step scrolls. */
+.auto-fields,
+.auto-toggles {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  border-bottom: 1px solid var(--line);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 24px;
 }
-.auto-modal-sec {
-  padding: 16px 20px 18px;
+.auto-fields > .is-wide {
+  grid-column: 1 / -1;
+}
+.auto-fields .auto-form-pair.is-time > .select:first-child {
+  flex: 0 0 84px;
+}
+/* Name and rhythm share little room, so neither wastes any at its edges. */
+.auto-form-pair.is-recipients > .select {
+  flex: 0 0 124px;
+
+  & select {
+    padding-inline: 10px 24px;
+  }
+}
+/* The browser leaves a wide gap before its calendar, which would cut off the year. */
+.auto-fields .auto-form-pair input[type='date'] {
+  padding-inline: 8px 6px;
+
+  &::-webkit-calendar-picker-indicator {
+    margin-inline-start: 0;
+    padding: 0;
+  }
+}
+.auto-toggle-row .auto-field-tiny {
+  flex: 0 0 76px;
+}
+.auto-fields .check-control {
+  min-height: var(--control-height);
+}
+.auto-rhythm {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
   min-width: 0;
 }
-.auto-modal-sec + .auto-modal-sec {
-  border-left: 1px solid var(--line);
+.auto-rhythm > .select {
+  flex: 0 1 180px;
 }
-.auto-modal-sec h3,
-.auto-modal-cost h3 {
+.auto-fields .pop-field {
+  width: 100%;
+  font-size: 13px;
+}
+.auto-numbers {
+  font-variant-numeric: tabular-nums;
+}
+.auto-issue,
+.auto-stack-sm small.auto-issue {
+  color: var(--viz-warn-text);
+  font-weight: 500;
+}
+.auto-part {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 2px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin: 8px 0 0;
   font-size: 13.5px;
   font-weight: 600;
 }
-.auto-modal-sec h3 svg,
-.auto-modal-cost h3 svg {
-  width: 15px;
-  height: 15px;
-  color: var(--sub);
-}
-.auto-modal-sec h3 small,
-.auto-modal-cost h3 small {
-  margin-left: auto;
-  font-weight: 450;
+.auto-part small {
   font-size: 12px;
-}
-.auto-modal-sec h3.auto-sec-split {
-  margin: 6px -20px 0;
-  padding: 14px 20px 0;
-  border-top: 1px solid var(--line);
 }
 .auto-form-row {
   display: grid;
@@ -167,20 +187,14 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   flex: 1 1 0;
   min-width: 0;
 }
-.auto-form-pair > .auto-field-short,
-.auto-form-pair > .auto-field-tiny {
-  flex: 0 0 auto;
-}
-.auto-form-row .segment,
-.auto-field-block .segment {
+.auto-form-row .segment {
   width: fit-content;
   max-width: 100%;
   flex-wrap: wrap;
 }
 .auto-weekdays {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
 }
 .btn.auto-day-chip {
   min-height: 30px;
@@ -201,28 +215,16 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   font-weight: 600;
 }
 .auto-toggles {
-  display: flex;
-  flex-direction: column;
+  row-gap: 0;
 }
 .auto-toggle-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   min-height: 40px;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
-}
-.auto-toggle-row:last-child {
-  border-bottom: 0;
-}
-.auto-toggles > small {
-  padding-block: 10px;
-  border-bottom: 1px solid var(--line);
-}
-.auto-toggle-row > .auto-form-pair {
-  flex: 0 1 280px;
 }
 .auto-toggle-row .check-control {
   display: inline-flex;
@@ -264,49 +266,9 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
-.auto-field-block {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12.5px;
-}
-.auto-channels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-.btn.auto-chip,
-.auto-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--fg);
-  font-size: 12.5px;
-}
-.btn.auto-chip.is-on {
-  border-color: var(--primary);
-  background: color-mix(in srgb, var(--teal-bg) 70%, var(--surface));
-  font-weight: 600;
-}
-.auto-chip.is-disabled {
-  color: var(--sub);
-  cursor: not-allowed;
-}
-.auto-modal-cost {
-  padding: 16px 20px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
 .auto-cost-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   align-items: stretch;
 }
@@ -330,11 +292,9 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
 }
-.auto-cost-box > div.is-meter,
-.auto-cost-box > div.is-stack {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
+.auto-cost-box > div.is-meter {
+  flex-wrap: wrap;
+  gap: 6px 10px;
 }
 .auto-cost-box > div.is-total {
   margin-top: auto;
@@ -347,8 +307,8 @@ dialog:has(.auto-modal-shell) > .dialog-content {
 .auto-cost-box > div:has(+ .is-total) {
   border-bottom: 0;
 }
-/* Fields share the height of the boxes beside them. */
-.auto-cost-box > div:has(input) {
+/* The rows share the height of the longer box beside them. */
+.auto-cost-box > div:not(.is-total) {
   flex-grow: 1;
 }
 .auto-cost-box dt {
@@ -365,9 +325,24 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
-.auto-cost-box .is-meter dd,
-.auto-cost-box .is-stack dd {
-  text-align: left;
+/* Name and numbers on one line, the bar below. */
+.auto-cost-box .is-meter dd {
+  display: contents;
+}
+.auto-cost-box .is-meter .auto-meter {
+  flex: 1 0 100%;
+  order: 1;
+}
+.auto-cost-box .is-meter small {
+  font-size: 12px;
+  font-weight: 450;
+}
+.auto-cost-box.is-problem {
+  justify-content: center;
+}
+.auto-cost-box.is-problem .panel {
+  border: 0;
+  box-shadow: none;
 }
 .auto-meter {
   display: block;
@@ -385,27 +360,61 @@ dialog:has(.auto-modal-shell) > .dialog-content {
 .auto-meter-planned {
   fill: var(--viz-info);
 }
-.auto-modal-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 12px 20px;
-  border-top: 1px solid var(--line);
-}
-.auto-modal-foot .auto-inline-gap svg {
-  width: 14px;
-  height: 14px;
-}
-@media (max-width: 860px) {
-  .auto-modal-grid,
-  .auto-cost-grid {
-    grid-template-columns: 1fr;
+@media (max-width: 690px) {
+  .auto-fields,
+  .auto-toggles {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
   }
-  .auto-modal-sec + .auto-modal-sec {
-    border-left: 0;
-    border-top: 1px solid var(--line);
+  .auto-toggles {
+    gap: 0;
+  }
+  .auto-fields > .auto-form-row {
+    grid-template-columns: 78px minmax(0, 1fr);
+    gap: 8px;
+    min-height: 30px;
+  }
+  .auto-form-pair.is-recipients > .select {
+    flex-basis: 106px;
+
+    & select {
+      padding-inline: 9px 20px;
+    }
+  }
+  .auto-fields .auto-form-pair input[type='date'] {
+    padding-inline: 5px 3px;
+    letter-spacing: -0.02em;
+  }
+  /* The segments and the days explain themselves and need the whole width. */
+  .auto-fields > .is-rhythm {
+    grid-template-columns: minmax(0, 1fr);
+
+    & > span {
+      display: none;
+    }
+    & .auto-rhythm {
+      display: grid;
+      gap: 6px;
+    }
+    & .segment {
+      display: flex;
+      flex-wrap: nowrap;
+      width: 100%;
+    }
+    & .segment .btn {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding-inline: 4px;
+    }
+    & .btn.auto-day-chip {
+      flex: 1 1 0;
+      min-width: 0;
+      min-height: var(--control-height);
+      padding: 0;
+    }
+  }
+  .auto-cost-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

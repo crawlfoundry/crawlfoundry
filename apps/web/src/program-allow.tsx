@@ -4,8 +4,7 @@ import type { PurchasePayer } from '@crawlfoundry/contracts/agent/budgets'
 import { Button, Icon } from '@crawlfoundry/ui'
 import type { Locale, Translate } from './messages.ts'
 import { ProviderWindow } from './instance-providers.tsx'
-import { longest } from './program-rights.tsx'
-import { Steady } from './program-sentence.tsx'
+import { longest, Steady } from './program-rights.tsx'
 
 type Missing = PurchasePayer['consent']
 // Programs get no bought data here before the administrator has confirmed the contract. Whoever

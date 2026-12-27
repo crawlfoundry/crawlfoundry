@@ -1,0 +1,218 @@
+.card-head {
+  display: grid;
+  gap: 2px;
+}
+.card-head .sub {
+  font-size: 13px;
+  font-weight: 420;
+}
+.service-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--line);
+  border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
+  overflow: hidden;
+}
+.service-tiles > li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 76px;
+  padding: 12px var(--pad);
+  background: var(--surface);
+}
+.service-tiles > li:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.service-tiles .cell-label,
+.service-detail .cell-label {
+  flex: 1;
+  min-width: 0;
+}
+.service-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.service-mark svg {
+  width: 17px;
+  height: 17px;
+}
+.service-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.service-state svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.service-state[data-tone='good'] svg {
+  color: var(--viz-good-text);
+}
+.service-state[data-tone='bad'],
+.service-trouble.btn.link {
+  color: var(--viz-bad-text);
+}
+.service-state:is([data-tone='quiet'], [data-tone='open']) {
+  color: var(--sub);
+}
+.site-services td .cell-label > .btn {
+  justify-self: start;
+}
+/* A state breaks between its words only. */
+.site-services td .service-state {
+  overflow-wrap: normal;
+}
+@media (min-width: 861px) {
+  .site-services .service-split[data-open='false'] :is(th, td):not(:first-child) {
+    padding-inline: 8px;
+  }
+}
+/* Only a phone names the services under the website. */
+.service-brief {
+  display: none;
+}
+.service-trouble.btn.link {
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+}
+.service-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.service-tools .field.search {
+  flex: 1 1 200px;
+  max-width: 280px;
+  margin-inline-start: auto;
+}
+.service-split {
+  display: grid;
+}
+.service-split > div {
+  min-width: 0;
+}
+.service-split[data-open='true'] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+}
+.service-detail {
+  min-width: 0;
+  border-inline-start: 1px solid var(--line);
+}
+.service-detail > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px var(--pad);
+}
+.service-detail > header > div {
+  flex: 1;
+  min-width: 0;
+}
+.service-detail h3 {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.service-detail h3:focus {
+  outline: 0;
+}
+.service-detail > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.service-detail > ul > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  padding: 10px var(--pad);
+  border-top: 1px solid var(--line);
+}
+.service-detail .service-state {
+  font-size: 13px;
+  line-height: 1.45;
+}
+.service-detail > footer {
+  padding: 14px var(--pad);
+  border-top: 1px solid var(--line);
+}
+.service-back.btn {
+  display: none;
+}
+.service-accounts {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.service-accounts > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 12px 0;
+}
+.service-accounts > li + li {
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 860px) {
+  .service-tiles {
+    grid-template-columns: 1fr;
+  }
+  .service-tools .field.search {
+    max-width: none;
+    flex-basis: 100%;
+  }
+  /* A phone shows the website instead of the list. */
+  .service-split[data-open='true'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .service-split[data-open='true'] > div {
+    display: none;
+  }
+  .service-detail {
+    border-inline-start: 0;
+  }
+  .service-detail > header {
+    flex-wrap: wrap;
+  }
+  .service-detail > header > div {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .service-detail > header .icon-only {
+    display: none;
+  }
+  .service-back.btn {
+    display: inline-flex;
+    padding-inline: 0;
+  }
+}
+@media (max-width: 690px) {
+  .service-brief {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin-top: 6px;
+    font-size: 13px;
+  }
+}

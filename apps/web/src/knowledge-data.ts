@@ -1,6 +1,7 @@
 import { DocumentTitle, Note, type Profile, type Stored } from '@crawlfoundry/contracts/documents'
 
 export type Entry = Stored & { body: Profile | Note }
+export type NoteEntry = Stored & { body: Note }
 
 export function noteTags(value: string) {
   const tags = value
@@ -27,7 +28,7 @@ export async function readKnowledgeFile(file: File) {
   }
 }
 
-export function profileTitle(brand: string, previous?: Entry) {
+export function profileTitle(brand: string, previous?: Stored) {
   // Preserve a separately supplied title when changing the brand name.
   return previous?.body.kind === 'profile' && previous.title !== previous.body.brand
     ? previous.title

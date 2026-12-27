@@ -13,7 +13,7 @@ export const overviewAiMessages = {
   ovaAnswers: ['Nennen dich KI-Assistenten?', 'Do AI assistants mention you?'],
   ovaAnswersNote: ['Das misst du mit eigenen Fragen.', 'You measure this with your own questions.'],
   ovaAdd: ['Erste Frage anlegen', 'Add your first question'],
-  ovaTracking: ['KI-Tracking', 'AI tracking'],
+  ovaTracking: ['KI-Sichtbarkeit', 'AI visibility'],
   ovaAtLeast: ['mind.', 'at least'],
   ovaUnitVisits: [
     '{count, plural, one {Besuch} other {Besuche}}',
@@ -115,7 +115,7 @@ export const overviewAiMessages = {
     'This period holds no complete measurement. Single and repeated answers only count in the figures.',
   ],
   ovaNoRun: ['In diesem Zeitraum liegt keine Messung.', 'There is no measurement in this period.'],
-  ovaToTracking: ['Zum KI-Tracking', 'Go to AI tracking'],
+  ovaToTracking: ['Zur KI-Sichtbarkeit', 'Go to AI visibility'],
   ovaWho: ['Wer nennt dich?', 'Who mentions you?'],
   ovaOthers: ['Wen nennen sie noch?', 'Whom else do they mention?'],
   ovaSources: ['Worauf verlinken sie?', 'What do they link to?'],
@@ -127,7 +127,7 @@ export const overviewAiMessages = {
   ovaNameTitle: ['Markenname ergänzen', 'Add the brand name'],
   ovaShare: ['Anteil', 'Share'],
   ovaNobody: ['Noch keine Nennung.', 'No mention yet.'],
-  ovaAllSources: ['Alle Seiten in KI-Zitate', 'All pages in AI citations'],
+  ovaAllSources: ['Alle Quellen', 'All sources'],
   ovaNoModule: [
     'Das Modul „Wettbewerb“ ist ausgeschaltet.',
     'The “Competition” module is switched off.',

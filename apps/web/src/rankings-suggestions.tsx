@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Check, Icon, Loading, Notice } from '@crawlfoundry/ui'
 import type { Market } from '@crawlfoundry/contracts/keywords'
@@ -39,6 +39,49 @@ export function useSuggestions(r: Rankings, markets: Market[] | undefined) {
   }
 }
 
+// Rows of a list in the window. It never scrolls, so a longer list turns its pages.
+export const listRows = 4
+
+export function ListTurn({
+  page,
+  total,
+  go,
+}: {
+  page: number
+  total: number
+  go: (page: number) => void
+}) {
+  const { t, locale } = usePage()
+  const n = (v: number) => v.toLocaleString(locale)
+  if (total <= listRows) return null
+  const from = (page - 1) * listRows
+  return (
+    <div className="rk-add-pages">
+      <span className="sub rk-num">
+        {t('rkRange', { from: n(from + 1), to: n(Math.min(from + listRows, total)), total: n(total) })}
+      </span>
+      <Button
+        variant="ghost"
+        className="icon-only"
+        icon="left"
+        aria-label={t('pagerPrevious')}
+        title={t('pagerPrevious')}
+        disabled={page <= 1}
+        onClick={() => go(page - 1)}
+      />
+      <Button
+        variant="ghost"
+        className="icon-only"
+        icon="right"
+        aria-label={t('pagerNext')}
+        title={t('pagerNext')}
+        disabled={from + listRows >= total}
+        onClick={() => go(page + 1)}
+      />
+    </div>
+  )
+}
+
 export function SuggestionList({
   value,
   chosen,
@@ -52,6 +95,7 @@ export function SuggestionList({
 }) {
   const { t, locale, site } = usePage()
   const { items, asOf } = value
+  const [page, setPage] = useState(1)
   if (value.error)
     return (
       <div className="rk-add-list empty">
@@ -110,7 +154,7 @@ export function SuggestionList({
             <span>{t('rkPositionShort')}</span>
             <span className="rk-num">{t('rkSuggestClicks')}</span>
           </li>
-          {items.map((s) =>
+          {items.slice((page - 1) * listRows, page * listRows).map((s) =>
             s.tracked ? (
               <li key={s.key} className="tracked">
                 <span className="rk-add-done">
@@ -132,6 +176,7 @@ export function SuggestionList({
             ),
           )}
         </ul>
+        <ListTurn page={page} total={items.length} go={setPage} />
       </div>
       {asOf && (
         <span className="sub">

@@ -2,6 +2,8 @@ import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { OrganizationId, Revision, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { DocumentId, Prompt, type Answer } from '@crawlfoundry/contracts/documents'
+import type { VisibilityFailure } from '@crawlfoundry/contracts/orders'
+import { operatorReasons } from '@crawlfoundry/contracts/reasons'
 import {
   Exploration,
   type ExplorationProviderResult,
@@ -44,7 +46,7 @@ export type Outcome =
       receipt?: Record<string, unknown> | null | undefined
     })
   | {
-      issue: 'invalid' | 'unavailable' | 'interrupted' | 'revoked'
+      issue: Exclude<VisibilityFailure, 'unresolved' | 'empty'>
       confirmedUnbilled?: boolean | undefined
       receipt?: Record<string, unknown> | null | undefined
     }
@@ -233,6 +235,15 @@ export async function startBatch(
   const r = await tx.execute(sql`SELECT jobs.start_visibility_batch(
     ${s.site},${request},${JSON.stringify(prompts)}::jsonb,${JSON.stringify(terms)}::jsonb,${maximumCents},${account}) AS status`)
   return z.enum(['ok', 'replay', 'conflict', 'limit', 'balance', 'closed']).parse(r.rows[0]?.status)
+}
+
+// Whether this order was confirmed before: by the same person for the same website, or by another one.
+export async function batchKnown(tx: Tx, s: Scope, request: string) {
+  const r = await tx.execute(sql`SELECT jobs.visibility_batch_known(${s.site},${request}) AS known`)
+  return z
+    .enum(['replay', 'conflict'])
+    .nullable()
+    .parse(r.rows[0]?.known ?? null)
 }
 
 // Current answers to these questions, as far as the caller may read them, and runs that still ask.
@@ -435,4 +446,16 @@ export async function saveExploration(
     ])
     .nullable()
     .parse(r.rows[0]?.res ?? null)
+}
+
+// Refusals of the last day that only the operator can fix. The activity of the organization names them.
+const Refused = z.strictObject({
+  provider: VisibilityProvider,
+  reason: z.enum(operatorReasons('visibility')),
+  day: z.string(),
+  operator: z.string().nullable(),
+})
+export async function notices(tx: Tx) {
+  const found = await tx.execute(sql`SELECT jobs.visibility_notices() AS value`)
+  return Refused.array().parse(found.rows[0]?.value)
 }

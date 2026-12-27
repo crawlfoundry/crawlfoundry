@@ -1,5 +1,8 @@
 import { z } from 'zod'
 import { CheckNumber, CheckScope } from '../domain-checks.ts'
+import { BacklinkPackage, BacklinkPackages } from '../backlinks.ts'
+import { ConfirmMarket } from '../market-orders.ts'
+import { PurchasePreview } from './purchases.ts'
 import { Market } from '../keywords.ts'
 import { WebsiteDomain } from '../settings.ts'
 import { MarketDomain, marketNames } from '../market-domain.ts'
@@ -96,7 +99,49 @@ export const CompetitorsPreview = z.strictObject({
   ...placeInput,
   fresh,
 })
+export const BacklinkPackageQuery = z
+  .strictObject({
+    domain: previewDomain,
+    packages: BacklinkPackages,
+    referrer: previewDomain.optional(),
+    rows: rowsInput('each list'),
+  })
+  .refine((q) => !q.referrer || (q.packages.length === 1 && q.packages[0] === 'links'))
+export type BacklinkPackageQuery = z.infer<typeof BacklinkPackageQuery>
+const Order = ConfirmMarket.omit({ bundle: true, confirmed: true })
+export const BacklinkOffer = PurchasePreview.pick({
+  payer: true,
+  currency: true,
+  items: true,
+  reused: true,
+  running: true,
+  maximumCents: true,
+  supplierUsd: true,
+  availableCents: true,
+  state: true,
+}).extend({
+  budgetCents: z.int().nonnegative().nullable(),
+  expiresAt: z.int().positive().nullable(),
+  orders: z.array(Order).max(listsPerPurchase),
+})
+export const BacklinkConsent = z
+  .strictObject({
+    confirmed: z.literal(true),
+    maximumCents: z.int().positive(),
+    orders: z.array(Order).min(1).max(listsPerPurchase),
+  })
+  .refine(
+    ({ orders, maximumCents }) =>
+      new Set(orders.map((order) => order.id)).size === orders.length &&
+      orders.reduce((sum, order) => sum + order.maximumCents, 0) === maximumCents,
+  )
+export const BacklinkPurchased = z.strictObject({
+  orders: z.array(Id),
+  maximumCents: z.int().positive(),
+})
 export const BacklinksPreview = z.strictObject({
+  referrer: previewDomain.optional().describe('With packages [links], buy only links from this domain.'),
+  packages: BacklinkPackages.optional().describe('Instead of parts. Reuses all current lists.'),
   domain: previewDomain.optional().describe('Any domain. The website itself if left out.'),
   parts: z
     .array(z.enum(soldParts.backlinks.all))
@@ -113,7 +158,16 @@ export const BacklinksPreview = z.strictObject({
 export const MarketDataOrder = z.strictObject({
   market: Market,
   lists: z
-    .array(z.strictObject({ domain: MarketDomain, part: Part, rival: MarketDomain.nullable() }))
+    .array(
+      z.strictObject({
+        domain: MarketDomain,
+        part: Part,
+        rival: MarketDomain.nullable(),
+        package: BacklinkPackage.optional(),
+        lost: z.literal(true).optional(),
+        linkScope: z.union([z.literal('one_per_domain'), MarketDomain]).optional(),
+      }),
+    )
     .min(1)
     .max(listsPerPurchase),
   rows: z.int().min(1).max(1000).nullable(),

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { chromium } from 'playwright'
 import { IndexPageQuery } from '@crawlfoundry/contracts/index-monitor'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, stepsFit, verifyLayout } from './checks.ts'
 import { indexSimulator, type Phase } from './index-simulator.ts'
 
 async function open(phase: Phase, start = '') {
@@ -121,6 +121,20 @@ await test('starting sets up the alert, checks run at once and the export is com
   await page.getByRole('button', { name: 'Hinweis ab 1 Seite' }).waitFor()
   assert.equal(app.schedule()?.toolKind, 'index')
   assert.equal(app.schedule()?.rules[0]?.threshold?.metric, 'index_dropped')
+  // Its window asks for little, so everything stands together without scrolling.
+  const language = (to: string) => page.getByRole('button', { name: new RegExp(` · ${to}$`) }).click()
+  for (const [name, alert, cancel] of [
+    ['zeitplan-index', 'Hinweis ab 1 Seite', 'Abbrechen'],
+    ['zeitplan-index-en', 'Alert from 1 page', 'Cancel'],
+  ] as const) {
+    if (name.endsWith('en')) await language('EN')
+    await page.getByRole('button', { name: alert }).click()
+    await dialog.locator('.auto-numbers', { hasText: /\d/ }).waitFor()
+    assert.equal(await dialog.locator('.source-steps').count(), 0)
+    await stepsFit(page, name)
+    await dialog.getByRole('button', { name: cancel }).click()
+  }
+  await language('DE')
   // An immediate check accepts paths and addresses and answers for each one.
   await page.getByRole('button', { name: 'Sofort prüfen' }).click()
   await dialog.getByRole('textbox').fill('/a\nhttps://gartenwelt.example/b\n/a')

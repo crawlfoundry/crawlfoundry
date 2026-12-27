@@ -86,6 +86,13 @@ export function verifyDistribution(bundle: string) {
   )
     throw new Error('Unexpected release entry')
   externalAgentPackage(join(bundle, 'external-agent'), 'verify')
+  const app = join(bundle, 'images/app')
+  const source = (name: string) => readFileSync(join(import.meta.dirname, '..', name))
+  if (
+    !readFileSync(join(app, 'src/places.br')).equals(source('packages/core/src/places.br')) ||
+    !readFileSync(join(app, 'NOTICE')).includes(source('docs/licenses/geonames.txt'))
+  )
+    throw new Error('Unexpected packaged places')
   if (sourceDigest(join(import.meta.dirname, '../docs/public')) !== sourceDigest(join(bundle, 'docs')))
     throw new Error('Unexpected packaged guides')
 }

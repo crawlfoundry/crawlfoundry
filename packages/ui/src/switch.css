@@ -1,0 +1,53 @@
+.switch {
+  flex: none;
+  width: 40px;
+  height: 24px;
+  padding: 3px;
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--sub) 72%, var(--surface));
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.switch i {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--surface);
+  transition: transform 0.15s;
+}
+.switch[aria-checked='true'] {
+  background: var(--primary);
+}
+.switch[aria-checked='true'] i {
+  background: var(--primary-text);
+  transform: translateX(16px);
+}
+.switch[aria-checked='mixed'] {
+  background: color-mix(in srgb, var(--primary) 45%, var(--strong));
+}
+.switch[aria-checked='mixed'] i {
+  transform: translateX(8px);
+}
+.switch[data-inherited] {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.switch[data-inherited] i {
+  background: var(--primary);
+}
+.switch:focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: 2px;
+}
+.switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch i {
+    transition: none;
+  }
+}

@@ -21,7 +21,7 @@ Ein noch aktuelles Ergebnis öffnet kostenlos: Links und Live-Antworten 7 Tage l
 
 ## Eigene KI-Antworten kostenlos auswerten
 
-Unter dem **Markencheck** steht **Aus deinen KI-Antworten**. Wähle eine Website und eine Marke. Du siehst, wie oft jedes KI-Modell die Marke in den gespeicherten Antworten nennt, und öffnest die Belege. Das kostet nichts und stellt keine neue Frage. Der Bereich erscheint, sobald du die KI-Sichtbarkeit einer Website sehen darfst.
+Unter dem **Markencheck** steht **Aus deinen KI-Antworten**. Wähle eine Website und eine Marke. Du siehst, wie oft jedes KI-Modell die Marke in den gespeicherten Antworten nennt, und öffnest die Belege. Das kostet nichts und stellt keine neue Frage. Unter dem **KI-Checker** zeigen dieselben Antworten, wie oft sie auf die Domain der Website oder auf eine andere verlinken. Beide Bereiche erscheinen, sobald du die KI-Sichtbarkeit einer Website sehen darfst.
 
 ## Ergebnisse wiederfinden und übernehmen
 

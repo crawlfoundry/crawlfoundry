@@ -305,3 +305,129 @@ await test('without an agreement for programs nothing is offered', async () => {
     }
   }
 })
+
+await test('REST and MCP price one copy per selected backlink package and reserve exactly that', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await cloud(resources)
+  const program = await t.server.connect('mcp')
+  const api = await t.server.connect('api')
+  await t.agree(program)
+  const request = { domain: 'pakete.example', packages: ['links', 'overview', 'overview'] }
+  const offer = await t.price(program, 'backlinks', request)
+  const other = await t.price(api, 'backlinks', request)
+  assert.deepEqual(other.items, offer.items)
+  assert.equal(offer.items.length, 10)
+  assert.equal(offer.items.filter((part) => part.item === 'link_figures').length, 1)
+  assert.equal(
+    offer.maximumCents,
+    offer.items.reduce((sum, item) => sum + item.cents, 0),
+  )
+  const bought = await t.confirm(program, offer.previewId)
+  assert.equal(bought.runs.length, 10)
+  assert.equal((await t.wallet())?.reserved, offer.maximumCents)
+  assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+  assert.equal((await t.price(api, 'backlinks', request)).maximumCents, 0)
+})
+
+await test('a package that arrives in part costs what arrived and offers the rest again', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await cloud(resources)
+  const program = await t.server.connect('mcp')
+  await t.agree(program)
+  const wish = { domain: shop, packages: ['links'] }
+  const offer = await t.price(program, 'backlinks', wish)
+  const { runs } = await t.confirm(program, offer.previewId)
+  assert.equal(runs.length, 6)
+  const { rows } = await t.admin.query<{ id: string }>(
+    `SELECT id FROM jobs.market_order WHERE id=ANY($1::uuid[]) AND NOT plan ?| '{report,lost,linkScope}'`,
+    [runs],
+  )
+  assert.equal(rows.length, 1)
+  const { send } = targetSupplier('targetLinks', ['/gartenbank', '/teakholz'])
+  // The supplier takes the request and answers that it has no such data. That costs nothing.
+  const down: typeof send = (request) => {
+    if (request.url.endsWith('/user_data')) return send(request)
+    const path = new URL(request.url).pathname.slice(1).split('/')
+    const [asked] = JSON.parse(request.body ?? '[]') as [object]
+    const data = { api: 'backlinks', function: path[2], ...asked }
+    const task = { id: randomUUID(), cost: 0, status_code: 40501, path, data, result: null }
+    const reply = { status_code: 20000, cost: 0, tasks_count: 1, tasks_error: 1 }
+    return Promise.resolve(JSON.stringify({ ...reply, tasks: [{ ...task, result_count: 0 }] }))
+  }
+  for (const run of runs) await t.deliver(run, run === rows[0]?.id ? send : down)
+  const charged = await t.admin.query<{ state: string; n: number; cents: number }>(
+    `SELECT state,count(*)::integer AS n,sum(charged)::integer AS cents FROM jobs.market_order
+     WHERE id=ANY($1::uuid[]) GROUP BY state ORDER BY state`,
+    [runs],
+  )
+  const [arrived, failed] = charged.rows
+  assert.partialDeepStrictEqual(
+    [arrived, failed],
+    [
+      { state: 'complete', n: 1 },
+      { state: 'failed', n: 5, cents: 0 },
+    ],
+  )
+  assert.ok(arrived && arrived.cents > 0)
+  assert.deepEqual(await t.wallet(), { balance: 1000 - arrived.cents, reserved: 0 })
+  // The next preview holds the five lists that failed and nothing that arrived.
+  const next = await t.price(program, 'backlinks', wish)
+  assert.deepEqual(next.items.map(({ item }) => item).sort(), [
+    'anchors',
+    'best_links',
+    'linked_pages',
+    'linking_domains',
+    'lost_links',
+  ])
+  assert.equal(next.reused.count, 1)
+  const api = await t.server.connect('api')
+  const path = `/api/v1/sites/${t.fixture.a}/backlinks/packages?domain=${shop}`
+  const views = [
+    await t.server.rest(api, 'GET', path),
+    await t.server.call(program, 'backlinks_get', { site: t.fixture.a, view: 'packages', domain: shop }),
+  ]
+  for (const { body } of views) {
+    assert.ok(body.data, JSON.stringify(body))
+    const { packages } = body.data as {
+      packages: { id: string; parts: { part: string; state: string; failure: unknown }[] }[]
+    }
+    const parts = packages.find(({ id }) => id === 'links')?.parts ?? []
+    assert.deepEqual(
+      parts
+        .filter(({ failure }) => failure)
+        .map(({ part }) => part)
+        .sort(),
+      next.items.map(({ item }) => item).sort(),
+    )
+    assert.equal(parts.find(({ part }) => part === 'links')?.state, 'fresh')
+  }
+  assert.deepEqual(views[0]?.body.data, views[1]?.body.data)
+})
+
+await test('the links of one domain are priced alike for every caller', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await cloud(resources)
+  const mcp = await t.server.connect('mcp')
+  const api = await t.server.connect('api')
+  await t.agree(mcp)
+  const wish = { domain: 'pakete.example', packages: ['links'], referrer: 'blog.magazin.example' }
+  const offer = await t.price(mcp, 'backlinks', wish)
+  assert.deepEqual((await t.price(api, 'backlinks', wish)).items, offer.items)
+  assert.partialDeepStrictEqual(offer.items, [{ item: 'referrer_links', cents: offer.maximumCents }])
+  const { runs } = await t.confirm(mcp, offer.previewId)
+  const { rows } = await t.admin.query(
+    "SELECT plan->>'linkScope' AS scope,(plan->>'rows')::integer<=1000 AS short FROM jobs.market_order WHERE id=ANY($1::uuid[])",
+    [runs],
+  )
+  assert.deepEqual(rows, [{ scope: 'magazin.example', short: true }])
+  // The same domain under another name is on its way already.
+  const again = await t.price(api, 'backlinks', { ...wish, referrer: 'www.magazin.example' })
+  assert.deepEqual([again.maximumCents, again.running], [0, runs])
+  for (const body of [
+    { ...wish, referrer: 'shop.pakete.example' },
+    { ...wish, packages: ['links', 'overview'] },
+    { ...wish, rows: 1001 },
+  ])
+    for (const program of [mcp, api])
+      assert.equal((await t.ask(program, 'backlinks', body)).status, 400, JSON.stringify(body))
+})

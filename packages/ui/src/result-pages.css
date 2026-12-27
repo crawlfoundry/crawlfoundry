@@ -730,15 +730,8 @@
 
 /* The purchase dialog keeps one height from the first field to the price. */
 .srp-order {
-  display: flex;
-  flex-direction: column;
-  min-height: 33.5rem;
-}
-.srp-order > * {
-  flex: none;
-}
-.srp-order > .actions.end {
-  margin-top: auto;
+  min-height: 21rem;
+  align-content: start;
 }
 .srp-choices {
   display: grid;

@@ -17,7 +17,7 @@ import { operatorReasons } from '@crawlfoundry/contracts/reasons'
 import { SourceFailure } from '@crawlfoundry/contracts/sources'
 import { PingIssue } from '@crawlfoundry/contracts/index-ping'
 import { LinkCheckReason } from '@crawlfoundry/contracts/link-checks'
-import { noticeOperator } from '@crawlfoundry/core/worker'
+import { noticeOperator, noticeVisibility } from '@crawlfoundry/core/worker'
 import { setup, type TestSystem } from '../setup.ts'
 
 const hex = () => createHash('sha256').update(randomUUID()).digest('hex')
@@ -150,6 +150,58 @@ await test('an operator reason leaves one activity entry and one mail per reason
     } finally {
       await app.end()
     }
+  } finally {
+    await worker.close()
+  }
+})
+
+await test('an AI provider that refuses for the operator leaves one entry and one mail per reason and day', async () => {
+  await using t = await setup()
+  const worker = await t.worker()
+  try {
+    const { a, org, owner } = t.fixture
+    await t.admin.query(
+      `INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+       VALUES('smtp.test',587,'starttls','betrieb@studio.example',1,$1)`,
+      [Date.now()],
+    )
+    await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+    const now = Date.now()
+    const refused = (provider: string, failure: string, at = now) =>
+      t.admin.query(
+        `INSERT INTO data.visibility_run(workspace_id,prompt,request,actor,authority,provider,profile,model,
+           maximum_cents,started_at,sent_at,finished_at,failure)
+         VALUES ($1,gen_random_uuid(),gen_random_uuid(),$2,repeat('a',64),$3,repeat('b',64),$3,0,$4,$4,$4,$5)`,
+        [a, owner.subject, provider, at, failure],
+      )
+    // An overload passes by itself, and what is older than a day was reported before.
+    await refused('openai', 'busy')
+    await refused('openai', 'access', now - 2 * 86400000)
+    assert.equal(await noticeVisibility(worker), 0)
+    await refused('openai', 'balance')
+    await refused('openai', 'balance')
+    await refused('anthropic', 'provider_limit')
+    assert.equal(await noticeVisibility(worker), 2)
+    assert.equal(await noticeVisibility(worker), 2)
+
+    const events = await t.admin.query<Record<string, string>>(
+      `SELECT actor,target,after,subject FROM app.organization_event
+       WHERE organization_id=$1 AND action='operatorIssue' ORDER BY target`,
+      [org],
+    )
+    const entry = { actor: owner.subject, after: 'visibility', subject: a }
+    assert.deepEqual(events.rows, [
+      { ...entry, target: 'anthropic:provider_limit' },
+      { ...entry, target: 'openai:balance' },
+    ])
+    const mails = await t.admin.query<{ idempotency: string; text_body: string }>(
+      `SELECT idempotency,text_body FROM app.mail_outbox WHERE idempotency LIKE 'operator:%' ORDER BY idempotency`,
+    )
+    assert.equal(mails.rows.length, 2)
+    const day = new Date(now).toISOString().slice(0, 10)
+    assert.equal(mails.rows[1]?.idempotency, 'operator:visibility:openai:balance:' + day)
+    assert.match(mails.rows[1]?.text_body ?? '', /ChatGPT: Guthaben aufgebraucht/)
+    await assert.rejects(noticeVisibility(t.app))
   } finally {
     await worker.close()
   }

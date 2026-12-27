@@ -8,10 +8,10 @@ import type {
 } from '@crawlfoundry/contracts/agent/budgets'
 import { budgetPeriodDays } from '@crawlfoundry/contracts/agent/purchases'
 import type { Organization } from '@crawlfoundry/contracts/organization'
-import { Button, Icon, Meter, Notice } from '@crawlfoundry/ui'
+import { Button, Meter, Notice } from '@crawlfoundry/ui'
 import { limitText } from './connect-parts.tsx'
 import { useSessionPage } from './context.ts'
-import { useProgramCommand } from './program-api.ts'
+import { useProgramCommand } from './program-command.tsx'
 import type { Translate } from './messages.ts'
 import { euro } from './order-money-data.ts'
 import type { Money } from './program-choice.ts'
@@ -211,53 +211,41 @@ export function PurchaseList({
   const [all, setAll] = useState(false)
   if (!items.length) return <p className="sub">{t('vaBuysNone', { program: name })}</p>
   const date = new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit' })
-  const amount = (p: ConnectionPurchase) =>
-    p.state === 'accepted' && p.chargedCents !== null
-      ? euro(p.chargedCents, locale)
-      : t('ppUpTo', { price: euro(p.maximumCents, locale) })
+  const most = (p: ConnectionPurchase) => t('ppUpTo', { price: euro(p.maximumCents, locale) })
+  // Null: nothing was charged, or nobody knows the amount yet.
+  const paid = ({ state, chargedCents }: ConnectionPurchase) =>
+    state === 'accepted' && chargedCents !== null ? euro(chargedCents, locale) : null
+  // Where it was for, what became of it and who allowed it.
+  const about = (p: ConnectionPurchase) =>
+    [
+      p.site.domain,
+      t(p.state === 'accepted' && p.chargedCents === null ? 'vaBuy_running' : states[p.state]),
+      p.allowedBy &&
+        t('vaAllowedBy', {
+          who: p.allowedBy === 'budget' ? t('vaByBudget') : (p.person ?? t('vaByPerson')),
+        }),
+    ]
+      .filter(Boolean)
+      .join(' · ')
   return (
     <div className="va-buys">
       {(all ? items : items.slice(0, shown)).map((p) => (
-        <details key={p.id}>
-          <summary>
-            <time dateTime={new Date(p.at).toISOString()}>{date.format(p.at)}</time>
-            <span className="cell-label">
-              <span>{kindText(t, p.kind)}</span>
-              <span className="sub">{p.state === 'accepted' ? p.site.domain : t(states[p.state])}</span>
-            </span>
-            <strong>{amount(p)}</strong>
-            <Icon name="expand" />
-          </summary>
-          <dl>
-            <div>
-              <dt>{t('vaSite')}</dt>
-              <dd>{p.site.domain}</dd>
-            </div>
-            <div>
-              <dt>{t('vaBuyState')}</dt>
-              <dd>
-                {t(
-                  p.state === 'accepted' && p.chargedCents === null ? 'vaBuy_running' : states[p.state],
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>{t('vaMost')}</dt>
-              <dd>{euro(p.maximumCents, locale)}</dd>
-            </div>
-            {p.allowedBy && (
-              <div>
-                <dt>{t('vaAllowedBy')}</dt>
-                <dd>{p.allowedBy === 'budget' ? t('vaByBudget') : (p.person ?? t('vaByPerson'))}</dd>
-              </div>
+        <div key={p.id} className="va-buy">
+          <time dateTime={new Date(p.at).toISOString()}>{date.format(p.at)}</time>
+          <span className="cell-label">
+            <span>{kindText(t, p.kind)}</span>
+            <span className="sub">{about(p)}</span>
+            {p.approval !== null && (
+              <Button variant="link" onClick={() => openApproval(p)}>
+                {t(p.state === 'waiting_approval' ? 'vaCheckBuy' : 'vaOpenBuy')}
+              </Button>
             )}
-          </dl>
-          {p.approval !== null && (
-            <Button onClick={() => openApproval(p)}>
-              {t(p.state === 'waiting_approval' ? 'vaCheckBuy' : 'vaOpenBuy')}
-            </Button>
-          )}
-        </details>
+          </span>
+          <span className="va-buy-sum">
+            <strong>{paid(p) ?? most(p)}</strong>
+            {paid(p) && <span className="sub">{most(p)}</span>}
+          </span>
+        </div>
       ))}
       {items.length > shown && (
         <Button onClick={() => setAll(!all)}>{t(all ? 'vaFewer' : 'vaOlderBuys')}</Button>

@@ -1,7 +1,9 @@
 import { supplierNames, type DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import type { KeywordRow } from '@crawlfoundry/contracts/keywords'
+import type { FigureSource } from '@crawlfoundry/contracts/rankings'
 
 export type Reading = NonNullable<KeywordRow['metrics']>
+type Measurer = Pick<FigureSource, 'source' | 'supplier'>
 
 // leading: whose figures count first. picked: the one a person chose, whose figures stand alone.
 export type Suppliers = { leading: DataSupplier; picked?: DataSupplier | undefined }
@@ -20,14 +22,17 @@ export const holdsRows = (list: { total: number; skipped: number }, limit: numbe
 export const comparableDays = 45
 export const daysApart = (a: Observed, b: Observed) =>
   Math.round(Math.abs(a.observedAt - b.observedAt) / day)
-// Undefined: a figure somebody entered or imported.
-export const supplierOf = (reading: Reading): DataSupplier | undefined =>
+// Undefined: a figure somebody entered or imported, or one from the keyword research.
+export const supplierOf = (reading: Measurer): DataSupplier | undefined =>
   reading.source !== 'provider' ? undefined : (reading.supplier ?? 'dataforseo')
 // Its name, empty for a figure somebody entered.
-export const supplierNameOf = (reading: Reading) => {
+export const supplierNameOf = (reading: Measurer) => {
   const supplier = supplierOf(reading)
   return supplier ? supplierNames[supplier] : ''
 }
+// A list of the first supplier, the only one that sells keyword gaps.
+export const boughtOn = (day: string | undefined): FigureSource | undefined =>
+  day ? { source: 'provider', observedAt: new Date(day + 'T12:00').getTime() } : undefined
 export const isSecond = (reading: Reading | null | undefined) =>
   !!reading && supplierOf(reading) === 'seranking'
 // The difficulty of both suppliers is measured differently. Everything not from the second one

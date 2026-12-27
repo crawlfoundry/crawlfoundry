@@ -129,9 +129,9 @@ function previewId(s: Scope, plan: MarketPlan) {
   return digest(JSON.stringify([s.site, s.org, s.customer, s.binding, s.stamp, plan]))
 }
 
-// The binding maximum and rows of one module as a fresh quote would state them,
-// without creating an offer. Undefined when nothing can be bought.
-export function previewMarket(
+// The terms a quote would freeze now, without creating an offer. Undefined when nothing can be
+// bought.
+export function currentTerms(
   s: Scope,
   input: QuoteMarket,
   supplier?: SupplierSource,
@@ -146,15 +146,24 @@ export function previewMarket(
   const limit = request.report ? reportRowLimit(request.report.type, rate.rows, day) : rate.rows
   const rows = request.rows === undefined || !canVary(config) ? undefined : Math.min(request.rows, limit)
   try {
-    const plan = freshTerms({ ...request, rows }, config, day, stored)
     return {
-      rows: plan.rows,
-      maximumCents: plan.maximumCents,
+      plan: freshTerms({ ...request, rows }, config, day, stored),
       direct: !!config.dataforseo && !config.wallet,
-      previewId: previewId(s, plan),
     }
   } catch {
     return undefined
+  }
+}
+// The binding maximum and rows of one module as such a quote states them.
+export function previewMarket(...input: Parameters<typeof currentTerms>) {
+  const terms = currentTerms(...input)
+  if (!terms) return undefined
+  const { plan, direct } = terms
+  return {
+    rows: plan.rows,
+    maximumCents: plan.maximumCents,
+    direct,
+    previewId: previewId(input[0], plan),
   }
 }
 export function marketOffer(s: Scope, plan: MarketPlan, offer: MarketQuote, preview?: string) {
@@ -222,6 +231,7 @@ export async function buyMarket(
   input: ConfirmMarket,
   supplier?: SupplierSource,
   quietCents?: number,
+  kind?: MarketSelection['kind'],
 ) {
   requireBuyer(actor)
   const consent = ConfirmMarket.parse(input)
@@ -232,7 +242,7 @@ export async function buyMarket(
   let refusal: Awaited<ReturnType<typeof limitCode>> = 'limit_reached'
   const order = await workspaceCommand(db, actor, site, async (tx, s, queue) => {
     const prior = await orders.request(tx, s, consent.id, hash)
-    if (!prior) throw new Fault('conflict')
+    if (!prior || (kind && prior.plan.selection.kind !== kind)) throw new Fault('conflict')
     if (prior.denied) return null
     if (!prior.replay) await requireMarketService(db, tx)
     const { plan } = prior

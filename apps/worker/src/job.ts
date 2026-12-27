@@ -1,5 +1,5 @@
 import type { Job, WorkOptions } from 'pg-boss'
-import { logError, logEvent, withLogContext } from '@crawlfoundry/core/log'
+import { backgroundStarted, logError, logEvent, withLogContext } from '@crawlfoundry/core/log'
 export { logged } from '@crawlfoundry/core/log'
 import type { Database } from '@crawlfoundry/database'
 
@@ -18,6 +18,7 @@ export class RetryLater extends Error {
 
 export function runJob<T>(queue: string, job: Job<T>, handle: (job: Job<T>) => Promise<unknown>) {
   return withLogContext({ queue, jobId: job.id, attempt: job.retryCount }, async () => {
+    backgroundStarted('job')
     try {
       await handle(job)
     } catch (error) {

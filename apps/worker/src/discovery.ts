@@ -3,6 +3,7 @@ import { installationMeter, type ProviderHub } from '@crawlfoundry/core/provider
 import type { AutocompleteConfig } from '@crawlfoundry/core/providers'
 import { discoveryQueue, keywordDiscovery, type Database } from '@crawlfoundry/database'
 import { logged, workJobs } from './job.ts'
+import { backgroundStarted } from '@crawlfoundry/core/log'
 
 export type ResearchOptions = {
   // The suggestion source of the installation files, used only while none is saved.
@@ -74,6 +75,7 @@ async function discoveryWorker(
   let ticks = 0
   const tick = () => {
     pass ??= (async () => {
+      backgroundStarted('discovery')
       await options.refresh()
       loaded = true
       if (stopped) return

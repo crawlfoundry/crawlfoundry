@@ -3,7 +3,11 @@ import { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
 export { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
 export { DataTable, Table, type Column } from './data-table.tsx'
 export { Dialog } from './dialog.tsx'
+export { StepDialog, StepTrail, type DialogStep } from './step-dialog.tsx'
+export { SharedWordsProvider, type SharedWords } from './words.ts'
 export { Layers } from './layers.tsx'
+export { Switch } from './switch.tsx'
+export { HintLayer } from './hint-layer.tsx'
 export { SourcedValue, spokenTip, TipLines, type TipRow, type ValueTip } from './supplier-tooltip.tsx'
 export { ActionMenu, type MenuAction } from './action-menu.tsx'
 export { MoveChart, PickBar, PickList, PickTiles, RoundBar, type Pick } from './index-parts.tsx'
@@ -54,17 +58,16 @@ export type HeaderTabs<T extends string> = {
   change: (id: T) => void
   // Tabs that lead to their own address render as real links.
   href?: ((id: T) => string) | undefined
-  // Name of the button that holds the tabs without room. With it the title always
-  // stays and the head keeps one geometry on every tab.
-  more?: string | undefined
 }
-// An area with its own sections (the organization) hands its tabs to the head
-// of whichever page it shows.
-const AreaTabs = createContext<HeaderTabs<string> | undefined>(undefined)
+// An area with its own sections (the organization) hands its name and its tabs to
+// the head of whichever page it shows, so the title is the same on every tab.
+const AreaTabs = createContext<{ title: string; tabs: HeaderTabs<string> } | undefined>(undefined)
 export function PageTabs<T extends string>({
+  title,
   tabs,
   children,
 }: {
+  title: string
   tabs: HeaderTabs<T> | undefined
   children: ReactNode
 }) {
@@ -84,7 +87,7 @@ export function PageTabs<T extends string>({
         return known === undefined ? '' : link(known)
       }),
   }
-  return <AreaTabs.Provider value={value}>{children}</AreaTabs.Provider>
+  return <AreaTabs.Provider value={value && { title, tabs: value }}>{children}</AreaTabs.Provider>
 }
 // The shell decides which pages carry a period. Their head shows it right before
 // the actions, so the choice sits in the same place everywhere.
@@ -97,28 +100,14 @@ const HeadTool = createContext<ReactNode>(null)
 export function PageTool({ tool, children }: { tool: ReactNode; children: ReactNode }) {
   return <HeadTool.Provider value={tool}>{children}</HeadTool.Provider>
 }
-const fits = ['full', 'compact', 'tight', 'wrap'] as const
-// Picks the first layout in which nothing in the head is cut or scrolls:
-// one row, then one row without the visible title, then the same with the short
-// forms a page offers for its notes and links, then tabs in a second row.
-function fitHead(bar: HTMLElement) {
-  const tabs = bar.querySelector(':scope > .tabs')
-  // Folding tabs take what the row leaves them. Only a row without room for the
-  // fold button itself moves them below, the title stays in both.
-  const folding = tabs?.hasAttribute('data-more')
-  for (const fit of fits) {
-    const titled = fit === 'full' || fit === 'wrap'
-    if (!titled && (!tabs || folding)) continue
-    bar.dataset.fit = fit
-    // The title is only visually hidden in the compact fits.
-    const parts = [bar, ...bar.children].filter(
-      (part) => (titled || part.tagName !== 'H1') && !(folding && part === tabs),
-    )
-    const over =
-      parts.some((part) => part.scrollWidth > part.clientWidth + 1) ||
-      (folding && tabs && tabs.clientWidth < 96)
-    if (!over) return
-  }
+// A control only some tabs of an area need. The others keep its place free, so title,
+// tabs and the remaining buttons stand still from tab to tab.
+export function HeadRoom({ on, children }: { on: boolean; children: ReactNode }) {
+  return (
+    <span className="head-room" data-on={on} inert={!on} aria-hidden={on ? undefined : true}>
+      {children}
+    </span>
+  )
 }
 // The one page head of every area: a 48 px row with title, optional tabs,
 // a context slot (run or period choice), actions with the primary one last and
@@ -139,7 +128,7 @@ export function PageHeader<T extends string>({
   status?: ReactNode
 }) {
   const area = useContext(AreaTabs)
-  const shown = tabs ?? (area as HeaderTabs<T> | undefined)
+  const shown = tabs ?? (area?.tabs as HeaderTabs<T> | undefined)
   const period = useContext(HeadPeriod)
   const tool = useContext(HeadTool)
   const ref = useRef<HTMLDivElement>(null)
@@ -174,8 +163,8 @@ export function PageHeader<T extends string>({
       <div className="page-bar" ref={ref} data-fit="full">
         <span className="page-measure" ref={measure} aria-hidden="true" />
         {lead && <div className="page-lead">{lead}</div>}
-        <h1 tabIndex={-1}>{title}</h1>
-        {shown && <Tabs {...shown} />}
+        <h1 tabIndex={-1}>{tabs ? title : (area?.title ?? title)}</h1>
+        {shown && <MoreTabs {...shown} />}
         {(context || period || tool || actions) && (
           <div className="page-actions">
             {context}
@@ -200,8 +189,7 @@ export function PageTools({ children, end }: { children?: ReactNode; end?: React
   )
 }
 export function Tabs<T extends string>(tabs: HeaderTabs<T>) {
-  const { label, items, selected, change, href, more } = tabs
-  if (more) return <MoreTabs {...tabs} more={more} />
+  const { label, items, selected, change, href } = tabs
   return (
     <nav className="tabs" aria-label={label}>
       {items.map((row) => (
@@ -448,8 +436,11 @@ export function Field({
   inputMode,
   optional = false,
   disabled = false,
+  entry = false,
 }: {
   label: string
+  // Looks like a search but takes something new, such as the name of a list.
+  entry?: boolean
   placeholder?: string
   autoComplete?: string
   // The keyboard of a phone for a number in a text field.
@@ -473,6 +464,7 @@ export function Field({
       {type === 'search' && <Icon name="search" />}
       <input
         type={type}
+        data-entry={entry ? '' : undefined}
         disabled={disabled}
         name={name}
         autoComplete={autoComplete}
@@ -633,10 +625,13 @@ export function TextArea({
   maxLength = 65536,
   required = false,
   disabled = false,
+  hiddenLabel = false,
   describedBy,
   invalid = false,
 }: {
   label: string
+  // For a field that stands where its text did.
+  hiddenLabel?: boolean
   value: string
   change: (value: string) => void
   placeholder?: string
@@ -650,7 +645,7 @@ export function TextArea({
 }) {
   return (
     <label className="field">
-      {label}
+      {hiddenLabel ? <span className="sr">{label}</span> : label}
       <textarea
         value={value}
         rows={rows}
@@ -674,7 +669,7 @@ export function Segments<T extends string>({
   label: string
   value: T
   // With an icon the label may fold away in a tight toolbar (.segment-label).
-  options: { value: T; label: string; icon?: SymbolName }[]
+  options: { value: T; label: string; icon?: SymbolName; count?: string | undefined }[]
   change: (value: T) => void
 }) {
   return (
@@ -690,6 +685,7 @@ export function Segments<T extends string>({
           onClick={() => change(option.value)}
         >
           {option.icon ? <span className="segment-label">{option.label}</span> : option.label}
+          {option.count !== undefined && <b className="segment-count">{option.count}</b>}
         </Button>
       ))}
     </div>
@@ -759,6 +755,7 @@ export { SuggestField, type Suggestion } from './suggest-field.tsx'
 export { PeriodPicker, type PeriodOption } from './period-picker.tsx'
 export { FlowChart, flowLayout, type FlowLink, type FlowSource, type FlowTarget } from './flow-chart.tsx'
 import { MoreTabs } from './more-tabs.tsx'
+import { fitHead } from './head-fit.ts'
 export { Pager, type PagerText } from './pager.tsx'
 export { LaneChart, type ChartLane, type LaneBlock } from './lane-chart.tsx'
 export { CheckMenu, Popover } from './popover.tsx'
@@ -787,11 +784,21 @@ export {
   type BrandVars,
 } from './report-parts.tsx'
 export { CheckTile } from './check-tile.tsx'
-export { ChoiceTable } from './choice-table.tsx'
 export { YearBars, YearHead, YearHeat, YearPlan, type YearBar } from './season-parts.tsx'
 export { ListField } from './list-field.tsx'
 export { TargetCloud, type CloudPoint } from './target-cloud.tsx'
 export { Steady } from './steady.tsx'
+export {
+  BandBars,
+  GhostLine,
+  ReasonTile,
+  ScoreArea,
+  ScorePrint,
+  ScoreRing,
+  ScoreSlope,
+  StepChoice,
+  type ScoreBand,
+} from './content-parts.tsx'
 export { RatingCourse, Stars, WordBars, type RatingPoint, type WordBar } from './rating-parts.tsx'
 export { Dot, Bar, Tap, ShareSplit, TwoSides } from './tool-parts.tsx'
 export { Spark, PlaceGrid, Course, StepBars } from './tool-charts.tsx'

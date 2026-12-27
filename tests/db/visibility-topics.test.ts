@@ -210,7 +210,7 @@ await test('weight and searches of a topic stay two figures and name where work 
     )
     const [gap, ...more] = shared.missing
     assert.deepEqual([gap?.fields, gap?.reason, more], [['items.searchesPerMonth'], 'not_shared', []])
-    assert.match(gap?.next ?? '', /admin area, Providers/)
+    assert.match(gap?.next ?? '', /settings, Operator, Providers/)
     assert.equal(shared.data.items[0]?.searchesPerMonth, 900)
   })
 })

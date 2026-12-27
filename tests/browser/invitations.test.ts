@@ -268,7 +268,7 @@ await test('invitation links open privately and end at the appropriate organizat
         await privatePage(page)
         await page.goto(link(token))
         await register(page, 'Ari Kaufmann', password)
-        await destination(page, '/org/guthaben', /^(Guthaben und Verbrauch|Verbrauch)$/)
+        await destination(page, '/org/guthaben', /^Team und Guthaben$/)
         assert.doesNotMatch(
           await page.locator('main').innerText(),
           /garten\.example|radhaus\.example|atelier\.example/,

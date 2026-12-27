@@ -1,6 +1,6 @@
 # Purchasing external SEO data · Einkauf externer SEO-Daten
 
-> Update, December 2026: a separate operator profile is optional. The account stored in the admin area applies to every workspace of the installation. See [providers](../providers.md). · Ein eigenes Betreiberprofil ist optional. Das im Admin-Bereich hinterlegte Konto gilt für alle Workspaces der Installation.
+> Update, December 2026: a separate operator profile is optional. The account stored in the operator settings applies to every workspace of the installation. See [providers](../providers.md). · Ein eigenes Betreiberprofil ist optional. Das in den Betreiber-Einstellungen hinterlegte Konto gilt für alle Workspaces der Installation.
 
 > Update, December 2026: SE Ranking stands beside DataForSEO for some kinds of data, with an account of its own and a different receipt. See [two suppliers](0022-data-suppliers.md). · SE Ranking steht für einige Datenarten neben DataForSEO, mit eigenem Konto und anderem Beleg. Siehe [zwei Anbieter](0022-data-suppliers.md).
 

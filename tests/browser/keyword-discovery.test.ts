@@ -207,7 +207,7 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   assert.equal(await head.getByText('Keyword-Liste prüfen').count(), 0)
   assert.deepEqual(
     await head.locator('.btn').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label'))),
-    ['Papierkorb', 'Datenbank öffnen', 'Recherche #7 löschen'],
+    ['Recherche #7 löschen', 'Papierkorb', 'Datenbank öffnen'],
   )
   await shot(page, 'results-light')
 
@@ -439,6 +439,37 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await main.getByText(/2 Keywords gespeichert/).waitFor()
   assert.equal(fake.saved.length, 1)
   assert.equal(await main.locator('.table-filters').count(), 1)
+
+  // The whole page is ticked, then every match of the filter. One is taken out again.
+  const pageRows = table.getByRole('checkbox', { name: 'Alle Zeilen dieser Seite auswählen' })
+  await pageRows.check()
+  const total = await actions.getByRole('button', { name: /^Alle [\d.]+ auswählen$/ }).innerText()
+  const matches = Number(total.replace(/\D/g, ''))
+  assert.ok(matches > (await checks.count()))
+  await shot(page, 'selection-page-light')
+  await actions.getByRole('button', { name: total }).click()
+  const picked = (count: number) =>
+    actions
+      .locator('strong[aria-live]', { hasText: count.toLocaleString('de') + ' ausgewählt' })
+      .waitFor()
+  await picked(matches)
+  const left = await table.locator('tbody tr').nth(2).locator('button.kd-phrase').innerText()
+  await checks.nth(2).uncheck()
+  await picked(matches - 1)
+  assert.ok(await checks.nth(1).isChecked())
+  assert.equal(await pageRows.isChecked(), false)
+  await actions.getByRole('button', { name: 'Liste', exact: true }).click()
+  await dialog
+    .getByText((matches - 1).toLocaleString('de') + ' Keywords')
+    .first()
+    .waitFor()
+  await dialog
+    .getByRole('button', { name: /speichern/ })
+    .last()
+    .click()
+  await dialog.waitFor({ state: 'detached' })
+  const whole = fake.saved.at(-1) as { keys?: string[]; filter?: { except?: string[] } }
+  assert.deepEqual([whole.keys, whole.filter?.except], [undefined, [left.toLowerCase()]])
 
   // Hidden rows leave the table, and a filter of their own brings them back.
   const hiddenOnes = main.getByRole('button', { name: /^Ausgeblendet/ })

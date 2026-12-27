@@ -2,14 +2,15 @@ import { createContext, useContext, type ReactNode } from 'react'
 import { SourcedValue, type TipRow, type ValueTip } from '@crawlfoundry/ui'
 import { supplierNames, suppliedLasts } from '@crawlfoundry/contracts/data-suppliers'
 import type { KeywordRow, Statistics } from '@crawlfoundry/contracts/keywords'
+import type { FigureSource } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
 import { isSecond, otherScale, supplierOf, type Reading, type Suppliers } from './supplier-reading.ts'
 import { displayDay, useCompared, type Sourced } from './supplied-figures.ts'
-import { currency, readingLabel } from './keyword-library-data.ts'
+import { currency } from './keyword-library-data.ts'
 import type { Label, Locale } from './messages.ts'
 
-// Who measured a figure. Everything here stays silent while only one supplier measured keywords of
-// the website, so the page looks as it always did.
+// Who measured a figure and when, in its tip. A second value and the line below the figure appear
+// only where two suppliers measured keywords of the website.
 export type SuppliedFigure = 'volume' | 'difficulty' | 'cpc' | 'competition'
 const titles = {
   volume: 'dvsVolume',
@@ -17,6 +18,14 @@ const titles = {
   cpc: 'dvsPrice',
   competition: 'dvsCompetition',
 } as const satisfies Record<SuppliedFigure, Label>
+
+// file: from a CSV file or from an earlier research, the reading does not say which.
+const figureLabels = {
+  provider: 'kwProvider',
+  manual: 'kwManual',
+  file: 'dvsImported',
+  research: 'dvsResearch',
+} as const satisfies Record<FigureSource['source'], Label>
 
 const Known = createContext<Suppliers | undefined>(undefined)
 export const SuppliersProvider = Known.Provider
@@ -34,10 +43,10 @@ const amount = (value: Statistics, field: SuppliedFigure) =>
 // The texts of the tips, always with the first supplier on top.
 export function useSourceTips() {
   const { t, locale } = usePage()
-  const line = (reading: Reading, value: string, look?: string): TipRow => {
+  const line = (reading: FigureSource, value: string, look?: string): TipRow => {
     const supplier = supplierOf(reading)
     return {
-      name: supplier ? supplierNames[supplier] : t(readingLabel(reading.source)),
+      name: supplier ? supplierNames[supplier] : t(figureLabels[reading.source]),
       value,
       date: displayDay(reading.observedAt, locale),
       look,
@@ -64,7 +73,32 @@ export function useSourceTips() {
     })
     return compared(t(titles[field]), side(used, a), side(other, b), field === 'difficulty')
   }
-  return { tipOf, beside, line }
+  // For a point of a small course, in one line.
+  const from = (reading: Reading) => {
+    const { name, date } = line(reading, '')
+    return name + ' · ' + date
+  }
+  return { tipOf, beside, line, from }
+}
+
+// A figure beside a ranking or a competitor with its source. Without one it stays a plain figure.
+export function OriginFigure({
+  field,
+  source,
+  children,
+}: {
+  field: 'volume' | 'cpc'
+  source: FigureSource | undefined
+  children: string
+}) {
+  const { t } = usePage()
+  const { line } = useSourceTips()
+  if (!source) return <>{children}</>
+  return (
+    <SourcedValue tip={{ title: t(titles[field]), rows: [line(source, children)] }}>
+      {children}
+    </SourcedValue>
+  )
 }
 
 // A figure of the keyword table with its source, and below it what the other supplier says.
@@ -83,11 +117,11 @@ export function SourcedFigure({
   const { t, locale } = usePage()
   const suppliers = useSuppliers()
   const { tipOf, beside } = useSourceTips()
-  if (!suppliers) return <>{children}</>
   const used = row.metrics
   const silent = row.suppliers?.silentAt
   if (used?.value[field] == null) {
-    if (field !== 'volume' || derived || suppliers.picked || silent == null) return <>{children}</>
+    if (field !== 'volume' || derived || !suppliers || suppliers.picked || silent == null)
+      return <>{children}</>
     const empty = t('dvsEmpty')
     return (
       <SourcedValue
@@ -106,6 +140,7 @@ export function SourcedFigure({
       </SourcedValue>
     )
   }
+  if (!suppliers) return <SourcedValue tip={tipOf(field, [used])}>{children}</SourcedValue>
   const other = row.suppliers?.other
   const filled =
     !suppliers.picked && suppliers.leading === 'dataforseo' && isSecond(used) && !other?.value.volume

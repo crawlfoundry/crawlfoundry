@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -25,6 +26,7 @@ import {
   type IndexPage,
   type IndexWatch,
 } from '@crawlfoundry/contracts/index-monitor'
+import { SchedulePreview, SchedulePreviewInput } from '@crawlfoundry/contracts/schedules'
 import { SourceState } from '@crawlfoundry/contracts/sources'
 
 // Serves the built web app and answers its calls from memory: no database, no Google.
@@ -452,6 +454,23 @@ export async function indexSimulator(phase: Phase, options: { dist?: string; can
         })
       case '/automation/notifications/read':
         return { ok: true, updatedCount: 1 }
+      case '/automation/preview': {
+        SchedulePreviewInput.parse(body)
+        assert(schedule)
+        const { id, name, rhythm } = schedule
+        return SchedulePreview.parse({
+          ...{ previewId: null, expiresAt: null, scheduleId: id, tool: 'index', name, rhythm },
+          ...{ scope: { kind: 'index' }, frequency: rhythm.frequency, chosen: [], runs: null },
+          next: [1, 2, 3, 4].map((n) => now + n * day),
+          ...{ currency: 'EUR', paidFrom: null, payer: null, availableCents: null, quota: null },
+          expected: {
+            ...{ perRunCents: 0, thisMonthCents: 0, runsThisMonth: 0, items: 0, reusedItems: 0 },
+            priceVersion: null,
+          },
+          limits: { perRunCents: null, perMonthCents: null, totalCents: null, maximumRuns: null },
+          ...{ tightest: null, problems: [] },
+        })
+      }
       case '/automation/schedules': {
         if (body) {
           const input = CreateScheduleInput.parse(body)

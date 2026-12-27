@@ -11,6 +11,7 @@ import { RunState } from '../runs.ts'
 import { DecimalAmount } from '../order-money.ts'
 import {
   AnswerOrigin,
+  NewQuestion,
   promptLimit,
   runProviderLimit,
   Topic,
@@ -537,7 +538,15 @@ export const AnswerDetail = z.strictObject({
   cited: z.boolean(),
   rank: z.int().nullable(),
   // The own brand first. Null while the answer is still being read.
-  brands: z.array(z.strictObject({ domain: text, named: z.boolean(), cited: z.boolean() })).nullable(),
+  brands: z
+    .array(
+      z.strictObject({
+        ...{ domain: text, named: z.boolean(), cited: z.boolean() },
+        // The place among the named brands. Null as well while the order is not known.
+        rank: z.int().nullable(),
+      }),
+    )
+    .nullable(),
   text,
   textFrom: count,
   characters: count,
@@ -833,7 +842,15 @@ const fresh = z
   .boolean()
   .optional()
   .describe('true asks again although an answer is less than a day old. A person has to approve that.')
+const drafts = z
+  .array(NewQuestion.extend({ id: DocumentId }))
+  .min(1)
+  .max(promptLimit)
+  .optional()
 export const QuestionsPreview = z.strictObject({
+  drafts: drafts.describe(
+    'New questions, saved only when bought. Needs the right to write. Supply new IDs and providers, without promptIds, topic or runId. A running paid schedule also asks the tracked ones from its next run on.',
+  ),
   promptIds: z
     .array(DocumentId)
     .min(1)
@@ -864,6 +881,7 @@ export const CheckPreview = z.strictObject({
 
 // Stored with a preview, so that a person approves exactly the same.
 export const QuestionsWish = z.strictObject({
+  drafts,
   questions: z
     .array(z.strictObject({ prompt: DocumentId, providers }))
     .min(1)
@@ -881,7 +899,10 @@ export const QuestionRun = z.strictObject({
   cents: count,
 })
 export type QuestionRun = z.infer<typeof QuestionRun>
-export const QuestionsOrder = z.strictObject({ runs: z.array(QuestionRun).min(1).max(promptLimit) })
+export const QuestionsOrder = z.strictObject({
+  drafts,
+  runs: z.array(QuestionRun).min(1).max(promptLimit),
+})
 // One question to several assistants, read for the domain of the website.
 export const CheckWish = z.strictObject({
   check: AiCheck.options[2].extend({ domain: MarketDomain }),

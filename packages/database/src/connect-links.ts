@@ -1,3 +1,4 @@
+import type { CreditTariff } from '@crawlfoundry/contracts/supplier-contract'
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Organization } from '@crawlfoundry/contracts/organization'
@@ -24,10 +25,11 @@ export type SaleView = {
   state: 'sent' | 'completed' | 'failed' | 'unresolved'
   product: string
   offer: {
+    ranking?: CreditTariff
     externalUsd: string
     eurPerUsd: string
     maximumCents: number
-    supplier: 'dataforseo' | 'openrouter'
+    supplier: 'dataforseo' | 'openrouter' | 'seranking'
   }
   maximumCents: number
   chargedCents: number | null
@@ -36,6 +38,8 @@ export type SaleView = {
     n: number
     state: 'sent' | 'answered' | 'failed' | 'lost'
     served: boolean
+    maximumCredits?: number
+    usedCredits?: number
     costUsd: string | null
     maximumUsd: string
   }[]
@@ -49,14 +53,14 @@ export type PartView = {
 }
 
 // One line of the supplier's invoice. Without an ID the charge stays unproven.
-export type Receipt = { id: string | null; usd: string; base: string | null }
+export type Receipt = { credits?: number; id: string | null; usd: string; base: string | null }
 export type Part = {
   saleId: string
   n: number
   path: string
   tags: string[]
   sentAt: number
-  supplier: 'dataforseo' | 'openrouter'
+  supplier: 'dataforseo' | 'openrouter' | 'seranking'
   maximumUsd: string
 }
 
@@ -95,6 +99,8 @@ export function relayStore(db: Database) {
   const list = (values: readonly string[]) => sql`${sql.param([...values])}::text[]`
   const by = (c: Caller) => sql`${c.link}::uuid,${c.installation}::uuid,${c.key}::text`
   return {
+    ranking: (account: string, fingerprint: string) =>
+      call<CreditTariff | null>(sql`billing.ranking_relay(${account},${fingerprint})`),
     pairOpen: (pair: object) =>
       call<'open' | 'busy' | 'unknown'>(sql`billing.connect_pair_open(${json(pair)})`),
     pairCollect: (id: string, verifier: string, key: string) =>

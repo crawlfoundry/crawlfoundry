@@ -1,81 +1,50 @@
 import { useState } from 'react'
-import type { z } from 'zod'
-import { OrgSlug, WorkspaceSlug } from '@crawlfoundry/contracts/addresses'
+import { OrgSlug } from '@crawlfoundry/contracts/addresses'
+import type { SlugWindow } from '@crawlfoundry/contracts/slugs'
 import { Button, Dialog, Field, Notice, Panel } from '@crawlfoundry/ui'
-import { errorLabel, RequestError } from './api.ts'
-import { useSessionPage } from './context.ts'
-import type { Label } from './messages.ts'
+import { displayDate, useSessionPage } from './context.ts'
+import { useSlugChange } from './slug-change.ts'
 
-// Changes the readable address of an organization or website. Only owners and
-// admins see it. The server checks the role again and keeps the old address for
-// members, so existing links keep working.
+// The readable address of an organization. Only owners and admins see it.
 export function SlugPanel({
-  kind,
   slug,
+  slugWindow,
   save,
-  canManage,
 }: {
-  kind: 'organization' | 'workspace'
   slug: string | undefined
+  slugWindow: SlugWindow | undefined
   save: (value: string) => Promise<{ slug: string }>
-  canManage: boolean
 }) {
-  const { t, feed } = useSessionPage()
+  const { t, locale } = useSessionPage()
   const [open, setOpen] = useState(false)
+  const [saved, setSaved] = useState(false)
   const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState<Label>()
+  const state = useSlugChange({ kind: 'organization', slug, slugWindow, save })
+  const { busy, blocked, correction, next, problem } = state
   if (!slug) return null
-  const schema: z.ZodType<string> = kind === 'organization' ? OrgSlug : WorkspaceSlug
-  const valid = schema.safeParse(value).success
-  const example = kind === 'organization' ? 'adSlugOrgHint' : 'adSlugSiteHint'
+  const valid = OrgSlug.safeParse(value).success
   const close = () => {
-    if (busy) return
-    setOpen(false)
-    setMessage(undefined)
-  }
-  async function submit() {
-    if (busy || !valid || value === slug) return
-    setBusy(true)
-    setMessage(undefined)
-    try {
-      const result = await save(value)
-      // The address bar follows the new slug without a new history entry.
-      const parts = location.pathname.split('/')
-      const index = kind === 'organization' ? 2 : parts[3] === 'w' ? 4 : -1
-      if (index > 0 && parts[index] === slug) {
-        parts[index] = result.slug
-        history.replaceState(history.state, '', parts.join('/') + location.search)
-      }
-      setOpen(false)
-      setMessage('adSlugSaved')
-      feed.refresh()
-    } catch (e) {
-      setMessage(e instanceof RequestError && e.code === 'conflict' ? 'adSlugTaken' : errorLabel(e))
-    } finally {
-      setBusy(false)
-    }
+    if (!busy) setOpen(false)
   }
   return (
     <Panel title={t('adSlug')}>
       <div className="org-form">
-        <p className="sub">{t(example, { slug })}</p>
+        <p className="sub">{t('adSlugOrgHint', { slug })}</p>
         <div className="actions org-form-footer">
           <span className="sub" role="status">
-            {message === 'adSlugSaved' && !open ? t('adSlugSaved') : ''}
+            {saved && !open ? t('adSlugSaved') : ''}
           </span>
-          {canManage && (
-            <Button
-              icon="edit"
-              onClick={() => {
-                setValue(slug)
-                setMessage(undefined)
-                setOpen(true)
-              }}
-            >
-              {t('adSlugChange')}
-            </Button>
-          )}
+          <Button
+            icon="edit"
+            onClick={() => {
+              state.dismiss()
+              setValue(slug)
+              setSaved(false)
+              setOpen(true)
+            }}
+          >
+            {t('adSlugChange')}
+          </Button>
         </div>
       </div>
       {open && (
@@ -84,27 +53,41 @@ export function SlugPanel({
             className="stack"
             onSubmit={(e) => {
               e.preventDefault()
-              submit().catch(feed.fail)
+              if (blocked || !valid) return
+              state.submit(value, () => {
+                setOpen(false)
+                setSaved(true)
+              })
             }}
           >
             <Field
               label={t('adSlug')}
               type="text"
-              maxLength={kind === 'organization' ? 40 : 100}
+              maxLength={40}
               value={value}
-              disabled={busy}
-              change={(next) => {
-                setValue(next.trim().toLowerCase())
-                setMessage(undefined)
+              disabled={busy || blocked}
+              change={(text) => {
+                setValue(text.trim().toLowerCase())
+                state.dismiss()
               }}
             />
-            <p className="sub">{t(valid ? example : 'adSlugFormat', { slug: valid ? value : slug })}</p>
-            {message && message !== 'adSlugSaved' && <Notice alert title={t(message)} />}
+            <p className="sub">
+              {valid ? t('adSlugOrgHint', { slug: value }) : t('adSlugFormat', { slug })}
+            </p>
+            <p className="sub" role="status">
+              {correction && t('adSlugCorrection', { date: displayDate(correction, locale) })}{' '}
+              {next ? t('adSlugNext', { date: displayDate(next, locale) }) : t('adSlugRule')}
+            </p>
+            {problem && <Notice alert title={t(problem)} />}
             <div className="actions">
               <Button onClick={close} disabled={busy}>
                 {t('cancel')}
               </Button>
-              <Button type="submit" variant="primary" disabled={busy || !valid || value === slug}>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={busy || blocked || !valid || value === slug}
+              >
                 {t('save')}
               </Button>
             </div>

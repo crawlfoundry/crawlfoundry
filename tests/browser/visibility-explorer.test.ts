@@ -63,8 +63,10 @@ async function refuse({ site }: Product, status: number, cost: number, ended: ()
   }
 }
 async function openExplorer({ page, site }: Product) {
-  await page.goto(site.origin + '/#/ki/explorer?site=' + site.fixture.a)
-  await page.getByRole('heading', { name: 'Prompt Explorer', exact: true }).waitFor()
+  // The former page of the website leads to the tools and keeps the website.
+  await page.goto(site.origin + '/o/studio-nord/w/garten-example/ai/explorer')
+  await page.waitForURL(/\/tools\/prompts\?site=/u)
+  await page.getByRole('heading', { name: 'Werkzeuge', exact: true }).waitFor()
 }
 async function bothWidths({ page }: Product, name: string) {
   for (const width of [1440, 375]) {
@@ -117,7 +119,7 @@ await test('Prompt Explorer asks after a confirmed price, keeps the answers and 
     .getByRole('heading', { name: 'Wer wird genannt?', exact: true })
     .waitFor({ timeout: 90_000 })
   const address = page.url()
-  assert.match(address, /[?&]check=\d+/u)
+  assert.match(address, /\/checks\/\d+\?site=/u)
   const bought = await db.receipts()
   assert.deepEqual(bought, { ...before, orders: before.orders + 1, calls: before.calls + 5 })
 
@@ -154,13 +156,13 @@ await test('Prompt Explorer asks after a confirmed price, keeps the answers and 
   assert.equal(page.url(), address)
   assert.deepEqual(await db.receipts(), bought)
 
-  await click('Ins KI-Tracking übernehmen')
-  const prompt = dialog.getByRole('textbox', { name: 'Prompt', exact: true })
+  await click('In KI-Sichtbarkeit übernehmen')
+  const prompt = dialog.getByRole('textbox', { name: 'Deine Fragen', exact: true })
   await prompt.waitFor()
   assert.equal(await prompt.inputValue(), text)
   assert.equal(await dialog.getByLabel('Markenname', { exact: true }).inputValue(), 'Garten')
-  assert.equal(await dialog.getByLabel('Für die Auswertung vormerken').isChecked(), true)
-  await accept('Prompt speichern')
+  await accept('Weiter')
+  await accept('Speichern')
   await page.waitForURL(/\/ai\/prompts/u)
   const saved = await db.pg.query<{ body: Record<string, unknown> }>(
     "SELECT body FROM data.document WHERE workspace_id=$1 AND kind='prompt' AND body->>'text'=$2",
@@ -177,8 +179,8 @@ await test('Prompt Explorer asks after a confirmed price, keeps the answers and 
   )
 
   await page.goto(address)
-  await visible('Im KI-Tracking')
-  assert.equal(await page.getByRole('button', { name: 'Ins KI-Tracking übernehmen' }).count(), 0)
+  await visible('In KI-Sichtbarkeit')
+  assert.equal(await page.getByRole('button', { name: 'In KI-Sichtbarkeit übernehmen' }).count(), 0)
   assert.deepEqual(await db.receipts(), bought)
   p.clean()
 })
@@ -270,14 +272,16 @@ await test('earlier questions stay readable without a new purchase and a refusal
   await visible('Diese Abfrage ist fehlgeschlagen. Es liegt keine Antwort vor.')
   await bothWidths(p, 'Explorer earlier answers')
 
-  await click('Ins KI-Tracking übernehmen')
-  await visible('Im KI-Tracking')
+  await click('In KI-Sichtbarkeit übernehmen')
+  await visible('In KI-Sichtbarkeit')
   await page.reload()
   await row.click()
-  await visible('Im KI-Tracking')
-  await click('Im KI-Tracking öffnen')
-  await page.waitForURL(/\/ai\/prompts\/\d+\?origin=research$/u)
-  await click('Zurück zur Liste')
+  await visible('In KI-Sichtbarkeit')
+  await click('In KI-Sichtbarkeit öffnen')
+  await page.waitForURL(/\/ai\/prompts\/\d+$/u)
+  await page.locator('.kv-detail').getByText(text).first().waitFor()
+  await page.goBack()
+  await page.waitForURL(/\/tools\/prompts\?site=/u)
   await row.click()
   const { rows } = await db.pg.query<{ kind: string; count: number }>(
     `SELECT kind,count(*)::int count FROM data.document d JOIN data.visibility_exploration e

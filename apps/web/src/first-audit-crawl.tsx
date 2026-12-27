@@ -50,10 +50,11 @@ export function AuditActions({
   )
 }
 
-// The start of a crawl: a dialog with every source for offline sites.
-export function AuditStart({ state }: { state: State }) {
+// The start of a crawl: a dialog with every source for offline sites. With an icon label it is
+// a quiet icon button in the head of another area.
+export function AuditStart({ state, icon }: { state: State; icon?: string }) {
   const { site } = usePage()
-  return site.offline ? <NewCrawl state={state} /> : <Start state={state} />
+  return site.offline ? <NewCrawl state={state} icon={icon} /> : <Start state={state} icon={icon} />
 }
 
 // Every completed run known to the overview, newest first. Closed it shows
@@ -126,10 +127,21 @@ function useAreas(enabled: boolean) {
     .slice(0, areaChoices)
 }
 
+const startLook = (icon: string | undefined) =>
+  icon
+    ? ({
+        icon: 'refresh',
+        variant: 'ghost',
+        className: 'icon-only',
+        title: icon,
+        'aria-label': icon,
+      } as const)
+    : ({ icon: 'play', variant: 'primary' } as const)
+
 // One question: the whole website, a part of it or an HTML export, for pages that
 // are not live or that the crawler cannot reach. Everything else comes from the
 // crawler settings. A website without a public address only takes its export.
-function NewCrawl({ state }: { state: State }) {
+function NewCrawl({ state, icon }: { state: State; icon?: string | undefined }) {
   const { t, site, client, locale } = usePage()
   const { key, setKey, busy, setError } = state
   const { publicAction } = usePublicStart(busy || site.operations.some((job) => underway(job.status)))
@@ -218,17 +230,16 @@ function NewCrawl({ state }: { state: State }) {
   return (
     <>
       <Button
-        icon="play"
-        variant="primary"
+        {...startLook(icon)}
         disabled={busy}
         onClick={() => {
           setError(undefined)
           setKey(crypto.randomUUID())
         }}
       >
-        {t('crNew')}
+        {!icon && t('crNew')}
       </Button>
-      {publicAction}
+      {!icon && publicAction}
       {key && (
         <Dialog title={t('crNew')} close={close} closeLabel={t('close')}>
           <div className="stack fa-confirm">

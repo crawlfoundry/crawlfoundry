@@ -62,7 +62,7 @@ await test('operator answers from Claude and Perplexity settle once', async (sui
         return Promise.resolve(
           JSON.stringify({
             id: `msg_${randomUUID()}`,
-            model: 'claude-sonnet-5-5',
+            model: 'claude-sonnet-5-6',
             stop_reason: 'end_turn',
             content: [{ type: 'text', text }],
             usage: { input_tokens: 1000, output_tokens: 200 },

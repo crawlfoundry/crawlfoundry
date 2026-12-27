@@ -1,10 +1,10 @@
 # Datenanbieter verbinden
 
-Rankings, Marktdaten und KI-Antworten kommen von externen Anbietern. Der Betreiber der Installation verbindet sie einmal unter **Admin-Bereich** → **Anbieter**. Die Konten gelten dann für alle Organisationen und Websites. SEO-Daten kannst du stattdessen auch [aus deinem Guthaben bei Crawl Foundry](connect.md) kaufen. Mit eigenen Konten bezahlst du die Anbieter direkt. Crawl Foundry schlägt nichts auf, zeigt aber vor jeder Freigabe den Höchstbetrag.
+Rankings, Marktdaten und KI-Antworten kommen von externen Anbietern. Der Betreiber der Installation verbindet sie einmal unter **Einstellungen** → **Betreiber** → **Anbieter**. Die Konten gelten dann für alle Organisationen und Websites. SEO-Daten kannst du stattdessen auch [aus deinem Guthaben bei Crawl Foundry](connect.md) kaufen. Mit eigenen Konten bezahlst du die Anbieter direkt. Crawl Foundry schlägt nichts auf, zeigt aber vor jeder Freigabe den Höchstbetrag.
 
 ## Konto hinzufügen
 
-1. Öffne **Admin-Bereich** → **Anbieter** und wähle beim Anbieter **Einrichten**.
+1. Öffne **Einstellungen** → **Betreiber** → **Anbieter** und wähle beim Anbieter **Einrichten**.
 2. Trage Schlüssel und Limits ein. DataForSEO braucht außerdem die Bereiche, die du nutzen willst.
 3. Wähle **Verbindung testen**. Der Test ist kostenlos. Er bestätigt den Schlüssel, nicht jedes einzelne Modell.
 
@@ -22,9 +22,9 @@ Rankings, Marktdaten und KI-Antworten kommen von externen Anbietern. Der Betreib
 
 ## Verbundene Programme
 
-Programme, die über [MCP](mcp.md) oder die [REST-API](rest-api.md) verbunden sind, kaufen erst dann über dein eigenes Konto bei DataForSEO und lesen erst dann, was es gekauft hat, wenn du bestätigst, dass dein Vertrag das erlaubt. Öffne DataForSEO unter **Admin-Bereich** → **Anbieter**, setze den Haken **Verbundene Programme dürfen gekaufte Daten lesen und einkaufen** und speichere. Das geht jederzeit, den Zugang trägst du dafür nicht neu ein. Fehlt der Haken noch, wenn du ein Programm verbindest, das kaufen darf, sagt die Seite das und öffnet dasselbe Fenster direkt dort.
+Programme, die über [MCP](mcp.md) oder die [REST-API](rest-api.md) verbunden sind, kaufen erst dann über dein eigenes Konto bei DataForSEO und lesen erst dann, was es gekauft hat, wenn du bestätigst, dass dein Vertrag das erlaubt. Öffne DataForSEO unter **Einstellungen** → **Betreiber** → **Anbieter**, setze den Haken **Verbundene Programme dürfen gekaufte Daten lesen und einkaufen** und speichere. Das geht jederzeit, den Zugang trägst du dafür nicht neu ein. Fehlt der Haken noch, wenn du ein Programm verbindest, das kaufen darf, sagt die Seite das und öffnet dasselbe Fenster direkt dort.
 
-- Nur der Admin der Installation kann ihn setzen oder entfernen, angemeldet in der App. Die Ereignisse im Admin-Bereich nennen, wer es wann getan hat.
+- Nur der Admin der Installation kann ihn setzen oder entfernen, angemeldet in der App. Die Ereignisse unter **Einstellungen** → **Betreiber** → **System** nennen, wer es wann getan hat.
 - Mit Haken lesen Programme auch, was dieses Konto früher gekauft hat. Die Rechte jeder Verbindung gelten weiter.
 - Ohne Haken lesen Programme nichts davon und kaufen nichts, auch nicht aus einer Vorschau, die sie schon haben. Ihre Zeitpläne pausieren beim nächsten Lauf, und nur eine Person kann sie fortsetzen. Schon gesendete Aufträge werden wie gewohnt geliefert und abgerechnet.
 - Er gehört zu diesem Konto. Ein neuer Login, das Entfernen des Anbieters oder das Wiederherstellen einer Sicherung entfernt ihn, ein neues Passwort nicht.
@@ -44,9 +44,9 @@ Diese beiden Zugänge kosten nichts und haben deshalb kein Limit in Euro. Ohne s
 
 ## Zwei Anbieter für SEO-Daten
 
-Neben DataForSEO kannst du SE Ranking verbinden. Mit nur einem der beiden bleibt alles, wie es ist.
+Neben DataForSEO kannst du SE Ranking verbinden. Mit nur einem der beiden gibt es nichts zu wählen, und der Hinweis am Wert nennt Anbieter und Datum.
 
-1. Öffne **Admin-Bereich** → **Anbieter**, wähle bei SE Ranking **Einrichten** und trage den API-Schlüssel ein. Unter **Preis und Limit** stehen der Preis für 1.000 Punkte aus deinem Vertrag und deine Limits je Tag und Monat.
+1. Öffne **Einstellungen** → **Betreiber** → **Anbieter**, wähle bei SE Ranking **Einrichten** und trage den API-Schlüssel ein. Unter **Preis und Limit** stehen der Preis für 1.000 Punkte aus deinem Vertrag und deine Limits je Tag und Monat.
 2. Speichere. Crawl Foundry prüft den Zugang danach kostenlos.
 3. Die Tabelle beider Anbieter zeigt jetzt je Datenart, wer zuerst liefert. Der zuerst verbundene führt, bis du wählst. Ein Klick ändert das. Er kostet nichts und gilt ab dem nächsten Abruf.
 
@@ -100,7 +100,7 @@ Vorschläge sind ab Werk ausgeschaltet. Ist eine Quelle verbunden, erscheinen si
 - **Direkt bei Google** braucht kein Konto. Die Quelle kann Anfragen ablehnen oder ihr Format ändern.
 - **Über eigenes Gateway** liefert auch Vorschläge für Videos, Shopping, Nachrichten und Bilder. Das Gateway nimmt `query`, `locale`, `country` und `vertical` als JSON unter `/v1/suggest` mit einem Bearer-Token an.
 
-Richte die Quelle unter **Admin-Bereich** → **Anbieter** oder auf dem Installationsrechner ein.
+Richte die Quelle unter **Einstellungen** → **Betreiber** → **Anbieter** oder auf dem Installationsrechner ein.
 
 ```sh
 node dist/cf.mjs autocomplete --home DIR --direct google-web
@@ -137,4 +137,4 @@ Jeder Aufruf ersetzt die ganze Auswahl. Gib deshalb immer alle Quellen an, die d
 | `marketSupplier` | [Marktdatenkonto in einer Datei](market-supplier.md), braucht `external`                                                                                                                               |
 | `marketLibrary`  | [Lizenzierte Marktdaten](market-library.md)                                                                                                                                                            |
 
-Ein unter **Admin-Bereich** → **Anbieter** gespeichertes Konto hat Vorrang vor einer Datei. Übergib Schlüssel nie als Befehlsargumente.
+Ein unter **Einstellungen** → **Betreiber** → **Anbieter** gespeichertes Konto hat Vorrang vor einer Datei. Übergib Schlüssel nie als Befehlsargumente.

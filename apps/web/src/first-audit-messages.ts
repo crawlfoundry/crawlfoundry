@@ -57,7 +57,7 @@ export const firstAuditMessages = {
   faPublicSetup: ['HTTPS einrichten', 'Set up HTTPS'],
   faPublicOpen: ['HTTPS-Freigabe', 'HTTPS approval'],
   faPublicStart: ['Website über HTTPS prüfen', 'Audit site over HTTPS'],
-  faPlanCreate: ['HTTPS-Prüfungen planen', 'Schedule HTTPS audits'],
+  faPlanCreate: ['Prüfungen planen', 'Schedule audits'],
   faPlanOpen: ['HTTPS-Prüfplan', 'HTTPS schedule'],
   faPlanStop: ['Prüfplan stoppen', 'Stop schedule'],
   faPlanHourly: ['Stündlich', 'Hourly'],
@@ -242,7 +242,7 @@ export const firstAuditMessages = {
     'Die Berechtigungen haben sich geändert. Prüfe die Verbindung und erteile eine neue Freigabe.',
     'Permissions have changed. Check the connection and issue a new approval.',
   ],
-  faPublicRevoke: ['HTTPS-Freigabe widerrufen', 'Revoke HTTPS approval'],
+  faPublicRevoke: ['Freigabe widerrufen', 'Revoke approval'],
   faPublicRevokeHint: [
     'Weitere Abrufe werden gestoppt. Laufende Prüfungen liefern keinen neuen Bericht. Bereits gespeicherte Ergebnisse bleiben erhalten.',
     'Further requests will stop. Running audits cannot publish a new report. Saved results are retained.',

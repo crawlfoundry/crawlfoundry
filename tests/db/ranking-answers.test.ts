@@ -285,6 +285,48 @@ await test('competitors without a stored result list are unknown and not 0', asy
   assert.ok((found.items.find(({ host }) => host === 'rival1.example')?.visibility ?? 0) > 0)
 })
 
+await test('a volume and a click price name who measured them, over both transports', async () => {
+  await using use = new AsyncDisposableStack()
+  const { t, server, call, add, measure } = await world(use)
+  const { a, owner } = t.fixture
+  const [rosen, tulpen] = await add(['Rosen', 'Tulpen'])
+  assert.ok(rosen && tulpen)
+  await rankingService(t.app).addCompetitor(owner, a, { domain: 'rival1.example' })
+  for (const id of [rosen, tulpen]) await measure(id, today - 1, 4)
+  const cpc = { minor: 120, currency: 'EUR' as const }
+  await addReading(t.app, owner, a, {
+    id: rosen,
+    reading: {
+      ...{ kind: 'metrics', source: 'manual', costCents: 0, observedAt: at(today - 20) },
+      value: { volume: 900, difficulty: null, competition: null, cpc, intent: null, trend: [] },
+    },
+  })
+  const measured = { by: 'entered', at: new Date(at(today - 20)).toISOString() }
+  const program = await server.connect('api')
+  const rest = async (path: string) =>
+    data(await server.rest(program, 'GET', `/api/v1/sites/${a}/${path}`))
+  type Row = { id?: string; phrase: string; volume: number | null; volumeMeasured?: object }
+  const lists = [
+    ['rankings_keywords', {}, 'rankings/keywords'],
+    ['competitors_get', { view: 'keywords' }, 'competitors/keywords'],
+    ['competitors_get', { view: 'duel', domain: 'rival1.example' }, 'competitors/rival1.example/duel'],
+    ['rankings_get', { view: 'serp_keywords' }, 'rankings/serp-features/keywords'],
+  ] as const
+  for (const [tool, args, path] of lists) {
+    const all = { fields: ['all'] }
+    const [told, read] = [data(await call(tool, { ...args, ...all })), await rest(path + '?fields=all')]
+    assert.deepEqual(told, read, path)
+    const row = (phrase: string) => (read.items as Row[]).find((item) => item.phrase === phrase)
+    assert.deepEqual([row('Rosen')?.volume, row('Rosen')?.volumeMeasured], [900, measured], path)
+    // Nobody knows the other volume, so nobody measured it.
+    assert.ok(row('Tulpen')?.volume === null && !('volumeMeasured' in row('Tulpen')!), path)
+  }
+  const one = await rest('rankings/keywords/' + rosen)
+  assert.deepEqual([one.volumeMeasured, one.cpcMeasured], [measured, measured])
+  const other = await rest('rankings/keywords/' + tulpen)
+  assert.ok(!('volumeMeasured' in other) && !('cpcMeasured' in other))
+})
+
 await test('two equal result pages say so and point to the last change', async () => {
   await using use = new AsyncDisposableStack()
   const { call, add, measure } = await world(use)

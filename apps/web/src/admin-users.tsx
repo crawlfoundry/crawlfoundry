@@ -1,16 +1,6 @@
 import { useState } from 'react'
 import type { OperatorUsers } from '@crawlfoundry/contracts/operator-users'
-import {
-  Button,
-  DataTable,
-  Field,
-  Loading,
-  PageHeader,
-  Pager,
-  Panel,
-  Select,
-  State,
-} from '@crawlfoundry/ui'
+import { Button, DataTable, Field, Loading, Pager, Panel, Segments, State } from '@crawlfoundry/ui'
 import { InviteDialog } from './admin-dialogs.tsx'
 import { StateText, Two } from './admin-parts.tsx'
 import { peoplePageSize, signIn, useSearch, useUsers } from './admin-people.ts'
@@ -37,25 +27,19 @@ export function AdminUsers({ admin }: { admin: Admin }) {
   const { data } = query
   return (
     <>
-      <PageHeader
+      <Panel
         title={t('adUsers')}
-        actions={
+        className="ad-list"
+        tools={
           admin.mail?.configured && (
             <Button variant="primary" icon="plus" onClick={() => setInvite(true)}>
               {t('adInvite')}
             </Button>
           )
         }
-      />
-      <Panel className="ad-list">
+      >
         <div className="toolbar">
-          <Field
-            label={t('adSearchUsers')}
-            value={search.text}
-            change={search.setText}
-            maxLength={120}
-          />
-          <Select
+          <Segments
             label={t('adSignIn')}
             value={state}
             options={states.map((value) => ({ value, label: t(stateNames[value]) }))}
@@ -65,6 +49,12 @@ export function AdminUsers({ admin }: { admin: Admin }) {
             }}
           />
           {data && <span className="count sub">{t('adPeople', { count: data.total })}</span>}
+          <Field
+            label={t('adSearchUsers')}
+            value={search.text}
+            change={search.setText}
+            maxLength={120}
+          />
         </div>
         {query.isError ? (
           <State

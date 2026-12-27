@@ -6,7 +6,7 @@ A report is a frozen document (`kind: 'report'`). The server composes it from st
 
 ## Period and chapters
 
-- The period is the page's `periodWindow`: the chosen days up to yesterday (UTC) against the equally long period before. A source that ends earlier keeps the period and names its last day.
+- The period is the page's `periodWindow`: the chosen days up to yesterday (UTC) against the equally long period before. A source that ends earlier keeps the period and names its last day. Without stored visits or clicks the period in the app includes today, and until somebody chooses one it reaches back to the newest measurement.
 - A source counts as current for 30 days after its newest measurement.
 - `ReportChapter` in [`documents.ts`](../packages/contracts/src/documents.ts) lists the chapters. A chapter holds formatted figures, an optional table and chart and one next step, so a later change of a source never alters it.
 - Depth `changes` keeps only chapters that describe changes, without tables. `full` shows up to ten rows.

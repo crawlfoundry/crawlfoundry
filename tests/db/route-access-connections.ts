@@ -53,7 +53,7 @@ export async function connectionObjects(t: TestSystem, { call, post, send }: Cal
     lifetimeDays: null,
     requestId: randomUUID(),
     // The test system has only example data, and those are paid from the balance.
-    budget: budgetOf('wallet'),
+    budget: budgetOf('wallet', [a]),
   })
   const connectionId = text(part(connected.connection).id)
   const budget = await call('GET', `team/connections/${connectionId}/budget`)

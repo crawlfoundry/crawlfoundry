@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { Cents, Revision, WorkspaceId } from './access.ts'
 import { Interval } from './agent/common.ts'
-import { Day } from './analytics.ts'
+import { Day, SearchRowFailure } from './analytics.ts'
 import {
   areaMaxKeywords,
   AreaDeviceList,
@@ -12,7 +12,7 @@ import {
   AnyAreaSchedule,
 } from './area-measurement.ts'
 import { DocumentId } from './document-id.ts'
-import { Description, Market, Phrase } from './keywords.ts'
+import { Description, ListName, Market, Phrase } from './keywords.ts'
 import {
   AreaRunReport,
   LocalBusiness,
@@ -111,7 +111,12 @@ export const LocalRivals = z.strictObject({
   // Seen most often near the front, at most areaCompetitorLimit.
   rivals: z.array(
     // declared: chosen together with the measurement.
-    z.strictObject({ ...LocalSubject.shape, declared: z.boolean(), figures: LocalFigures }),
+    z.strictObject({
+      ...LocalSubject.shape,
+      declared: z.boolean(),
+      portal: z.boolean(),
+      figures: LocalFigures,
+    }),
   ),
 })
 export type LocalRivals = z.infer<typeof LocalRivals>
@@ -226,6 +231,100 @@ export const LocalSummary = z.strictObject({
 })
 export type LocalSummary = z.infer<typeof LocalSummary>
 
+export const LocalDaysQuery = z.strictObject({
+  from: Day,
+  to: Day,
+  surface: LocalSurface,
+  location: Description.optional(),
+  device: Market.shape.device.optional(),
+  businessId: LocalBusinessId.optional(),
+  market: Market.shape.market.optional(),
+})
+export type LocalDaysQuery = z.infer<typeof LocalDaysQuery>
+const dailyShare = share.extend({
+  // Every grid counts alike, whatever the number of its points. The counts stay those of the points.
+  share: z.number().min(0).max(1).nullable(),
+  reason: z.enum(['not_measured', 'not_delivered']).nullable(),
+})
+// How long the newest reading of a keyword, place and device stands for the days after it.
+export const localHoldDays = 35
+// The state at the end of a measured day: the newest reading of every keyword, place and device.
+export const LocalDay = z.strictObject({
+  day: Day,
+  keywords: count,
+  // One for every keyword, place and device, and how many of them were measured on this very day.
+  series: count,
+  renewed: count,
+  // The average weighs every grid alike as well. Grids of one size give the plain average of all points.
+  figures: LocalFigures.extend({ top3: dailyShare, top10: dailyShare }),
+  averageReason: z.enum(['not_measured', 'nothing_found']).nullable(),
+  // Against the preceding measured day in the window: other keywords, places or devices, or another
+  // grid for one that stayed. The figures of both days then do not stand for the same points.
+  keywordsChanged: z.boolean(),
+  gridChanged: z.boolean(),
+})
+// What Search Console counted for the keywords of these days, on every day it delivered.
+export const LocalClicks = z.strictObject({
+  scope: z
+    .enum(['all', 'country'])
+    .nullable()
+    .describe('Whole website in all countries, or proven to be one country. Never the town or grid.'),
+  reason: z.enum(['maps', 'not_connected', 'no_right', 'not_measured', 'not_loaded']).nullable(),
+  keywords: count,
+  // Keywords with stored daily figures. The others are missing in the sums.
+  loaded: count,
+  loadedAt: instant.nullable(),
+  issue: SearchRowFailure.nullable(),
+  // This person can load missing figures from Search Console, free of charge.
+  canLoad: z.boolean(),
+  days: z.array(z.strictObject({ day: Day, clicks: count, impressions: count })).max(366),
+})
+export type LocalClicks = z.infer<typeof LocalClicks>
+export type LocalDay = z.infer<typeof LocalDay>
+export const LocalDays = z.strictObject({
+  workspaceId: WorkspaceId,
+  surface: LocalSurface,
+  items: z.array(LocalDay).max(366),
+  clicks: LocalClicks,
+})
+export const LocalClicksLoaded = z.strictObject({
+  workspaceId: WorkspaceId,
+  state: z.enum(['loaded', 'current', 'busy', 'failed']),
+  issue: SearchRowFailure.nullable(),
+})
+export type LocalClicksLoaded = z.infer<typeof LocalClicksLoaded>
+
+export const LocalKeywordSource = z.enum(['rankings', 'lists', 'domain'])
+export const LocalSuggestionFilter = z.strictObject({
+  source: LocalKeywordSource.optional(),
+  list: ListName.optional(),
+  search: shortText(180).optional(),
+  location: Description.optional(),
+  surface: LocalSurface.optional(),
+  businessId: LocalBusinessId.optional(),
+})
+export const LocalSuggestionQuery = LocalSuggestionFilter.extend({
+  offset: count.max(1_000_000_000).default(0),
+  limit: z.int().min(1).max(500).default(50),
+})
+export type LocalSuggestionQuery = z.input<typeof LocalSuggestionQuery>
+export const LocalSuggestions = z.strictObject({
+  workspaceId: WorkspaceId,
+  total: count,
+  items: z
+    .array(
+      z.strictObject({
+        phrase: Phrase,
+        sources: z.array(LocalKeywordSource).min(1).max(3),
+        volume: count.nullable(),
+        volumeReason: z.literal('not_measured').nullable(),
+        measured: z.boolean(),
+      }),
+    )
+    .max(500),
+})
+export const LocalTaskInput = z.strictObject({ measurementId: DocumentId })
+
 // Every measurement of the days, newest first.
 export const LocalListQuery = z
   .strictObject({
@@ -311,6 +410,7 @@ export const SaveBusinessReference = z.strictObject({
   address: LocalBusiness.shape.address.optional(),
 })
 export type SaveBusinessReference = z.infer<typeof SaveBusinessReference>
+export const MapsReferenceInput = SaveBusinessReference.pick({ reference: true })
 export const EditBusiness = z
   .strictObject({
     id: LocalBusinessId,

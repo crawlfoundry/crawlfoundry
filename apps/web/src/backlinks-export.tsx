@@ -1,26 +1,17 @@
 import { useMemo } from 'react'
 import { Dialog, Loading } from '@crawlfoundry/ui'
 import type {
-  BacklinkMerged,
-  BacklinkMergedQuery,
   BacklinkTable,
   BacklinkTableName,
   BacklinkTableQuery,
-  MergedRow,
 } from '@crawlfoundry/contracts/backlinks'
 import { usePage } from './context.ts'
 import { RequestError } from './api.ts'
 import { ExportDialog } from './export-dialog.tsx'
-import {
-  backlinkAreas,
-  loadedText,
-  mergedArea,
-  type AnyBacklink,
-  type BacklinkRows,
-} from './export-backlinks.ts'
+import { backlinkAreas, loadedText, type AnyBacklink, type BacklinkRows } from './export-backlinks.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
-import { useBacklinks, type BacklinkTarget } from './backlinks-state.ts'
+import { ownSources, useBacklinkMerged, useBacklinks, type BacklinkTarget } from './backlinks-state.ts'
 
 const pageSize = 100
 type Saved<R> = { date: string | null; total: number; page: number; rows: R[]; workspaceId: string }
@@ -62,27 +53,27 @@ function useCollectParts() {
   return async <T extends BacklinkTableName>(
     first: Pick<BacklinkTable, 'date' | 'excerpt'>,
     { sort, descending = true }: BacklinkTableQuery,
-    read: (part: number) => Promise<Page<T>>,
+    read: (pick: { part: number } | { rest: number }) => Promise<Page<T>>,
     signal: AbortSignal,
     progress: (done: number) => void,
   ) => {
-    const { parts, rows: stored } = first.excerpt ?? { parts: 0, rows: 0 }
+    const { parts, rows: stored, rest = 0 } = first.excerpt ?? { parts: 0, rows: 0 }
     const found = new Map<string, BacklinkRows[T]>()
-    for (let part = 1; part <= parts; part++) {
-      const batch = await read(part)
+    // The links fetched for single domains stand beside the list and follow its parts.
+    for (let step = 1; step <= parts + rest; step++) {
+      const batch = await read(step <= parts ? { part: step } : { rest: step - parts })
       signal.throwIfAborted()
       if (feed.getSnapshot().generation !== generation || batch.workspaceId !== site.workspaceId)
         throw new RequestError('forbidden')
       if (
         batch.date !== first.date ||
-        batch.excerpt?.parts !== parts ||
-        batch.excerpt.rows !== stored ||
-        batch.rows.length !== batch.total
+        batch.rows.length !== batch.total ||
+        (step <= parts && (batch.excerpt?.parts !== parts || batch.excerpt.rows !== stored))
       )
         throw new RequestError('conflict')
       // The pages of a supplier can overlap. Every entry leaves once.
       for (const row of batch.rows) if (!found.has(nameOf(row))) found.set(nameOf(row), row)
-      progress(Math.min(part * 1000, stored))
+      progress(step <= parts ? Math.min(step * 1000, stored) : found.size)
     }
     const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
     const valueOf = (row: AnyBacklink) =>
@@ -142,6 +133,7 @@ export function ExportBacklinks<T extends BacklinkTableName>({
   const { rows, domain, date, excerpt } = pageOf(query.table, data)
   const reported = (data.reported ?? 0) > (excerpt?.rows ?? data.total) ? data.reported : null
   const { part } = target
+  const own = useBacklinkMerged(ownSources, query.others === true).data?.sources
   const area = useMemo(
     () =>
       backlinkAreas[query.table]({
@@ -153,8 +145,9 @@ export function ExportBacklinks<T extends BacklinkTableName>({
         reported,
         ...(part && { part: { target: part, loaded: loadedText(data, t, locale) } }),
         ...(data.fetched && { fetched: data.fetched }),
+        ...(own && { own: { search: own.search.date, visits: own.visits } }),
       }),
-    [t, locale, query.table, domain, date, target.span, reported, part, data],
+    [t, locale, query.table, domain, date, target.span, reported, part, data, own],
   )
   return (
     <ExportDialog
@@ -168,15 +161,15 @@ export function ExportBacklinks<T extends BacklinkTableName>({
           page: { count: rows.length, load: () => rows },
         }),
         all: {
-          count: excerpt?.rows ?? data.total,
-          most: !!excerpt && (filtered || !!part),
+          // How many links single domains add is known once they are read.
+          count: excerpt ? excerpt.rows + (excerpt.rest ?? 0) * 1000 : data.total,
+          most: !!excerpt && (filtered || !!part || !!excerpt.rest),
           load: (signal, progress) =>
             excerpt
               ? collectParts<T>(
                   data,
                   query,
-                  async (number) =>
-                    pageOf(query.table, await api.table({ ...query, part: number }, signal)),
+                  async (pick) => pageOf(query.table, await api.table({ ...query, ...pick }, signal)),
                   signal,
                   progress,
                 )
@@ -203,6 +196,7 @@ export function ExportSituation({ target, close }: { target: BacklinkTarget; clo
     span: target.span,
     ...(target.at && { at: target.at }),
     ...(target.part && { target: target.part }),
+    ...(target.own && !target.part && !target.at && { others: true }),
     sort: 'authority',
   } as const
   const first = useSiteQuery(['backlinks-export', query], (signal) => api.table(query, signal))
@@ -220,56 +214,5 @@ export function ExportSituation({ target, close }: { target: BacklinkTarget; clo
         <Loading label={t('loading')} />
       )}
     </Dialog>
-  )
-}
-
-export function ExportMerged({
-  data,
-  query,
-  filtered,
-  close,
-}: {
-  data: BacklinkMerged
-  query: BacklinkMergedQuery
-  filtered: boolean
-  close: () => void
-}) {
-  const { t, locale } = usePage()
-  const api = useBacklinks()
-  const collect = useCollect()
-  const { domain, sources } = data
-  const date = sources.links.date
-  const area = useMemo(
-    () =>
-      mergedArea(
-        // The merged list always compares the last 30 days.
-        { t, locale, domain, date, span: 30, reported: sources.links.excerpt?.rows ?? null },
-        { search: sources.search.date, visits: sources.visits },
-      ),
-    [t, locale, domain, date, sources],
-  )
-  return (
-    <ExportDialog
-      area={area}
-      initial="all"
-      filtered={filtered}
-      close={close}
-      scopes={{
-        page: { count: data.rows.length, load: () => data.rows },
-        all: {
-          count: data.total,
-          load: (signal, progress) =>
-            collect<MergedRow>(
-              { date, total: data.total },
-              async (page) => {
-                const batch = await api.merged({ ...query, page, size: pageSize }, signal)
-                return { ...batch, date: batch.sources.links.date }
-              },
-              signal,
-              progress,
-            ),
-        },
-      }}
-    />
   )
 }

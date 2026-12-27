@@ -1,8 +1,9 @@
 import { and, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { UrlId, WorkspaceId, type AuditId } from '@crawlfoundry/contracts/access'
+import { AuditId, UrlId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { AgentArea } from '@crawlfoundry/contracts/agent/common'
-import { BriefId, ContentBriefBody } from '@crawlfoundry/contracts/agent/content'
+import { recent, recentCtes, withRecent } from './keyword-library.ts'
+import { BriefId, ContentBriefBody, ContentFeatures } from '@crawlfoundry/contracts/agent/content'
 import { Observations, Rule, StructuredType, TechnicalFacts } from '@crawlfoundry/contracts/evidence'
 import { Market, Phrase } from '@crawlfoundry/contracts/keywords'
 import type { Tx } from './connection.ts'
@@ -43,6 +44,53 @@ export async function pages(tx: Tx, s: Scope, audit: AuditId) {
   const result = await tx.execute(sql`SELECT data.content_pages(${s.site},${audit}) AS value`)
   return z.array(Page).parse(result.rows[0]?.value)
 }
+// The newest audit of the website itself. A recheck, a selected export, a list of addresses or an
+// interrupted run stands in only while there is nothing else.
+export async function basis(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT data.content_basis(${s.site}) AS id`)
+  return AuditId.nullable().parse(result.rows[0]?.id)
+}
+const { language, lix, claims, cited } = ContentFeatures.shape
+const Reading = z
+  .strictObject({
+    audit: AuditId,
+    checkedAt: z.coerce.number().int(),
+    complete: z.boolean(),
+    url: UrlId,
+    // Same order as in 0097_content_scores.sql.
+    // prettier-ignore
+    score: z.tuple([z.string(), language, lix, claims, cited, z.string(), count.nullable(), count]),
+    profile: ContentFeatures.nullable(),
+    title: z.string().nullable(),
+    types: z.array(StructuredType).nullable(),
+    headings: count,
+    words: count,
+    subheadings: count,
+    incoming: count.nullable(),
+  })
+  .transform(({ score, ...row }) => {
+    const [, language, lix, claims, cited, terms, changedAt, since] = score
+    return { ...row, text: { language, lix, claims, cited, terms }, changedAt, since }
+  })
+export type Reading = z.infer<typeof Reading>
+export async function scores(tx: Tx, s: Scope, audit: AuditId, page?: UrlId) {
+  const result = await tx.execute(
+    sql`SELECT * FROM data.content_scores(${s.site},${audit},${page ?? null}::uuid)`,
+  )
+  return z.array(Reading).parse(result.rows)
+}
+
+const url = z.string().nullable()
+const Target = z.object({ phrase: Phrase, target: url, landing: url, figures: z.unknown() })
+export type Target = z.infer<typeof Target>
+export async function targets(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`${withRecent(recentCtes(s, {}))}
+    SELECT k.phrase,k.target_page AS target,(p.latest).url AS landing,
+      CASE WHEN m.other_scale THEN jsonb_set(m.value,'{difficulty}','null') ELSE m.value END AS figures
+    FROM data.keyword k ${recent(s, {})} WHERE k.workspace_id=${s.site} ORDER BY k.id`)
+  return z.array(Target).parse(result.rows)
+}
+
 // Pairs [from, to] of ordinals around at most 50 pages.
 export async function links(tx: Tx, s: Scope, audit: AuditId, ordinals: number[]) {
   const result = await tx.execute(

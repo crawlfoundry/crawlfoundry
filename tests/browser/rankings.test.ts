@@ -218,8 +218,8 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await table.locator('tbody tr').nth(24).waitFor()
   assert.equal(await table.locator('tbody tr').count(), 25)
   await main.getByText('1 bis 25 von 1.240').waitFor()
-  // Six areas and the actions share one row down to 1200 px. Beside an open side bar at
-  // 1100 px the areas move below the title as in every other area, nothing is cut.
+  // Title, areas and actions share one row. Areas without room wait behind "Mehr",
+  // nothing is cut.
   await page.setViewportSize({ width: 1200, height: 960 })
   await page.waitForTimeout(150)
   assert.ok((await oneRow('.page-bar')) <= 4, 'head in one row at 1200')
@@ -234,11 +234,8 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   for (const width of [1480, 1100]) {
     await page.setViewportSize({ width, height: 960 })
     await page.waitForTimeout(150)
-    if (width === 1480) assert.ok((await oneRow('.page-bar')) <= 4, 'head in one row at ' + width)
-    else {
-      assert.equal(await page.locator('.page-bar').getAttribute('data-fit'), 'wrap')
-      assert.ok((await oneRow('.page-bar > .tabs')) <= 4, 'areas in one row at ' + width)
-    }
+    assert.ok((await oneRow('.page-bar')) <= 4, 'head in one row at ' + width)
+    await main.getByRole('heading', { name: 'Rankings', level: 1 }).waitFor()
     await noOverflow(page, 'head at ' + width)
     assert.ok((await oneRow('.rk .table-filter-row')) <= 4, 'tools in one row at ' + width)
     const clipped = await clippedTools()
@@ -635,18 +632,37 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
   }
+  // A volume names its supplier and its day only in the tip. Without a source it has none.
+  const origin = page.getByRole('tooltip')
+  for (const [i, supplier] of ['DataForSEO', 'SE Ranking'].entries()) {
+    const line = table.locator('tbody tr').nth(i)
+    await line.locator('.src-v').first().hover()
+    await origin.getByText('Suchvolumen im Monat').waitFor()
+    assert.deepEqual(await origin.locator('dt').allTextContents(), [supplier])
+    assert.match(await origin.innerText(), /3\. (Nov\.|November) 2026|03\.11\.2026/)
+    await shot(page, 'herkunft-tabelle-' + i)
+    await page.mouse.move(0, 0)
+    await origin.waitFor({ state: 'hidden' })
+  }
+  assert.equal(await table.locator('tbody tr').nth(2).locator('.src-v').count(), 0)
+  await phrases.nth(1).click()
+  await dialog.locator('.rk-facts > div', { hasText: 'CPC, national' }).locator('.src-v').hover()
+  await origin.getByText('Klickpreis').waitFor()
+  assert.deepEqual(await origin.locator('dt').allTextContents(), ['Keyword-Recherche'])
+  await shot(page, 'herkunft-einzelansicht')
+  await page.mouse.move(0, 0)
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
   await page.goto(reopened)
 
-  // Layout at three widths, light and dark. Narrow heads fold the period into a select.
-  // Six areas: beside them the period is a select. It shows its segments where the areas
-  // have a row of their own (1100) and folds again when they come back into the head.
+  // Layout at four widths, light and dark. Beside six areas the period is a select.
   for (const width of [1480, 1100, 375, 1920]) {
     await page.setViewportSize({ width, height: 900 })
     await table.locator('tbody tr').first().waitFor()
     await page.waitForTimeout(150)
     await verifyLayout(page, 'rankings ' + width)
     const folded = await main.locator('.period-picker select').count()
-    assert.equal(folded, width === 1100 ? 0 : 1, 'period at ' + width)
+    assert.equal(folded, 1, 'period at ' + width)
     if (width === 1920)
       assert.equal(await page.locator('.page-bar').getAttribute('data-fit'), 'full', 'title and labels')
     await shot(page, 'rankings-' + width + '-light')
@@ -803,11 +819,16 @@ await test('rankings: 10,000 keywords, measuring states and empty states', async
   for (const label of [/^Top 100 · ca\. 0,01\s€$/, /^Top 10 · ca\. 0,01\s€$/])
     await depth.locator('option', { hasText: label }).waitFor({ state: 'attached' })
   await depth.selectOption('10')
-  await dialog
-    .getByText(/· Top 10$/)
-    .first()
-    .waitFor()
-  await page.keyboard.press('Escape')
+  // The own access names its maximum in dollars, the rate and the reservation in euro.
+  await dialog.getByRole('button', { name: 'Weiter' }).click()
+  await dialog.getByText(/· Top 10$/).waitFor()
+  const bill = (await dialog.innerText()).replace(/\s+/g, ' ')
+  for (const text of ['Eigener Anbieterzugang', 'Höchstens beim Anbieter', '1 USD = 0,9 EUR'])
+    assert.ok(bill.includes(text), text + ' in ' + bill)
+  await dialog.getByRole('button', { name: /^Messen · ca\. 0,01\s€$/ }).waitFor()
+  await shot(page, 'operator-add-light', false)
+  await dialog.getByRole('button', { name: 'Zurück' }).click()
+  await dialog.getByRole('button', { name: 'Abbrechen' }).click()
   await main.getByRole('button', { name: 'Messungen', exact: true }).click()
   await dialog
     .locator('.rk-runs-list table')

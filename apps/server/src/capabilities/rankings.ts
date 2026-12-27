@@ -51,7 +51,17 @@ import { rankingService } from '@crawlfoundry/core/rankings'
 import { fitting, homeOf, omit, place, rankGaps, rankSpan } from './measuring.ts'
 import { offset, pages, slice } from './paging.ts'
 import { rankingPurchases } from './ranking-purchases.ts'
-import { against, inPages, link, named, newest, query, tableQuery, time } from './ranking-query.ts'
+import {
+  against,
+  inPages,
+  link,
+  measuredBy,
+  named,
+  newest,
+  query,
+  tableQuery,
+  time,
+} from './ranking-query.ts'
 import { rankingWork } from './ranking-work.ts'
 import { area, capability, tool, type Call } from './registry.ts'
 
@@ -117,6 +127,7 @@ function mover(row: RankingRow) {
     ...{ id, phrase, device, location, position: place(position, depth) },
     previousPosition: place(baseline?.position, baseline?.depth),
     ...{ change, url, volume },
+    ...measuredBy('volume', row.volumeSource),
   }
 }
 const item = (row: RankingRow): RankRow => ({
@@ -361,11 +372,12 @@ const keyword = capability({
       baseline: against(span.period, baseline),
     })
     const { tracked, topic, lists, targetPage, traffic, cpc, features, serp, searchConsole } = row
+    const cpcMeasured = measuredBy('cpc', row.cpcSource)
     const closed = !searchConsole && !call.as('search_console', 'read')
     return {
       data: {
         ...item(row),
-        ...{ tracked, topic, lists, targetPage, traffic, cpc, features, searchConsole },
+        ...{ tracked, topic, lists, targetPage, traffic, cpc, features, searchConsole, ...cpcMeasured },
         previousAt: time(row.baseline?.measuredAt),
         resultTypes: serp,
         version: row.version,
@@ -833,8 +845,9 @@ const matrix = capability({
       ...rest,
       data: {
         ...{ hosts, relations },
-        items: items.map(({ own, cells, ...row }) => ({
+        items: items.map(({ own, cells, volumeSource, ...row }) => ({
           ...row,
+          ...measuredBy('volume', volumeSource),
           own: place(own?.position, own?.depth),
           positions: cells.map((cell) => place(cell?.position, cell?.depth)),
         })),
@@ -914,8 +927,9 @@ const typedKeywords = capability({
     return {
       ...rest,
       data: {
-        items: items.map(({ position, depth, measuredAt, owners, ...row }) => ({
+        items: items.map(({ position, depth, measuredAt, owners, volumeSource, ...row }) => ({
           ...omit(row, 'changes'),
+          ...measuredBy('volume', volumeSource),
           ...{ position: place(position, depth), measuredAt: instant(measuredAt) },
           owners: owners.map(({ hosts, ...entry }) => ({ ...entry, hosts: hosts.slice(0, 5) })),
         })),

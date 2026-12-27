@@ -1,5 +1,15 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import {
+  gapOf,
+  headParts,
+  leastTabs,
+  stacked,
+  tabsWidth,
+  takenBy,
+  titleWidth,
+  widthOf,
+} from './head-fit.ts'
 import { Button, Icon } from './primitives.tsx'
 
 export type PeriodOption<T extends string> = { value: T; label: string; title: string }
@@ -34,83 +44,57 @@ export function PeriodPicker<T extends string>({
   // Widths of both forms: the segments as last shown, the select until measured.
   const folded = useRef(0)
   const select = useRef(100)
-  // Width of the head when the segments folded: a wider head tries them again.
-  const foldedAt = useRef(Infinity)
-  const recheck = useRef<(fold: () => void) => void>(undefined)
+  const recheck = useRef<(apply: (narrow: boolean) => void) => void>(undefined)
   // Set up once: an observer that starts anew while observers report would only be
   // answered in the next frame, which the browser reports as an error.
   useLayoutEffect(() => {
     const own = ref.current
     const bar = own?.closest<HTMLElement>('.page-bar') ?? own?.parentElement
     if (!own || !bar) return
-    const width = (part: Element | Range) => part.getBoundingClientRect().width
-    const gap = (part: Element) => parseFloat(getComputedStyle(part).columnGap) || 0
-    // A small tool of the head keeps close to its neighbors with negative margins.
-    const taken = (part: Element) => {
-      const { marginLeft, marginRight } = getComputedStyle(part)
-      return width(part) + (parseFloat(marginLeft) || 0) + (parseFloat(marginRight) || 0)
-    }
-    const natural = (part: Element) =>
-      [...part.children].reduce((sum, child) => sum + taken(child), 0) +
-      gap(part) * Math.max(0, part.children.length - 1)
-    // Tabs in their own row leave the first one to title and actions. The segments
-    // stay while that row holds them, unless the select would bring the tabs back up.
-    const wrapped = () => {
+    // Everything beside this choice in the row, without the tabs of a head.
+    const others = () => {
       const actions = own.closest('.page-actions')
-      const title = bar.querySelector(':scope > h1')
-      const tabs = bar.querySelector(':scope > .tabs')
-      if (!actions || !title) return true
-      const text = document.createRange()
-      text.selectNodeContents(title)
-      const lead = bar.querySelector(':scope > .page-lead')
-      const start = lead ? width(lead) + gap(bar) : 0
-      const rest = natural(actions) - width(own) + gap(bar)
-      const one = !!tabs && start + natural(tabs) + rest + select.current <= bar.clientWidth
-      return one || start + width(text) + rest + folded.current > bar.clientWidth
+      const row = actions ?? bar
+      const parts = headParts(row)
+      const rest = parts.reduce((sum, part) => sum + (part === own ? 0 : takenBy(part)), 0)
+      const inside = rest + gapOf(row) * Math.max(0, parts.length - 1)
+      return actions ? inside + titleWidth(bar) : inside
     }
-    const over = () => (bar.dataset.fit === 'wrap' ? wrapped() : bar.scrollWidth > bar.clientWidth + 1)
-    // Room left in the row: unfold as soon as the segments fit again.
-    const free = () =>
-      bar.clientWidth -
-      [...bar.children]
-        .filter((part) => getComputedStyle(part).position !== 'absolute')
-        .reduce((sum, part) => sum + width(part) + 20, 0)
-    const check = (fold: () => void) => {
+    const isCrowded = () => {
+      const tabs = bar.querySelector(':scope > .tabs')
+      const rest = others()
+      const fits = (more: number) => rest + more <= bar.clientWidth + 1
+      // Tabs in a row of their own leave this one to the title and its actions.
+      if (!tabs || stacked()) return !fits(folded.current)
+      const gap = gapOf(bar)
+      // The segments give way before a tab folds. A row too short for title, tabs and the
+      // select has its tabs below, there the segments stay while the first row holds them.
+      if (fits(tabsWidth(tabs) + gap + folded.current)) return false
+      return fits(leastTabs + gap + select.current) || !fits(folded.current)
+    }
+    const check = (apply: (narrow: boolean) => void) => {
       const isNarrow = own.dataset.narrow === 'true'
-      if (!isNarrow) {
-        folded.current = width(own)
-        if (over()) {
-          foldedAt.current = bar.clientWidth
-          fold()
-        }
-        return
-      }
-      select.current = width(own)
-      if (
-        bar.dataset.fit === 'wrap'
-          ? !wrapped()
-          : // Stretching parts (tabs) hide free room, so growth alone also tries
-            // the segments again. They fold back at once when they still do not fit.
-            free() > folded.current - width(own) || bar.clientWidth > foldedAt.current + 1
-      )
-        setNarrow(false)
+      ;(isNarrow ? select : folded).current = widthOf(own)
+      const next = isCrowded()
+      if (next !== isNarrow) apply(next)
     }
     recheck.current = check
     // An observer runs outside of React, which would fold in a later task. Until then the
-    // row had no room and the head showed its tabs in a second one. Folding at once lets
-    // the head fit again before anything is painted. Unfolding may wait.
-    const observed = () => check(() => flushSync(() => setNarrow(true)))
+    // row had no room. Folding at once lets the head fit again before anything is painted.
+    // Unfolding may wait.
+    const observed = () => check((next) => (next ? flushSync(() => setNarrow(true)) : setNarrow(false)))
     const size = new ResizeObserver(observed)
     // Only the width of the head row: its height changes with every fit.
     size.observe(bar.querySelector(':scope > .page-measure') ?? bar)
-    const fit = new MutationObserver(observed)
-    fit.observe(bar, { attributes: true, attributeFilter: ['data-fit'] })
+    // A button that grows, as while a measurement runs, takes its room from this row.
+    const content = new MutationObserver(observed)
+    content.observe(bar, { childList: true, subtree: true, characterData: true })
     return () => {
       size.disconnect()
-      fit.disconnect()
+      content.disconnect()
     }
   }, [])
-  useLayoutEffect(() => recheck.current?.(() => setNarrow(true)), [narrow])
+  useLayoutEffect(() => recheck.current?.(setNarrow), [narrow])
   const current = options.find((o) => o.value === value)
   return (
     <div className="period-picker" role="group" aria-label={label} ref={ref} data-narrow={narrow}>

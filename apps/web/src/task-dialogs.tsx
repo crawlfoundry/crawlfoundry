@@ -125,10 +125,13 @@ export function StartNow({
   packageId,
   title,
   close,
+  done,
 }: {
   packageId: PackageId
   title: string
   close: () => void
+  // After the start, where the page behind does not show the run itself.
+  done?: () => void
 }) {
   const { t, locale } = usePage()
   const commands = useAgentCommands()
@@ -225,7 +228,16 @@ export function StartNow({
             variant="primary"
             icon="play"
             disabled={!offer || !!problem || outdated || start.busy}
-            onClick={() => offer && start.run(() => commands.start(packageId, key, offer), close)}
+            onClick={() =>
+              offer &&
+              start.run(
+                () => commands.start(packageId, key, offer),
+                () => {
+                  close()
+                  done?.()
+                },
+              )
+            }
           >
             {t('acStartNow')}
           </Button>

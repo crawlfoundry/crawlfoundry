@@ -115,6 +115,7 @@ export type ComparedPage = z.infer<typeof compared>
 const reading = z.strictObject({
   ...{ compared: z.int().min(0), measures: BenchmarkView.shape.measures },
   topics: BenchmarkView.shape.topics,
+  coverage: BenchmarkView.shape.coverage,
   // Missing words of each page, the own one first. Null: the page was not read.
   missing: z.array(z.int().min(0).nullable()),
 })

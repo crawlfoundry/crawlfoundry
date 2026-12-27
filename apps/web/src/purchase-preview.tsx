@@ -4,7 +4,7 @@ import { Icon, type SymbolName } from '@crawlfoundry/ui'
 import type { Budget } from '@crawlfoundry/contracts/order-money'
 import { useSessionPage } from './context.ts'
 import { useExpired } from './evidence.tsx'
-import { decimal, euro, shortPrice, usdCeiling } from './order-money.tsx'
+import { decimal, euro, shortPrice, thousandPrice, usdCeiling } from './order-money.tsx'
 
 // The items of an order for result lists or rankings.
 export const lineLabels = {
@@ -62,12 +62,13 @@ export function PurchasePreview(props: PurchasePreviewProps) {
   const { lines, supplier, available, expiresAt, currency } = props
   const reused = [props.reused ?? []].flat()
   const expired = useExpired(expiresAt ?? 0)
-  const label = ({ label, quantity: count, unit, upTo }: PurchaseLine) =>
-    count === undefined
-      ? label
-      : unit === undefined
-        ? t(upTo ? 'ppLineCountUpTo' : 'ppLineCount', { label, count })
-        : t(upTo ? 'ppLineUpTo' : 'ppLine', { label, count, price: shortPrice(unit, locale, currency) })
+  const label = ({ label, quantity: count, unit, upTo }: PurchaseLine) => {
+    if (count === undefined) return label
+    if (unit === undefined) return t(upTo ? 'ppLineCountUpTo' : 'ppLineCount', { label, count })
+    const price = thousandPrice(unit, locale, currency)
+    if (price) return t(upTo ? 'ppLineThousandUpTo' : 'ppLineThousand', { label, count, price })
+    return t(upTo ? 'ppLineUpTo' : 'ppLine', { label, count, price: shortPrice(unit, locale, currency) })
+  }
   // A price of a few minutes needs the time only, a longer one its day as well.
   const today = new Date(expiresAt ?? 0).toDateString() === new Date().toDateString()
   const time = new Intl.DateTimeFormat(locale, {
@@ -103,7 +104,7 @@ export function PurchasePreview(props: PurchasePreviewProps) {
           {reused.map(({ label }) => (
             <div key={label}>
               <dt>{label}</dt>
-              <dd>{t('ppFree')}</dd>
+              <dd className="rk-num">{t('ppFree')}</dd>
             </div>
           ))}
         </dl>

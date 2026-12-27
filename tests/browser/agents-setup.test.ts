@@ -143,12 +143,13 @@ await test('a team is set up in three steps, survives a failure and starts withi
 
   await visible('Noch keine Vorschläge')
   await screens('agents-setup-done')
-  await page.goto(site.origin + '/#/wissen?site=' + a)
+  await page.goto(site.origin + '/#/wissen?site=' + a + '&status=note')
   await main.getByRole('button', { name: 'angebot', exact: true }).waitFor()
   assert.equal(await page.getByText('angebot', { exact: true }).count(), 1)
   // Starting the team confirmed exactly the words on screen as the company profile.
-  await main.getByRole('button', { name: 'garten.example', exact: true }).click()
-  await main.getByRole('definition').getByText('Mehr Anfragen aus der Region').first().waitFor()
+  await main.getByRole('link', { name: 'Unternehmen', exact: true }).click()
+  await visible('Mehr Anfragen aus der Region')
+  await main.getByRole('button', { name: 'Firmenprofil bearbeiten' }).waitFor()
 
   await page.goto(site.origin + '/#/action?site=' + a + '&action=agenten')
   await main.locator('.ac-agents-table tbody tr').nth(4).waitFor()
@@ -521,17 +522,21 @@ await test('a new team reads the website first and plans after the company profi
   assert.equal(await main.locator('.button.primary, button.primary').count(), 1)
   await screens('agents-plan-profile')
   await click('Firmenprofil prüfen')
-  // The answer stays although the reason for the hint is gone.
+  await page.waitForURL(/\/knowledge\/proposal$/)
+  const pane = main.getByRole('region', { name: 'Vorschlag der Agenten' })
   await answer(page, '/workspaces/' + a + '/company/decision', () => {
     company.proposal = null
-    company.profile = { version: 0 }
+    company.profile = { id: task, version: 0 }
     return { status: 'accepted' }
   })
-  await dialog.getByLabel('Marke').fill('Garten')
-  await dialog.getByLabel('Zielgruppe').fill('Menschen mit Garten')
-  await dialog.getByRole('button', { name: 'Bestätigen' }).click()
-  await visible('Das Firmenprofil ist bestätigt')
-  await main.getByRole('button', { name: 'Firmenprofil prüfen' }).waitFor({ state: 'detached' })
-  await visible('Das Firmenprofil ist bestätigt')
+  await pane.getByLabel('Marke').fill('Garten')
+  await pane.getByLabel('Zielgruppe').fill('Menschen mit Garten')
+  await pane.getByRole('button', { name: 'Übernehmen' }).click()
+  await visible('Das Firmenprofil gilt ab jetzt.')
+  await pane.waitFor({ state: 'detached' })
+  await page.waitForURL(/\/knowledge$/)
+  await page.goto(site.origin + '/#/action?site=' + a)
+  await main.locator('.ac-center').waitFor()
+  assert.equal(await main.getByRole('button', { name: 'Firmenprofil prüfen' }).count(), 0)
   p.clean()
 })

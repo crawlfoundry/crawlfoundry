@@ -4,6 +4,7 @@ import { Cents } from '../access.ts'
 import { AreaGridSize } from '../area-measurement.ts'
 import { ScheduleId } from '../automation.ts'
 import { DecimalAmount } from '../order-money.ts'
+import { AnalysisPreview } from '../website-knowledge.ts'
 
 // Purchases of programs (docs/adr/0020-agent-access.md). An area offers a price, one
 // tool confirms it, and an owner's budget decides whether a person is asked first.
@@ -20,6 +21,7 @@ export const PurchaseGroup = AgentArea.extract([
   'ai_visibility',
   'audit',
   'content',
+  'knowledge',
   'automation',
 ])
 export type PurchaseGroup = z.infer<typeof PurchaseGroup>
@@ -151,6 +153,14 @@ export const PurchasePreview = z.strictObject({
   expiresAt: Instant.nullable(),
   // Where a person approves, tops up or changes the budget.
   link: z.url().nullable(),
+  analysis: z
+    .strictObject({
+      pages: z.int().nonnegative(),
+      status: AnalysisPreview.shape.status,
+      choices: AnalysisPreview.shape.choices,
+      unchangedFree: z.literal(true),
+    })
+    .optional(),
   // Phrases that are saved as keywords together with the purchase.
   newKeywords: z.int().min(1).optional(),
   // Selected keywords excluded because they cannot be ordered for the requested data.

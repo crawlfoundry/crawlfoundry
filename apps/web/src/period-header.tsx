@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { PeriodPicker } from '@crawlfoundry/ui'
+import { HeadRoom, PeriodPicker } from '@crawlfoundry/ui'
 import { usePage, type Search } from './context.ts'
 import type { Label, Translate } from './messages.ts'
 import { defaultStep, periodStep, periodSteps, type PeriodStep } from './period.ts'
@@ -41,16 +41,19 @@ export function SpanPicker({
 export function useSitePeriod(): ReactNode {
   const { path, search, site, go, t } = usePage()
   const google = site.indicators?.search?.history
-  // Checked domains and business profiles show their newest figures, whatever the period is.
+  // Checked domains, business profiles and one local measurement are the same in every period.
   if (path === '/domain' && search.doTab === 'checks') return null
-  if (path === '/gebiet' && search.arSurface === 'profiles') return null
+  if (path === '/gebiet' && (search.arSurface === 'profiles' || search.areaDoc)) return null
   if (path === '/content') {
-    if (
-      !google &&
-      !(search.url && site.modules?.includes('keywords') && site.latest?.source !== 'sample')
+    // Only the queries of one page follow a period. The other tabs keep its place free.
+    if (!search.url || !google) return null
+    return (
+      <HeadRoom on={search.ansicht === 'leistung'}>
+        <SpanPicker t={t} value={search.zeit} change={(zeit) => go(path, { ...search, zeit })} />
+      </HeadRoom>
     )
-      return null
-  } else if (path === '/audit') {
+  }
+  if (path === '/audit') {
     if (!search.url || (!google && !site.indicators?.traffic?.history)) return null
   } else if (path === '/berichte') {
     if (search.entry !== 'new' && search.entry !== 'messung') return null

@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { MapProfile, type AreaMeasurement } from '@crawlfoundry/contracts/documents'
+import { MapProfile } from '@crawlfoundry/contracts/documents'
 import { Button } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { read } from './api-response.ts'
-import { viewport } from './area-projection.ts'
+import { latitudeOf, viewport, type Extent } from './area-projection.ts'
 import { usdCeiling } from './order-money.tsx'
 import './area-basemap.css'
 export { positionOnMap } from './area-projection.ts'
 
-type MapProps = { body: Pick<AreaMeasurement, 'center' | 'radiusM'>; width: number; height: number }
+type MapProps = { body: Extent; width: number; height: number }
 const copy = {
   de: {
     offline: 'Straßenkarte deaktiviert',
@@ -33,12 +33,14 @@ function Streets({ body, width, height }: MapProps) {
   const ref = useRef<HTMLCanvasElement>(null)
   const { lat, lon } = body.center
   const radiusM = body.radiusM
+  const top = body.inset?.top ?? 0
+  const bottom = body.inset?.bottom ?? 0
   const [failed, setFailed] = useState(false)
   const [attempt, retry] = useState(0)
   useEffect(() => {
     const element = ref.current
     if (!element || width <= 0 || height <= 0) return
-    const view = viewport({ center: { lat, lon }, radiusM }, width, height)
+    const view = viewport({ center: { lat, lon }, radiusM, inset: { top, bottom } }, width, height)
     let stop = new AbortController()
     let timer: number
     function redraw() {
@@ -65,7 +67,7 @@ function Streets({ body, width, height }: MapProps) {
       stop.abort()
       observer.disconnect()
     }
-  }, [lat, lon, radiusM, width, height, attempt])
+  }, [lat, lon, radiusM, top, bottom, width, height, attempt])
   return (
     <>
       <canvas ref={ref} aria-hidden="true" hidden={failed} />
@@ -113,7 +115,7 @@ function CloudImage({
     .map((px) => Math.min(640, Math.max(1, Math.round(px * scale))))
     .join('x')
   const params = new URLSearchParams({
-    center: body.center.lat + ',' + body.center.lon,
+    center: (body.inset ? latitudeOf(view.center.y) : body.center.lat) + ',' + body.center.lon,
     zoom: String(zoom),
     size: dimensions,
     scale: '2',

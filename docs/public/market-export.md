@@ -9,6 +9,8 @@ Choose the selection, the current page or all results. Pages without a table exp
 - PDF. The print window of the browser opens, choose saving as PDF there. The document carries the branding of your reports or the name of the organization. With more than 500 rows it lists the first 100 unless you choose more. Figures and charts always use all chosen rows.
 - Excel and clipboard use the language of the app. Text that a spreadsheet could read as a formula stays text.
 - CSV files keep fixed column names, codes and UTC times.
+- In **Backlinks** → **Chances** you save the shown list as CSV: missing domains with their filter, lost domains or your own pages.
+- Exports of the keyword database leave out columns without any value. They add one column with the searches of each of the last twelve months.
 
 A document from a selection, a page or a filtered table calls itself an excerpt. If the provider knows more rows than were bought, the document names the full number. Owners and administrators choose the style under **Settings** → **Organization** → **Exports**: **Work list**, **Presentation** or **Report**.
 

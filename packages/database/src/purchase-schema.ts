@@ -101,6 +101,7 @@ export const keywordOrders = jobs
       receipt: jsonb(),
       nextCheckAt: millis('next_check_at'),
       checks: integer().notNull().default(0),
+      redeliveryAt: millis('redelivery_at'),
       alerted: boolean().notNull().default(false),
       settledAt: millis('settled_at'),
       charged: integer(),
@@ -127,6 +128,9 @@ export const keywordOrders = jobs
         .on(t.expiresAt)
         .where(sql`${t.state}='quoted'`),
       index('keyword_order_risk').on(t.scopeKey, t.acceptedAt),
+      index('keyword_order_redelivery')
+        .on(t.scopeKey, t.sentAt)
+        .where(sql`${t.state}='blocked' or ${t.redeliveryAt} is not null`),
       check(
         'keyword_order_state',
         sql`${t.state} in ('quoted','queued','running','waiting','acceptance_unknown','completed','partial','blocked','failed','unresolved','cancelled')`,

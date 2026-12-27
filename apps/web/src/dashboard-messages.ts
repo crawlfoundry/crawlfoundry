@@ -55,7 +55,6 @@ export const dashboardMessages = {
   dbReviews: ['Freigaben', 'Approvals'],
   dbToReview: ['Zur Freigabe', 'For review'],
   dbPlanned: ['Geplant', 'Planned'],
-  dbAnySite: ['Jede Website', 'Any website'],
   odCosts: ['Kosten', 'Cost'],
   odTrigger: ['Auslöser', 'Trigger'],
   odAllTriggers: ['Alle Auslöser', 'All triggers'],

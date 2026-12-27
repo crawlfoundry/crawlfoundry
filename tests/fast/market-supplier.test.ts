@@ -124,6 +124,15 @@ await test('simulation supports scoped link evidence, unknown orders and definit
   assert.deepEqual(result.body.market, links.market)
 })
 
+await test('a snapshot receipt cannot complete a backlink order', async () => {
+  const send = simulatedMarket(config)
+  const id = randomUUID()
+  const result = await purchaseMarket(config, id, query, false, allow, send)
+  assert.equal(result.state, 'complete')
+  const links = MarketSelection.parse({ ...query, kind: 'marketLinks' })
+  assert.deepEqual(await purchaseMarket(config, id, links, true, allow, send), pending)
+})
+
 await test('invalid, unapproved, expired or unconfigured dispatch cannot reach a transport', async () => {
   let calls = 0
   const send = () => {

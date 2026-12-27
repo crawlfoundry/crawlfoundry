@@ -7,7 +7,7 @@ import type { RunDetail } from '@crawlfoundry/contracts/agent/runs'
 import type { BudgetTerms } from '@crawlfoundry/contracts/agent/budgets'
 import { Purchase, PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { KeywordDelivery } from '@crawlfoundry/contracts/keyword-orders'
-import { connectionBudgets, importKeywords, purchaseService } from '@crawlfoundry/core'
+import { agentConnections, connectionBudgets, importKeywords, purchaseService } from '@crawlfoundry/core'
 import { cloudKeywordSource, keywordSource } from '@crawlfoundry/core/dataforseo'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import type { Transport } from '@crawlfoundry/core/providers'
@@ -32,7 +32,7 @@ type Installation = {
   fixture: TestSystem['fixture']
   options: Partial<ServerOptions>
   // What else the page of a person buys with, as the server finds it for its programs.
-  desk?: Pick<PurchaseDeps, 'questions' | 'checkAccounts'>
+  desk?: Pick<PurchaseDeps, 'questions' | 'checkAccounts' | 'knowledgeHub'>
   source: (send: Transport) => Parameters<typeof processKeywordOrder>[2]
 }
 // A Cloud that sells under a written agreement and is paid from the balance.
@@ -109,7 +109,13 @@ export async function buying(resources: AsyncDisposableStack, installation: Inst
     person: Principal = owner,
   ) {
     const { payer } = await connectionBudgets.purchasePayer(app, person, org)
-    const terms = budgetOf(payer, budget)
+    const { connections } = await agentConnections.listConnections(app, person, org)
+    const seen = connections.find(({ id }) => id === connection.id)?.sites ?? []
+    const terms = budgetOf(
+      payer,
+      seen.map(({ id }) => id),
+      budget,
+    )
     const done = await connectionBudgets.confirmBudget(app, person, org, connection.id, terms)
     return done.budget ?? assert.fail()
   }
@@ -148,10 +154,10 @@ export async function buying(resources: AsyncDisposableStack, installation: Inst
   }
   // What the supplier was asked, without its price list.
   const requests: string[] = []
-  const deliver = (id: string, answer = figures) =>
+  const deliver = (id: string, answer = figures, site: WorkspaceId = a) =>
     processKeywordOrder(
       worker,
-      KeywordDelivery.parse({ v: 1, id, workspaceId: a, organizationId: org }),
+      KeywordDelivery.parse({ v: 1, id, workspaceId: site, organizationId: org }),
       source((request) => {
         if (request.method === 'POST') requests.push(request.url)
         return answer(request)

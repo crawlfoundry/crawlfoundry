@@ -1,12 +1,15 @@
 import type { VisibilityRunLine } from '@crawlfoundry/contracts/visibility-schedule'
-import { isAppProvider } from '@crawlfoundry/contracts/visibility'
+import { isAppProvider, type VisibilityProvider } from '@crawlfoundry/contracts/visibility'
 import { Table } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { euro } from './order-money.tsx'
+import { assistantName } from './overview-ai-data.ts'
 import { providerName } from './provider-names.ts'
 import './visibility-schedule.css'
 
-export { providerName }
+// One name for an assistant, wherever a measurement is shown.
+export const nameOf = (provider: VisibilityProvider) =>
+  assistantName({ provider, model: providerName(provider) })
 
 export function answerCount(lines: readonly VisibilityRunLine[]) {
   const sum = (key: 'asked' | 'delivered' | 'missing' | 'unresolved' | 'ordered' | 'waiting') =>
@@ -68,7 +71,7 @@ export function RunLines({
           {lines.map((line) => (
             <tr key={line.provider}>
               <th scope="row">
-                {providerName(line.provider)}
+                {nameOf(line.provider)}
                 <small className="sub">
                   <bdi>{line.model}</bdi>
                 </small>

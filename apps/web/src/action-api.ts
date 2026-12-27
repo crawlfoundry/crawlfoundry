@@ -39,9 +39,12 @@ function useActionClient() {
 export function useAgents() {
   const { site } = usePage()
   const client = useActionClient()
-  return useSiteQuery(['agents', site.organizationId], async (signal) => ({
-    view: await client.agents(signal),
-  }))
+  return useSiteQuery(
+    ['agents', site.organizationId],
+    async (signal) => ({ view: await client.agents(signal) }),
+    true,
+    ({ view }) => !!view?.agents.some((agent) => agent.stopping),
+  )
 }
 
 // Local copy of the readiness answer (agents/readiness). Reasons stay open text,

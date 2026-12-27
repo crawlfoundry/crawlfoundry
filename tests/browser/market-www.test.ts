@@ -74,7 +74,7 @@ await test('a www website gets the real reason on every page', async () => {
     await page.route('**/backlinks/prices*', async (route) => {
       const answer = await route.fetch()
       const value = BacklinkPrices.parse(await answer.json())
-      return route.fulfill({ response: answer, json: { ...value, sources: [] } })
+      return route.fulfill({ response: answer, json: { ...value, sources: [], packages: [] } })
     })
     await open('/backlinks?site=' + ws + '&blDomain=rivale.example')
     await main.locator('h1').waitFor()
@@ -86,6 +86,9 @@ await test('a www website gets the real reason on every page', async () => {
     await open('/backlinks?site=' + ws)
     await page.locator('.auto-ctl').click()
     const activate = dialog.getByRole('button', { name: /aktivieren/ })
+    const forward = dialog.getByRole('button', { name: 'Weiter', exact: true })
+    await forward.click()
+    await forward.click()
     await activate.and(page.locator(':enabled')).waitFor()
     assert.equal(await dialog.getByText('www. im Namen noch nicht').count(), 0)
 
@@ -98,8 +101,12 @@ await test('a www website gets the real reason on every page', async () => {
     })
     await open('/backlinks?site=' + ws)
     await page.locator('.auto-ctl').click()
-    await dialog.getByText(/^Regelmäßige Backlink-Prüfungen brauchen ein eigenes/).waitFor()
-    assert.ok(await activate.isDisabled())
+    await dialog
+      .getByText(/^Regelmäßige Backlink-Prüfungen brauchen ein eigenes/)
+      .filter({ visible: true })
+      .waitFor()
+    assert.ok(await forward.isDisabled())
+    assert.equal(await activate.count(), 0)
 
     // Both names of the website are one line in the comparison.
     await open('/domains?site=' + ws + '&term=x-trem1.example&rivals=rivale.example')

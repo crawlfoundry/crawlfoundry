@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Page } from 'playwright'
 import { product } from './product.ts'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, verifyLayout, windowEverywhere } from './checks.ts'
 import { resultPages } from './result-pages-fixture.ts'
 
 const shots = '.agent-work/staging/result-pages/'
@@ -163,6 +163,7 @@ await test('result pages: reading without a jump, buying, removing and layout', 
   await verifyLayout(page, 'look up')
   await accessibility(page)
   await shot(page, 'nachschlagen-1440-hell', false)
+  await windowEverywhere(page, 'nachschlagen-phrasen')
   assert.equal(fake.asked.filter(({ path }) => path === 'quotes').length, 0)
   await price.click()
   await dialog.getByText('0,02 €').first().waitFor()
@@ -171,6 +172,13 @@ await test('result pages: reading without a jump, buying, removing and layout', 
   await verifyLayout(page, 'price')
   await accessibility(page)
   await shot(page, 'preis-1440-hell', false)
+  await windowEverywhere(page, 'nachschlagen-kosten')
+  // Going back keeps the phrases, and an offer that still holds is not asked for again.
+  await dialog.getByRole('button', { name: 'Zurück' }).click()
+  await dialog.getByText('3 Phrasen').waitFor()
+  await price.click()
+  await dialog.getByText('0,02 €').first().waitFor()
+  assert.equal(fake.asked.filter(({ path }) => path === 'quotes').length, 1)
   assert.equal(fake.asked.filter(({ path }) => path === 'orders').length, 0)
   fake.patience = 2
   await dialog.getByRole('button', { name: 'Für höchstens 0,02 € abrufen' }).click()
@@ -191,6 +199,7 @@ await test('result pages: reading without a jump, buying, removing and layout', 
   await dialog.getByText(/Das Guthaben reicht/).waitFor()
   assert.ok(await dialog.getByRole('button', { name: /^Für höchstens/ }).isDisabled())
   await verifyLayout(page, 'too low')
+  await windowEverywhere(page, 'nachschlagen-guthaben')
   await dialog.getByRole('button', { name: 'Abbrechen' }).click()
   fake.blocked = null
 

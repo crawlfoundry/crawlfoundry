@@ -37,7 +37,7 @@ export function OrganizationFunds(props: Props & { report: Report }) {
   return (
     <div className="funds-page fd-page stack">
       <PageHeader
-        title={t(wallet ? 'fundsTitle' : supplier ? 'fundsSpending' : 'fundsUsage')}
+        title={t('orgFunds')}
         actions={
           <>
             <ConnectReturn {...props} />

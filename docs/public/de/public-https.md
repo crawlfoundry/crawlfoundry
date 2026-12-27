@@ -75,7 +75,7 @@ Normale Crawls wiederholst du mit **Automatisieren** im Site Audit. Eine Serie m
 | `--repeat daily`  | 1450–10080  | 2–7       |
 | `--repeat weekly` | 10090–40320 | 2–4       |
 
-Übernimm das neue Profil in den Browserdienst und öffne **Site Audit → HTTPS-Prüfungen planen**. Wähle den ersten Termin in UTC, die Anzahl und das **Seitenlimit je Termin** mit höchstens 25 Seiten. Der letzte Termin muss mindestens fünf Minuten vor Ablauf liegen. Nach dem Speichern lassen sich die Einstellungen nicht mehr ändern. Eine Serie liest HTML ohne JavaScript.
+Übernimm das neue Profil in den Browserdienst und öffne **Site Audit → Prüfungen planen**. Wähle den ersten Termin in UTC, die Anzahl und das **Seitenlimit je Termin** mit höchstens 25 Seiten. Der letzte Termin muss mindestens fünf Minuten vor Ablauf liegen. Nach dem Speichern lassen sich die Einstellungen nicht mehr ändern. Eine Serie liest HTML ohne JavaScript.
 
 Jeder Termin prüft Zugriff, Freigabe und Inhaberschaft erneut. Ein versäumter Termin verfällt nach fünf Minuten und wird nicht nachgeholt. Der **HTTPS-Prüfplan** zeigt alle Termine. **Prüfplan stoppen** und dann **Widerrufen** beendet die Freigabe.
 
@@ -104,7 +104,7 @@ Trage alle geprüften Adressen der Website ein, höchstens 16 und darunter minde
 
 ## Zugriff beenden
 
-Öffne den Dialog der öffentlichen Prüfung und wähle **HTTPS-Freigabe widerrufen**, dann **Widerrufen**. Das Betreiberkonto kann die ID auch auf dem Server zurückziehen.
+Öffne den Dialog der öffentlichen Prüfung und wähle **Freigabe widerrufen**, dann **Widerrufen**. Das Betreiberkonto kann die ID auch auf dem Server zurückziehen.
 
 ```sh
 node dist/cf.mjs revoke-public-https --home "$HOME/crawl/instance" \

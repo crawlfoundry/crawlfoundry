@@ -1,6 +1,7 @@
+import './connections.css'
 import { useState, type ReactNode } from 'react'
 import type { AgentsView, ModelProvider } from '@crawlfoundry/contracts/agents'
-import { Button, Icon, Panel } from '@crawlfoundry/ui'
+import { Button, Icon, Panel, type SymbolName } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { useAgents, useBasics } from './action-api.ts'
 import { environmentLabel } from './agents-labels.ts'
@@ -11,10 +12,10 @@ import type { Label } from './messages.ts'
 // A self-hosted installation connects them like any other plan, and only a
 // plan the server already reports as available shows as connected.
 const plans = [
-  ['anthropic', 'agClaude', 'agClaudeBy', 'agComingSoon', 'C'],
-  ['openai', 'agChatGpt', 'agChatGptBy', 'agSelfHostOnly', 'C'],
-  ['google', 'agGemini', 'agGeminiBy', 'agSelfHostOnly', 'G'],
-] as const satisfies [Exclude<ModelProvider, 'crawlfoundry'>, Label, Label, Label, string][]
+  ['anthropic', 'agClaude', 'Anthropic', 'agComingSoon', 'C'],
+  ['openai', 'agChatGpt', 'OpenAI', 'agSelfHostOnly', 'C'],
+  ['google', 'agGemini', 'Google', 'agSelfHostOnly', 'G'],
+] as const satisfies [Exclude<ModelProvider, 'crawlfoundry'>, Label, string, Label, string][]
 
 // One row of a settings card: mark, name with its detail, state and action.
 // Agents and measurement sources share it, so every connection reads alike.
@@ -51,6 +52,13 @@ export function ProviderRow({
   )
 }
 
+// The framed sign of a service, the same wherever services are listed.
+export const ServiceMark = ({ icon }: { icon: SymbolName }) => (
+  <span className="service-mark">
+    <Icon name={icon} />
+  </span>
+)
+
 export function AiPlans({ view }: { view: AgentsView | null | undefined }) {
   const { t } = usePage()
   const connected = (provider: ModelProvider) =>
@@ -84,11 +92,10 @@ export function AiPlans({ view }: { view: AgentsView | null | undefined }) {
                 {letter}
               </span>
             }
-            name={t(name)}
-            by={t(by)}
-            state={t(connected(provider) ? 'agConnected' : hosted ? later : 'agNotSetUp')}
+            name={t('agPlanOf', { name: t(name) })}
+            by={by}
+            state={t(connected(provider) ? 'agConnected' : hosted ? later : 'agNoPlan')}
             tone={connected(provider) ? 'good' : 'quiet'}
-            note={connected(provider) ? undefined : t('agOwnPlan')}
           />
         ))}
       </ul>
@@ -129,7 +136,7 @@ export function AgentConnections() {
         <div className="feature-pad">
           <ul className="feature-plain ac-providers">
             <ProviderRow
-              mark={<Icon name="shield" />}
+              mark={<ServiceMark icon="shield" />}
               name={t('agEnvironment')}
               by={
                 view
@@ -155,7 +162,7 @@ export function AgentConnections() {
               }
             />
             <ProviderRow
-              mark={<Icon name="team" />}
+              mark={<ServiceMark icon="team" />}
               name={t('agTeamwork')}
               by={t('agTeamworkHint')}
               state={t(active ? 'agOn' : 'agOff')}
@@ -167,7 +174,7 @@ export function AgentConnections() {
               }
             />
             <ProviderRow
-              mark={<Icon name="book" />}
+              mark={<ServiceMark icon="book" />}
               name={t('agKnowledge')}
               by={
                 topics

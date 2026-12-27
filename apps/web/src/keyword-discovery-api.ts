@@ -37,7 +37,8 @@ import {
   type UpdateRun,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
-import { quietHeaders, read, RequestError } from './api.ts'
+import { quietHeaders } from './api.ts'
+import { bare, read, RequestError } from './api-response.ts'
 
 // Typed client of keyword discovery (docs/keyword-discovery.md).
 // Runs are addressed by their number inside the workspace.
@@ -139,7 +140,7 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
       read(runs.orders.$get({ param: runParam(number) }, { init: { signal } }), DiscoveryOrders),
     // Stops a running order. Answered requests stay charged, the rest is released.
     cancelOrder: (id: string) =>
-      read(route.orders[':id'].cancel.$post({ param: { ...param, id } }), Cancellation),
+      read(route.orders[':id'].cancel.$post({ param: { ...param, id } }, bare), Cancellation),
     models: (signal: AbortSignal) =>
       read(route['fanout-models'].$get({ param }, { init: { signal } }), FanoutModels),
     // Free starting points and competitor suggestions from stored data.

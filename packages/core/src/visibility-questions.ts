@@ -1,7 +1,7 @@
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { AiCheck, placeOf } from '@crawlfoundry/contracts/domain-checks'
 import { belongsTo, Prompt, type DocumentId } from '@crawlfoundry/contracts/documents'
-import { promptLimit } from '@crawlfoundry/contracts/visibility'
+import { promptLimit, type VisibilityTarget } from '@crawlfoundry/contracts/visibility'
 import {
   QuestionBatch,
   QuestionBatchResult,
@@ -31,6 +31,69 @@ export const questionTitle = (text: string) =>
 const keyOf = ({ text, brand, market, language }: Omit<Prompt, 'kind' | 'tracked'>) =>
   JSON.stringify([text.trim().toLowerCase(), brand.trim().toLowerCase(), market, language])
 
+type Known = { id: DocumentId; version: number }
+// What adding each question would do, in their order. Nothing is stored.
+async function judged(tx: Tx, s: Scope, questions: readonly Add[], watched: number) {
+  const known = new Map<string, Known>(
+    (await visibilityBrand.questions(tx, s)).map(({ id, version, body }) => [
+      keyOf(body),
+      { id, version },
+    ]),
+  )
+  return questions.map((question) => {
+    const { id, tracked } = question
+    const key = keyOf(question)
+    const twin = known.get(key)
+    const outcome =
+      twin?.id === id
+        ? ('same' as const)
+        : twin
+          ? ('duplicate' as const)
+          : tracked && watched >= promptLimit
+            ? ('limit' as const)
+            : ('done' as const)
+    if (outcome === 'done') {
+      known.set(key, { id, version: 0 })
+      if (tracked) watched++
+    }
+    return { question, outcome, twin }
+  })
+}
+type Judged = Awaited<ReturnType<typeof judged>>
+async function add(tx: Tx, s: Scope, rows: Judged) {
+  const versions = new Map<DocumentId, number>()
+  for (const { question, outcome, twin } of rows) {
+    const { id, topic, ...rest } = question
+    if (outcome === 'same' && twin) versions.set(id, twin.version)
+    if (outcome !== 'done') continue
+    const title = questionTitle(rest.text)
+    const body = { kind: 'prompt' as const, ...rest }
+    versions.set(id, (await store(tx, s, { id, version: null, title, maximumCents: 0, body })).version)
+    if (topic) await assign(tx, s, [id], topic)
+  }
+  return versions
+}
+
+type Asked = Extract<VisibilityTarget, { action: 'run-batch' }>['prompts'][number]
+export const draftsOf = (prompts: readonly Asked[]) =>
+  prompts.flatMap((entry) => ('draft' in entry ? [{ id: entry.prompt, ...entry.draft }] : []))
+// New questions of a purchase: all of them or none. The refusal names the ones that exist already.
+export async function checkMeasuredQuestions(tx: Tx, s: Scope, questions: readonly Add[]) {
+  if (!questions.length) return []
+  if (!(await visibilityBrand.mayAddQuestions(tx, s))) throw new Fault('forbidden')
+  const rows = await judged(tx, s, questions, await visibilityBrand.watched(tx, s))
+  const twins = rows.filter(({ outcome }) => outcome === 'duplicate')
+  if (twins.length)
+    throw new Fault('duplicate', {
+      fields: twins.slice(0, 20).map(({ question }) => ({ path: question.id, issue: 'duplicate' })),
+    })
+  if (rows.some(({ outcome }) => outcome === 'limit')) throw new Fault('limit_reached')
+  return rows
+}
+// The stored version of each new question. The purchase of a run proves it.
+export const saveMeasuredQuestions = async (tx: Tx, s: Scope, questions: readonly Add[]) =>
+  add(tx, s, await checkMeasuredQuestions(tx, s, questions))
+
 // Many questions at once. What cannot be done is named with its reason, the rest is stored.
 export function changeQuestions(
   db: Database,
@@ -47,34 +110,13 @@ export function changeQuestions(
 
     if (batch.action === 'add' || batch.action === 'adopt') {
       const questions = batch.action === 'add' ? batch.questions : [await checked(tx, s, batch)]
-      const known = new Map(
-        (await visibilityBrand.questions(tx, s)).map(({ id, body }) => [keyOf(body), id]),
-      )
-      for (const { id, topic, ...question } of questions) {
-        const twin = known.get(keyOf(question))
-        const outcome =
-          twin === id
-            ? 'same'
-            : twin
-              ? 'duplicate'
-              : question.tracked && watched >= promptLimit
-                ? 'limit'
-                : 'done'
-        outcomes.set(id, outcome)
-        if (twin && twin !== id) twins.set(id, twin)
-        if (outcome !== 'done') continue
-        const body = { kind: 'prompt' as const, ...question }
-        await store(tx, s, {
-          id,
-          version: null,
-          title: questionTitle(question.text),
-          maximumCents: 0,
-          body,
-        })
-        if (topic) await assign(tx, s, [id], topic)
-        known.set(keyOf(question), id)
-        if (question.tracked) watched++
+      const rows = await judged(tx, s, questions, watched)
+      for (const { question, outcome, twin } of rows) {
+        outcomes.set(question.id, outcome)
+        if (twin && twin.id !== question.id) twins.set(question.id, twin.id)
+        if (outcome === 'done' && question.tracked) watched++
       }
+      await add(tx, s, rows)
     } else {
       if (batch.action === 'delete' && !(await settings.preferences(tx, s)).canManage)
         throw new Fault('forbidden')

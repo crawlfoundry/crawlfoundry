@@ -8,6 +8,7 @@ import { Client } from 'pg'
 import { ConnectResult } from '@crawlfoundry/contracts/sources'
 import { featureClient, ok } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
+import { stepsFit, windowFits, windowSizes } from './checks.ts'
 import { product } from './product.ts'
 
 await test('a report starts from a template, becomes a file and comes back from the trash', async () => {
@@ -35,6 +36,15 @@ await test('a report starts from a template, becomes a file and comes back from 
   const folder = '.agent-work/staging/browser'
   await mkdir(folder, { recursive: true })
   const shot = (name: string) => page.screenshot({ path: `${folder}/reports-library-${name}.png` })
+  // Every window fits without a scrollbar.
+  const seen = async (name: string) => {
+    for (const [width, height] of windowSizes) {
+      await page.setViewportSize({ width, height })
+      await shot(name + '-' + width)
+      await windowFits(page, name + ' ' + width)
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+  }
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(site.origin + '/#/berichte?site=' + a)
   const dialog = page.getByRole('dialog')
@@ -44,15 +54,31 @@ await test('a report starts from a template, becomes a file and comes back from 
   await page.getByText('Ein neuer Empfänger wartet auf Bestätigung').waitFor()
   await shot('waiting')
   await page.getByRole('button', { name: 'Empfänger prüfen' }).click()
-  await shot('recipients')
+  await seen('recipients')
   await button('neu@kunde.example erlauben').click()
   await page.getByText('Ein neuer Empfänger wartet auf Bestätigung').waitFor({ state: 'detached' })
 
   // The sample website has no public address, so its look cannot be read. The form stays usable.
   await page.getByRole('button', { name: 'Branding', exact: true }).click()
+  await dialog.getByLabel('Agenturname').fill('')
+  assert.ok(await button('Weiter').isDisabled())
+  await dialog.getByLabel('Agenturname').fill('Gartenagentur')
+  await dialog.getByLabel('Absender-Name').fill('Garten & Partner')
+  await seen('brand-1')
+  await button('Weiter').click()
   await button('Aus der Website übernehmen').click()
   await dialog.getByText(/^Die Startseite von garten.example ließ sich nicht lesen/).waitFor()
-  await shot('brand')
+  await seen('brand-2')
+  await button('Speichern').click()
+  await dialog.waitFor({ state: 'detached' })
+  // Saved, and a website may take over what the organization set in one step.
+  await page.getByRole('button', { name: 'Branding', exact: true }).click()
+  await dialog.locator('input[value="Gartenagentur"]').waitFor()
+  assert.equal(await dialog.getByLabel('Agenturname').inputValue(), 'Gartenagentur')
+  await button('Diese Website').click()
+  assert.equal(await dialog.getByLabel('Agenturname').count(), 0)
+  await button('Speichern').waitFor()
+  await seen('brand-taken')
   await button('Abbrechen').click()
 
   // The first template takes the settings of the open dialog.
@@ -62,7 +88,9 @@ await test('a report starts from a template, becomes a file and comes back from 
   await dialog.getByRole('button', { name: 'Aktionen für die Vorlage' }).click()
   await page.getByRole('menuitem', { name: 'Als Vorlage speichern' }).click()
   await dialog.getByLabel('Name der Vorlage').fill('Monatsbericht')
-  await button('Speichern').click()
+  await seen('template-name')
+  // Enter saves the name and stays in the step.
+  await dialog.getByLabel('Name der Vorlage').press('Enter')
   const select = dialog.getByRole('combobox', { name: 'Vorlage' })
   await select.waitFor()
   await dialog.getByRole('option', { name: 'Monatsbericht' }).waitFor({ state: 'attached' })
@@ -74,6 +102,8 @@ await test('a report starts from a template, becomes a file and comes back from 
   await select.selectOption({ label: 'Monatsbericht' })
   const changes = dialog.getByRole('button', { name: 'Veränderungen', exact: true })
   assert.equal(await changes.getAttribute('aria-pressed'), 'true')
+  await button('Weiter').click()
+  await button('Weiter').click()
   await button('Nur Link').click()
   await dialog.getByRole('button', { name: 'Bericht erstellen', exact: true }).click()
   await button('Bericht öffnen').click()
@@ -85,6 +115,15 @@ await test('a report starts from a template, becomes a file and comes back from 
     await page.getByRole('menuitem', { name, exact: true }).click()
   }
   const more = page.getByRole('button', { name: 'Weitere Aktionen für den Bericht' })
+  // The new page comes to rest first.
+  await more.evaluate(async (button) => {
+    for (let calm = 0, at = 0; calm < 4; calm++) {
+      const now = button.getBoundingClientRect().top
+      if (now !== at) calm = 0
+      at = now
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  })
   // Opened, but not painted before its place at the button is known.
   const first = await more.evaluate((button: HTMLButtonElement) => {
     button.click()
@@ -115,13 +154,54 @@ await test('a report starts from a template, becomes a file and comes back from 
   await button('Versand planen').click()
   await dialog.getByText('Der Versand ist geplant.').waitFor()
   await dialog.getByText(/^Geplant für /).waitFor()
-  await shot('send')
+  await seen('send')
   await button('Versand abbrechen').click()
   await dialog.getByText('Abgebrochen').waitFor()
+  // More mails turn over in pages instead of scrolling.
+  for (let count = 2; count <= 4; count++) {
+    await dialog.getByLabel('E-Mail-Adresse').fill('neu@kunde.example')
+    await dialog.getByLabel('E-Mail-Adresse').press('Enter')
+    await button('Versand planen').click()
+    await dialog.getByLabel('neu@kunde.example entfernen').waitFor({ state: 'detached' })
+    if (count > 2) await dialog.getByText('1 von 2', { exact: true }).waitFor()
+  }
+  const mails = dialog
+    .getByRole('list', { name: 'Bisherige und geplante E-Mails' })
+    .getByRole('listitem')
+  assert.equal(await mails.count(), 2)
+  await seen('send-many')
+  await button('Nächste Seite').click()
+  await dialog.getByText('2 von 2', { exact: true }).waitFor()
+  assert.equal(await mails.count(), 2)
   await dialog.getByRole('button', { name: 'Schließen' }).last().click()
 
+  // The other windows of a report fit too.
+  for (const [open, name] of [
+    ['Für Kunden freigeben', 'release'],
+    ['Öffentliche Links', 'links'],
+    ['Versand an Kunden', 'plan'],
+  ] as const) {
+    await page.getByRole('main').getByRole('button', { name: open, exact: true }).click()
+    await seen(name)
+    if (name === 'plan') {
+      // The schedule belongs to every area and has its own window.
+      await button('Weiter zum Zeitplan').click()
+      await dialog.getByRole('heading', { name: /^Automatisierung · Berichte/ }).waitFor()
+      await dialog.locator('.auto-numbers', { hasText: /\d/ }).waitFor()
+      // Nothing to pay and little to set: one step without a trail.
+      assert.equal(await dialog.locator('.source-steps').count(), 0)
+      await stepsFit(page, 'zeitplan-berichte')
+    }
+    await dialog.getByRole('button', { name: 'Schließen' }).first().click()
+    await dialog.waitFor({ state: 'detached' })
+  }
+  await menu('Als Vorlage speichern')
+  await seen('template-of-report')
+  await dialog.getByRole('button', { name: 'Schließen' }).first().click()
+  await dialog.waitFor({ state: 'detached' })
+
   await menu('In den Papierkorb')
-  await shot('trash')
+  await seen('trash')
   await button('In den Papierkorb').click()
   await page.getByRole('main').getByRole('link', { name: 'Papierkorb', exact: true }).click()
   const row = page

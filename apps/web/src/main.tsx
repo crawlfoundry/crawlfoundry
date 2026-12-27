@@ -24,7 +24,7 @@ import {
 } from '@tanstack/react-router'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import type { Dashboard } from '@crawlfoundry/contracts/audit'
-import { Brand, Button, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { Brand, Button, HintLayer, Loading, Notice, Panel, SharedWordsProvider } from '@crawlfoundry/ui'
 import '@crawlfoundry/ui/theme.css'
 import { api, errorLabel, RequestError, workspaceApi } from './api.ts'
 import {
@@ -50,7 +50,7 @@ import { SpareCodes } from './spare-codes.tsx'
 import { administered } from './new-site.tsx'
 import { SignIn } from './account-closure.tsx'
 import { ArchivedSite, ClosureToast } from './closure-card.tsx'
-import { useAppReturn } from './admin-return.ts'
+import { HandoverWindow } from './site-handover-window.tsx'
 import { Layout, AccountLayout } from './navigation.tsx'
 import { available, chosenLocale, language, loadAnyLanguage, loadLanguage, stored } from './language.ts'
 import { LanguageMissing } from './language-missing.tsx'
@@ -70,6 +70,7 @@ import type { ConsentPage as Consent } from './program-consent.tsx'
 import { screenModule } from './screen-module.tsx'
 import { BinHead } from './trash-link.tsx'
 import { addressBook, addressStore, load } from './address-book.ts'
+import { keepPlaces } from './page-place.ts'
 
 const DashboardPage = screenModule<{ organization?: boolean }>(() =>
   import('./dashboard.tsx').then((m) => m.DashboardPage),
@@ -86,19 +87,12 @@ const RunPage = screenModule(() => import('./audit.tsx').then((m) => m.RunPage))
 const Overview = screenModule(() => import('./overview.tsx').then((m) => m.Overview))
 const ActionCenter = screenModule(() => import('./action.tsx').then((m) => m.ActionCenter))
 const Visibility = screenModule(() => import('./visibility.tsx').then((m) => m.Visibility))
-const Citations = screenModule(() => import('./citations.tsx').then((m) => m.Citations))
-const VisibilityChecker = screenModule(() =>
-  import('./visibility-checker.tsx').then((m) => m.VisibilityChecker),
-)
 const Backlinks = screenModule(() => import('./backlinks.tsx').then((m) => m.Backlinks))
 const Knowledge = screenModule(() => import('./knowledge.tsx').then((m) => m.Knowledge))
 const Content = screenModule(() => import('./content.tsx').then((m) => m.Content))
 const Reports = screenModule(() => import('./reports.tsx').then((m) => m.Reports))
 const DomainOverview = screenModule(() => import('./domain-overview.tsx').then((m) => m.DomainOverview))
 const Domains = screenModule(() => import('./domains.tsx').then((m) => m.Domains))
-const PromptExplorer = screenModule(() =>
-  import('./visibility-explorer.tsx').then((m) => m.PromptExplorer),
-)
 const KeywordDiscovery = screenModule(() =>
   import('./keyword-discovery.tsx').then((m) => m.KeywordDiscovery),
 )
@@ -174,10 +168,10 @@ const screens: Record<Route, { fetch: () => Promise<unknown> | undefined }> = {
   '/domain': DomainOverview,
   '/domains': Domains,
   '/ki/prompts': Visibility,
-  '/ki/explorer': PromptExplorer,
+  '/ki/explorer': Tools,
   '/ki/tracking': Visibility,
-  '/ki/zitate': Citations,
-  '/ki/checker': VisibilityChecker,
+  '/ki/zitate': Visibility,
+  '/ki/checker': Tools,
 }
 // The schedule of the Site Audit is a screen of its own.
 const screenOf = (route: Route, view?: string) =>
@@ -301,13 +295,8 @@ function SiteScreen({
       return <AreaTracking t={t} />
     case '/ki/prompts':
     case '/ki/tracking':
-      return <Visibility t={t} />
     case '/ki/zitate':
-      return <Citations t={t} />
-    case '/ki/explorer':
-      return <PromptExplorer t={t} />
-    case '/ki/checker':
-      return <VisibilityChecker t={t} />
+      return <Visibility t={t} />
     case '/keywords':
       return <KeywordDiscovery t={t} />
     case '/datenbank':
@@ -329,8 +318,11 @@ function SiteScreen({
   }
 }
 
-// Handled by the session, invitation or organization view before Screen.
+// Handled by the session, invitation or organization view before Screen, or read as another
+// address (currentPlace).
 const handledBefore = [
+  '/ki/explorer',
+  '/ki/checker',
   '/betreiber',
   '/start',
   '/einladung',
@@ -376,7 +368,7 @@ function workspaceSelection(
   const { path, organizations, first } = destination
   const key = 'cf.site.' + data.identity.subject
   const isOrg = path === '/org' || path.startsWith('/org/')
-  const direct = path !== '/dashboard' && path !== '/organisation' && path !== '/tools'
+  const direct = path !== '/dashboard' && path !== '/organisation'
   const requested = direct ? search.site : undefined
   const recent = (field: string) => sessionStorage.getItem(field) ?? localStorage.getItem(field)
   const target = isOrg || path === '/organisation' ? search.org : undefined
@@ -621,7 +613,6 @@ function Personal({
     formerConnect: capabilities.data?.formerConnect ?? false,
     href,
   }
-  useAppReturn(common)
   const screen = (
     <Suspense fallback={<Loading label={t('loading')} />}>
       {organization ? (
@@ -633,7 +624,13 @@ function Personal({
       ) : (
         <BinHead>
           <Screen
-            key={[chosen?.workspaceId, path, search.task, search.tab, search.entry].join('-')}
+            // A tool keeps what was typed into it when another website is chosen there.
+            key={[
+              path === '/tools' ? '' : chosen?.workspaceId,
+              ...[path, search.task, search.tab],
+              // The proposal opens inside the company page, which stays when it is closed.
+              search.entry === 'proposal' ? '' : search.entry,
+            ].join('-')}
             path={path}
             t={t}
             automation={search.ansicht === 'automation'}
@@ -659,8 +656,9 @@ function Personal({
   if (!chosen && standalone && !forbidden)
     return (
       <SessionContext.Provider value={common}>
-        {path === '/betreiber' ? screen : <AccountLayout>{screen}</AccountLayout>}
+        <AccountLayout>{screen}</AccountLayout>
         <ClosureToast />
+        <HandoverWindow />
       </SessionContext.Provider>
     )
   if (!chosen || forbidden) return unavailable()
@@ -712,21 +710,44 @@ function Personal({
   }
   return (
     <PageContext.Provider value={value}>
-      {path === '/betreiber' ? (
-        screen
-      ) : (
-        <Layout>
-          <ArchivedSite />
-          {screen}
-        </Layout>
-      )}
+      <Layout>
+        <ArchivedSite />
+        {screen}
+      </Layout>
       <ClosureToast />
+      <HandoverWindow />
     </PageContext.Provider>
   )
 }
 function App() {
   const state = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
   const shell = useShell(state.phase === 'ready' ? state.data : undefined)
+  const { t } = shell
+  const words = useMemo(
+    () => ({
+      more: t('more'),
+      discard: {
+        title: t('dlDiscard'),
+        text: t('dlDiscardText'),
+        stay: t('dlStay'),
+        leave: t('dlLeave'),
+      },
+      steps: {
+        back: t('back'),
+        next: t('next'),
+        cancel: t('cancel'),
+        at: (at: number, of: number) => t('dlStep', { at, of }),
+      },
+    }),
+    [t],
+  )
+  return (
+    <SharedWordsProvider value={words}>
+      <View state={state} shell={shell} />
+    </SharedWordsProvider>
+  )
+}
+function View({ state, shell }: { state: ReturnType<typeof feed.getSnapshot>; shell: Shell }) {
   const { t } = shell
   const path = useLocation({ select: (location) => location.pathname })
   useEffect(() => {
@@ -883,7 +904,11 @@ function translateLegacyHash() {
 }
 translateLegacyHash()
 window.addEventListener('hashchange', translateLegacyHash)
-const router = createRouter({ routeTree, history: createBrowserHistory(), defaultPreload: false })
+const router = createRouter({
+  ...{ routeTree, history: createBrowserHistory(), defaultPreload: false },
+  // The router would go to the top after every change of the address (page-place.ts).
+  scrollRestoration: () => false,
+})
 const root = document.getElementById('root')
 // Public links render on their own: no session, no router, no live data.
 const PublicReport = lazy(() => import('./public-report.tsx').then((m) => ({ default: m.PublicReport })))
@@ -899,10 +924,12 @@ function start() {
     createRoot(root).render(
       <Suspense fallback={null}>
         <Public />
+        <HintLayer />
       </Suspense>,
     )
     return
   }
+  keepPlaces(router)
   loadScreen(window.location.pathname)
   // Before the first text, so a head is measured in its own font.
   document.fonts.load('1em Geist').catch(() => undefined)
@@ -912,6 +939,7 @@ function start() {
       page.render(
         <QueryClientProvider client={queries}>
           <RouterProvider router={router} />
+          <HintLayer />
         </QueryClientProvider>,
       ),
     (error: unknown) => {

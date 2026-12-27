@@ -258,6 +258,18 @@ export type RankFlag = z.infer<typeof RankFlag>
 // A drop is a loss of at least this many positions against the baseline.
 export const dropPositions = 10
 
+// Who measured a figure beside a ranking and when. research: found by the keyword research of the
+// website, which keeps no supplier. The second supplier is named, a purchase without a name came
+// from the first one. Left out where nobody noted it.
+export const FigureSource = z.strictObject({
+  source: z.enum(['provider', 'file', 'manual', 'research']),
+  supplier: z.literal('seranking').optional(),
+  observedAt: time,
+})
+export type FigureSource = z.infer<typeof FigureSource>
+// The search volume of a keyword in a list together with its source.
+export const volumeSource = { volumeSource: FigureSource.optional() }
+
 const range = <T extends z.ZodNumber>(value: T) =>
   z
     .strictObject({ min: value.optional(), max: value.optional() })
@@ -338,8 +350,10 @@ export const RankingRow = z.strictObject({
   flags: z.array(RankFlag).max(6),
   features: RankFeatures,
   volume: z.int().min(0).nullable(),
+  ...volumeSource,
   // Newest cost per click from keyword data, in minor units of its currency.
   cpc: z.strictObject({ minor: z.int().min(0), currency: z.string().length(3) }).nullable(),
+  cpcSource: FigureSource.optional(),
   // Estimated clicks per month at the current position (volume x click rate).
   traffic: z.number().min(0).nullable(),
   // Every element type on the result page. Null for measurements before

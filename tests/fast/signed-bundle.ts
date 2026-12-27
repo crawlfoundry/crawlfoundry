@@ -18,6 +18,9 @@ export function signedSuccessor(
   }
   return signedBundle(t, version, previous, keys, complete, (bundle) => {
     externalAgentPackage(join(bundle, 'external-agent'), 'write')
+    const app = join(bundle, 'images/app')
+    cpSync('packages/core/src/places.br', join(app, 'src/places.br'))
+    cpSync('docs/licenses/geonames.txt', join(app, 'NOTICE'))
     cpSync('docs/public', join(bundle, 'docs'), { recursive: true })
     setup?.(bundle)
   })

@@ -1,81 +1,96 @@
 # KI-Sichtbarkeit
 
-Die KI-Sichtbarkeit zeigt, ob KI-Modelle deine Marke nennen und deine Website zitieren. Du kannst Antworten von Hand erfassen, ein Modell einmal fragen oder Fragen nach Zeitplan wiederholen. Fragen, erfasste Antworten und Berichte funktionieren ohne Anbieter.
+Die KI-Sichtbarkeit zeigt, ob ChatGPT, Gemini, Google und andere Assistenten deine Marke nennen und deine Website verlinken. Du hinterlegst einmal die Fragen deiner Kunden und misst sie, wann du willst oder nach Zeitplan. Alle Assistenten zählen zusammen, einen einzelnen siehst du mit einem Klick. Fragen, von Hand erfasste Antworten und Berichte funktionieren ohne Anbieter.
 
-## Eine Frage stellen
+## Eine Frage messen
 
-1. Öffne **Prompt Explorer** und trage deine Frage ein. Website, Marke, Markt und Sprache sind vorbelegt und lassen sich ändern.
+1. Öffne **KI-Sichtbarkeit**. Ohne Fragen steht dort ein Eingabefeld. Trag ein, was deine Kunden eine KI fragen, eine Frage je Zeile. Marke, Markt und Sprache sind vorbelegt, über **Ändern** passt du sie an.
+2. Die Assistenten sind schon gewählt. Ein Klick nimmt einen dazu oder heraus. Die Auswahl gilt auch für die nächsten Messungen.
+3. **Messen** nennt den Höchstpreis auf dem Knopf. Bewege den Mauszeiger darauf, um Preise je Assistent, Zahler und freien Betrag zu sehen. Dieser eine Klick speichert die Fragen und misst sie. Mehr als dieser Betrag wird nie berechnet, und nur, was ankommt.
+4. Die Antworten erscheinen auf derselben Seite, sobald sie da sind. Du kannst die Messung stoppen.
+
+Weitere Fragen legst du über das Pluszeichen an, auf Wunsch ohne sie gleich zu messen. **Jetzt messen** fragt alle beobachteten Fragen. In der Liste misst du einzelne oder mehrere ausgewählte. Eine Website umfasst bis zu 200 beobachtete Fragen. Eine pausierte Frage wird nicht gemessen und behält ihre Antworten.
+
+Startet eine Messung nicht, etwa weil das Guthaben nicht reicht oder der Preis gestiegen ist, steht der Grund mit dem nächsten Schritt da. Bestellt ist dann nichts.
+
+Antworten über die Schnittstelle eines Anbieters können von denen in seiner App abweichen.
+
+## Die Ergebnisse lesen
+
+- **Übersicht**: In wie vielen Antworten du genannt und verlinkt wirst, dein bester Platz, der Verlauf gegenüber deinen Wettbewerbern, Gewinne und Verluste, Themen und Quellen. Die Auswahl oben oder ein Klick auf einen Assistenten zeigt alles nur für ihn.
+- **Fragen**: Jede Frage mit dem Ergebnis je Assistent. Ein Klick öffnet daneben die Antwort im Wortlaut mit hervorgehobenen Marken, Quellen, Suchen und Verlauf. Die Liste bleibt stehen, und nach dem Schließen hat sie wieder die ganze Breite.
+- **Themen** und **Quellen**: siehe unten.
+
+Wo eine Antwort fehlt, steht der Grund. **Nachholen** fragt nur die fehlenden zu einem eigenen Höchstpreis.
+
+## Eine Frage ausprobieren
+
+**Werkzeuge → Prompt Explorer** stellt eine Frage, ohne sie zu beobachten.
+
+1. Trage deine Frage ein. Website, Marke, Markt und Sprache sind vorbelegt und lassen sich ändern. Unter dem Formular stehen Ideen aus den Keywords der Website.
 2. Wähle die KI-Systeme. Claude kostet am meisten und ist nicht vorausgewählt.
 3. **Fragen** zeigt jeden Teil mit Höchstpreis und wer bezahlt. Vor deiner Bestätigung wird nichts gekauft. Dieselbe Frage öffnet 7 Tage lang kostenlos.
 4. Das Ergebnis zeigt, wer in welcher Reihenfolge genannt wird und auf welche Websites sich die Antworten stützen.
-5. **Ins KI-Tracking übernehmen** übernimmt die Frage mit Marke, Markt und Sprache. So kannst du sie wieder messen.
+5. **In KI-Sichtbarkeit übernehmen** merkt sich die Frage mit Marke, Markt und Sprache. So kannst du sie wieder messen.
 
-Der Prompt Explorer nutzt dieselben [Prüfungen](tools.md) wie **Werkzeuge** und braucht den Zugang zu SEO-Daten. Selbst verbundene Modelle, ein lokales Modell und Daten, die eine eigene Installation über Crawl Foundry kauft, fragt er nicht ab. Lege die Frage dafür im **KI-Tracking** an und wähle **Modell abfragen**. Fragen aus dem bisherigen Explorer bleiben unter dem Formular lesbar.
-
-**Modell abfragen** wiederholt eine Frage im Tracking einmal. Eine Website umfasst bis zu 200 Fragen im Tracking. Antworten über die Schnittstelle eines Anbieters können von denen in seiner App abweichen.
+Der Prompt Explorer nutzt dieselben [Prüfungen](tools.md) wie die anderen Werkzeuge und braucht den Zugang zu SEO-Daten. Selbst verbundene Modelle, ein lokales Modell und Daten, die eine eigene Installation über Crawl Foundry kauft, fragt er nicht ab. Miss die Frage dafür in der **KI-Sichtbarkeit**. Fragen aus dem bisherigen Explorer bleiben unter dem Formular lesbar.
 
 ## Alle Fragen nach Zeitplan messen
 
-Ein Zeitplan je Website umfasst alle beobachteten Fragen und alle gewählten Anbieter. Anlegen, ändern, anhalten, von Hand starten und löschen kann ihn nur, wer die Website verwalten darf. Einmalige Abfragen gehen auch mit dem Recht zum Bearbeiten.
+Ein Zeitplan je Website umfasst alle beobachteten Fragen und alle gewählten Assistenten. Anlegen, ändern und pausieren kann ihn nur, wer die Website verwalten darf. Von Hand messen geht auch mit dem Recht zum Bearbeiten.
 
-1. Öffne **KI-Tracking** und den Reiter **Messläufe**, dann **Zeitplan einrichten**.
-2. Wähle Fragen, Anbieter und einen täglichen, wöchentlichen oder monatlichen Termin. Der Lauf startet innerhalb einer Stunde nach der gewählten Uhrzeit.
+1. Öffne in der **KI-Sichtbarkeit** oben **Messungen und Zeitplan**, dann **Zeitplan** und **Zeitplan einrichten**.
+2. Wähle in drei kurzen Schritten Fragen, Assistenten und einen täglichen, wöchentlichen oder monatlichen Termin. Die Messung startet innerhalb einer Stunde nach der gewählten Uhrzeit.
 3. Wähle, wann der Zeitplan endet. Vorgeschlagen sind zwölf Monate.
-4. Bestätige den Höchstbetrag je Lauf, im Monat und insgesamt bis zum Ende. Mehr Zustimmung ist nicht nötig. Es kostet nie mehr. Berechnet wird, was geliefert wurde, bei den Apps auch eine bestellte Antwort ohne Text.
+4. Bestätige den Höchstbetrag je Messung, im Monat und insgesamt bis zum Ende. Mehr Zustimmung ist nicht nötig. Es kostet nie mehr. Berechnet wird, was geliefert wurde, bei den Apps auch eine bestellte Antwort ohne Text.
 
 Verlängern kannst du jederzeit. Dafür siehst du den neuen Höchstbetrag und stimmst erneut zu. Nur ein Zeitplan mit ausschließlich kostenlosen Antworten kommt ohne Ende aus.
 
-Neue beobachtete Fragen kommen von selbst dazu, solange sie in den bestätigten Höchstbetrag passen. Die übrigen warten, bis du ihn anpasst. Ändert sich die Preisliste des Guthabens, startet kein Lauf, bis du den Zeitplan erneut bestätigst.
+Neue beobachtete Fragen kommen von selbst dazu, solange sie in den bestätigten Höchstbetrag passen. Die übrigen warten, bis du ihn über **Grenze anpassen** erhöhst. Das Zeichen für den Zeitplan wird dann auf jedem Reiter zur Warnung. Ändert sich die Preisliste des Guthabens, startet keine Messung, bis du den Zeitplan erneut bestätigst.
 
-Jeder Lauf ist ein Eintrag in der Auftragsliste. Er zeigt je Anbieter, wie viele Antworten angekommen sind und warum andere fehlen. Eine Frage wird bis zu dreimal gestellt, wenn der Anbieter sie sicher nicht berechnet hat. Nach sechs Stunden endet der Lauf mit dem, was da ist. Fehlende Antworten kannst du danach zu einem neuen Preis nachholen.
+**Messungen und Zeitplan** zeigt jede Messung mit ihren Kosten und je Assistent, wie viele Antworten angekommen sind und warum andere fehlen. Jede ist auch ein Eintrag in der Auftragsliste. Eine Frage wird bis zu dreimal gestellt, wenn der Anbieter sie sicher nicht berechnet hat. Nach sechs Stunden endet die Messung mit dem, was da ist. Fehlende Antworten kannst du danach nachholen.
 
-Ist der Verkauf eines Anbieters an einem Termin gesperrt, misst der Lauf die anderen und reserviert nur für sie Geld. Sind alle gesperrt, startet kein Lauf und es wird nichts berechnet. Der Zeitplan bleibt bestehen und misst wieder alles, sobald der Verkauf offen ist, ohne neue Zustimmung.
+Ist der Verkauf eines Anbieters an einem Termin gesperrt, fragt die Messung die anderen und reserviert nur für sie Geld. Sind alle gesperrt, startet keine Messung und es wird nichts berechnet. Der Zeitplan bleibt bestehen und misst wieder alles, sobald der Verkauf offen ist, ohne neue Zustimmung.
 
-**Abfragen planen** in der Ansicht einer Frage öffnet denselben Zeitplan. Gibt es noch keinen, ist diese Frage schon ausgewählt.
-
-Frühere Zeitpläne für einzelne Fragen laufen weiter, bis du sie beendest oder dem gemeinsamen Zeitplan zustimmst. Neue gibt es nicht mehr.
+Frühere Zeitpläne für einzelne Fragen laufen weiter, bis du sie unter **Zeitplan** einzeln beendest oder dem gemeinsamen Zeitplan zustimmst. Neue gibt es nicht mehr.
 
 ## Antworten aus den Apps
 
-Ein Zeitplan kann auch die Apps von ChatGPT und Gemini fragen. Dann siehst du, was Menschen dort lesen, und nicht, was ein Modell über seine Schnittstelle antwortet. Du wählst sie im Zeitplan unter **Antworten aus den Apps**. Vorausgewählt sind sie nie, und ein bestehender Zeitplan bekommt sie nicht von selbst.
+Du kannst auch die Apps von ChatGPT und Gemini fragen. Dann siehst du, was Menschen dort lesen, und nicht, was ein Modell über seine Schnittstelle antwortet. Du wählst sie bei den Assistenten. Vorausgewählt sind sie nur, wenn es keine anderen gibt, und ein bestehender Zeitplan bekommt sie nicht von selbst.
 
-- Die Fragen werden gemeinsam bestellt, die Antworten kommen später, meist innerhalb einer Stunde. Nachgeholte Antworten werden sofort bestellt und kosten deshalb doppelt so viel wie im Zeitplan.
-- **Bestellt** heißt in einem Lauf, dass eine Frage unterwegs ist. **Wartet** heißt, dass sie noch nicht gesendet wurde und bisher nichts kostet. Nach sechs Stunden endet das Warten.
+- Die Fragen werden gemeinsam bestellt, die Antworten kommen später, meist innerhalb einer Stunde. Von Hand gemessene und nachgeholte Antworten werden sofort bestellt und kosten deshalb doppelt so viel wie im Zeitplan.
+- **Bestellt** heißt in einer Messung, dass eine Frage unterwegs ist. **Wartet** heißt, dass sie noch nicht gesendet wurde und bisher nichts kostet. Nach sechs Stunden endet das Warten.
 - Nach zwölf Stunden gilt eine bestellte Frage als **Ungeklärt**. Sie wird nie doppelt bestellt. Der Höchstbetrag bleibt höchstens 24 Stunden nach dem Senden reserviert. Eine späte Antwort wird noch bis zu 30 Tage lang übernommen.
-- Eine bestellte Antwort wird auch berechnet, wenn die App keinen Text liefert. Der Lauf sagt das dann, und das Nachholen wird erneut berechnet.
+- Eine bestellte Antwort wird auch berechnet, wenn die App keinen Text liefert. Die Messung sagt das dann, und das Nachholen wird erneut berechnet.
 - Die Gemini-App ist für Deutsch noch nicht bestätigt und lässt sich nicht wählen, solange eine beobachtete Frage deutsch ist.
 - Würde ein anderes Konto die Antworten bestellen, pausieren sie, bis du den Zeitplan neu bestätigst. Die übrigen Anbieter laufen weiter.
 
-Die Apps gibt es nicht im Prompt Explorer, nicht für einzelne Fragen und nicht für Daten, die eine eigene Installation über Crawl Foundry kauft.
+Die Apps gibt es nicht im Prompt Explorer und nicht für Daten, die eine eigene Installation über Crawl Foundry kauft.
 
 ## Seiten, die KI zitiert
 
-**KI-Sichtbarkeit → KI-Zitate** listet die Seiten und Domains, auf die Antworten zu deinen Fragen im Tracking verlinken. Du siehst, wie viele Antworten dich, deine Wettbewerber und Dritte verlinken.
+**KI-Sichtbarkeit → Quellen** listet die Seiten und Websites, auf die die Antworten der letzten Messung verlinken. Du siehst, wie viele Antworten dich, deine Wettbewerber und andere verlinken, und wie sich das entwickelt.
 
 - Eine Antwort zählt je Adresse einmal, egal wie viele Links sie enthält. **Nur gelesen** zeigt Quellen, die ein Assistent geöffnet, aber nicht in der Antwort verlinkt hat.
-- Ein Klick auf eine Adresse zeigt die Fragen dahinter.
-- Antworten aus den Apps, aus der Google-Suche und über die Schnittstellen der Modelle werden nie zusammengezählt. Die Herkunft wählst du oben. Ohne Auswahl siehst du die mit den meisten Antworten.
-- Die Veränderung zum Zeitraum davor erscheint, wenn mindestens 90 Prozent der Fragen in beiden Zeiträumen bei denselben Assistenten gemessen wurden. Sie steht in Prozentpunkten.
-- Wettbewerber stehen getrennt da, sobald du sie eingetragen hast. Bestätigte Domains aus der Wettbewerbsanalyse kannst du übernehmen.
+- Ein Klick auf eine Adresse zeigt daneben die Fragen und Assistenten dahinter.
+- Alle Assistenten zählen zusammen. Über die Auswahl siehst du einen einzelnen.
+- Wettbewerber stehen getrennt da, sobald du sie eingetragen hast. Eine Website unter **Andere** machst du in ihren Einzelheiten mit **Als Wettbewerber** zu einem. Sie zählt sofort in allen Messungen mit und steht auch in der Wettbewerbsanalyse. Bestätigte Domains von dort kannst du in der Übersicht übernehmen.
 
 ## Themen vergleichen
 
-**KI-Sichtbarkeit → Themen** fasst Fragen zusammen, die zum selben Gebiet gehören. Oben siehst du deinen Anteil an allen Nennungen gegenüber deinen Wettbewerbern, im Verlauf und jetzt. Ein Klick auf ein Thema in der Tabelle zeigt beides nur für dieses Thema.
+**KI-Sichtbarkeit → Themen** fasst Fragen zusammen, die zum selben Gebiet gehören. Zu jedem Thema siehst du den Anteil der Antworten, die dich nennen, seine Veränderung, den Verlauf und wer dort vorn liegt. Ein Klick auf ein Thema zeigt oben den Vergleich mit deinen Wettbewerbern, im Verlauf und jetzt.
 
-Zwei Zahlen sagen, wie wichtig ein Thema ist. Sie werden nie vermischt:
-
-- **Gewicht** ist der Anteil des Themas an allen gezählten Antworten. Genau so stark zählt es in „Marke genannt“ der Übersicht. Mehr Fragen oder mehr Assistenten zu einem Thema erhöhen sein Gewicht.
-- **Suchen im Monat** zählt die Suchvolumen der Keywords aus deiner Keyword-Datenbank zusammen, die dasselbe Thema tragen oder genauso heißen wie eine Frage. Ohne solches Keyword steht dort „nicht bekannt“. Diese Ansicht kauft nichts dazu.
+**Suchen im Monat** zählt die Suchvolumen der Keywords aus deiner Keyword-Datenbank zusammen, die dasselbe Thema tragen oder genauso heißen wie eine Frage. Ohne solches Keyword steht dort „nicht bekannt“. Diese Ansicht kauft nichts dazu.
 
 Eine Zielscheibe steht dort, wo sich Arbeit lohnt: Dein Anteil liegt mindestens ein Fünftel unter deinem Schnitt, und das Thema hat mindestens so viele Antworten oder Suchen wie ein durchschnittliches Thema.
 
-Mit dem Stern markierst du Themen, die dir wichtig sind, zum Beispiel ein kleines Thema mit viel Umsatz. Danach kannst du sortieren und mit **Nur wichtige** filtern. Gewicht, Anteil und Zielscheibe ändern sich dadurch nicht. Beim Umbenennen bleibt der Stern erhalten. Legst du Themen zusammen und eines davon ist wichtig, ist es auch das neue.
+Mit dem Stern markierst du Themen, die dir wichtig sind, zum Beispiel ein kleines Thema mit viel Umsatz. Danach kannst du sortieren und mit **Nur wichtige** filtern. Anteil und Zielscheibe ändern sich dadurch nicht. Beim Umbenennen bleibt der Stern erhalten. Legst du Themen zusammen und eines davon ist wichtig, ist es auch das neue.
 
-Themen benennst du direkt in der Tabelle um. Wähle mehrere aus, um sie zusammenzulegen oder das Thema zu entfernen. Die Fragen und Antworten bleiben dabei erhalten, und direkt danach kannst du die Änderung rückgängig machen. Über **Marke** legst du fest, wie Antworten dich und deine Wettbewerber schreiben. Das Neuzählen ist kostenlos.
+Themen benennst du direkt in der Tabelle um. Wähle mehrere aus, um sie zusammenzulegen oder das Thema zu entfernen. Die Fragen und Antworten bleiben dabei erhalten, und direkt danach kannst du die Änderung rückgängig machen. Über **Marke** in der Übersicht legst du fest, wie Antworten dich und deine Wettbewerber schreiben. Das Neuzählen ist kostenlos.
 
 ## Exportieren
 
-**Exportieren** speichert Zitate und Antworten als CSV, Antworten auch als JSON. Eine Anfrage ohne Antwort steht mit ihrem Grund da und zählt nie als „nicht genannt“. Manche Anbieter erlauben für ihre Antworten keine Weitergabe, zum Beispiel Google und die Apps. Ist eine davon in der Auswahl, entsteht keine Datei. Wähle dann eine andere Herkunft oder einen anderen Anbieter.
+**Exportieren** speichert auf dem Reiter Quellen Seiten und Websites, auf dem Reiter Fragen die Antworten als CSV, Antworten auch als JSON. Eine Anfrage ohne Antwort steht mit ihrem Grund da und zählt nie als „nicht genannt“. Manche Anbieter erlauben für ihre Antworten keine Weitergabe, zum Beispiel Google und die Apps. Ist eine davon in der Auswahl, entsteht keine Datei. Wähle dann einen anderen Assistenten.
 
 ## In der Übersicht
 
@@ -95,13 +110,15 @@ Es antwortet das erste erlaubte Modell eines Anbieters. Claude und Perplexity an
 | OpenAI        | `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.3-astra`                                     | Eine Suche je Antwort               |
 | Google Gemini | `gemini-2.5-flash-lite`                                                          | Ja                                  |
 | Google Gemini | `gemini-3.8-flash`                                                               | Nein                                |
-| Anthropic     | `claude-sonnet-5-5`, `claude-opus-5-5`                                           | Bis zu drei Suchen                  |
+| Anthropic     | `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-sonnet-5-5`, `claude-opus-5-5`   | Bis zu drei Suchen                  |
 | Perplexity    | `perplexity/hydra-1-flash`                                                       | Nein                                |
 | OpenRouter    | `openai/gpt-6-luna`, `openai/gpt-5.2`, `openai/gpt-5-mini`, `openai/gpt-4o-mini` | Eine Suche mit bis zu fünf Treffern |
 | OpenRouter    | `anthropic/claude-haiku-5.5`, angezeigt als Claude                               | Eine Suche mit bis zu fünf Treffern |
 | OpenRouter    | `perplexity/sonar`, angezeigt als Perplexity                                     | Eine Suche je Antwort               |
 | Google-Suche  | AI Overview und AI Mode                                                          | Teil des Ergebnisses                |
-| Apps          | ChatGPT und Gemini, wie Menschen sie nutzen, nur in Läufen                       | Entscheidet die App                 |
+| Apps          | ChatGPT und Gemini, wie Menschen sie nutzen, nicht im Prompt Explorer            | Entscheidet die App                 |
+
+Anthropic speichert Eingaben an `claude-opus-5-6` 30 Tage lang. Voreingestellt ist `claude-sonnet-5-6`.
 
 Soll ein Modell ohne Websuche antworten, [schaltet der Betreiber sie im Profil aus](providers.md#websuche-für-ki-antworten). Auch mit eingeschalteter Suche kann ein Modell antworten, ohne zu suchen.
 
@@ -109,7 +126,16 @@ Der Höchstbetrag kann weit über der Schätzung liegen, weil er jede Suche und 
 
 ## Wenn eine Antwort fehlt
 
-Eine Anfrage, die nie gesendet wurde, gibt ihren Betrag frei. Ist unklar, ob eine Anfrage angekommen ist, bleibt der Höchstbetrag reserviert, in einem Lauf höchstens 24 Stunden nach dem Senden, und dieselbe Frage für diesen Anbieter, Markt und diese Sprache gesperrt. Sie wird nie doppelt gesendet. Eine späte Antwort wird noch übernommen. Bei Google-KI sucht **Beleg prüfen** nach dem ursprünglichen Auftrag.
+Lehnt ein Anbieter eine Anfrage ab, steht der Grund an der Stelle der Antwort. Berechnet wird dafür nichts.
+
+- **Guthaben aufgebraucht**: Der Betreiber lädt das Konto beim Anbieter auf.
+- **Guthaben oder Limit aufgebraucht**: Der Anbieter sagt nicht, was von beidem fehlt, oder das Kostenlimit des Zugangs ist erreicht. Der Betreiber prüft beides.
+- **Zugang abgelehnt**: Der Betreiber prüft Schlüssel und Abrechnung.
+- **Anbieter hat abgelehnt**: Der Anbieter nennt keinen Grund. Oft sind es zu viele Anfragen auf einmal, manchmal fehlt Guthaben oder ein Limit ist erreicht. Prüfe beides oder frage später erneut.
+
+Bei den ersten drei Gründen bekommt der Betreiber höchstens eine E-Mail je Anbieter, Grund und Tag. Dafür muss der [E-Mail-Versand](installation.md#e-mail-versand) eingerichtet sein.
+
+Eine Anfrage, die nie gesendet wurde, gibt ihren Betrag frei. Ist unklar, ob eine Anfrage angekommen ist, bleibt der Höchstbetrag reserviert, in einem Lauf höchstens 24 Stunden nach dem Senden, und dieselbe Frage für diesen Anbieter, Markt und diese Sprache gesperrt. Sie wird nie doppelt gesendet. Eine späte Antwort wird noch übernommen. Bei Google-KI sucht **Nachsehen** nach dem ursprünglichen Auftrag.
 
 In der [Rechnungsprüfung](invoice-check.md) gelten nur vom Anbieter gemeldete Beträge als belegt. Aus Tokens berechnete Beträge bleiben Schätzungen.
 
@@ -122,3 +148,21 @@ Betreiber können kostenlos ein Modell auf demselben Rechner verwenden. `CF_VISI
 ```json
 { "local": true, "maximumCents": 0, "model": "local-qa:1", "port": 11434 }
 ```
+
+## Alle Assistenten
+
+Du kannst je Website Assistenten vorauswählen. Ohne eigene Auswahl sind bis zu drei Assistenten gewählt, die sofort antworten. Die Apps sind nur dabei, wenn es keine anderen gibt, weil sie extra kosten. Zeitpläne behalten ihre Auswahl. Neue Fragen kannst du nur speichern oder zum angezeigten Höchstpreis sofort messen. Steigt der Preis, musst du den neuen Betrag erst bestätigen. Startet der Lauf nicht, etwa weil ein Limit erreicht ist, werden auch die Fragen nicht gespeichert.
+
+Eine Messung ist ein Lauf des Zeitplans oder ein eigener Lauf, der alles fragt, was der Zeitplan zuletzt gefragt hat. Ohne Zeitplan zählt ein Lauf mit allen beobachteten Fragen. Fragst du später nur einen Teil neu, ersetzen die neuen Antworten die alten in dieser Messung. Eine neue Frage zählt ab der nächsten vollständigen Messung mit. Vor der ersten ist jeder Tag eine Messung, in der Zeitzone deiner Organisation. Der Verlauf zeigt bis zu 30 Messungen und nennt, ob sich Fragen oder Assistenten geändert haben.
+
+Je Messung zählt für jede Frage und jeden Assistenten eine Antwort, unabhängig von ihrer Herkunft. Eine Anfrage ohne Antwort ist eine Lücke und zählt nicht als fehlende Nennung. Du siehst, wie viele Antworten von wie vielen Anfragen da sind. Für jede Marke teilen wir die Antworten mit Nennung und die mit Link jeweils durch alle Antworten der Messung. Ohne Antworten gibt es keinen Anteil.
+
+Der Platz ist die Reihenfolge, in der eine Antwort die gespeicherten Marken nennt. Hast du den Platz einer Antwort selbst eingetragen, gilt dieser. Solange kein Wettbewerber mit Namen gespeichert ist, gibt es keinen Platz.
+
+Veränderungen, Gewinne und Verluste beziehen sich auf eine einzige frühere Messung, die jüngste, in der mindestens 90 Prozent der Fragen und Assistenten übereinstimmen. Verglichen werden nur diese gemeinsamen Fragen. Eine Frage mit neuem Text ist eine neue Frage. Gibt es keine solche Messung, steht dort keine Veränderung. Eine neue Nennung, ein besserer Platz oder ein neuer Link ist ein Gewinn, umgekehrt ein Verlust. Jede Antwort zählt einmal, dabei geht die Nennung vor dem Platz und der Platz vor dem Link.
+
+Quellen zeigen die Seiten und Websites hinter den Antworten der letzten Messung. Jede Antwort zählt je Seite und je Website einmal, als verlinkt, wenn sie dorthin verlinkt, sonst als gelesen. Eine Subdomain gehört zur gespeicherten Website darüber. Wettbewerber erkennst du mit dem Modul Wettbewerb. Zu jeder Quelle siehst du die Fragen und Antworten dahinter und ihren Verlauf. Das Lesen kostet nichts.
+
+Themen zeigen den Anteil der Antworten mit deiner Marke, dessen Veränderung und die Marke, die am häufigsten genannt wird.
+
+Während einer Messung erscheint jede Antwort, sobald sie da ist, auch wenn andere noch fehlen. Bei jeder offenen Anfrage steht, ob sie wartet, unterwegs ist oder warum sie keine Antwort brachte. Die Anteile ändern sich erst, wenn die Messung fertig ist. Nur bei der allerersten wachsen sie mit jeder Antwort.

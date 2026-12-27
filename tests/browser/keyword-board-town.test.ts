@@ -150,7 +150,7 @@ await test('board cards name the town and the country, and the first figure deci
         titles: await cards
           .first()
           .locator('.kb-facts > span')
-          .evaluateAll((all) => all.map((x) => x.getAttribute('title'))),
+          .evaluateAll((all) => all.map((x) => x.getAttribute('aria-description')?.split('. ')[0])),
       }
     }
 

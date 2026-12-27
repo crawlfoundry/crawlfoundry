@@ -2,6 +2,7 @@ import './business-profiles.css'
 import { useRef, useState } from 'react'
 import { Button, EmptyState, GhostTable, Loading, PageHeader, Select } from '@crawlfoundry/ui'
 import { ListingKey, type ProfileBoard, type ProfileQuery } from '@crawlfoundry/contracts/evaluations'
+import { MapsPlan } from './area-plan.tsx'
 import { useAreaTabs } from './area-tabs.ts'
 import {
   AddBusiness,
@@ -59,7 +60,7 @@ export function BusinessProfiles() {
             <span className="audit-live-line cr-bar pending" role="img" aria-label={t('evRuns')} />
           ) : undefined
         }
-        actions={
+        context={
           chosen ? (
             <>
               {named.length > 1 && chosen.key && (
@@ -87,6 +88,7 @@ export function BusinessProfiles() {
             </>
           ) : undefined
         }
+        actions={<MapsPlan />}
       />
       {query.isError ? (
         <LoadProblem query={query} />

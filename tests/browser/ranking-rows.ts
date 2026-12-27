@@ -76,6 +76,7 @@ export function row(i: number, device: 'desktop' | 'mobile'): RankingRow {
   if (open) return { ...measuredRow(i, device), ...openRow, measurement: open }
   return measuredRow(i, device)
 }
+export const measuredOn = Date.UTC(2026, 10, 3, 12)
 const openRow = {
   measuredAt: null,
   position: null,
@@ -143,7 +144,17 @@ function measuredRow(i: number, device: 'desktop' | 'mobile'): RankingRow {
       local: 'unknown',
     },
     volume: Math.round(9000 / (1 + i / 5)),
+    // The third one has no source, as from a time before anybody noted it.
+    ...(i % 3 !== 2 && {
+      volumeSource: {
+        source: 'provider' as const,
+        observedAt: measuredOn,
+        ...(i % 3 === 1 && { supplier: 'seranking' as const }),
+      },
+    }),
     cpc: i % 4 === 0 ? null : { minor: 40 + i, currency: 'EUR' },
+    ...(i % 4 !== 0 &&
+      i % 3 !== 2 && { cpcSource: { source: 'research' as const, observedAt: measuredOn } }),
     traffic: position && position <= 10 ? Math.round(9000 / (1 + i / 5)) / 10 : 0,
     serp: i % 5 === 0 ? null : ['people_also_ask', 'images'],
     searchConsole: null,
@@ -154,6 +165,12 @@ function measuredRow(i: number, device: 'desktop' | 'mobile'): RankingRow {
     })),
   }
 }
+
+// Phrase and volume of a row in the other lists, with the source of the volume.
+export const volumeOf = ({ id, phrase, volume, volumeSource }: RankingRow) => ({
+  ...{ id, phrase, volume },
+  ...(volumeSource && { volumeSource }),
+})
 
 export function days({ from, to }: { from: string; to: string }) {
   const out: string[] = []

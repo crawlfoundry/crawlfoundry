@@ -48,6 +48,37 @@ await test('the former lists of websites and clients lead to the dashboard or th
   assert.deepEqual(lead('/org/kunden', { org: id, kunde: client }), target)
   assert.deepEqual(lead('/org/kunden', { org: id, filter: 'none' }), ['/dashboard', { org: id }])
 })
+await test('the former pages for questions and citations open the tools with the website', () => {
+  const [own] = sites
+  assert.ok(own)
+  const place = (route: '/ki/explorer' | '/ki/checker', search: Search) => {
+    const next = currentPlace({ route, search }, [studio, garten], sites)
+    return [next.route, compact(next.search)]
+  }
+  const { workspaceId } = own
+  assert.deepEqual(place('/ki/checker', { site: workspaceId }), [
+    '/tools',
+    { tool: 'checker', site: workspaceId },
+  ])
+  assert.deepEqual(place('/ki/explorer', { site: workspaceId }), [
+    '/tools',
+    { tool: 'prompts', site: workspaceId },
+  ])
+  // A check keeps its number. Its address names the organization that paid it.
+  assert.deepEqual(place('/ki/explorer', { site: workspaceId, check: 17 }), [
+    '/tools',
+    { tool: 'prompts', site: workspaceId, check: 17, org: id },
+  ])
+})
+await test('a former address of the list of entries opens the notes, a plain one the company', () => {
+  const place = (search: Search) =>
+    compact(currentPlace({ route: '/wissen', search: { site: id, ...search } }, [studio], sites).search)
+  assert.deepEqual(place({}), { site: id })
+  assert.deepEqual(place({ page: 2 }), { site: id, page: 2, status: 'note' })
+  assert.deepEqual(place({ filter: 'offer' }), { site: id, filter: 'offer', status: 'note' })
+  assert.deepEqual(place({ page: 2, status: 'usage' }), { site: id, page: 2, status: 'usage' })
+  assert.deepEqual(place({ page: 2, entry: client }), { site: id, page: 2, entry: client })
+})
 await test('people without websites there and unknown organizations keep their address', () => {
   const billing = org({ role: 'member', scope: 'none', level: 'read' })
   const reader = org({ role: 'member', level: 'customer', billing: false })

@@ -1,6 +1,9 @@
 // The network-only fetch service and the core share the same redaction rules.
 // No IO, async context, or arbitrary Error object belongs in this wire contract.
 export type LogFields = {
+  pid?: number
+  role?: string
+  exitCode?: number
   requestId?: string
   method?: string
   route?: string
@@ -25,6 +28,9 @@ export type LogFields = {
 const id = /^[0-9A-Za-z-]{8,64}$/
 const name = /^[a-z0-9_.-]{1,64}$/
 const shapes: { [K in keyof LogFields]-?: (value: unknown) => boolean } = {
+  pid: (v) => Number.isInteger(v),
+  role: (v) => typeof v === 'string' && name.test(v),
+  exitCode: (v) => Number.isInteger(v),
   requestId: (v) => typeof v === 'string' && id.test(v),
   method: (v) => typeof v === 'string' && /^[A-Z]{3,7}$/.test(v),
   route: (v) => typeof v === 'string' && /^[A-Za-z0-9_/:.*{}-]{1,200}$/.test(v),

@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import type { Locator, Page } from 'playwright'
 import { Client } from 'pg'
 import { exampleRates } from '../keyword-orders.ts'
-import { looks, program, still } from './agents.ts'
+import { fits, looks, program, still } from './agents.ts'
 import { product } from './product.ts'
 
 const local = 'http://127.0.0.1:43123/return'
@@ -18,8 +18,11 @@ const inView = (box: Locator) =>
     const frame = element.closest('dialog')!.getBoundingClientRect()
     return top >= frame.top && bottom <= frame.bottom
   })
-const level = (page: Page, name = 'Stufe') =>
-  page.locator('.va-sentence').getByRole('combobox', { name, exact: true })
+const may = (page: Page, name: string) =>
+  page
+    .getByRole('group', { name: /^Was darf/ })
+    .getByRole('button', { name, exact: true })
+    .click()
 
 await test('the administrator allows it where somebody connects a program', async (suite) => {
   await using resources = new AsyncDisposableStack()
@@ -48,16 +51,18 @@ await test('the administrator allows it where somebody connects a program', asyn
     await operator(editor.subject)
     const page = await open()
     const line = page.locator('.va-allow')
-    await line.getByText(`${missing} Jana Wolf kann das im Admin-Bereich freigeben.`).waitFor()
+    await line
+      .getByText(`${missing} Jana Wolf kann das in den Einstellungen unter „Betreiber“ freigeben.`)
+      .waitFor()
     assert.equal(await line.getByRole('button').count(), 0)
     // It belongs to buying. Without it the line goes, its room stays.
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 })
       const room = await still(page, ['.va-two', '.va-sum', '.va-go'])
-      await level(page).selectOption('view')
+      await may(page, 'Nur lesen')
       assert.equal(await line.isVisible(), false)
       await room.check('nothing is bought at ' + String(width))
-      await level(page).selectOption('buy')
+      await may(page, 'Lesen und schreiben')
       await line.waitFor()
       await room.check('something is bought at ' + String(width))
     }
@@ -173,13 +178,15 @@ await test('the administrator allows it where somebody connects a program', asyn
     await looks(app, 'consent-window-en', 'dialog[open]')
     await app.keyboard.press('Escape')
 
-    await app.goto(site.origin + '/o/studio-nord/settings/agents')
-    await app.getByRole('link', { name: 'Connect your own code' }).click()
-    const pane = app.locator('.va-pane:not([inert])')
-    const line = pane.locator('.va-allow')
+    await app.goto(site.origin + '/o/studio-nord/settings/agents/connect/own')
+    const key = app.getByRole('dialog', { name: 'Create key' })
+    await key.getByRole('button', { name: 'Next' }).click()
+    await key.getByRole('button', { name: 'Read and write' }).click()
+    const line = key.locator('.va-allow')
     await line.getByText('Programs may not buy data or read purchased data here yet.').waitFor()
-    await looks(app, 'consent-key-en')
-    const room = await still(app, ['.va-guide', '.va-pane:not([inert]) .va-allow'])
+    await fits(app, 'a key without the consent')
+    await looks(app, 'consent-key-en', 'dialog[open]')
+    const room = await still(app, ['dialog[open]', '.va-allow', '.step-form > .actions'])
     await line.getByRole('button', { name: 'Allow' }).click()
     assert.ok(await box.evaluate((element) => element === document.activeElement))
     await box.press('Space')
@@ -188,8 +195,7 @@ await test('the administrator allows it where somebody connects a program', asyn
     await app.keyboard.press('Escape')
     await line.getByText('Programs may buy data and read purchased data here.').waitFor()
     await room.check('allowed beside the key')
-    await app.getByRole('button', { name: 'Dark theme' }).click()
-    await looks(app, 'consent-key-dark')
+    await looks(app, 'consent-key-done', 'dialog[open]')
     await line.getByRole('button', { name: 'Change' }).click()
     await box.waitFor()
     // Opened again, the window starts at the box just the same.

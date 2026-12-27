@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, verifyLayout, windowFits, windowSizes } from './checks.ts'
 import { noOverflow, type open, sent, shot, theme } from './ranking-fixture.ts'
 import { rivals } from './ranking-rows.ts'
 
@@ -275,22 +275,47 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   await dialog.getByText('3 erkannt').waitFor()
   await dialog.getByRole('button', { name: 'Beide', exact: true }).click()
   await dialog.getByRole('textbox', { name: /^Liste/ }).fill('Neu')
-  await dialog.getByText('6 Messungen je Lauf', { exact: false }).waitFor()
   // Top 10 is the default: 6 measurements at 1 cent, Top 100 at 3 cents each.
   await depth.locator('option', { hasText: /^Top 10 · 0,06\s€$/ }).waitFor({ state: 'attached' })
   assert.equal(await depth.inputValue(), '10')
   const priced = await depths()
   assert.equal(priced.length, 10)
   assert.match(priced[9] ?? '', /^Top 100 · 0,18\s€$/)
-  await dialog
-    .getByRole('button', { name: '3 neue Keywords für 0,06 € beobachten und messen' })
-    .waitFor()
-  await shot(page, 'add-light', false)
-  await theme(page, true)
-  await shot(page, 'add-dark', false)
-  await theme(page, false)
-  await noOverflow(page, 'add dialog')
-  await dialog.getByRole('button', { name: '3 neue Keywords nur beobachten' }).click()
+  // The first step names no purchase, the second one shows every item before its only button.
+  assert.equal(await dialog.getByRole('button', { name: /^Messen/ }).count(), 0)
+  for (const [step, name] of [
+    [1, 'add'],
+    [2, 'add-price'],
+  ] as const) {
+    if (step === 2) await dialog.getByRole('button', { name: 'Weiter' }).click()
+    await dialog.getByRole('list', { name: `Schritt ${step} von 2` }).waitFor()
+    if (step === 2) await dialog.getByRole('button', { name: /^Messen · 0,06\s€$/ }).waitFor()
+    for (const [width, height] of windowSizes) {
+      await page.setViewportSize({ width, height })
+      await windowFits(page, name + ' ' + width)
+      await verifyLayout(page, name + ' ' + width)
+      for (const dark of [false, true]) {
+        await theme(page, dark)
+        await shot(page, name + '-' + width + (dark ? '-dark' : '-light'), false)
+      }
+      await theme(page, false)
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await accessibility(page)
+  }
+  const bill = (await dialog.innerText()).replace(/\s+/g, ' ')
+  for (const text of [
+    '3 Keywords speichern und messen',
+    'Desktop + Mobil · Landesweit · Top 10 · 6 Messungen je Lauf',
+    'höchstens',
+    'Messung · 6 × 0,01 €',
+    'Kostenlos wiederverwendet 0 Keywords',
+    'Guthaben von',
+    'Aktuell verfügbar 1.000,00 €',
+    'Preis gültig bis',
+  ])
+    assert.ok(bill.includes(text), text + ' in ' + bill)
+  await dialog.getByRole('button', { name: 'Nur speichern' }).click()
   await dialog.waitFor({ state: 'detached' })
   assert.equal(terms.fake.imported.length, 2)
   assert.deepEqual(
@@ -304,6 +329,23 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   // A saved list shows its keywords: tracked ones are marked, each new one can stay
   // out of this tracking order. Count and price follow, the list itself stays.
   await main.locator('.page-actions').getByRole('button', { name: 'Keywords', exact: true }).click()
+  // Suggestions and saved lists turn their pages, so the window never scrolls.
+  const fits = async (name: string) => {
+    for (const [width, height] of windowSizes) {
+      await page.setViewportSize({ width, height })
+      await shot(page, name + '-' + width + '-light', false)
+      await windowFits(page, name + ' ' + width)
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+  }
+  await dialog.getByRole('button', { name: 'Vorschläge' }).click()
+  await dialog.getByText('1 bis 4 von 8').waitFor()
+  assert.equal(await dialog.getByRole('checkbox').count(), 4)
+  await fits('add-suggestions')
+  await dialog.getByRole('button', { name: 'Nächste Seite' }).click()
+  await dialog.getByText('5 bis 8 von 8').waitFor()
+  assert.equal(await dialog.getByRole('checkbox').count(), 3)
+  await dialog.getByText('wird bereits getrackt').waitFor()
   await dialog.getByRole('button', { name: 'Gespeicherte Liste' }).click()
   await dialog.getByText('Nach der Wahl stehen hier die Keywords der Liste').waitFor()
   const listPick = dialog.getByRole('combobox', { name: 'Gespeicherte Liste' })
@@ -314,20 +356,22 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   ])
   await listPick.selectOption({ label: 'Kern · 7 Keywords' })
   const members = dialog.locator('.rk-add-list li')
-  await members.nth(6).waitFor()
+  await members.nth(3).waitFor()
   // Tracked keywords carry a check mark instead of a checkbox, the head counts them.
   assert.equal(await members.filter({ hasText: 'wird bereits getrackt' }).count(), 2)
   assert.equal(await members.locator('.rk-add-done').count(), 2)
-  assert.equal(await members.getByRole('checkbox').count(), 5)
+  assert.equal(await members.getByRole('checkbox').count(), 2)
+  // The rest of the list lies on its next page, nothing scrolls.
+  await fits('add-saved')
+  await dialog.getByRole('button', { name: 'Nächste Seite' }).click()
+  await dialog.getByText('5 bis 7 von 7').waitFor()
+  assert.equal(await members.getByRole('checkbox').count(), 3)
+  await dialog.getByRole('button', { name: 'Vorherige Seite' }).click()
+  await members.nth(3).waitFor()
   await dialog.getByText('7 Keywords · 2 bereits getrackt · 5 neu').waitFor()
-  await dialog.getByText('5 Keywords beobachten').waitFor()
   await depth.locator('option', { hasText: /^Top 10 · 0,05\s€$/ }).waitFor({ state: 'attached' })
   await members.nth(2).getByRole('checkbox').uncheck()
-  await dialog.getByText('4 Keywords beobachten').waitFor()
   await dialog.getByText('7 Keywords · 2 bereits getrackt · 4 neu').waitFor()
-  await dialog
-    .getByRole('button', { name: '4 neue Keywords für 0,04 € beobachten und messen' })
-    .waitFor()
   // Both halves of the dialog end on one line: no hole beside the list.
   const halves = await dialog
     .locator('.rk-add-columns > *')
@@ -335,7 +379,17 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   assert.equal(halves[0], halves[1], 'list and settings end together')
   await shot(page, 'add-list-light', false)
   await noOverflow(page, 'add dialog list')
-  await dialog.getByRole('button', { name: '4 neue Keywords nur beobachten' }).click()
+  await dialog.getByRole('button', { name: 'Weiter' }).click()
+  await dialog.getByText('4 Keywords speichern und messen').waitFor()
+  await dialog.getByText('Gerät und Ort wie gespeichert · Top 10').waitFor()
+  // Keywords tracked already are not measured again.
+  await dialog
+    .locator('dl div', { hasText: 'Kostenlos wiederverwendet' })
+    .getByText('2 Keywords')
+    .waitFor()
+  await dialog.getByRole('button', { name: /^Messen · 0,04\s€$/ }).waitFor()
+  await dialog.getByRole('button', { name: 'Zurück' }).click()
+  await dialog.getByRole('button', { name: 'Nur speichern' }).click()
   await dialog.waitFor({ state: 'detached' })
   const tracked = terms.fake.bulk.at(-1) as { selection: { ids?: string[] }; change: unknown }
   assert.deepEqual(tracked.change, { type: 'track', enabled: true })

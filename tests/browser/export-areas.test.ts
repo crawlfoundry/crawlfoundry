@@ -87,22 +87,22 @@ await test('backlinks export each list and the merged sources of the own website
   await page.setViewportSize({ width: 1440, height: 940 })
   const url = site.origin + '/#/backlinks?site=' + ws
 
-  // The entry merges all sources of the own website.
+  // The overview exports the referring domains with every source of the own website.
   await page.goto(url)
   // Another address of the same page keeps the document, so the print hook needs a reload.
   await page.reload()
   await e.start()
   const merged = await e.csv()
-  assert.match(merged.lines[0] ?? '', /domain.*sources.*authority.*links.*visits/)
+  assert.match(merged.lines[0] ?? '', /domain.*authority.*links.*sources.*visits/)
   assert.ok(merged.lines.length > 2)
-  assert.equal(e.checks[0]?.kind === 'backlinks' && e.checks[0].table, 'merged')
+  assert.equal(e.checks[0]?.kind === 'backlinks' && e.checks[0].table, 'domains')
   await heads(page, 'backlinks-einstieg')
   await e.print('Kunden-PDF', 'backlinks-einstieg-kunde')
 
   // The situation of another domain has cards. Its export is the list of referring
   // domains and carries the name of that domain.
   await page.goto(url + '&blDomain=' + other)
-  await page.getByText('Linkkarte').first().waitFor()
+  await page.locator('.bl2-course').waitFor()
   await e.start()
   assert.equal(await e.button(/^Alle Treffer/).count(), 0)
   await e.button('Abbrechen').click()
@@ -114,7 +114,7 @@ await test('backlinks export each list and the merged sources of the own website
 
   for (const list of ['domains', 'links', 'anchors', 'pages'] as const) {
     await page.goto(url + '&blTable=' + list)
-    await page.locator('.bl2-table tbody tr').nth(1).waitFor()
+    await page.locator('.ln-panel tbody tr').nth(1).waitFor()
     await e.start()
     const count = Number((await e.button(/^Alle Treffer/).innerText()).replace(/\D/g, ''))
     e.checks.length = 0
@@ -130,7 +130,21 @@ await test('backlinks export each list and the merged sources of the own website
 
   // A filtered list names itself an excerpt in the document.
   await page.goto(url + '&blTable=domains&filter=lost')
-  await page.locator('.bl2-table tbody tr').first().waitFor()
+  await page.locator('.ln-panel tbody tr').first().waitFor()
   assert.ok((await e.print('Zusammenfassung', 'backlinks-verloren')).text.includes('Ausschnitt'))
+
+  // A list in several deliveries leaves whole, with the links fetched for a single domain.
+  const long = 'langeliste.example'
+  await seedBacklinks(site.urls.migrate, ws, long, [], {
+    long: true,
+    only: (title) => title.startsWith('Lange Liste') || title === 'Links einer Domain',
+  })
+  await page.goto(url + '&blDomain=' + long + '&blTable=links')
+  await page.locator('.ln-panel tbody tr').nth(1).waitFor()
+  await e.start()
+  const { lines } = await e.csv()
+  assert.equal(lines.length, 1 + 1100 + 1)
+  for (const from of ['liste-1.example/0', 'liste-11.example/99', 'nachgeholt.example/n'])
+    assert.equal(lines.filter((line) => line.includes('https://' + from + '"')).length, 1, from)
   p.clean()
 })

@@ -147,6 +147,7 @@ export async function askPerplexityVisibility(
   }
 
   const res = await dispatchJsonPost({
+    directAi: true,
     url: `${origin}/v1/agent`,
     headers: {
       authorization: `Bearer ${config.apiKey}`,

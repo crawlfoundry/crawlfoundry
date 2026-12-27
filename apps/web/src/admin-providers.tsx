@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, DataTable, PageHeader, Panel, State } from '@crawlfoundry/ui'
+import { Button, DataTable, Panel, State } from '@crawlfoundry/ui'
 import type { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import type { ProviderKind, ProviderSetting } from '@crawlfoundry/contracts/provider-settings'
 import { mailState, marketDown, providerState } from './admin-checks.ts'
@@ -242,7 +242,6 @@ export function AdminProviders({ admin }: { admin: Admin }) {
   )
   return (
     <>
-      <PageHeader title={t('adProviders')} />
       <ConnectEntry connect={connect} />
       <Panel title={t('adData')} className="ad-list">
         {!providers ? (

@@ -95,7 +95,7 @@ function EntryLink({
   )
 }
 
-// A check opens under Tools, a question asked for a website in its AI visibility.
+// A check opens under Tools, a question asked for a website with that website.
 function CheckLink({
   scope: { page, sites },
   job: { check, workspaceId },
@@ -107,19 +107,10 @@ function CheckLink({
 }) {
   const own = workspaceId === null ? undefined : sites.get(workspaceId)
   if (!check?.number || (workspaceId !== null && !own)) return <strong>{children}</strong>
-  if (own) {
-    const search: Search = { check: check.number }
-    return (
-      <Button
-        variant="link"
-        href={page.href('/ki/explorer', { ...search, site: own.workspaceId })}
-        onClick={() => page.openSite(own, '/ki/explorer', search)}
-      >
-        {children}
-      </Button>
-    )
+  const target: Search = {
+    ...{ org: page.view.organization.organizationId, check: check.number },
+    ...(own && { site: own.workspaceId }),
   }
-  const target: Search = { org: page.view.organization.organizationId, check: check.number }
   return (
     <Button variant="link" href={page.href('/tools', target)} onClick={() => page.go('/tools', target)}>
       {children}

@@ -1,6 +1,9 @@
 import { instant } from '@crawlfoundry/contracts/agent/common'
 import {
   LocalCompared,
+  LocalDayRows,
+  LocalDaysInput,
+  LocalSuggestionRows,
   LocalCompareInput,
   LocalOne,
   LocalOneInput,
@@ -15,17 +18,24 @@ import {
   LocalTimelineInput,
   sample,
 } from '@crawlfoundry/contracts/agent/local'
-import { localPlacePage, localSeriesPage, type LocalComparison } from '@crawlfoundry/contracts/documents'
+import {
+  LocalSuggestionFilter,
+  localPlacePage,
+  localSeriesPage,
+  type LocalComparison,
+} from '@crawlfoundry/contracts/documents'
 import {
   compareLocal,
   dataDays,
   listLocalMeasurements,
   readLocalCourse,
+  readLocalDays,
+  suggestLocalKeywords,
   readLocalMeasurement,
   readLocalRivals,
   readLocalSummary,
 } from '@crawlfoundry/core'
-import { grid, grids, runs } from './local-grids.ts'
+import { grid, grids, progress, runs } from './local-grids.ts'
 import {
   directionOf,
   headOf,
@@ -100,6 +110,85 @@ const summary = capability({
     }
   },
 })
+const days = capability({
+  id: 'local.days',
+  right: 'read',
+  paged: true,
+  usual: 10,
+  title: { de: 'Verlauf je Messtag', en: 'Daily local rankings' },
+  text: {
+    de: 'Stand aller Keywords je Messtag, wahlweise für einen Ort. Klicks gelten für die ganze Website, nie für den Ort.',
+    en: 'State of all keywords per measurement day, optionally for one place. Clicks cover the whole website, never the place.',
+  },
+  input: LocalDaysInput,
+  output: LocalDayRows,
+  rest: { method: 'GET', path: '/local/days' },
+  example: { surface: 'organic', period: '3m' },
+  async run(call, { surface, location, device, businessId, market, ...asked }) {
+    const { period } = spanOf(call, asked, '3m', { days: 366 })
+    const found = await readLocalDays(call.db, call.actor, call.site.id, {
+      ...period,
+      surface,
+      location,
+      device,
+      businessId,
+      market,
+    })
+    const { items, ...rest } = slice(call.page, found.items)
+    const { scope, reason, keywords, loaded, issue, loadedAt } = found.clicks
+    const byDay = new Map(found.clicks.days.map((row) => [row.day, row]))
+    return {
+      ...rest,
+      data: {
+        surface,
+        items: items.map((row) => {
+          const { clicks = null, impressions = null } = byDay.get(row.day) ?? {}
+          return { ...row, clicks, impressions }
+        }),
+        clicks: {
+          ...{ scope, reason, keywords, loaded, issue },
+          loadedAt: loadedAt === null ? null : instant(loadedAt),
+        },
+      },
+      period: { period, interval: 'day' },
+      source: 'mixed',
+      missing: await localGaps(call, { any: found.items.length > 0, fields: ['items'] }),
+      link: linkOf(surface),
+    }
+  },
+})
+
+const suggestions = capability({
+  id: 'local.suggestions',
+  right: 'read',
+  paged: true,
+  usual: 10,
+  title: { de: 'Suchbegriffe vorschlagen', en: 'Suggest keywords' },
+  text: {
+    de: 'Findet gespeicherte Suchbegriffe aus Rankings, Listen und der Domain-Übersicht. Kostenlos.',
+    en: 'Find saved keywords from rankings, lists and the domain overview. Free of charge.',
+  },
+  input: LocalSuggestionFilter,
+  output: LocalSuggestionRows,
+  rest: { method: 'GET', path: '/local/suggestions' },
+  untrusted: ['items.phrase'],
+  example: { search: 'garten' },
+  async run(call, input) {
+    const { items, total } = await suggestLocalKeywords(call.db, call.actor, call.site.id, {
+      ...input,
+      offset: offset(call.page),
+      limit: call.page.limit,
+    })
+    return {
+      data: { items },
+      total,
+      next: nextPage(call.page, total),
+      source: 'mixed',
+      link: linkOf(input.surface),
+    }
+  },
+})
+
 const timeline = capability({
   id: 'local.timeline',
   right: 'read',
@@ -270,7 +359,7 @@ const competitors = capability({
     const { own, rivals, measurement: head } = await opened(call, id, read)
     return {
       data: {
-        items: [{ ...own, declared: true }, ...rivals].map(({ figures, ...row }) => ({
+        items: [{ ...own, declared: true, portal: false }, ...rivals].map(({ figures, ...row }) => ({
           ...row,
           ...omit(numbers(figures), 'planned'),
         })),
@@ -358,14 +447,14 @@ export const local = area(
           name: 'local_get',
           title: { de: 'Lokale Rankings lesen', en: 'Read local rankings' },
           text: {
-            de: 'Liest Rasterungen eines Orts, in denen an jedem Punkt die Google-Suche oder Google Maps abgefragt wurde. Kostet nichts. summary Stand je Ort, timeline Verlauf, measurements einzelne Messungen. Mit measurementId: measurement Urteil und Himmelsrichtungen, points jeder Punkt, competitors wer vorne steht, compare gegen eine ältere Messung. grids gespeicherte Raster, grid eines davon ganz, runs seine Läufe. averagePosition zählt nur Punkte mit Treffer, notFound die ohne. Eine neue Messung beginnt mit local_preview.',
-            en: 'Reads grids laid over a town, where Google Search or Google Maps was asked at every point. Free of charge. Start with summary, one row per place. timeline: the course. measurements: single measurements with their IDs. With measurementId: measurement gives the verdict and each direction, points every point, competitors who leads there, compare the change against an older one. grids: saved grids and their schedules, grid one in full, runs what it measured and what it cost. averagePosition covers only points where it was found, notFound counts the others, so read both. To measure now use local_preview.',
+            de: 'Liest Rasterungen eines Orts, in denen an jedem Punkt die Google-Suche oder Google Maps abgefragt wurde. Kostet nichts. summary Stand je Ort, timeline Verlauf, measurements einzelne Messungen. Mit measurementId: measurement Urteil und Himmelsrichtungen, points jeder Punkt, competitors wer vorne steht, compare gegen eine ältere Messung. grids gespeicherte Raster, grid eines davon ganz, runs seine Läufe, progress offene Punkte, days Tageswerte, suggestions Suchbegriffe. averagePosition zählt nur Punkte mit Treffer, notFound die ohne. Eine neue Messung beginnt mit local_preview.',
+            en: 'Reads grids laid over a town, where Google Search or Google Maps was asked at every point. Free of charge. Start with summary, one row per place. timeline: the course. measurements: single measurements with their IDs. With measurementId: measurement gives the verdict and each direction, points every point, competitors who leads there, compare the change against an older one. grids: saved grids and their schedules, grid one in full, runs what it measured and what it cost, progress pending points, days daily figures, suggestions saved keywords. averagePosition covers only points where it was found, notFound counts the others, so read both. To measure now use local_preview.',
           },
         },
         {
           view: {
             ...{ summary, timeline, compare, measurements, measurement, points, competitors },
-            ...{ grids, grid, runs },
+            ...{ grids, grid, runs, progress, days, suggestions },
           },
         },
       ),

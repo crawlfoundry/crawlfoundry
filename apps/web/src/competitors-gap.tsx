@@ -15,6 +15,8 @@ import {
 } from './competitors-data.ts'
 import { Mark, Meter } from './competitors-chart.tsx'
 import { Card, DomainName, FetchButton, type Shared } from './competitors-parts.tsx'
+import { boughtOn } from './supplier-reading.ts'
+import { OriginFigure } from './supplier-value.tsx'
 
 // Market views of the analysis: keyword gaps, organic competitors as pool
 // suggestions and the compact hint where only the own measurement could answer.
@@ -163,7 +165,11 @@ export function KeywordGapTable({ shared, rivals }: { shared: Shared; rivals?: S
                   <th scope="row">
                     <bdi>{row.phrase}</bdi>
                   </th>
-                  <td className="number">{fmt.int(row.volume)}</td>
+                  <td className="number">
+                    <OriginFigure field="volume" source={boughtOn(row.volumeDay)}>
+                      {fmt.int(row.volume)}
+                    </OriginFigure>
+                  </td>
                   <td>
                     <span className="ca-marks">
                       {row.rivals.map(({ host, position }) => (
@@ -277,7 +283,14 @@ export function DuelKeywordGap({
                   <th scope="row">
                     <bdi className="ca-truncate">{row.phrase}</bdi>
                   </th>
-                  <td className="number">{fmt.int(row.stats?.volume)}</td>
+                  <td className="number">
+                    <OriginFigure
+                      field="volume"
+                      source={row.stats?.volume == null ? undefined : boughtOn(gap?.date)}
+                    >
+                      {fmt.int(row.stats?.volume)}
+                    </OriginFigure>
+                  </td>
                   <td className="number">{row.position}</td>
                 </tr>
               ))}

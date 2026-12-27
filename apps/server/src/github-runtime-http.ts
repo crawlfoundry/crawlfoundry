@@ -225,6 +225,20 @@ export function githubTransport(kind: 'api' | 'oauth' | 'setup', send: Exchange 
 }
 
 export const callback = '/api/v1/github/callback'
+const issuer = 'https://github.com/login/oauth'
+// GitHub names itself in every return from a sign-in (RFC 9207) and may add more, which
+// a client ignores (RFC 6749). A doubled value or another sender is refused.
+export function authorizationCode(args: URLSearchParams) {
+  const code = args.get('code') ?? ''
+  if (
+    ['state', 'code', 'iss'].some((name) => args.getAll(name).length > 1) ||
+    (args.get('iss') ?? issuer) !== issuer ||
+    args.has('error') ||
+    !/^[a-zA-Z0-9_-]{1,512}$/.test(code)
+  )
+    throw new Fault('forbidden')
+  return code
+}
 const credentials = z.object({
   access_token: z
     .string()

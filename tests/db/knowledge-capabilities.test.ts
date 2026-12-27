@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { reviewStatements } from '@crawlfoundry/core/website-knowledge'
 import { sample } from '@crawlfoundry/contracts/agent/knowledge-api'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { deleteDocument, readNote, searchNotes, trashService } from '@crawlfoundry/core'
-import { companyOverview } from '@crawlfoundry/core/company'
+import { companyOverview, decideCompany } from '@crawlfoundry/core/company'
 import { agentServer, without, type Reply } from '../agent.ts'
 import { prepare } from '../capabilities/knowledge.ts'
 import { setup } from '../setup.ts'
@@ -40,12 +42,40 @@ await test('a connection keeps the knowledge about a client', async (suite) => {
       ],
     )
     const open = dataOf<Rows>(await call('knowledge_get', { view: 'documents', state: 'open' }))
-    assert.ok(items.every(({ id }) => open.items.some((row) => row.id === id)))
+    assert.deepEqual(open.items, [])
+    const context = await call('project_context', {})
+    assert.equal(context.status, 200, context.text)
+    assert.doesNotMatch(context.text, /Versandkosten|Wir duzen/)
+    assert.equal(
+      (await call('knowledge_get', { view: 'document', documentId: items[0]!.id })).status,
+      404,
+    )
     // All or none.
     const before = (await searchNotes(db, owner, a, {})).total
     const broken = [documents[0], { ...documents[1], validFrom: '2027-02-01', validUntil: '2027-01-01' }]
     assert.equal((await save('add', { documents: broken })).status, 400)
     assert.equal((await searchNotes(db, owner, a, {})).total, before)
+  })
+
+  await suite.test('REST and MCP share proposals and only people can confirm', async () => {
+    const api = await server.connect('api')
+    const root = '/api/v1/sites/' + a + '/knowledge'
+    const items = [{ area: 'locations', text: 'Standort Köln', page: '/kontakt', quote: 'Köln' }]
+    assert.deepEqual(dataOf(await server.rest(api, 'POST', root + '/statements', { items })), {
+      added: 1,
+    })
+    assert.deepEqual(dataOf(await save('propose', { items })), { added: 0 })
+    assert.doesNotMatch((await call('knowledge_get', { view: 'statements' })).text, /Standort Köln/)
+    assert.equal((await save('propose', { items, confirmed: true })).status, 400)
+    assert.equal(
+      (await server.rest(api, 'GET', '/api/v1/sites/' + b + '/knowledge/statements')).status,
+      404,
+    )
+    const quote = await call('knowledge_preview', { language: 'de' })
+    assert.equal(quote.status, 200, quote.text)
+    assert.match(quote.text, /no_audit/)
+    const limited = await server.connect('api', { rights: without('knowledge', 'buy') })
+    assert.equal((await server.rest(limited, 'POST', root + '/analysis/preview', {})).status, 403)
   })
 
   await suite.test('a change touches only its fields, and nobody is overwritten', async () => {
@@ -109,39 +139,69 @@ await test('a connection keeps the knowledge about a client', async (suite) => {
     assert.equal((await readNote(db, reader, a, id)).title, 'Alte Preise')
   })
 
-  await suite.test('the first profile counts at once, a change waits for a person', async () => {
-    const profile = {
-      ...{ brand: 'Gartenbau Beispiel', offer: 'Rosen und Stauden.', audience: 'Hobbygärtner.' },
-    }
-    type Saved = {
-      result: string
-      profile: { offer: string }
-      proposal: { statements: object[] } | null
-    }
-    const store = async (fields: object) =>
-      dataOf<Saved>(await call('knowledge_save', { action: 'profile', ...fields }))
-    assert.deepEqual([(await store(profile)).result, (await store(profile)).result], ['created', 'same'])
-    const change = { offer: 'Rosen, Stauden und Pflege.' }
-    const unproven = await call('knowledge_save', { action: 'profile', ...change })
-    assert.deepEqual(
-      [unproven.status, unproven.body.fields],
-      [400, [{ path: 'sources', issue: 'required' }]],
-    )
-    const sources = [
-      { source: 'site_pages', ref: 'https://garten.example/pflege', quote: 'Wir pflegen Rosen' },
-    ]
-    const proposed = await store({ ...change, sources })
-    assert.deepEqual([proposed.result, proposed.profile.offer], ['proposed', profile.offer])
-    // The app shows it to a person, who decides.
-    assert.ok((await companyOverview(db, owner, a)).proposal)
-    const seen = dataOf<Saved>(await call('knowledge_get', { view: 'profile' }))
-    assert.ok(seen.proposal)
-  })
+  await suite.test(
+    'the first profile also waits for a person and programs cannot see a proposal',
+    async () => {
+      const profile = {
+        ...{ brand: 'Gartenbau Beispiel', offer: 'Rosen und Stauden.', audience: 'Hobbygärtner.' },
+      }
+      type Saved = {
+        result: string
+        profile: { offer: string }
+        proposal: { statements: object[] } | null
+      }
+      const store = async (fields: object) =>
+        dataOf<Saved>(await call('knowledge_save', { action: 'profile', ...fields }))
+      const source = { source: 'site_pages', ref: 'https://garten.example/', quote: profile.offer }
+      const first = await store({ ...profile, sources: [source] })
+      assert.deepEqual([first.result, first.profile, first.proposal], ['proposed', null, null])
+      const pending = (await companyOverview(db, owner, a)).proposal
+      assert.ok(pending)
+      await decideCompany(db, owner, a, {
+        decision: 'accept',
+        proposalId: pending.id,
+        documentId: DocumentId.parse(randomUUID()),
+        version: null,
+        title: profile.brand,
+        profile: { ...profile, kind: 'profile', tone: null },
+        goal: null,
+      })
+      assert.equal((await store(profile)).result, 'same')
+      const change = { offer: 'Rosen, Stauden und Pflege.' }
+      const unproven = await call('knowledge_save', { action: 'profile', ...change })
+      assert.deepEqual(
+        [unproven.status, unproven.body.fields],
+        [400, [{ path: 'sources', issue: 'required' }]],
+      )
+      const sources = [
+        { source: 'site_pages', ref: 'https://garten.example/pflege', quote: 'Wir pflegen Rosen' },
+      ]
+      const proposed = await store({ ...change, sources })
+      assert.deepEqual([proposed.result, proposed.profile.offer], ['proposed', profile.offer])
+      // The app shows it to a person, who decides.
+      assert.ok((await companyOverview(db, owner, a)).proposal)
+      const seen = dataOf<Saved>(await call('knowledge_get', { view: 'profile' }))
+      assert.equal(seen.proposal, null)
+      assert.equal(proposed.proposal, null)
+    },
+  )
 
   await suite.test('several entries at once share the room of one answer', async () => {
     const long = (title: string) => ({ title, text: title + ' ' + 'x'.repeat(30_000) })
     const { items } = dataOf<Rows>(await save('add', { documents: ['A', 'B', 'C'].map(long) }))
     const ids = [sample.document, ...items.map(({ id }) => id)]
+    assert.equal((await call('knowledge_get', { view: 'briefing', ids })).status, 404)
+    const current = await readNote(db, owner, a, DocumentId.parse(sample.document))
+    await reviewStatements(db, owner, a, {
+      items: [current, ...items.map(({ id, version }) => ({ documentId: id, version }))].map(
+        ({ documentId, version }) => ({
+          id: DocumentId.parse(documentId),
+          field: null,
+          version,
+          action: 'confirm' as const,
+        }),
+      ),
+    })
     const reply = await call('knowledge_get', { view: 'briefing', ids, includeProfile: true })
     const { documents } = dataOf<{ documents: { shortened: boolean }[] }>(reply)
     assert.deepEqual(

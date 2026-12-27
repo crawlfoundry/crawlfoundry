@@ -160,5 +160,12 @@ export function visibilityQuotes(key: Buffer, channel: PurchaseChannel = 'selfho
       throw new Fault('conflict')
     return lines
   }
-  return { quote, confirm }
+  function exceeds(input: Extract<Purchase, { action: 'run-batch' }>, offers: VisibilityOffer[]) {
+    const cost = selection(target(input), offers, channel)
+    return (
+      cost.totalMaximumCents > input.maximumCents ||
+      cost.externalMaximumCents > (input.approval?.externalMaximumCents ?? 0)
+    )
+  }
+  return { quote, confirm, exceeds }
 }

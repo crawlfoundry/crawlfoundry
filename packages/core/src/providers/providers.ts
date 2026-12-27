@@ -219,6 +219,21 @@ export function adapters(options: ProviderOptions) {
       options.now?.() ?? Date.now(),
     )
   }
+  const termDays: NonNullable<SourceRuntime['termDays']> = (
+    { identity, login, target, token },
+    input,
+    authorize,
+  ) => {
+    if (!external || !token || !options.google || login.provider !== 'gsc')
+      throw new ProviderError('setup')
+    const send = transportFor(authorize)(externalSend)
+    return searchConsole(token, send).termDays(
+      target,
+      identity.domain,
+      input,
+      options.now?.() ?? Date.now(),
+    )
+  }
   const live: NonNullable<SourceRuntime['live']> = async (
     { identity, login, target },
     offset,
@@ -282,6 +297,7 @@ export function adapters(options: ProviderOptions) {
     period,
     live,
     impact,
+    termDays,
     check,
     linkedSite: (identity: { site: string; domain: string }) =>
       external ? link(identity)?.id : undefined,

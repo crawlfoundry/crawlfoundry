@@ -9,9 +9,10 @@ import {
   SiteOverviewInput,
   type AreaOverview,
 } from '@crawlfoundry/contracts/agent/sites'
-import { addresses, agentContext, Fault, library } from '@crawlfoundry/core'
+import { ConnectionOverview } from '@crawlfoundry/contracts/connections'
+import { addresses, agentContext, connectionOverview, Fault, library } from '@crawlfoundry/core'
 import { overviewParts, refused } from './overview.ts'
-import { periodOf, reach, slice } from './paging.ts'
+import { nextPage, offset, periodOf, reach, slice } from './paging.ts'
 import { purchased, purchases, stateOfPurchases } from './purchased.ts'
 import { area, capability, tool, type Call } from './registry.ts'
 import { card, customers, sitesSave, update } from './site-changes.ts'
@@ -32,16 +33,16 @@ const list = capability({
   paged: true,
   title: { de: 'Websites auflisten', en: 'List websites' },
   text: {
-    de: 'Nennt die Websites dieser Verbindung, ihren Kunden und was die Verbindung in jedem Bereich darf.',
-    en: 'Names the websites of this connection, their client and what the connection may do in every area.',
+    de: 'Zeigt dir die Websites mit ihren Kunden und die Rechte der Verbindung je Bereich.',
+    en: 'Lists the websites with their clients and the rights of this connection in each area.',
   },
   input: SiteListInput,
   output: SiteList,
-  untrusted: ['customer.name', 'items.name'],
+  untrusted: ['customer.name', 'items.name', 'items.customer.name'],
   rest: { method: 'GET', path: '/sites' },
   example: {},
   async run({ db, actor, connection, page }, { search }) {
-    const { organization, customer, sites } = await agentContext.connectionWebsites(db, actor)
+    const { organization, customer, sites } = await agentContext.connectionDirectory(db, actor)
     const text = search?.toLowerCase()
     const { items, ...rest } = slice(
       page,
@@ -54,6 +55,33 @@ const list = capability({
       data: { organization, customer, rights: connection.rights, items },
       source: 'entered',
     }
+  },
+})
+
+const connections = capability({
+  id: 'sites.connections',
+  right: 'read',
+  reach: 'organization',
+  paged: true,
+  title: { de: 'Verbindungen prüfen', en: 'Check connections' },
+  text: {
+    de: 'Zeigt den letzten Erfolg je Dienst und die Zahl verbundener Websites in deiner Auswahl.',
+    en: 'Shows the last success per service and the number of connected websites in your selection.',
+  },
+  input: SiteListInput,
+  output: ConnectionOverview,
+  untrusted: ['items.name', 'items.customer'],
+  rest: { method: 'GET', path: '/connection-overview' },
+  example: {},
+  async run({ db, actor, connection, page }, { search }) {
+    const data = await connectionOverview(
+      db,
+      actor,
+      connection.organizationId,
+      { search, size: page.limit },
+      offset(page),
+    )
+    return { data, total: data.total, next: nextPage(page, data.total), source: 'entered' }
   },
 })
 
@@ -266,7 +294,9 @@ export const sites = area(
   { de: 'Websites', en: 'Websites' },
   {
     tools: [
+      tool({ name: 'sites_card', title: card.title, text: card.text }, card),
       tool({ name: 'sites_list', ...own(list) }, list),
+      tool({ name: 'sites_connections', title: connections.title, text: connections.text }, connections),
       tool({ name: 'sites_overview', ...own(overview) }, overview),
       tool(
         {
@@ -283,6 +313,6 @@ export const sites = area(
       updatesList,
       sitesSave,
     ],
-    rest: [me, card, customers, update, markRead],
+    rest: [me, customers, update, markRead],
   },
 )

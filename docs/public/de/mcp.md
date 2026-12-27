@@ -6,51 +6,82 @@ Der Server unterstützt die MCP-Protokollversionen `2025-11-25` und `2026-07-28`
 
 Es gibt zwei Wege:
 
-- **Eine Verbindung** liest und ändert Daten eines Kunden, für eine oder mehrere seiner Websites. Das ist der übliche Weg.
+- **Eine Verbindung** liest und ändert Daten, überall oder nur für ausgewählte Kunden und Websites. Das ist der übliche Weg.
 - **Ein Leseschlüssel** liest die Ergebnisse einer einzelnen Website. Vorhandene Schlüssel funktionieren weiter wie bisher. [Ältere Leseschlüssel](#ältere-leseschlüssel) beschreibt sie. Neue legst du nicht mehr an.
 
 Agenten, die Aufgaben übernehmen und Vorschläge abgeben, brauchen einen anderen Schlüssel. [Eigene Agenten einsetzen](external-agent.md) beschreibt ihn.
 
 ## Ein Programm verbinden
 
-1. Öffne als Inhaber **Einstellungen → Verbundene Agenten** und wähle dein Programm. Seine Anleitung öffnet sich an derselben Stelle mit den Schritten und einem Knopf, der die Seite des Programms öffnet oder einen Befehl kopiert.
-2. Das Programm öffnet Crawl Foundry im Browser. Prüfe, welche Website es bekommt und was es darf, und wähle **Verbinden**.
-3. Die Anleitung zeigt von selbst **Verbunden** und einen Satz, mit dem du anfangen kannst.
+1. Öffne als Inhaber **Einstellungen → Agenten und API** und wähle **Agent verbinden**.
+2. Wähle die Reichweite, das Programm, seine Rechte und ein Budget.
+3. Kopiere den Befehl oder öffne das Programm mit dem Knopf. Dein Browser zeigt die Seite zum Bestätigen mit derselben Auswahl. Prüfe sie und wähle **Erlauben**.
 
-Die Seite zum Bestätigen nennt das Programm und die Adresse, zu der es zurückführt. Kennt Crawl Foundry das Programm nicht, steht dort eine Warnung. Verbinde es nur, wenn du die Anmeldung selbst gestartet hast. Eine Anfrage gilt zehn Minuten. Wer kein Inhaber ist, sieht dort, wen er fragen kann.
+Das Fenster merkt von selbst, wenn es geklappt hat, und zeigt einen Satz, mit dem du anfangen kannst.
 
-Für eigenen Code wählst du **Eigener Code** und dann **Schlüssel erstellen**. Der Schlüssel wird einmal angezeigt.
+Die Seite zum Bestätigen nennt das Programm und die Adresse, zu der es zurückführt. Kennt Crawl Foundry das Programm nicht, steht dort eine Warnung, und nichts ist vorausgewählt. Verbinde es nur, wenn du die Anmeldung selbst gestartet hast. Eine Anfrage gilt zehn Minuten. Wer kein Inhaber ist, sieht dort, wen er fragen kann.
+
+Für eigenen Code öffnest du den Reiter **API-Schlüssel** und wählst **Schlüssel anlegen**. Der Schlüssel wird einmal angezeigt. Eine Woche vor seinem Ende steht in der Liste **Erneuern**.
 
 Für Claude Code und Codex lauten die Befehle:
 
 ```bash
-claude mcp add --transport http --scope user crawlfoundry <Adresse>
+claude mcp add --transport http --scope user crawlfoundry <Adresse> && claude mcp login crawlfoundry
 
 codex mcp add crawlfoundry --url <Adresse>
-codex mcp login crawlfoundry
 ```
 
-Eine Verbindung gehört zu einem Kunden. Für einen zweiten Kunden legst du eine zweite Verbindung an, damit kein Programm Daten von einem Kunden zum anderen trägt. Eine Adresse `/mcp/<kunde>` bedient nur diesen einen Kunden.
+In der PowerShell von Windows verbindest du die beiden Befehle für Claude Code so:
+
+```powershell
+claude mcp add --transport http --scope user crawlfoundry <Adresse>; if ($LASTEXITCODE -eq 0) { claude mcp login crawlfoundry }
+```
+
+Meldet Claude Code, dass es `crawlfoundry` schon gibt, entferne den alten Eintrag mit `claude mcp remove --scope user crawlfoundry` und führe den Befehl noch einmal aus. Codex meldet sich nach dem Hinzufügen selbst an. Öffnet sich kein Browser, hilft `codex mcp login crawlfoundry`.
 
 Programme in der Cloud, etwa Claude im Web und ChatGPT, erreichen nur eine Installation mit öffentlicher HTTPS-Adresse. Programme auf deinem Rechner erreichen auch eine lokale.
 
+## Reichweite wählen
+
+Unter **Agenten und API** steht links der Baum mit **Alle Websites**, deinen Kunden und ihren Websites. Rechts hat jedes Programm und jeder Schlüssel einen Schalter für die gewählte Stelle.
+
+| Schalter     | Bedeutung                                                                         |
+| ------------ | --------------------------------------------------------------------------------- |
+| Voll         | Hier eingeschaltet                                                                |
+| Umrandet     | Kommt von weiter oben, also vom Kunden oder von **Alle Websites**                 |
+| In der Mitte | Für manche an, für andere aus. Darunter steht zum Beispiel „Auf 3 von 9 Websites“ |
+| Aus          | Kein Zugriff                                                                      |
+
+- **Alle Websites** gilt auch für neue Kunden, neue Websites und Websites, die du übernimmst.
+- Ein ganzer Kunde gilt auch für seine künftigen Websites.
+- Schaltest du weiter unten etwas aus, bleibt es als Ausnahme aus. Der Rest gilt weiter.
+- Jede Änderung gilt sofort und lässt sich direkt danach rückgängig machen. Nur Inhaber ändern die Reichweite.
+
+Für eine einzelne Website steht dasselbe in ihren Einstellungen unter **Zugriff**: jedes Programm und jeder Schlüssel mit Rechten, letzter Nutzung und einem Schalter für diese Website. **Agent verbinden** beginnt dort mit dieser Website.
+
+Jeder Aufruf eines Programms gilt für genau eine Website. Ein Programm kann aber Antworten aus mehreren Aufrufen verbinden. Müssen Kunden streng getrennt bleiben, verbinde das Programm für jeden Kunden einzeln oder nutze die Adresse `/mcp/<kunde>`. Sie bedient nur diesen einen Kunden. Ältere Verbindungen bleiben bei ihrem Kunden.
+
+Verlässt eine Website die Organisation, endet dort der Zugriff aller Programme und Schlüssel. Kommt sie später aus dem Archiv zurück, bleibt sie für Programme aus, bis ein Inhaber sie wieder einschaltet.
+
 ## Rechte wählen
 
-| Auswahl                       | Was das Programm darf                                                                                                    |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| **Ansehen**                   | Gespeicherte Daten lesen                                                                                                 |
-| **Mitarbeiten**               | Auch Änderungen speichern, kostenlose Prüfungen starten und Einträge in den Papierkorb legen. Jeder Kauf wartet auf dich |
-| **Mitarbeiten und einkaufen** | Auch Marktdaten innerhalb eines Budgets kaufen, ohne zu fragen                                                           |
+| Auswahl                 | Was das Programm darf                                                                              |
+| ----------------------- | -------------------------------------------------------------------------------------------------- |
+| **Nur lesen**           | Gespeicherte Daten lesen                                                                           |
+| **Lesen und schreiben** | Auch Änderungen speichern, kostenlose Prüfungen starten und Einträge in den Papierkorb legen       |
+| **Budget**              | Marktdaten innerhalb des Betrags kaufen, ohne zu fragen. Bei **Fragen** wartet jeder Kauf auf dich |
 
-Du kannst auch je Bereich wählen. Die Rechte heißen `read`, `write`, `delete`, `run` und `buy`. Mitglieder, Rollen und Guthaben bleiben immer bei Menschen. Ein Programm kann seine Rechte nie selbst erweitern.
+Unter **Genauer einstellen** wählst du je Bereich. Die Rechte heißen `read`, `write`, `delete`, `run` und `buy`. Mitglieder, Rollen und Guthaben bleiben immer bei Menschen. Ein Programm kann seine Rechte nie selbst erweitern.
 
-Ein Programm darf nie mehr als die Person, die es verbunden hat. Verliert sie die Inhaberrolle oder verlässt sie die Organisation, endet die Verbindung. Wechselt eine Website zu einem anderen Kunden, verliert die Verbindung sie.
+Ein Programm darf nie mehr als die Person, die es verbunden hat. Verliert sie die Inhaberrolle oder verlässt sie die Organisation, endet die Verbindung.
 
 ## Budget und Einkäufe
 
 Einige Daten kosten Geld, zum Beispiel das Suchvolumen von Keywords. Mit einem Budget kauft ein Programm sie selbst. Ohne Budget fragt es vor jedem Kauf.
 
 Ein Budget hat drei Grenzen: je Kauf, in 30 Tagen und insgesamt bis zu einem Enddatum. Bei [Zeitplänen](mcp-automation.md) gilt die Grenze je Kauf für jeden Lauf. Vor dem Knopf steht der ganze Satz, dem du zustimmst, mit allen Beträgen und mit dem, was bezahlt wird. Die Limits von Organisation, Kunde und Website gelten weiter.
+
+Ein Budget gilt für die Websites, die du bei der Zustimmung gesehen hast. Kommt später eine Website dazu, fragt das Programm dort vor jedem Kauf, bis du das Budget ausweitest. Ändert sich die Auswahl, während du zustimmst, wird nichts gespeichert und du siehst den neuen Stand.
 
 - **Sehen**: Die Seite einer Verbindung zeigt, was in den letzten 30 Tagen ausgegeben wurde, und jeden Einkauf mit seinem Betrag.
 - **Weniger, pausieren oder beenden**: Das gilt sofort. Schon abgeschickte Bestellungen werden noch geliefert.
@@ -107,7 +138,7 @@ Das Programm lädt dann die erste Gruppe und diese fünf Werkzeuge. Es kann gena
 | `tools_delete` | Ruft ein Werkzeug auf, das Einträge in den Papierkorb legt                         |
 | `tools_buy`    | Ruft ein Werkzeug für Käufe auf. Vorschau, Grenzen und deine Freigabe bleiben      |
 
-Das Programm fragt dich weiter an der richtigen Stelle, weil jede Art von Schritt ein eigenes Werkzeug hat. Das Fenster zum Verbinden in den Einstellungen zeigt die Adresse unter **Zu viele Werkzeuge?** zum Kopieren. Ist das Programm schon verbunden, ändere die Adresse dort und melde dich neu an, wenn es danach fragt.
+Das Programm fragt dich weiter an der richtigen Stelle, weil jede Art von Schritt ein eigenes Werkzeug hat. Das Fenster zum Verbinden stellt den Befehl unter **Zu viele Werkzeuge?** darauf um. Ist das Programm schon verbunden, ändere die Adresse dort und melde dich neu an, wenn es danach fragt.
 
 Hat eine Verbindung mehrere Websites, nenne Domain oder ID in `site`. Bei einer Website kannst du das weglassen.
 
@@ -125,13 +156,13 @@ Eine Verbindung darf 300 Anfragen je Minute senden. Eine Anfrage darf 1 MB groß
 
 ## Eine Verbindung prüfen und beenden
 
-Unter **Einstellungen → Verbundene Agenten** siehst du jede Verbindung mit ihrer letzten Nutzung. Ihre eigene Seite zeigt, was sie gelesen, geändert und gekauft hat. Das Protokoll behält Website, Bereich und Ergebnis 90 Tage. Eingaben, Suchbegriffe und Antworten speichert es nie.
+Unter **Einstellungen → Agenten und API** siehst du jede Verbindung mit Reichweite, Rechten, Budget und Ausgaben. **Aktivität und Käufe** zeigt, was sie gelesen, geändert und gekauft hat. Das Protokoll behält Website, Bereich und Ergebnis 90 Tage. Eingaben, Suchbegriffe und Antworten speichert es nie.
 
-Mit **Stufe ändern** gibst oder nimmst du Rechte und Websites. **Verbindung trennen** beendet sie. Das gilt ab der nächsten Anfrage. Eine Verbindung über die Anmeldung endet nach 90 Tagen ohne Nutzung von selbst. Bereits gelesene Daten bleiben beim Programm.
+Mit **Rechte und Budget** änderst du, was sie darf. **Verbindung trennen** oder **Schlüssel widerrufen** beendet sie. Das gilt ab der nächsten Anfrage. Eine Verbindung über die Anmeldung endet nach 90 Tagen ohne Nutzung von selbst. Bereits gelesene Daten bleiben beim Programm.
 
 ## Ältere Leseschlüssel
 
-Vor den Verbindungen gab es Leseschlüssel. Ein solcher Schlüssel liest die Audits einer Website und ändert nichts. Vorhandene funktionieren weiter. Du findest sie unter **Einstellungen → Zugriff → Ältere Zugänge**.
+Vor den Verbindungen gab es Leseschlüssel. Ein solcher Schlüssel liest die Audits einer Website und ändert nichts. Vorhandene funktionieren weiter. Du findest sie in den Einstellungen der Website unter **Zugriff → Ältere Zugänge**.
 
 Jede Anfrage trägt zwei Kopfzeilen:
 
@@ -183,4 +214,4 @@ Rankings und Backlinks umfassen alle Messstände der Website, auch zu anderen Do
 
 ### Zugang entziehen
 
-Widerrufe einen älteren Schlüssel unter **Einstellungen → Zugriff → Ältere Zugänge**. Die nächste Anfrage wird abgewiesen. Der Zugang endet auch, wenn die Person, die ihn angelegt hat, die Inhaberrolle verliert oder die Organisation verlässt. Bereits gelesene Daten bleiben beim Client.
+Widerrufe einen älteren Schlüssel in den Einstellungen der Website unter **Zugriff → Ältere Zugänge**. Die nächste Anfrage wird abgewiesen. Der Zugang endet auch, wenn die Person, die ihn angelegt hat, die Inhaberrolle verliert oder die Organisation verlässt. Bereits gelesene Daten bleiben beim Client.

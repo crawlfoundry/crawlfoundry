@@ -1,10 +1,12 @@
 // Which models the agents may use, for the setup and the Agents tab.
 export const agentModelsMessages = {
+  amLatest: ['Immer das neueste', 'Always use the latest'],
+  amMaker: ['Erstellen', 'Creation'],
   amModels: ['Modelle', 'Models'],
   amAuto: ['Automatisch', 'Automatic'],
   amAutoHint: [
-    'Für jede Aufgabe das passende Modell. Das ist fast immer die beste Wahl.',
-    'The right model for every task. Almost always the best choice.',
+    'Für jede Aufgabe gilt die neueste geprüfte Version, sofern du kein Modell festgelegt hast.',
+    'Each task uses the latest tested version unless you have pinned a model.',
   ],
   amOwn: ['Modelle selbst wählen', 'Choose models yourself'],
   amOwnEmpty: ['Kreuze an, welche Modelle dein Team nutzen darf.', 'Tick the models your team may use.'],

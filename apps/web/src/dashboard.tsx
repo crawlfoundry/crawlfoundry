@@ -14,6 +14,7 @@ import {
   CardEmpty,
   DataTable,
   Field,
+  HeadRoom,
   Notice,
   Select,
   SiteMark,
@@ -281,7 +282,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
       label={t('filterSite')}
       value={search.filter ?? ''}
       options={[
-        { value: '', label: t(jobs ? 'dbAnySite' : 'allSites') },
+        { value: '', label: t('allSites') },
         ...(ownerChoice ? [{ value: 'mine', label: t('dbOwn') }] : []),
         ...selected.map((s) => ({ value: s.id, label: s.domain })),
       ]}
@@ -387,7 +388,6 @@ export function DashboardPage({ organization = false }: { organization?: boolean
             change={(value) => change({ liste: value === 'all' ? value : undefined })}
           />
         )}
-        {jobs && control}
         {jobs && <OrderFilters change={change} />}
         {websites && !preview && source !== 'a' && (
           <RefreshReports
@@ -450,6 +450,12 @@ export function DashboardPage({ organization = false }: { organization?: boolean
         }}
         context={
           <>
+            {/* First in the row, so its place stays free beside the tabs and nothing moves. */}
+            {area === 'dashboard' && (
+              <HeadRoom on={showPeriod}>
+                <SpanPicker t={t} value={period} change={(zeit) => change({ zeit })} />
+              </HeadRoom>
+            )}
             {!organization && organizations.length > 1 && (
               <Select
                 label={t('selectOrg')}
@@ -461,13 +467,15 @@ export function DashboardPage({ organization = false }: { organization?: boolean
                 change={(value) => change({ org: value || undefined, filter: undefined }, true)}
               />
             )}
-            {!jobs && control}
-            {showPeriod && <SpanPicker t={t} value={period} change={(zeit) => change({ zeit })} />}
+            {control}
           </>
         }
         actions={
-          planned ? (
-            <AutomationCreateButton {...(organization ? { organizationId: site.organizationId } : {})} />
+          area === 'allJobs' ? (
+            <AutomationCreateButton
+              {...(organization ? { organizationId: site.organizationId } : {})}
+              quiet={!planned && noJobs()}
+            />
           ) : undefined
         }
       />

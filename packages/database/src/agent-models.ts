@@ -35,6 +35,9 @@ const View = Desk.extend({ canManage: z.boolean(), used: z.array(ModelName) })
 const listed = <T extends z.infer<typeof Desk>>(desk: T | null) =>
   desk?.catalog.models.length ? desk : null
 
+export async function knowledgeDesk(tx: Tx, site: WorkspaceId) {
+  return listed(await value(tx, Desk.nullable(), sql`jobs.knowledge_models(${site})`))
+}
 export async function view(tx: Tx, team: OrganizationId) {
   return listed(await value(tx, View.nullable(), sql`app.agent_model_view(${team})`))
 }
@@ -56,7 +59,7 @@ export function setRules(tx: Tx, rules: SetModelRules) {
   return value(
     tx,
     Changed,
-    sql`app.set_agent_model_rules(${list(rules.blocked)},${rules.maximumRunCents}::integer,${rules.allowStorage}::boolean,${rules.revision}::integer)`,
+    sql`app.set_agent_model_rules(${list(rules.blocked)},${rules.maximumRunCents}::integer,${rules.allowStorage}::boolean,${rules.revision}::integer,${JSON.stringify(rules.byRole ?? null)}::jsonb)`,
   )
 }
 

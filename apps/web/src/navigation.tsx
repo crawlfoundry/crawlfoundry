@@ -31,6 +31,7 @@ import { Guide } from './help.tsx'
 import { Report, ReportButton } from './support.tsx'
 import { NewOrganizationDialog } from './new-organization.tsx'
 import { administered, SiteDialog } from './new-site.tsx'
+import { operatorEntry } from './operator-places.ts'
 import { organizationLabel, organizationPlace } from './organization-places.ts'
 import { useOrganizationViews } from './organization-views.ts'
 
@@ -172,9 +173,44 @@ function onOrganization(path: Route) {
 function onDashboard(path: Route) {
   return path === '/dashboard' || path === '/org/kunden' || path === '/organisation/neu'
 }
-// Settings of organization, website and account open in one place.
+// Settings of operator, organization, website and account open in one place.
 function onSettings(path: Route) {
-  return ['/einstellungen', '/org/einstellungen', '/konto'].includes(path)
+  return ['/betreiber', '/einstellungen', '/org/einstellungen', '/konto'].includes(path)
+}
+// The operator's pages belong to no website: Dashboard, Operator, the page, and one below it.
+function OperatorTrail() {
+  const { t, go, href, search } = useSessionPage()
+  const { section, label } = operatorEntry(search.s)
+  const deeper = search.s === 'connect' || (section === 'users' && !!search.entry)
+  return (
+    <>
+      <Button variant="link" href={href('/dashboard')} onClick={() => go('/dashboard')}>
+        {t('dashboard')}
+      </Button>
+      <Icon name="next" />
+      <Button variant="link" href={href('/betreiber')} onClick={() => go('/betreiber')}>
+        {t('adArea')}
+      </Button>
+      <Icon name="next" />
+      {deeper ? (
+        <Button
+          variant="link"
+          href={href('/betreiber', { s: section })}
+          onClick={() => go('/betreiber', { s: section })}
+        >
+          {t(label)}
+        </Button>
+      ) : (
+        <strong>{t(label)}</strong>
+      )}
+      {search.s === 'connect' && (
+        <>
+          <Icon name="next" />
+          <strong>{t('cnTitle')}</strong>
+        </>
+      )}
+    </>
+  )
 }
 function Navigation({ show, close }: { show: (name: Overlay) => void; close: () => void }) {
   const { t, site, go, path, search, openSite, data, href } = usePage()
@@ -211,7 +247,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
         }
         active={
           path === target ||
-          (target === '/ki/tracking' && path === '/ki/prompts') ||
+          (target === '/ki/tracking' && (path === '/ki/prompts' || path === '/ki/zitate')) ||
           (target === '/datenbank' && path === '/keyword') ||
           (target === '/keywords' && path === '/ergebnisse') ||
           (target === '/audit' && path === '/lauf')
@@ -373,15 +409,11 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
         {item('/rankings', 'trend')}
         {item('/gebiet', 'target')}
         {item('/ki/tracking', 'target')}
-        {item('/ki/zitate', 'report')}
         <div className="nav-label">{t('siteGroup')}</div>
         {item('/audit', 'audit')}
         {item('/content', 'pages')}
         {item('/berichte', 'chart')}
         {item('/wissen', 'book')}
-        {site.modules?.includes('visibility') && <div className="nav-label">{t('tools')}</div>}
-        {item('/ki/explorer', 'tools')}
-        {item('/ki/checker', 'bot')}
       </div>
       <div className="nav-section nav-bottom">
         <Button
@@ -457,13 +489,18 @@ function OverlayContent({
               <Button
                 icon="monitor"
                 variant="row"
+                className="admin-entry"
+                aria-label={t('adArea')}
                 href={page.href('/betreiber')}
                 onClick={() => {
                   close()
                   page.go('/betreiber')
                 }}
               >
-                {t('adArea')}
+                <span>
+                  {t('adArea')}
+                  <small className="sub">{t('adAreaWhat')}</small>
+                </span>
               </Button>
             )}
           </div>
@@ -668,6 +705,8 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="breadcrumb desktop">
             {path === '/konto' ? (
               t(pageTitles[path])
+            ) : path === '/betreiber' ? (
+              <OperatorTrail />
             ) : path === '/tools' ? (
               t('tools')
             ) : dash ? (

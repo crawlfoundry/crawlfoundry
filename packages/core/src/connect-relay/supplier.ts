@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import type { CreditTariff } from '@crawlfoundry/contracts/supplier-contract'
+import { ExportRequest, exportPath, exportReceipt } from '../ranking-sale.ts'
+import { seRankingHttp, seRankingPost } from '../providers/seranking.ts'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { digest } from '../digest.ts'
 import { decimal, units } from '../amount.ts'
@@ -16,7 +19,7 @@ type Receipt = connectLinks.Receipt
 type Supplier = Part['supplier']
 const chatUrl = 'https://openrouter.ai/api/v1/chat/completions'
 export type Outcome =
-  | { state: 'answered'; costUsd: string; receipts: Receipt[]; answer: string }
+  | { state: 'answered'; costUsd: string; credits?: number; receipts: Receipt[]; answer: string }
   | { state: 'failed'; costUsd: string; receipts: Receipt[] }
 
 // The supplier sees our own tags. Those of an installation could repeat, and a
@@ -143,6 +146,7 @@ const supplierMs = 120_000
 // `override` replaces the network in tests. Nothing else reaches a supplier.
 export function supplierAccount(config: RelayConfig, override?: Transport) {
   const headers = {
+    seranking: {},
     dataforseo: {
       authorization:
         'Basic ' +
@@ -178,6 +182,7 @@ export function supplierAccount(config: RelayConfig, override?: Transport) {
   }
   async function covers(supplier: Supplier, path: string, maximumUsd: string) {
     // A chat request carries its own price cap.
+    if (supplier === 'seranking') return !!config.seranking
     if (supplier === 'openrouter') return !!config.openrouter
     if (!account || account.until < Date.now())
       await (asking ??= refresh().finally(() => {
@@ -193,7 +198,39 @@ export function supplierAccount(config: RelayConfig, override?: Transport) {
     part: Omit<Part, 'sentAt' | 'maximumUsd'>,
     body: unknown,
     ready: () => Promise<boolean>,
+    rate?: CreditTariff,
   ): Promise<Outcome | null> {
+    if (part.supplier === 'seranking') {
+      const request = ExportRequest.safeParse(body).data
+      const failed = { state: 'failed' as const, costUsd: '0', receipts: [] }
+      if (!rate || !request || part.path !== exportPath || !config.seranking) return failed
+      let dispatched = false
+      const authorize = async () => (dispatched = await ready())
+      const send: Transport = override
+        ? async (input) => {
+            if (!(await authorize())) throw new Error('Sale closed')
+            return override(input)
+          }
+        : seRankingHttp(supplierMs, undefined, authorize)
+      const result = await seRankingPost(
+        send,
+        config.seranking.apiKey,
+        exportPath + '?source=' + request.source,
+        {
+          keywords: request.keywords,
+        },
+      )
+      if (!dispatched || (result.state === 'refused' && result.status !== 408)) return failed
+      const receipt = result.state === 'answered' && exportReceipt(request, result.raw, rate)
+      if (!receipt) return null
+      return {
+        state: 'answered',
+        costUsd: '0',
+        credits: receipt.credits,
+        receipts: [{ id: receipt.proof, usd: '0', base: null, credits: receipt.credits }],
+        answer: receipt.answer,
+      }
+    }
     const ours = relayTags(part.saleId, part.n, part.tags)
     let sent = false
     const authorize = async () => (sent = await ready())

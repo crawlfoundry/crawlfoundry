@@ -18,11 +18,21 @@ Ein [verbundenes Programm](mcp.md) liest die Raster, die Google-Suche oder Googl
 | `local_save`       | `business_add` speichert ein Unternehmen aus langer Maps-Adresse, CID oder Place ID, `business_change` ändert es. `grid_add` legt einen Entwurf an, `grid_change` ändert ein Raster. `import` übernimmt ein älteres Raster der Google-Suche, nicht von Google Maps | `write` |
 | `local_preview`    | Zeigt, was eine Messung (`grid`) oder die Suche nach einem Unternehmen (`search`) kostet, dazu [`profiles` und `reviews`](mcp-evaluations.md) gespeicherter Unternehmen. Kauft nichts                                                                              | `buy`   |
 
+Für die kostenlose Suche nach einem [Mittelpunkt](area-tracking.md#einen-standort-anlegen) nutze `local_businesses` mit `view: "locations"` und `q: "40822 Mettmann"`. Die bis zu 20 Treffer in `items` nennen Herkunft (`source`) und Mittelpunkt (`center`). Lass dir den Punkt bestätigen. Frage bei `suggestion: true` „Meintest du …?“ und wähle nie einen Ersatzort. Ohne Treffer ist `reason` gleich `nothing_found`, bei unlesbarer Liste `unavailable`. Zeige `attribution` an der Karte.
+
 `research_ideas` mit `towns` findet gespeicherte Ortscodes für Suchvolumen. Für Suchergebnisse oder zum Laden der Ortsliste nutze `local_businesses` mit `places`.
 
 Mit einem Unternehmen misst ein Raster Google Maps, ohne misst es die Google-Suche für die Website. Wer ein Raster mit laufendem Zeitplan ändert, hält diesen an, bis jemand den neuen Preis bestätigt. Die Antwort sagt es mit `stoppedSchedule`. Während eine Messung läuft, zählt `done` in `runs` die bisher beantworteten Abfragen.
 
 `averagePosition` zählt nur die Punkte, an denen du gefunden wurdest. Der Wert kann besser werden, wenn ein Punkt ganz wegfällt. Deshalb steht daneben mit `notFound`, an wie vielen Punkten du nicht gefunden wurdest.
+
+## Ein Raster lesen
+
+Mit `local_get`, `progress` und `gridId` liest du den Stand je Punkt. `days` nimmt `surface` und bis zu 366 Tage an, auf Wunsch mit `location`, `device`, `market` und `businessId`. Jeder Messtag zeigt den neuesten Stand je Suchbegriff, Ort und Gerät aus den letzten 35 Tagen. `renewed` nennt, wie viele der `series` an dem Tag gemessen wurden. Unterbrich die Linie bei `keywordsChanged` oder `gridChanged`.
+
+`clicks` und `impressions` stammen aus der Search Console und zählen die ganze Website, nie den Ort. `clicks.scope` ist nur dann `country`, wenn alle Impressionen nachweislich aus einem Land kamen, sonst `all`. `clicks.loaded` nennt, für wie viele der `keywords` Werte gespeichert sind, und `clicks.reason` erklärt, warum es keine gibt. Jeder Suchbegriff zählt über Orte und Geräte hinweg einmal. Fehlende Werte lädt kostenlos, wer die Website verwaltet und in der App **Lokale Rankings** öffnet.
+
+`suggestions` nimmt `source` (`rankings`, `lists`, `domain`), `list` und `search` an. Jeder Begriff behält alle sichtbaren Quellen. `competitors` kennzeichnet Portale mit `portal`. Mit `local_save`, `task` und `measurementId` legst du einmalig eine Aufgabe an. Dafür brauchst du auch Schreibrechte im Action Center.
 
 ## Jetzt messen
 
@@ -54,8 +64,12 @@ Alle Pfade stehen unter `/api/v1/sites/{siteId}/local`.
 | `POST /measurements/preview`, `POST /business-searches/preview`                                         | Preis einer Messung oder Suche jetzt, danach bestätigt `POST /purchases` |
 | `POST /measurements`, `DELETE /measurements/{measurementId}` und `POST …/restore`                       | Messung übernehmen, Papierkorb und zurück                                |
 | `GET` und `POST /grids`, `GET`, `PATCH` und `DELETE /grids/{gridId}` und `POST …/restore`               | Raster                                                                   |
+| `GET /days`, `GET /suggestions`                                                                         | Tageswerte und Suchbegriffe                                              |
+| `GET /grids/{gridId}/progress`                                                                          | Punkte der laufenden Messung                                             |
+| `POST /measurements/{measurementId}/task`                                                               | Aufgabe im Action Center anlegen                                         |
 | `GET /grids/{gridId}/runs`                                                                              | Läufe mit Fortschritt und Kosten                                         |
 | `GET` und `POST /businesses`, `GET`, `PATCH` und `DELETE /businesses/{businessId}` und `POST …/restore` | Unternehmen                                                              |
 | `GET /business-searches`, `/business-searches/{searchId}`                                               | Frühere Suchen nach Unternehmen                                          |
+| `GET /locations?q=Mettmann`                                                                             | Mittelpunkt über Ort, Postleitzahl oder Koordinaten finden               |
 | `GET /places`, `POST /places/refresh`                                                                   | Ort finden, Ortsliste eines Landes laden                                 |
 | `GET /export`                                                                                           | Eine Auswahl als Datei                                                   |

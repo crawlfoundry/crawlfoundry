@@ -10,6 +10,7 @@ import {
   Loading,
   Notice,
   Segments,
+  StepDialog,
 } from '@crawlfoundry/ui'
 import {
   contrastOnWhite,
@@ -118,18 +119,22 @@ function Color({
 export function BrandModal({ close }: { close: () => void }) {
   const { t, site, data } = usePage()
   const query = useBrand()
+  if (query.data)
+    return (
+      <BrandForm
+        // Opened again right after saving, the form starts from the saved values.
+        key={[query.data.organization?.version, query.data.site?.version].join()}
+        state={query.data}
+        close={close}
+        fallback={
+          data.directory?.organizations.find((o) => o.organizationId === site.organizationId)?.name ??
+          site.domain
+        }
+      />
+    )
   return (
     <Dialog title={t('rsBranding')} closeLabel={t('close')} close={close}>
-      {query.data ? (
-        <BrandForm
-          state={query.data}
-          close={close}
-          fallback={
-            data.directory?.organizations.find((o) => o.organizationId === site.organizationId)?.name ??
-            site.domain
-          }
-        />
-      ) : query.isError ? (
+      {query.isError ? (
         <Notice tone="red" title={t('notAvailable')} />
       ) : (
         <Loading label={t('loading')} />
@@ -202,9 +207,44 @@ function BrandForm({
     logoLight: shown.logoLight,
     logoDark: shown.logoDark,
   })
-  return (
-    <div className="rs-brand">
-      <div className="rs-brand-head">
+  // Which step still holds something that cannot be saved.
+  const fine = (...names: (keyof Brand)[]) =>
+    locked || !parsed.error?.issues.some(({ path }) => names.some((name) => name === path[0]))
+  const look = preview.success && (
+    <div className="rs-brand-preview" aria-label={t('rpPreview')}>
+      <BrandFrame
+        className={'rs-mini-cover rp-font-' + preview.data.font}
+        vars={brandStyle(preview.data)}
+      >
+        <BrandMark brand={preview.data} dark />
+        <span className="rp-kicker">{t('rsThemeSeo')}</span>
+        <strong>{site.domain}</strong>
+        <small>{preview.data.contact ?? ''}</small>
+      </BrandFrame>
+      <BrandFrame
+        className={'rs-mini-page rp-font-' + preview.data.font}
+        vars={brandStyle(preview.data)}
+      >
+        <span className="rp-agency">
+          <BrandMark brand={preview.data} />
+          <strong>{preview.data.agency}</strong>
+        </span>
+        <h4>{t('rsChSummary')}</h4>
+        <div className="rs-mini-tiles">
+          <span />
+          <span />
+          <span />
+        </div>
+        <small>{preview.data.footer ?? ''}</small>
+      </BrandFrame>
+    </div>
+  )
+  const agency = {
+    id: 'agency',
+    label: t('rsStepAgency'),
+    ready: fine('agency', 'initials', 'contact', 'footer') && (locked || !reply || reply.success),
+    content: (
+      <>
         <Segments<Scope>
           label={t('rsBrandScope')}
           value={scope}
@@ -220,153 +260,136 @@ function BrandForm({
         {scope === 'site' && (
           <Check label={t('rsBrandInherit')} checked={inherit} change={setInherit} disabled={!allowed} />
         )}
-        {allowed && !locked && (
-          <Button icon="refresh" disabled={pending} onClick={suggest}>
-            {t('rbSuggest')}
-          </Button>
+        {locked ? (
+          look
+        ) : (
+          <fieldset className="rs-brand-form" disabled={!allowed}>
+            <Field
+              type="text"
+              label={t('rsAgency')}
+              value={draft.agency}
+              maxLength={120}
+              change={(agency) => set({ agency })}
+            />
+            <Field
+              type="text"
+              label={t('rsInitials')}
+              value={draft.initials}
+              maxLength={3}
+              change={(initials) => set({ initials })}
+            />
+            <Field
+              type="text"
+              optional
+              label={t('rsContact')}
+              value={draft.contact ?? ''}
+              maxLength={240}
+              change={(v) => set({ contact: v.trim() ? v : null })}
+            />
+            <Field
+              type="text"
+              optional
+              label={t('rsFooter')}
+              value={draft.footer ?? ''}
+              maxLength={240}
+              change={(v) => set({ footer: v.trim() ? v : null })}
+            />
+            <Field
+              type="text"
+              optional
+              label={t('rsSenderName')}
+              value={senderName}
+              maxLength={120}
+              change={(v) => set({ senderName: v })}
+            />
+            <Field
+              type="email"
+              optional
+              label={t('rsReplyTo')}
+              value={replyTo}
+              change={(v) => set({ replyTo: v })}
+            />
+          </fieldset>
         )}
-      </div>
+        {!locked && preview.success && (
+          <div className="rs-mail-head">
+            <strong>{senderName.trim() || preview.data.agency}</strong>
+            <span>{t('rsMailSubject', { agency: preview.data.agency })}</span>
+          </div>
+        )}
+        {locked && problem}
+      </>
+    ),
+  }
+  const design = {
+    id: 'look',
+    label: t('rsStepLook'),
+    ready: fine('primary', 'accent', 'font', 'logoLight', 'logoDark'),
+    content: (
       <div className="rs-brand-grid">
-        <fieldset className="rs-brand-form" disabled={locked || !allowed || pending}>
-          <Field
-            type="text"
-            label={t('rsAgency')}
-            value={draft.agency}
-            maxLength={120}
-            change={(agency) => set({ agency })}
-          />
-          <Field
-            type="text"
-            label={t('rsInitials')}
-            value={draft.initials}
-            maxLength={3}
-            change={(initials) => set({ initials })}
-          />
-          <Field
-            type="text"
-            optional
-            label={t('rsContact')}
-            value={draft.contact ?? ''}
-            maxLength={240}
-            change={(v) => set({ contact: v.trim() ? v : null })}
-          />
-          <Field
-            type="text"
-            optional
-            label={t('rsFooter')}
-            value={draft.footer ?? ''}
-            maxLength={240}
-            change={(v) => set({ footer: v.trim() ? v : null })}
-          />
-          <Color
-            label={t('rsPrimary')}
-            value={draft.primary}
-            change={(primary) => set({ primary })}
-            note={!primaryText && <small className="rs-warn">{t('rsPrimaryLow')}</small>}
-          />
-          <Color
-            label={t('rsAccent')}
-            value={draft.accent}
-            change={(accent) => set({ accent })}
-            note={!accentText && <small className="sub">{t('rsAccentAreas')}</small>}
-          />
-          <div className="rs-row">
-            <span className="rs-row-label">{t('rsFont')}</span>
-            <Segments<Brand['font']>
-              label={t('rsFont')}
-              value={draft.font}
-              change={(font) => set({ font })}
-              options={[
-                { value: 'modern', label: t('rsFontModern') },
-                { value: 'classic', label: t('rsFontClassic') },
-                { value: 'technical', label: t('rsFontTechnical') },
-              ]}
+        <fieldset className="stack compact rs-brand-look" disabled={!allowed}>
+          {allowed && (
+            <Button icon="refresh" disabled={pending} onClick={suggest}>
+              {t('rbSuggest')}
+            </Button>
+          )}
+          {taken && (
+            <p role="status" className="sub">
+              {t(taken, { domain: site.domain })}
+            </p>
+          )}
+          <div className="rs-pair">
+            <Color
+              label={t('rsPrimary')}
+              value={draft.primary}
+              change={(primary) => set({ primary })}
+              note={!primaryText && <small className="rs-warn">{t('rsPrimaryLow')}</small>}
+            />
+            <Color
+              label={t('rsAccent')}
+              value={draft.accent}
+              change={(accent) => set({ accent })}
+              note={!accentText && <small className="sub">{t('rsAccentAreas')}</small>}
             />
           </div>
-          <Logo
-            label={t('rsLogoLight')}
-            value={draft.logoLight}
-            change={(logoLight) => set({ logoLight })}
+          <Segments<Brand['font']>
+            label={t('rsFont')}
+            value={draft.font}
+            change={(font) => set({ font })}
+            options={[
+              { value: 'modern', label: t('rsFontModern') },
+              { value: 'classic', label: t('rsFontClassic') },
+              { value: 'technical', label: t('rsFontTechnical') },
+            ]}
           />
-          <Logo
-            label={t('rsLogoDark')}
-            value={draft.logoDark}
-            change={(logoDark) => set({ logoDark })}
-          />
-          <Field
-            type="text"
-            optional
-            label={t('rsSenderName')}
-            value={senderName}
-            maxLength={120}
-            change={(v) => set({ senderName: v })}
-          />
-          <Field
-            type="email"
-            optional
-            label={t('rsReplyTo')}
-            value={replyTo}
-            change={(v) => set({ replyTo: v })}
-          />
-          <Field
-            type="text"
-            disabled
-            optional
-            label={t('rsOwnDomain')}
-            placeholder={t('rsLater')}
-            value=""
-            change={() => undefined}
-          />
+          <div className="rs-pair">
+            <Logo
+              label={t('rsLogoLight')}
+              value={draft.logoLight}
+              change={(logoLight) => set({ logoLight })}
+            />
+            <Logo
+              label={t('rsLogoDark')}
+              value={draft.logoDark}
+              change={(logoDark) => set({ logoDark })}
+            />
+          </div>
+          {problem}
         </fieldset>
-        <div className="rs-brand-preview" aria-label={t('rpPreview')}>
-          {preview.success && (
-            <>
-              <div className="rs-mail-head">
-                <strong>{(locked ? '' : senderName.trim()) || preview.data.agency}</strong>
-                <span>{t('rsMailSubject', { agency: preview.data.agency })}</span>
-              </div>
-              <BrandFrame
-                className={'rs-mini-cover rp-font-' + preview.data.font}
-                vars={brandStyle(preview.data)}
-              >
-                <BrandMark brand={preview.data} dark />
-                <span className="rp-kicker">{t('rsThemeSeo')}</span>
-                <strong>{site.domain}</strong>
-                <small>{preview.data.contact ?? ''}</small>
-              </BrandFrame>
-              <BrandFrame
-                className={'rs-mini-page rp-font-' + preview.data.font}
-                vars={brandStyle(preview.data)}
-              >
-                <span className="rp-agency">
-                  <BrandMark brand={preview.data} />
-                  <strong>{preview.data.agency}</strong>
-                </span>
-                <h4>{t('rsChSummary')}</h4>
-                <div className="rs-mini-tiles">
-                  <span />
-                  <span />
-                  <span />
-                </div>
-                <small>{preview.data.footer ?? ''}</small>
-              </BrandFrame>
-            </>
-          )}
-        </div>
+        {look}
       </div>
-      {problem}
-      {taken && (
-        <Notice
-          icon={taken === 'rbSuggested' ? 'check' : 'info'}
-          title={t(taken, { domain: site.domain })}
-        />
-      )}
-      <div className="actions">
-        <Button onClick={close}>{t('cancel')}</Button>
-        <Button variant="primary" disabled={!valid || !allowed || pending} onClick={save}>
-          {t('save')}
-        </Button>
-      </div>
-    </div>
+    ),
+  }
+  return (
+    <StepDialog
+      wide
+      title={t('rsBranding')}
+      closeLabel={t('close')}
+      close={close}
+      busy={pending}
+      // What the organization set needs no steps of its own.
+      steps={locked ? [agency] : [agency, design]}
+      finish={{ label: t('save'), ready: valid && allowed, run: save }}
+    />
   )
 }

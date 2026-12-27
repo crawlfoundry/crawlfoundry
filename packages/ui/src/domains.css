@@ -495,8 +495,30 @@
 .cp-pool.panel {
   display: flex;
   flex-direction: column;
-  min-width: 0;
   padding: 0;
+}
+.cp-pool {
+  container-type: inline-size;
+  min-width: 0;
+}
+dialog:has(.cp-window) {
+  width: min(760px, calc(100vw - 28px));
+}
+.cp-window {
+  --pad: 0px;
+}
+.cp-window .cp-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 0;
+}
+.cp-window .cp-foot {
+  padding-block: 4px 0;
+}
+.cp-window[data-long='true'] .cp-table {
+  min-height: 410px;
 }
 .cp-pool .panel-title {
   padding: var(--pad) var(--pad) 0;
@@ -514,7 +536,7 @@
 }
 .cp-table th,
 .cp-table td {
-  padding: 5px 8px;
+  padding: 3px 8px;
   white-space: nowrap;
   text-align: start;
 }
@@ -525,7 +547,6 @@
 }
 .cp-table th:first-child,
 .cp-table td:first-child {
-  max-width: 14rem;
   padding-inline-start: var(--pad);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -536,9 +557,29 @@
 .cp-table tbody th {
   font-weight: 560;
 }
+.cp-table tbody :is(th, td) {
+  height: 38px;
+}
+/* The domain takes what the figures leave, so the table never scrolls sideways. */
+.cp-table thead th:first-child {
+  width: auto;
+}
+.cp-table thead .number {
+  width: 84px;
+}
+.cp-table thead .number:nth-child(3) {
+  width: 104px;
+}
+.cp-table thead th:last-child {
+  width: calc(168px + var(--pad));
+}
 .cp-table .number {
   text-align: end;
   font-variant-numeric: tabular-nums;
+}
+.cp-table .btn {
+  min-height: 32px;
+  padding-block: 0;
 }
 .cp-table td:last-child {
   padding-inline-end: var(--pad);
@@ -556,6 +597,22 @@
 .cp-foot {
   margin-top: auto;
   padding: 4px var(--pad) 8px;
+}
+@container (max-width: 640px) {
+  .cp-take {
+    display: none;
+  }
+  .cp-table thead th:last-child {
+    width: calc(84px + var(--pad));
+  }
+}
+@container (max-width: 400px) {
+  .cp-tabs .segment .btn {
+    padding-inline: 6px;
+  }
+  .cp-table :is(th, td).number:nth-child(n + 3):not(:last-child) {
+    display: none;
+  }
 }
 /* Rankings competitors: two cards above the full-width pool. */
 .rk-cards.cp-two {

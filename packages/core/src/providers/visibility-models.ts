@@ -185,8 +185,8 @@ export const VISIBILITY_MODEL_DEFAULTS = {
   },
   anthropic: {
     label: 'Claude',
-    // Consumer claude.ai Free & Pro default model (Claude Sonnet 5.5).
-    defaultModel: 'claude-sonnet-5-5',
+    // The current Sonnet. Opus 5.6 stores questions for 30 days, so only an operator names it.
+    defaultModel: 'claude-sonnet-5-6',
     webSearch: true,
     outputTokens: 2048,
     unitFeeUsd: '0.01',
@@ -310,10 +310,14 @@ const MODEL_TOKEN_RATES: Record<
     outputUsdPer1M: '0.50',
   },
   'perplexity/sonar': { inputUsdPer1M: '0.25', cachedInputUsdPer1M: '0.0625', outputUsdPer1M: '2.50' },
+  'claude-sonnet-5-6': { inputUsdPer1M: '2.00', cachedInputUsdPer1M: '0.10', outputUsdPer1M: '10.00' },
   'claude-sonnet-5-5': { inputUsdPer1M: '2.00', cachedInputUsdPer1M: '0.10', outputUsdPer1M: '10.00' },
   'claude-haiku-5-5': { inputUsdPer1M: '0.10', cachedInputUsdPer1M: '0.01', outputUsdPer1M: '0.50' },
+  'claude-opus-5-6': { inputUsdPer1M: '4.00', cachedInputUsdPer1M: '0.20', outputUsdPer1M: '20.00' },
   'claude-opus-5-5': { inputUsdPer1M: '4.00', cachedInputUsdPer1M: '0.20', outputUsdPer1M: '20.00' },
 }
+
+export const hasTokenRates = (model: string) => Object.hasOwn(MODEL_TOKEN_RATES, model)
 
 export const ModelId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_./:-]{0,99}$/)
 export const DEFAULT_EUR_PER_USD = '0.92'

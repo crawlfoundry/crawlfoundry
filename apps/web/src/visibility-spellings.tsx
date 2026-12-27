@@ -1,7 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { Button, CardEmpty, ChipInput, Dialog, Loading, Segments } from '@crawlfoundry/ui'
 import { sameName, spellingLimit } from '@crawlfoundry/contracts/visibility'
-import type { NamedRivals, OwnBrand, TopicFigures } from '@crawlfoundry/contracts/visibility-export'
+import type { NamedRivals, OwnBrand } from '@crawlfoundry/contracts/visibility-export'
+import type { VisibilitySummary } from '@crawlfoundry/contracts/visibility-summary'
 import { useRivalStep } from './citations-parts.tsx'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
@@ -21,7 +22,7 @@ export function Spellings({
 }: {
   tab: SpellingTab
   change: (tab: SpellingTab) => void
-  data: Pick<TopicFigures, 'reason' | 'offer'>
+  data: Pick<VisibilitySummary['share'], 'reason' | 'offer'>
   close: () => void
   done: (text: string) => void
 }) {
@@ -137,7 +138,7 @@ function Editor({
   tab: SpellingTab
   brand: OwnBrand
   rivals: Rival[]
-  data: Pick<TopicFigures, 'reason' | 'offer'>
+  data: Pick<VisibilitySummary['share'], 'reason' | 'offer'>
   busy: (value: boolean) => void
   close: () => void
   done: (text: string) => void
@@ -272,7 +273,7 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-function NoRivals({ data }: { data: Pick<TopicFigures, 'reason' | 'offer'> }) {
+function NoRivals({ data }: { data: Pick<VisibilitySummary['share'], 'reason' | 'offer'> }) {
   const { t } = usePage()
   const step = useRivalStep(data)
   return (

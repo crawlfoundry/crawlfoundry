@@ -57,7 +57,10 @@ await test('an own server: setup, sign-up with approval, second step and a forgo
     await heading(visitor, 'Nur mit Einladung')
 
     await operator.goto(t.origin + '/admin/registration')
-    await heading(operator, 'Registrierung')
+    // The pages of the operator are the first group of the settings, even before any website.
+    await heading(operator, 'Einstellungen')
+    const entry = operator.getByRole('group', { name: 'Betreiber Ganze Installation' })
+    await entry.locator('[aria-current=page]', { hasText: 'Registrierung' }).waitFor()
     await operator.getByText('Jeder', { exact: true }).click()
     await operator.getByText('Keine offenen Anfragen').waitFor()
 

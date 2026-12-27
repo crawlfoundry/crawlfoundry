@@ -4,7 +4,7 @@ import { Day } from './analytics.ts'
 import { Market, Phrase, PublicPage } from './keywords.ts'
 import { MarketPreviewId } from './market-orders.ts'
 import { DecimalAmount } from './order-money.ts'
-import { Period, RankingFilter } from './rankings.ts'
+import { Period, RankingFilter, volumeSource } from './rankings.ts'
 import { WebsiteDomain } from './settings.ts'
 import { MarketDomain } from './market-domain.ts'
 
@@ -193,6 +193,7 @@ export const CompetitorDuel = z.strictObject({
       z.strictObject({
         phrase: Phrase,
         volume: count.nullable(),
+        ...volumeSource,
         a: rank.nullable(),
         b: rank.nullable(),
       }),

@@ -24,7 +24,6 @@ import {
   Field,
   Icon,
   Loading,
-  PageHeader,
   Panel,
   Select,
   State,
@@ -147,29 +146,26 @@ export function AdminPayments() {
   const close = () => setOpen(undefined)
   if (!data)
     return (
-      <>
-        <PageHeader title={t('payAdmin')} />
+      <Panel title={t('payAdmin')}>
         {board.query.isError ? (
-          <Panel>
-            <State
-              kind="error"
-              title={t(errorLabel(board.query.error))}
-              action={
-                <Button
-                  icon="refresh"
-                  onClick={() => {
-                    board.query.refetch().catch(() => undefined)
-                  }}
-                >
-                  {t('retry')}
-                </Button>
-              }
-            />
-          </Panel>
+          <State
+            kind="error"
+            title={t(errorLabel(board.query.error))}
+            action={
+              <Button
+                icon="refresh"
+                onClick={() => {
+                  board.query.refetch().catch(() => undefined)
+                }}
+              >
+                {t('retry')}
+              </Button>
+            }
+          />
         ) : (
           <Loading label={t('loading')} />
         )}
-      </>
+      </Panel>
     )
   const euros = (cents: number) => euro(cents, locale)
   const source = (kind: Source, mode: PaymentMode) =>
@@ -270,17 +266,6 @@ export function AdminPayments() {
     !seller?.active && data.accounts.some((a) => a.provider === 'stripe' && !a.retiredAt && a.current)
   return (
     <>
-      <PageHeader
-        title={t('payAdmin')}
-        actions={
-          data.saleApproval &&
-          seller?.active && (
-            <Button icon="plus" onClick={() => setOpen({ kind: 'transfer' })}>
-              {t('payBankBook')}
-            </Button>
-          )
-        }
-      />
       {(missing || unnamed || data.refunds.length > 0 || data.reviews.length > 0) && (
         <Panel title={t('adTodo')} className="ad-list">
           <ul className="ad-rows ad-problems">
@@ -325,7 +310,18 @@ export function AdminPayments() {
           </ul>
         </Panel>
       )}
-      <Panel title={t('payAdminProviders')} className="ad-list pay-accounts">
+      <Panel
+        title={t('payAdminProviders')}
+        className="ad-list pay-accounts"
+        tools={
+          data.saleApproval &&
+          seller?.active && (
+            <Button icon="plus" onClick={() => setOpen({ kind: 'transfer' })}>
+              {t('payBankBook')}
+            </Button>
+          )
+        }
+      >
         <DataTable
           caption={t('payAdminProviders')}
           columns={columns}

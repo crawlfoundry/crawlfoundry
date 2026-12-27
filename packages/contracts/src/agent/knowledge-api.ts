@@ -23,7 +23,7 @@ export const DocumentsInput = z.strictObject({
   category: category.describe('Decisions of the team are kept as decision.'),
   chamber: chamber.describe('Whom it is about.'),
   tag,
-  state: state.describe('ready: reviewed and valid today. open: nobody reviewed it yet.'),
+  state: state.describe('Only reviewed, currently valid entries are returned.'),
 })
 const row = {
   id: Id,
@@ -133,7 +133,7 @@ export const SavedDocuments = z.strictObject({
 const source = CompanySource
 const proposed = z.strictObject({ field: CompanyField, text })
 export const Profile = z.strictObject({
-  // Null: nobody described the client yet. knowledge_save with profile creates it.
+  // Null until a person confirms a profile.
   profile: profile.nullable(),
   goals: z.array(z.strictObject({ id: Id, title: text, text, reviewed: z.boolean() })),
   // A change that waits for a person in the app.
@@ -156,10 +156,10 @@ export const SaveProfile = z.strictObject({
   audience: fields.audience.describe('Whom it wants to reach.'),
   tone: fields.tone.describe('How it speaks to them.'),
   goal: fields.goal.describe('What the website should achieve.'),
-  sources: fields.sources.describe('Proof for the statements. Needed as soon as a profile exists.'),
+  sources: fields.sources.describe('Proof required for new statements.'),
 })
 export const ProfileResult = Profile.extend({
-  // created: it counts at once. proposed: it waits until a person accepts it in the app.
+  // proposed: it waits until a person accepts it in the app.
   // same: all of it is already there.
   result: ProfileSaved.shape.result,
 })

@@ -25,6 +25,11 @@ export async function setupOwner(
   )
     throw new Fault('forbidden')
 }
+export async function requireOperator(db: Database, actor: Principal) {
+  if (actor.kind !== 'session' || !(await installation.operatorAccess(db, actor)))
+    throw new Fault('forbidden')
+}
+
 export async function operatorStatus(db: Database, actor: Principal, release?: string) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const status = await installation.operatorStatus(db, actor, release)

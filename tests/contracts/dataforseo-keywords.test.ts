@@ -236,6 +236,13 @@ await test('direct keyword prices bind a customer and grant, one Labs purchase a
     [preview.channel, preview.maximumCents, preview.operatorCost],
     ['selfhost', 0, measure.operatorCost],
   )
+  // The own account pays: dollars with the rate of the reservation, no balance.
+  assert.equal(preview.offer?.blocked, null)
+  assert.ok(Number(preview.offer?.eurPerUsd) > 0)
+  assert.equal(
+    preview.offer?.lines.reduce((sum, line) => sum + Number(line.externalUsd), 0).toFixed(6),
+    Number(measure.operatorCost?.usd).toFixed(6),
+  )
   await service.admit(owner, a, randomUUID(), confirmation(deep))
   await run(deep)
   for (interim of [20100, 40601, 40602]) {

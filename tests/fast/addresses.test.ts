@@ -17,6 +17,7 @@ import {
   toPath,
   type AddressBook,
   type NumberKind,
+  handoverMark,
 } from '../../apps/web/src/paths.ts'
 import { queryNames } from '../../apps/web/src/path-words.ts'
 
@@ -88,6 +89,8 @@ const samples: [Route, Search][] = [
   ['/tools', {}],
   ['/tools', { tool: 'keywords' }],
   ['/tools', { org, check: 17 }],
+  ['/tools', { tool: 'prompts', site }],
+  ['/tools', { org, check: 17, site }],
   ['/org', { org }],
   ['/organisation', { org }],
   ['/org/kunden', { org }],
@@ -102,6 +105,7 @@ const samples: [Route, Search][] = [
   ['/org/einstellungen', { org, s: 'connections' }],
   ['/org/einstellungen', { org, s: 'connect' }],
   ['/org/einstellungen', { org, s: 'agents' }],
+  ['/org/einstellungen', { org, s: 'agents', ansicht: 'schluessel' }],
   ['/org/einstellungen', { org, s: 'agents', agent: 3 }],
   ['/org/einstellungen', { org, s: 'agents', guide: 'claude-code' }],
   ['/org/einstellungen', { org, s: 'agents', guide: 'own' }],
@@ -193,6 +197,7 @@ const samples: [Route, Search][] = [
   ],
   ['/gebiet', { site }],
   ['/gebiet', { site, areaDoc: doc }],
+  ['/gebiet', { site, arPlace: '66666666', device: 'desktop' }],
   ['/gebiet', { site, arSurface: 'maps' }],
   ['/gebiet', { site, arSurface: 'maps', areaDoc: doc }],
   ['/gebiet', { site, arSurface: 'profiles' }],
@@ -202,8 +207,16 @@ const samples: [Route, Search][] = [
   ['/backlinks', { site, linkDoc: doc }],
   [
     '/backlinks',
-    { site, blDomain: 'example.com', tgScope: 'folder', tgPath: '/blog', blTable: 'links' },
+    {
+      ...{ site, blDomain: 'example.com', tgScope: 'folder', tgPath: '/blog' },
+      ...{ blView: 'links', blTable: 'links' },
+    },
   ],
+  ['/backlinks', { site, blView: 'links', blOpen: 'verlinkt.example', blKind: 'nofollow' }],
+  ['/backlinks', { site, blView: 'links', blBand: '60', blPlace: 'content', blOrigin: 'search' }],
+  ['/backlinks', { site, blView: 'chances' }],
+  ['/backlinks', { site, blView: 'chances', blWin: 'lost' }],
+  ['/backlinks', { site, blView: 'chances', blWin: 'pages' }],
   ['/domain', { site, term: 'example.com', tgScope: 'folder', tgPath: '/blog' }],
   ['/domain', { site, term: 'example.com', tgScope: 'host' }],
   ['/freigaben', { site }],
@@ -213,9 +226,18 @@ const samples: [Route, Search][] = [
   ['/wissen', { site }],
   ['/wissen', { site, entry: doc }],
   ['/wissen', { site, entry: 'new' }],
+  ['/wissen', { site, entry: 'proposal' }],
+  ['/wissen', { site, status: 'note', page: 2 }],
+  ['/wissen', { site, status: 'sources', filter: 'client' }],
+  ['/wissen', { site, status: 'usage' }],
   ['/content', { site }],
-  ['/content', { site, report: run }],
-  ['/content', { site, report: run, url: page }],
+  ['/content', { site, coWhy: 'near', coSort: '-potential', coSize: 50, page: 2 }],
+  ['/content', { site, coLook: 'map', coAll: '1' }],
+  ['/content', { site, url: page }],
+  ['/content', { site, url: page, ansicht: 'leistung', zeit: '90' }],
+  ['/content', { site, url: page, coPart: 'links' }],
+  ['/content', { site, coView: 'planning' }],
+  ['/content', { site, coView: 'planning', term: 'Rosen schneiden wann' }],
   ['/berichte', { site }],
   ['/berichte', { site, entry: doc }],
   ['/berichte', { site, entry: 'new' }],
@@ -248,6 +270,39 @@ await test('every internal view has a registered readable path', () => {
     assert.deepEqual(missing, [], route)
     assert.ok(registered(href), route + ' → ' + href)
   }
+})
+
+await test('former addresses of the operator pages lead to their place in the settings', () => {
+  for (const former of ['/operator', '/betreiber'])
+    for (const [path, now] of [
+      ['', '/admin'],
+      ['/providers', '/admin/providers'],
+      ['/users', '/admin/users'],
+    ]) {
+      const { state } = fromPath(former + (path ?? ''), new URLSearchParams(), book())
+      assert.ok(state, former + path)
+      assert.equal(toPath(state.route, state.search, book()).href, now)
+      assert.equal(routeAt(former + (path ?? '')), '/betreiber')
+    }
+})
+
+await test('former pages of the website settings lead to the page that took their place', () => {
+  const settings = '/o/agentur/w/kunde-de/settings/'
+  for (const [former, now] of [
+    ['agents', 'access'],
+    ['notifications', 'crawler'],
+  ] as const) {
+    const { state } = fromPath(settings + former, new URLSearchParams(), book())
+    assert.ok(state, former)
+    assert.equal(state.search.s, now)
+    assert.equal(toPath(state.route, state.search, book()).href, settings + now)
+    // An old hash address arrives with the former name.
+    const search = searchSchema.parse({ site, s: former })
+    assert.equal(toPath('/einstellungen', search, book()).href, settings + now)
+  }
+  // The organization keeps its page about agents.
+  const kept = toPath('/org/einstellungen', searchSchema.parse({ org, s: 'agents' }), book()).href
+  assert.match(kept, /\/settings\/agents$/)
 })
 
 await test('each path reads back to the same view', () => {
@@ -295,6 +350,18 @@ await test('a folder or page of a domain opens only with a valid pair', () => {
   assert.deepEqual(targetSearch(undefined), { tgScope: undefined, tgPath: undefined })
 })
 
+await test('earlier addresses of the backlinks lead to their tab', () => {
+  const pathOf = (search: object) =>
+    toPath('/backlinks', searchSchema.parse({ site, ...search }), book()).href.replace(
+      /^.*?\/backlinks/u,
+      '',
+    )
+  assert.equal(pathOf({ blTable: 'anchors' }), '/links?table=anchors')
+  assert.equal(pathOf({ ansicht: 'seiten' }), '/opportunities/pages')
+  assert.equal(pathOf({ blView: 'links' }), '/links')
+  assert.equal(pathOf({}), '')
+})
+
 await test('an address without a view has no screen either', () => {
   for (const path of [
     '/unknown',
@@ -309,6 +376,7 @@ await test('an address without a view has no screen either', () => {
   }
   // Only the programs of the settings have a guide.
   for (const place of [
+    'agents/keys/3',
     'agents/connect',
     'agents/connect/nirgends',
     'agents/connect/codex/3',
@@ -340,6 +408,22 @@ await test('every Site Audit tab has an address that reads back, with a trend pe
       assert.equal(back.state?.search.ansicht, ansicht, href)
       assert.equal(back.state?.search.auditSpan, auditSpan, href)
     }
+})
+
+await test('the former addresses of content in one audit open the same page', () => {
+  const at = (path: string) =>
+    fromPath('/o/agentur/w/kunde-de/content' + path, new URLSearchParams(), book())
+  assert.deepEqual(at('/runs/17').state, { route: '/content', search: { site } })
+  assert.deepEqual(at('/runs/17/page/~' + page).state, {
+    route: '/content',
+    search: { site, url: page },
+  })
+  // An audit that is long gone opens the newest figures as well.
+  assert.deepEqual(at('/runs/99').missing, [])
+  const href = toPath('/content', searchSchema.parse({ site, report: run, url: page }), book()).href
+  assert.equal(href, '/o/agentur/w/kunde-de/content/page/~' + page)
+  for (const path of ['/runs', '/runs/x', '/page', '/page/~x', '/planning/a/b', '/nirgends'])
+    assert.equal(at(path).state, undefined, path)
 })
 
 await test('readable paths carry slugs and numbers instead of UUIDs', () => {
@@ -408,6 +492,33 @@ await test('missing numbers and slugs are loaded, foreign ones look missing', ()
   })
 })
 
+await test('schedules without a website stay on the organization dashboard', () => {
+  const { state } = fromPath('/o/agentur/schedules', new URLSearchParams(), book())
+  assert.equal(state?.route, '/dashboard')
+  assert.equal(state?.search.ansicht, 'planned')
+  assert.equal(state?.search.site, undefined)
+})
+
+await test('query parameters resolve former website and organization names through the address book', () => {
+  const path = '/o/agentur/schedules'
+  const params = new URLSearchParams({ site: 'alt' })
+  const pending = fromPath(path, params, book({ moved: () => undefined }))
+  assert.deepEqual(pending.missing, [{ kind: 'slug', org: 'agentur', ws: 'alt' }])
+  const known = book({
+    moved: (team, ws) =>
+      (team === 'agentur' || team === 'frueher') && ws === 'alt'
+        ? { org: 'agentur', ws: 'kunde-de' }
+        : null,
+  })
+  const resolved = fromPath(path, params, known)
+  assert.equal(resolved.state?.route, '/audit')
+  assert.equal(resolved.state?.search.site, site)
+  assert.equal(resolved.state?.search.ansicht, 'automation')
+  const filter = fromPath(path, new URLSearchParams({ ws: 'frueher/alt' }), known)
+  assert.equal(filter.state?.search.filter, site)
+  assert.notEqual(fromPath(path, params, book()).state?.search.site, site)
+})
+
 await test('old hash addresses still open their view', () => {
   assert.deepEqual(readLegacyHash('#/audit?site=' + site + '&ansicht=urls'), {
     kind: 'view',
@@ -432,6 +543,7 @@ await test('server links use the same paths as the browser', () => {
   assert.equal(appPaths.job('agentur', 3), '/o/agentur/jobs/3')
   assert.equal(appPaths.invitation('tok'), '/invite#tok')
   assert.equal(appPaths.consent('req'), '/oauth/consent#req')
+  assert.equal(appPaths.handover('CODE'), '/' + handoverMark + 'CODE')
   for (const href of [
     appPaths.run('agentur', 'kunde-de', 17),
     appPaths.job('agentur', 3),

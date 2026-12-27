@@ -26,7 +26,7 @@ await test('operator policy, creation, history and the active organization survi
   const create = 'Organisation anlegen'
   const switcher = 'Organisation und Website wechseln'
   await page.goto(site.origin + '/admin/system')
-  await title('System')
+  await title('Einstellungen')
   const allowed = main.getByRole('checkbox', { name: 'Mitglieder dürfen eigene Organisationen anlegen' })
   await allowed.waitFor()
   assert.ok(await allowed.isChecked())
@@ -46,8 +46,8 @@ await test('operator policy, creation, history and the active organization survi
   await page.goto(site.origin + '/admin/system')
   await change()
   assert.ok(await allowed.isChecked())
-  await page.getByRole('link', { name: 'Zurück zur App' }).click()
-  // The way back leads to the address from before, which opens the dialog now.
+  // The former address opens the dialog now.
+  await page.goto(root + 'organisation/neu')
   await dialog.getByRole('button', { name: 'Abbrechen' }).click()
   await dialog.waitFor({ state: 'detached' })
   await click(switcher)
@@ -94,7 +94,7 @@ await test('operator policy, creation, history and the active organization survi
   await screens('organization-settings')
   await page.locator('aside').getByRole('link', { name: 'Team und Guthaben' }).click()
   await action('Aktivität').click()
-  await title('Aktivität')
+  await title('Team und Guthaben')
   const history = page.locator('.org-history')
   await history
     .getByRole('listitem')

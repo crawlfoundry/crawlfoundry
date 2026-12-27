@@ -242,11 +242,13 @@ export function pickModel(input: {
   sale: ModelSale
   selection: ModelSelection
   role: AgentRole
-  // A model fixed for this agent, if any, and the strategist's assignment.
+  // A model fixed for this agent, if any, and the model assigned to its task. Only an
+  // assignment of the strategist moves on to a newer version.
   fixed?: string | undefined
   assigned?: string | undefined
+  byUser?: boolean | undefined
 }): PickedModel | ModelRefusal {
-  const { catalog, sale, selection, role, fixed, assigned } = input
+  const { catalog, sale, selection, role, fixed, assigned, byUser } = input
   const accepted = acceptedBy(selection)
   const pool = selection.policy === 'chosen' ? selection.models : catalog.models.map((m) => m.model)
   const allowed = (model: string) => selection.policy === 'auto' || pool.includes(model)
@@ -255,14 +257,30 @@ export function pickModel(input: {
     return { entry, chosenBy, ...priceProof(entry.price) }
   }
   // Taking a fixed model out of the selection returns the agent to automatic.
-  if (fixed && allowed(fixed)) {
-    const state = modelState(catalog, fixed, sale, accepted)
-    if (orderable(state)) return picked(fixed, 'fixed')
+  const configured = sale.channel === 'selfhost' && sale.rules.byRole?.[role]
+  const pinned = fixed && allowed(fixed) ? fixed : configured
+  if (pinned && allowed(pinned)) {
+    const state = modelState(catalog, pinned, sale, pinned === fixed ? accepted : [])
+    if (orderable(state)) return picked(pinned, 'fixed')
     if (state === 'price_changed') return 'model_price_changed'
     return state === 'withdrawn' ? 'model_missing' : 'model_blocked'
   }
-  if (assigned && allowed(assigned) && orderable(modelState(catalog, assigned, sale, [])))
-    return picked(assigned, 'strategist')
+  if (assigned && allowed(assigned)) {
+    const old = byUser ? undefined : lookup(catalog, assigned)?.entry
+    const newer =
+      old &&
+      catalog.models
+        .filter(
+          (m) =>
+            m.series === old.series &&
+            m.createdAt > old.createdAt &&
+            allowed(m.model) &&
+            modelState(catalog, m.model, sale, []) === 'offered',
+        )
+        .sort((a, b) => b.createdAt - a.createdAt)[0]
+    if (newer) return picked(newer.model, 'strategist')
+    if (orderable(modelState(catalog, assigned, sale, []))) return picked(assigned, 'strategist')
+  }
   const open = pool.filter((model) => orderable(modelState(catalog, model, sale, [])))
   for (const tier of preference[role]) {
     const [best] = open
@@ -308,13 +326,14 @@ export function orderModel(input: {
   if (fixed && (fixed.provider !== 'crawlfoundry' || fixed.connectionId)) return 'model_missing'
   const assigned =
     assignment?.agent === agentId && assignment.provider === 'crawlfoundry' ? assignment : undefined
+  const byUser = assigned?.chosenBy === 'user'
   const picked = pickModel({
     ...{ catalog, selection, role },
     sale: { ...sale, rules },
     fixed: fixed?.model,
     assigned: assigned?.model,
+    byUser,
   })
   if (typeof picked === 'string' || picked.chosenBy === 'fixed') return picked
-  const byUser = assigned?.chosenBy === 'user' && assigned.model === picked.entry.model
-  return byUser ? { ...picked, chosenBy: 'user' } : picked
+  return byUser && assigned.model === picked.entry.model ? { ...picked, chosenBy: 'user' } : picked
 }

@@ -181,8 +181,6 @@ function useHead() {
       selected: tab,
       change: (id: Tab) => go(path, tabSearch(id)),
       href: (id: Tab) => href(path, tabSearch(id)),
-      // Tabs fold behind "More" before the title would leave the row.
-      more: t('more'),
     },
   }
 }
@@ -218,7 +216,6 @@ function View({ settings }: { settings: Settings }) {
         </MarketPicker>
       </div>
     )
-  if (search.doTab === 'checks') return <BulkChecks title={head.title} tabs={head.tabs} />
   return <Profile target={target} market={market} />
 }
 
@@ -302,7 +299,9 @@ function Profile({ target, market }: { target: string; market: Market }) {
           </>
         }
       />
-      {shared.failed ? (
+      {tab === 'checks' ? (
+        <BulkChecks />
+      ) : shared.failed ? (
         <LoadProblem error={shared.failed} retry={() => location.reload()} />
       ) : shared.loading ? (
         <div className="dv-loading" aria-busy="true" />

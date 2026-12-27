@@ -85,10 +85,10 @@ export function PageContext({ path }: { path: string }) {
                 {t('knSources')} · {sources.length}
               </h3>
               <p className="sub">{t('ctKnowledgeScope')}</p>
-              {sources.map(
+              {sources.slice(0, 5).map(
                 (row) =>
                   row.note && (
-                    <div key={row.id} className="ct-name">
+                    <div key={row.id}>
                       <Button variant="link" onClick={() => open(row.id)}>
                         {row.title}
                       </Button>

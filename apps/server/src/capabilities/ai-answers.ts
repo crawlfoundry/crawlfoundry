@@ -111,7 +111,7 @@ const answer = capability({
     const { db, actor, site, channel } = call
     const id = DocumentId.parse(answerId)
     const { record, ...found } = await openAnswer(call, id, readAnswerDetail(db, actor, site.id, id))
-    const { prompt, model, observedAt, response, mentionRank, ...body } = record.body
+    const { prompt, model, observedAt, response, ...body } = record.body
     const question = await readQuestion(db, actor, site.id, prompt)
     const { characters, links } = readable[channel]
     const end = textFrom + characters
@@ -120,7 +120,7 @@ const answer = capability({
         ...{ id, version: record.version, promptId: prompt, question: question?.body.text ?? '' },
         ...{ provider: found.provider, model, origin: found.origin },
         ...{ measuredAt: instant(observedAt), mentioned: found.mentioned, cited: found.cited },
-        ...{ rank: (found.mentioned && mentionRank) || null, brands: found.brands },
+        ...{ rank: found.rank, brands: found.brands },
         ...{ text: response.slice(textFrom, end), textFrom, characters: response.length },
         textNext: end < response.length ? end : null,
         ...{ citationCount: body.citations.length, sourceCount: body.sources.length },

@@ -25,11 +25,19 @@ import {
 import { BillingRequest, canBillCustomer } from '@crawlfoundry/contracts/billing-report'
 import { samplePayments } from './checkout.ts'
 import { billMonth } from './billing-report.ts'
-import type { SiteTransferCommand } from '@crawlfoundry/contracts/site-transfer'
-import { transferList, transferSite } from './site-transfer.ts'
+import {
+  ConnectionOverview,
+  ConnectionSearch,
+  type Service,
+  type SiteConnections,
+} from '@crawlfoundry/contracts/connections'
+import { HandoverCommand } from '@crawlfoundry/contracts/site-transfer'
+import { handoverSite } from './site-transfer.ts'
 import { Login } from '@crawlfoundry/contracts/sources'
 import {
   mail,
+  settings,
+  signup,
   organizations as records,
   agentConnections,
   readActivityDays,
@@ -46,6 +54,7 @@ import {
 } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
 import { enqueueMail } from './mail.ts'
+import { addressKey, visitorKey } from './signup.ts'
 import { inviteText, link } from './person-mail.ts'
 import { seal, openSealed, sourceContext } from './sources.ts'
 
@@ -61,6 +70,76 @@ export async function organizationReach(tx: Tx, actor: Principal, id: Organizati
   if (actor.kind === 'session') await organizationAccess(tx, actor, id)
   else if (!(await agentConnections.reachesTeam(tx, id))) throw new Fault('not_found')
 }
+// Trouble first, then what still has to be connected.
+const urgency = { attention: 0, disconnected: 1, pending: 2, connected: 3, off: 4 } as const
+const essential: Service[] = ['gsc', 'analytics']
+function ordered(rows: SiteConnections[], sort: ConnectionSearch['sort'], descending?: boolean) {
+  const value = (row: SiteConnections) =>
+    !sort || sort === 'domain' || sort === 'customer'
+      ? 0
+      : sort === 'programs'
+        ? row.programCount
+        : urgency[row.services[sort].state]
+  // Websites without a client come last in both directions.
+  const names = (a: SiteConnections, b: SiteConnections) =>
+    a.customer && b.customer
+      ? a.customer.localeCompare(b.customer, 'de') * (descending ? -1 : 1)
+      : Number(!a.customer) - Number(!b.customer)
+  const turn = descending ? -1 : 1
+  return rows.toSorted(
+    (a, b) =>
+      (sort === 'customer' ? names(a, b) : (value(a) - value(b)) * turn) ||
+      a.domain.localeCompare(b.domain) * (sort === 'domain' ? turn : 1),
+  )
+}
+export async function connectionOverview(
+  db: Database,
+  actor: Principal,
+  id: OrganizationId,
+  input: ConnectionSearch,
+  offset?: number,
+) {
+  const query = ConnectionSearch.parse(input)
+  const { search = '', page = 1, size = 25, filter, service, sort, descending } = query
+  const start = offset ?? (page - 1) * size
+  const all =
+    actor.kind === 'session'
+      ? await organizationReader(db).query(actor, id, (tx) => settings.connections(tx, id, search))
+      : await db.read(actor, async (tx) => {
+          await organizationReach(tx, actor, id)
+          return settings.connections(tx, id, search)
+        })
+  const services: Service[] = ['gsc', 'analytics', 'bing', 'github', 'indexNow', 'programs']
+  const count = (test: (row: SiteConnections) => boolean) => all.filter(test).length
+  const tally = (test: (row: SiteConnections, key: Service) => boolean) =>
+    Object.fromEntries(services.map((key) => [key, count((row) => test(row, key))]))
+  const within = {
+    attention: (row: SiteConnections) =>
+      (service ? [service] : services).some((key) => row.services[key].state === 'attention'),
+    missing: (row: SiteConnections) =>
+      (service ? [service] : essential).some((key) =>
+        ['disconnected', 'pending'].includes(row.services[key].state),
+      ),
+  }
+  const providers: ConnectionOverview['providers'] = {}
+  for (const row of all) {
+    const { state } = row.services.analytics
+    if (!row.provider || (state !== 'connected' && state !== 'attention')) continue
+    const entry = (providers[row.provider] ??= { connected: 0, attention: 0 })
+    entry[state]++
+  }
+  const rows = ordered(filter ? all.filter(within[filter]) : all, sort, descending)
+  return ConnectionOverview.parse({
+    total: rows.length,
+    found: { all: all.length, attention: count(within.attention), missing: count(within.missing) },
+    counts: tally((row, key) => row.services[key].state === 'connected'),
+    waiting: tally((row, key) => row.services[key].state === 'pending'),
+    troubled: tally((row, key) => row.services[key].state === 'attention'),
+    providers,
+    items: rows.slice(start, start + size),
+  })
+}
+
 export function moveSecrets(
   key: Buffer,
   id: OrganizationId,
@@ -214,6 +293,46 @@ export function organizationService(
 ) {
   const payments = samplePayments(db, paymentKey)
   const { query, financial, ...reader } = organizationReader(db)
+  async function handover(
+    actor: Principal,
+    id: OrganizationId,
+    raw: HandoverCommand,
+    // The plain address of the visitor. The database only ever sees its hash.
+    visitor: string,
+  ) {
+    if (actor.kind !== 'session') throw new Fault('forbidden')
+    const input = HandoverCommand.parse(raw)
+    const { change } = input
+    if (
+      change.action === 'inspect' ||
+      change.action === 'claim' ||
+      (change.action === 'create' && change.email)
+    ) {
+      const org = await db.read(actor, (tx) => organizationAccess(tx, actor, id))
+      if (org.role !== 'owner') throw new Fault('forbidden')
+      // Attempts commit separately, including wrong codes and rolled-back requests. The
+      // counters are apart from the registration, so nobody learns about its requests here.
+      const limit = async (area: signup.AttemptArea, subject: string) => {
+        const retryAfter = await signup.count(db, area, digest('handover:' + subject))
+        if (retryAfter) throw new Fault('rate_limited', { retryAfter })
+      }
+      const network = visitorKey(key, visitor)
+      if (change.action === 'create' && change.email) {
+        if (!origin || !(await db.entry(signup.mailReady))) throw new Fault('mail_unavailable')
+        const address = addressKey(key, change.email)
+        await limit('mail_ip', id)
+        await limit('mail_ip', network)
+        await limit('mail_minute', address)
+        await limit('mail_day', address)
+      } else {
+        await limit('code_ip', actor.subject)
+        await limit('code_ip', network)
+      }
+    }
+    return db.write(actor, async (tx, queue) =>
+      handoverSite(tx, queue, await organizationAccess(tx, actor, id), input, key, origin),
+    )
+  }
   function team(actor: Principal, id: OrganizationId) {
     return query(actor, id, async (tx, org) => {
       if (org.role === 'member' && org.level === 'customer') throw new Fault('forbidden')
@@ -331,9 +450,7 @@ export function organizationService(
   return {
     ...reader,
     team,
-    transfers: (actor: Principal, id: OrganizationId) => query(actor, id, transferList),
-    transfer: (actor: Principal, id: OrganizationId, input: SiteTransferCommand) =>
-      db.write(actor, async (tx) => transferSite(tx, await organizationAccess(tx, actor, id), input)),
+    handover,
     billingProfile: financial((_tx, organizationId) =>
       Promise.resolve({ organizationId, sampleCheckout: !!paymentKey }),
     ),

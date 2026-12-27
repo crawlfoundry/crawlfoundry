@@ -129,9 +129,16 @@ export function save(
     ${asJson(proof)}::jsonb,${asJson(progress)}::jsonb,${asJson(readings)}::jsonb) AS state`)
     if (remote && !r.rows[0]?.state) throw new Error('Expired Connect receipt fence')
     const state = OrderState.nullable().parse(r.rows[0]?.state)
-    // Stored in the same transaction, so no unsent order ends without a reason.
-    if (reason && (state === 'blocked' || state === 'failed'))
-      await tx.execute(sql`SELECT jobs.keyword_order_failure(${job.id},${reason})`)
+    // A revocation can also happen between the last poll and settlement.
+    if (state === 'blocked' || state === 'failed' || state === 'unresolved') {
+      const failure =
+        state === 'blocked'
+          ? (reason ?? (action === 'blocked' ? 'undelivered' : 'revoked'))
+          : reason === 'declined' && state === 'failed'
+            ? reason
+            : 'undelivered'
+      await tx.execute(sql`SELECT jobs.keyword_order_failure(${job.id},${failure})`)
+    }
     if (recheck && (state === 'completed' || state === 'partial'))
       await spawnRecheck(db, tx, job, generation, recheck)
     return state
@@ -162,6 +169,15 @@ export function due(db: Database, rates?: RateCard) {
       sql`SELECT jobs.due_keyword_orders(${asJson(rates ?? null)}::jsonb) AS items`,
     )
     return z.array(KeywordDelivery).max(10).parse(r.rows[0]?.items)
+  })
+}
+
+export function dueRedelivery(db: Database, profile: string, rates: RateCard) {
+  return db.process(async (tx) => {
+    const r = await tx.execute(
+      sql`SELECT jobs.due_redelivery(${profile},${asJson(rates)}::jsonb) AS job`,
+    )
+    return KeywordDelivery.nullable().parse(r.rows[0]?.job)
   })
 }
 

@@ -103,6 +103,7 @@ await test('an owner limits daily spending, reviews the original customer and ex
   await visible('Keine abgerechneten Aufträge in diesem Monat')
   await page.setViewportSize({ width: 1440, height: 940 })
   await accept('Schließen')
+  await accept('Verwerfen')
   await click('Sprache wechseln · EN')
   await visible('Client billing')
   await page.getByRole('button', { name: 'Change daily limit' }).waitFor()

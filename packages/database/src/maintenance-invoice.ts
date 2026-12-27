@@ -235,27 +235,34 @@ const relayOrders = `
  -- receipts, the customer pays the delivered ones together and rounded once.
  -- A request without a known outcome has no receipt and keeps the order open.
  SELECT 'connect',s.id,s.maximum,s.charged,s.state IN ('sent','unresolved') OR p.open>0,
-    CASE WHEN p.open=0 THEN trim_scale(p.usd)::text END,s.supplier_cents,s.exposure,s.offer->>'eurPerUsd',
+    CASE WHEN p.open=0 AND s.supplier<>'seranking' THEN trim_scale(p.usd)::text END,s.supplier_cents,s.exposure,s.offer->>'eurPerUsd',
     CASE WHEN s.state IN ('completed','failed') THEN coalesce(p.matched AND (s.state='completed')=(p.delivered>0)
-      AND (s.receipt->>'parts')::int=p.parts AND (s.receipt->>'chargedUsd')::numeric=p.sold,false) END,
-    (SELECT jsonb_agg(jsonb_build_object('provider',s.supplier,'external',l.r->>'id','usd',l.r->>'usd','base',l.r->>'base'))
+      AND (s.receipt->>'parts')::int=p.parts AND (s.receipt->>'chargedUsd')::numeric=p.sold
+      AND (s.supplier<>'seranking' OR ((s.receipt->>'credits')::integer=p.credits
+        AND s.supplier_cents=ceil(p.used*(s.offer#>>'{ranking,eurPer1000Units}')::numeric/10)
+        AND s.charged=ceil(p.credits*(s.offer#>>'{ranking,eurPer1000Units}')::numeric*(100+billing.channel_markup('connect'))/1000))),false) END,
+    (SELECT jsonb_agg(CASE WHEN s.supplier='seranking' THEN jsonb_build_object(
+        'provider',s.supplier,'hash',l.r->>'id','credits',l.r->'credits','usd',NULL)
+      ELSE jsonb_build_object('provider',s.supplier,'external',l.r->>'id','usd',l.r->>'usd','base',l.r->>'base') END)
      FROM billing.connect_part x CROSS JOIN LATERAL (
-       SELECT r FROM jsonb_array_elements(x.receipts) r WHERE (r->>'usd')::numeric>0
+       SELECT r FROM jsonb_array_elements(x.receipts) r WHERE (r->>'usd')::numeric>0 OR (r->>'credits')::integer>0
        UNION ALL SELECT '{}'::jsonb WHERE x.state IN ('sent','lost')) l
      WHERE x.sale_id=s.id),
-    CASE WHEN s.charged IS NOT NULL THEN trim_scale(p.sold)::text END
+    CASE WHEN s.charged IS NOT NULL AND s.supplier<>'seranking' THEN trim_scale(p.sold)::text END
  FROM billing.connect_sale s CROSS JOIN LATERAL (
    SELECT count(*)::int parts,count(*) FILTER(WHERE x.state IN ('sent','lost')) open,
      count(*) FILTER(WHERE d.delivered) delivered,coalesce(sum(x.cost_usd),0) usd,
      coalesce(sum(x.cost_usd) FILTER(WHERE d.delivered),0) sold,
+     coalesce(sum(x.used_credits) FILTER(WHERE d.delivered),0) credits,
+     coalesce(sum(CASE WHEN x.state='lost' THEN x.maximum_credits ELSE x.used_credits END),0) used,
      coalesce(bool_and(x.cost_usd<=x.maximum_usd AND x.cost_usd=(SELECT coalesce(sum((r->>'usd')::numeric),0)
        FROM jsonb_array_elements(x.receipts) r)) FILTER(WHERE x.state IN ('answered','failed')),true) matched
    FROM billing.connect_part x CROSS JOIN LATERAL (SELECT x.state='answered'
-     AND ((s.receipt->>'expired')::boolean IS NOT TRUE OR x.served_at IS NOT NULL) delivered) d
+     AND (x.served_at IS NOT NULL OR (s.supplier<>'seranking' AND (s.receipt->>'expired')::boolean IS NOT TRUE)) delivered) d
    WHERE x.sale_id=s.id) p
  WHERE s.grant_id=$2 AND s.product IS NOT NULL AND s.sent_at>=$3 AND s.sent_at<$4 AND s.state<>'denied'
    -- An order that ended without any cost has nothing to compare.
-   AND (s.state IN ('sent','unresolved') OR s.charged>0 OR p.open>0 OR p.usd>0)`
+   AND (s.state IN ('sent','unresolved') OR s.charged>0 OR p.open>0 OR p.usd>0 OR p.used>0)`
 
 // Select exactly one source before counting orders and summing postings.
 // A shared keyword task or a multi-model run must not multiply them.

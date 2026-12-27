@@ -76,6 +76,7 @@ export function useSuppliedApi() {
 export function useLeading(kind: SuppliedData) {
   const { site } = usePage()
   const { sources } = useDataSources(site.workspaceId)
+  if (sources?.metricsOnly && kind !== 'keywordMetrics') return undefined
   return sources?.second ? sources.kinds.find((entry) => entry.kind === kind)?.leading : undefined
 }
 

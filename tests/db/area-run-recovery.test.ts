@@ -96,7 +96,7 @@ await test('a sent batch is delivered after pause, end and lost access', async (
   const cases = [
     ['paused', null, (id: string) => t.change('pause', id)],
     ['ended', null, (id: string) => t.change('end', id)],
-    ['blocked', 'permission', revoke],
+    ['active', null, revoke],
   ] as const
   for (const [i, [state, reason, stop]] of cases.entries()) {
     const id = await t.start()
@@ -110,12 +110,45 @@ await test('a sent batch is delivered after pause, end and lost access', async (
     await t.tick(3)
     assert.equal(t.supplier.posts, i + 1)
     assert.equal(await t.sent(id), 1)
+    if (state === 'active') {
+      assert.partialDeepStrictEqual(await t.plan(id), { state, reason })
+      assert.partialDeepStrictEqual((await t.run(id))[0], { state: 'running', documents: 1 })
+      await t.admin.query(
+        "UPDATE app.organization SET disabled_modules='{}',modules_version=modules_version+1 WHERE id=$1",
+        [t.org],
+      )
+      await t.tick(2)
+      assert.equal(await t.sent(id), 2)
+      assert.equal((await t.run(id))[0]?.documents, 2)
+      continue
+    }
     assert.deepEqual(await t.run(id), [
       { state: 'partial', cost: 1, maximum: 2, documents: 1, usd: '0.0054' },
     ])
     const plan = await t.plan(id)
     assert.deepEqual([plan.state, plan.reason], [state, reason])
   }
+})
+
+await test('a module that stays off ends an open run with its day', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await selfhost(resources)
+  const id = await t.start()
+  t.supplier.ready = true
+  await t.tick()
+  await t.admin.query("UPDATE app.organization SET disabled_modules=ARRAY['keywords'] WHERE id=$1", [
+    t.org,
+  ])
+  await t.tick(2)
+  assert.partialDeepStrictEqual((await t.run(id))[0], { state: 'running', documents: 1 })
+  const before = await t.plan(id)
+  await t.setClock(tomorrow + day + 5 * minute)
+  await t.tick()
+  assert.equal(t.supplier.posts, 1)
+  assert.deepEqual(await t.run(id), [
+    { state: 'partial', cost: 1, maximum: 2, documents: 1, usd: '0.0054' },
+  ])
+  assert.deepEqual(await t.plan(id), before)
 })
 
 await test('a batch whose answer was lost is found and delivered after a pause', async () => {

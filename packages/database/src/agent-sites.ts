@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
+import { AddressTiming } from '@crawlfoundry/contracts/settings'
 import { Feature, OverviewArea } from '@crawlfoundry/contracts/modules'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
@@ -10,6 +11,7 @@ async function read<S extends z.ZodType>(tx: Tx, schema: S, query: SQL) {
 }
 export const Card = z.strictObject({
   modules: z.array(Feature),
+  addressTiming: AddressTiming.nullable(),
   sources: z.array(z.string()),
   project: z.string().nullable(),
   hidden: z.array(OverviewArea),

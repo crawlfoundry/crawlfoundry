@@ -1,3 +1,4 @@
+import { analysisCard, analysisWords } from '../display/analysis.ts'
 import { isPlan, planCard, planExtra, planReceipt, planWords } from '../display/plan.ts'
 import { plainName } from '../display/names.ts'
 import { notice } from '../display/parts.ts'
@@ -12,7 +13,7 @@ export const understands = (data: object) => isPlan(data) || isPreview(data) || 
 export default display({
   shows: ['previews', 'purchases_confirm', 'approvals_request'],
   calls: ['purchases_confirm'],
-  words: { ...purchaseWords, ...planWords },
+  words: { ...purchaseWords, ...planWords, ...analysisWords },
   catalog: [...itemLabels, ...kindLabels],
   show(first, view) {
     const { t } = view
@@ -41,7 +42,11 @@ export default display({
           { ...options, extra: planExtra(view, data) },
         )
       }
-      if (isPreview(data) || isPurchase(data)) return purchaseCard(view, { ...answer, data }, options)
+      if (isPreview(data) || isPurchase(data))
+        return (
+          (isPreview(data) && analysisCard(view, { ...answer, data })) ||
+          purchaseCard(view, { ...answer, data }, options)
+        )
       return () => notice(t('noAnswer'))
     }
     let paint = paintOf(first)

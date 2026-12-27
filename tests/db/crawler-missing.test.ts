@@ -5,6 +5,35 @@ import { checkAddress, startSiteCrawl } from '@crawlfoundry/core'
 import { work } from '@crawlfoundry/database'
 import { setup, type TestSystem } from '../setup.ts'
 
+await test('an offline crawler keeps its row version and last ready time', async () => {
+  await using t = await setup()
+  const worker = await t.worker()
+  const check = async () =>
+    (
+      await t.admin.query<{ version: string; seen: string; ready: boolean }>(
+        "SELECT xmin::text AS version,seen,ready FROM app.service_check WHERE name='site_crawl'",
+      )
+    ).rows[0]!
+  try {
+    await work.markSiteCrawl(worker, false)
+    const missing = await check()
+    assert.equal(Number(missing.seen), 0)
+    await work.markSiteCrawl(worker, false)
+    assert.deepEqual(await check(), missing)
+    await work.markSiteCrawl(worker, true)
+    const online = await check()
+    assert.ok(online.ready && Number(online.seen) > 0)
+    await work.markSiteCrawl(worker, false)
+    const offline = await check()
+    assert.equal(offline.seen, online.seen)
+    assert.equal(offline.ready, false)
+    await work.markSiteCrawl(worker, false)
+    assert.deepEqual(await check(), offline)
+  } finally {
+    await worker.close()
+  }
+})
+
 async function withoutCrawler(t: TestSystem, start: () => Promise<unknown>) {
   const worker = await t.worker()
   try {

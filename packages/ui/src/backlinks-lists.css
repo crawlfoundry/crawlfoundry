@@ -1,0 +1,390 @@
+/* Backlinks: the tables of links and chances. */
+
+/* The list */
+.ln-panel {
+  display: flex;
+  flex-direction: column;
+}
+.ln-panel .empty-state {
+  border: 0;
+  box-shadow: none;
+}
+.ln-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 61px;
+  padding: 12px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.ln-list-head:has(+ .ln-chips.always) {
+  padding-bottom: 2px;
+  border-bottom: 0;
+}
+.ln-list-head .segment .btn {
+  white-space: nowrap;
+}
+.ln-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.ln-tools .field.search {
+  flex: 0 1 220px;
+  margin: 0;
+}
+.ln-tools .field > label,
+.ln-tools .field > span:first-child:not(:only-child) {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+.ln-active {
+  min-height: 32px;
+  border-color: var(--teal);
+  background: var(--teal-bg);
+  white-space: nowrap;
+}
+.ln-area .ln-phone,
+.ln-chips:not(.always) {
+  display: none;
+}
+.ln-chips {
+  align-items: center;
+  gap: 6px;
+  padding: 10px var(--pad);
+}
+.ln-chips.always {
+  display: flex;
+}
+.ln-chips .btn {
+  flex: none;
+}
+.ln-duo {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ln-duo.open {
+  grid-template-columns: minmax(392px, 0.68fr) minmax(0, 1fr);
+}
+/* The opened row of a long list stays in view while the list scrolls by. */
+.ln-duo.long > .ln-side {
+  position: sticky;
+  top: calc(var(--header) + 1px);
+  align-self: start;
+  min-height: min(650px, calc(100dvh - var(--header) - 2px));
+}
+.ln-duo-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ln-table table {
+  width: 100%;
+  table-layout: fixed;
+}
+.ln-table td {
+  height: 54px;
+}
+.ln-table .col-select {
+  width: 46px;
+}
+.ln-table .col-go {
+  width: 40px;
+  color: var(--sub);
+}
+.ln-table tbody tr {
+  cursor: pointer;
+}
+.ln-fill-table tbody tr {
+  cursor: default;
+}
+.ln-fill-table {
+  display: grid;
+  flex: 1;
+}
+.ln-fill-table table {
+  height: 100%;
+}
+.ln-fill-table :is(td, th):first-child {
+  padding-left: var(--pad);
+}
+.ln-fill-table :is(td, th):last-child {
+  padding-right: var(--pad);
+}
+.ln-table th .btn.ghost {
+  white-space: nowrap;
+}
+.ln-table .col-first {
+  width: 140px;
+}
+.ln-table .col-check {
+  width: 112px;
+}
+.ln-table .col-reason {
+  width: 176px;
+}
+.ln-table .col-reason ~ .col-task {
+  width: 166px;
+}
+.ln-table .col-reason ~ .col-position {
+  width: 148px;
+}
+.ln-fill-table .col-site {
+  width: 34%;
+}
+.ln-table :is(th, td):is(.col-domain, .col-from, .col-url) {
+  width: 26%;
+}
+.ln-table :where(tr:has(.col-reason)) th.col-url {
+  width: 23%;
+}
+.ln-table :is(th, td).col-anchor:first-of-type {
+  width: 30%;
+}
+.ln-table td > .ln-clip {
+  display: block;
+}
+.ln-table tr.row-marked > td {
+  background: color-mix(in srgb, var(--teal-bg) 58%, var(--surface));
+}
+.ln-table tr.row-marked > td:first-child {
+  box-shadow: inset 3px 0 0 var(--teal);
+}
+.ln-table tr.row-marked .col-go {
+  color: var(--teal);
+}
+.ln-name {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.ln-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+/* As high with a price as without, so the rows below stay when the prices arrive. */
+.ln-name small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.ln-name small svg {
+  flex: none;
+}
+.ln-name small .btn.link,
+.ln-table td > .btn.link {
+  justify-content: flex-start;
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+  white-space: nowrap;
+}
+.btn.link.ln-open {
+  display: block;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  color: inherit;
+  font-weight: 560;
+  text-align: left;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ln-open > .ln-state {
+  margin-right: 6px;
+}
+.ln-open > svg {
+  width: 14px;
+  height: 14px;
+  margin-left: 6px;
+  color: var(--viz-warn-text);
+}
+.ln-table tr:hover .ln-open {
+  color: var(--teal);
+}
+.ln-state,
+.ln-star {
+  display: inline-flex;
+  flex: none;
+}
+.ln-star,
+.btn.ln-star-on {
+  color: var(--viz-warn-text);
+}
+.ln-star svg {
+  width: 14px;
+  height: 14px;
+}
+.ln-strength,
+.ln-part {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+}
+.ln-strength .bl2-meter,
+.ln-part-bar {
+  width: 46px;
+}
+.ln-part-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--viz-neutral-soft);
+}
+.ln-part-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--viz-domain-1);
+}
+.ln-mix,
+.ln-stack {
+  display: flex;
+  gap: 1px;
+  height: 9px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--viz-neutral-soft);
+}
+:is(.ln-mix, .ln-stack) > span {
+  background: var(--ln-tint);
+}
+.ln-goal {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ln-table .ln-goal {
+  display: block;
+}
+.ln-two {
+  display: inline-grid;
+  justify-items: end;
+}
+.col-mix > .ln-two {
+  justify-items: start;
+}
+.ln-two small,
+.ln-day small,
+.ln-verdict small {
+  font-size: 12.5px;
+}
+.ln-day,
+.ln-verdict {
+  white-space: nowrap;
+}
+.ln-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ln-quote {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.ln-table .ln-quote,
+.ln-cards .ln-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+.ln-table .ln-quote {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.ln-quote mark {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--teal-bg);
+  color: var(--fg);
+  font-weight: 560;
+  box-decoration-break: clone;
+}
+.ln-quote.big {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--inset);
+  font-size: 15px;
+}
+.ln-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.ln-who > i {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--ln-tint);
+  border-radius: 50%;
+}
+.ln-who > i.on {
+  background: var(--ln-tint);
+}
+.ln-who > .sub {
+  margin-left: 4px;
+}
+.ln-list-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  margin-top: auto;
+  padding: 8px var(--pad);
+  border-top: 1px solid var(--line);
+}
+.ln-list-foot > .pager {
+  flex: 1;
+}
+.ln-stand {
+  flex: none;
+  font-size: 13px;
+}
+.ln-duo.open .ln-table :is(td, th) {
+  padding-inline: 8px;
+}
+.ln-duo.open .ln-table :is(td, th):is(.col-domain, .col-from, .col-url, .col-anchor) {
+  width: auto;
+}
+.ln-duo.open .ln-table :is(td, th):is(.col-authority, .col-domains) {
+  width: 98px;
+}
+.ln-duo.open .ln-table :is(td, th):is(.col-links, .col-clicks) {
+  width: 82px;
+}
+/* Beside an opened row there is room for the arrows and the page alone. */
+.ln-duo.open .pager {
+  flex-wrap: nowrap;
+  padding-inline: 0;
+}
+.ln-duo.open :is(.pager-size, .pager-gap, .pager-pages > .btn:not(.icon-only, [aria-current])) {
+  display: none;
+}
+.ln-duo.open .ln-table :is(td, th).col-rivals {
+  width: 128px;
+}
+.ln-duo.open :is(.ln-strength .bl2-meter, .ln-part-bar) {
+  display: none;
+}

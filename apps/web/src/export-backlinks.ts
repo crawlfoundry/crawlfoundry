@@ -6,7 +6,6 @@ import type {
   BacklinkPageRow,
   BacklinkTable,
   BacklinkTableName,
-  MergedRow,
 } from '@crawlfoundry/contracts/backlinks'
 import type { MarketExport } from '@crawlfoundry/contracts/domain-profile'
 import { targetText, type MarketTarget } from '@crawlfoundry/contracts/market-target'
@@ -58,6 +57,8 @@ type Context = {
   part?: { target: MarketTarget; loaded: string }
   // The list fetched for that part, when the rows come from it.
   fetched?: BacklinkTable['fetched']
+  // The own website's list also names the domains its other sources know.
+  own?: OwnSources
 }
 // With a target, domains and anchor texts are counted from the saved links. Whoever
 // may export them has to be allowed to export those links.
@@ -107,15 +108,15 @@ export function loadedText(
     return own ? t(partial ? 'tgOfSaved' : 'tgOf', values) : t('tgFromLinks', values)
   return t(own ? 'tgOfLoaded' : 'tgFromLinksOf', { ...values, total: n(total) })
 }
-export const metricNames = { visitors: 'b3Visitors', visits: 'b3Visits', views: 'b3Views' } as const
-export type MergedSources = {
+const metricNames = { visitors: 'b3Visitors', visits: 'b3Visits', views: 'b3Views' } as const
+export type OwnSources = {
   search: string | null
   // Analytics count visitors, visits or page views.
   visits: { metric: keyof typeof metricNames | null; from: string | null; to: string | null }
 }
 
-type State = 'active' | 'new' | 'lost' | 'conflict'
-const order = { new: 0, lost: 1, conflict: 2, active: 3 }
+type State = BacklinkDomainRow['state']
+const order = { new: 0, lost: 1, active: 2 }
 const authorityBands: Parameters<typeof bandItems>[0] = [
   ['60–100', 60, 100, 1],
   ['40–59', 40, 59, 2],
@@ -198,21 +199,19 @@ const bar = (key: string, label: string, width: number, unit?: string): PageColu
   kind: 'bar',
 })
 const listCheck =
-  (table: 'merged' | BacklinkTableName, { domain, date, part, fetched }: Context) =>
+  (table: BacklinkTableName, { domain, date, part, fetched }: Context) =>
   (): MarketExport[] =>
-    table === 'merged'
-      ? [{ kind: 'backlinks', table, domain, date }]
-      : fileCheck({ table, domain, date, fetched }, part?.target)
+    fileCheck({ table, domain, date, fetched }, part?.target)
 
-// Referring domains: the saved list of a website, or the own website's list
-// merged from link database, Search Console and visitors.
+// Referring domains: the saved list of a website, for the own one completed by the domains
+// that Search Console and visitors know.
 type DomainRow = {
   domain: string
   state: State
   authority: number | null
   links: number | null
   first: string | null
-  // Spam signal of a saved list, visitors of the merged one.
+  // Visitors where the own sources are part of the list, otherwise the spam signal.
   extra: number | null
 }
 function domainContent(context: Context, extra: string, visits: boolean, sources: Source[]) {
@@ -373,16 +372,30 @@ function domainContent(context: Context, extra: string, visits: boolean, sources
 }
 
 function domainsArea(context: Context): ExportArea<BacklinkDomainRow> {
-  const { t } = context
+  const { t, locale, date, own } = context
   const { states, market } = tools(context)
   const column = columnsFor<BacklinkDomainRow>()
-  const sources = market(t('exbDomainValues'))
-  const content = domainContent(context, t('b2SpamScore'), false, sources)
+  const visitors = own && t(metricNames[own.visits.metric ?? 'visits'])
+  const sources = [
+    ...market(t('exbDomainValues')),
+    ...(own
+      ? [
+          ...source(t('exbSearchValues'), 'Google Search Console', dayRange([own.search], locale)),
+          ...source(visitors!, t('exbVisitSource'), dayRange([own.visits.from, own.visits.to], locale)),
+        ]
+      : []),
+  ]
+  const content = domainContent(context, visitors ?? t('b2SpamScore'), !!own, sources)
+  const check = listCheck('domains', context)
   return {
     title: t('b2Table_domains'),
     file: 'backlinks-domains' + targetFile(context.part?.target),
     domain: context.domain,
-    checks: listCheck('domains', context),
+    // Rows of the own Search Console and visitors alone need no market check.
+    checks: (rows) =>
+      own && (date === null || rows.every(({ origins }) => origins && !origins.includes('links')))
+        ? []
+        : check(),
     sources: () => sources,
     columns: [
       column('domain', t('b2Domain'), 'text', 34, (row) => row.domain),
@@ -405,66 +418,20 @@ function domainsArea(context: Context): ExportArea<BacklinkDomainRow> {
           ]),
       column('broken', t('exbBroken'), 'number', 15, (row) => row.broken),
       column('sources', t('b3Sources'), 'text', 34, ...origins(t)),
+      ...(visitors ? [column('visits', visitors, 'number', 12, (row) => row.visits ?? null)] : []),
     ],
     content: (rows, limit) =>
       content(
-        rows.map((row) => ({ ...row, extra: row.spam })),
+        rows.map((row) => ({ ...row, extra: own ? (row.visits ?? null) : row.spam })),
         limit,
       ),
   }
 }
 const originNames = { links: 'b3SrcLinks', search: 'b3SrcSearch', visits: 'b3SrcVisits' } as const
-type Origins = { origins?: MergedRow['origins'] | undefined }
-const origins = (t: Translate): [(row: Origins) => Cell, (row: Origins) => Cell] => [
+const origins = (t: Translate): [(row: BacklinkDomainRow) => Cell, (row: BacklinkDomainRow) => Cell] => [
   (row) => row.origins?.join(' ') ?? null,
   (row) => row.origins?.map((key) => t(originNames[key])).join(', ') ?? null,
 ]
-
-export function mergedArea(context: Context, saved: MergedSources): ExportArea<MergedRow> {
-  const { t, locale, date } = context
-  const { states, market } = tools(context)
-  const visitors = t(metricNames[saved.visits.metric ?? 'visits'])
-  const column = columnsFor<MergedRow>()
-  const sources = [
-    ...market(t('exbDomainValues')),
-    ...source(t('exbSearchValues'), 'Google Search Console', dayRange([saved.search], locale)),
-    ...source(visitors, t('exbVisitSource'), dayRange([saved.visits.from, saved.visits.to], locale)),
-  ]
-  const content = domainContent(context, visitors, true, sources)
-  return {
-    title: t('b2Table_domains'),
-    file: 'backlinks',
-    domain: context.domain,
-    // Rows of the own Search Console and visitors alone need no market check.
-    checks: (rows) =>
-      date !== null && rows.some((row) => row.origins.includes('links'))
-        ? listCheck('merged', context)()
-        : [],
-    sources: () => sources,
-    columns: [
-      column('domain', t('b2Domain'), 'text', 34, (row) => row.domain),
-      column('sources', t('b3Sources'), 'text', 34, ...origins(t)),
-      column('authority', t('b2Authority'), 'number', 12, (row) => row.authority),
-      column('links', t('b2Links'), 'number', 10, (row) => row.links),
-      column('visits', visitors, 'number', 12, (row) => row.visits),
-      column('first', t('b2FirstSeen'), 'date', 16, (row) => row.first),
-      column('last', t('b3LastSeen'), 'date', 16, (row) => row.last),
-      column(
-        'state',
-        t('b2State'),
-        'text',
-        14,
-        (row) => row.state,
-        (row) => states[row.state],
-      ),
-    ],
-    content: (rows, limit) =>
-      content(
-        rows.map((row) => ({ ...row, extra: row.visits })),
-        limit,
-      ),
-  }
-}
 
 const broken = (status: number | null) => status !== null && status >= 400
 const redirected = (status: number | null) => within(status, 300, 399)

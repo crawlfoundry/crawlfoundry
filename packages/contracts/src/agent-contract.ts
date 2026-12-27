@@ -1,11 +1,14 @@
 import { z } from 'zod'
 
 // Models of our own agent, with the rate key of the shared price table.
-// The first one is the default of the platform agent.
+// The first one is the default of the platform agent. They apply until a first model of
+// the list passed its test, so none of them may store input. Opus 5.6 does for 30 days.
 export const platformModels = [
   { model: 'anthropic/claude-opus-5.5', label: 'Opus 5.5', rate: 'claude-opus-5-5' },
-  { model: 'anthropic/claude-sonnet-5.5', label: 'Sonnet 5.5', rate: 'claude-sonnet-5-5' },
+  { model: 'anthropic/claude-sonnet-5.6', label: 'Sonnet 5.6', rate: 'claude-sonnet-5-6' },
   { model: 'anthropic/claude-haiku-5.5', label: 'Haiku 5.5', rate: 'claude-haiku-5-5' },
+  // Named by settings, approvals and orders from before.
+  { model: 'anthropic/claude-sonnet-5.5', label: 'Sonnet 5.5', rate: 'claude-sonnet-5-5' },
 ] as const
 
 // The private operator command never carries the documents or a model credential.

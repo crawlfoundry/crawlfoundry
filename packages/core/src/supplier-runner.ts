@@ -2,12 +2,16 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import type { SupplierFailure } from '@crawlfoundry/contracts/data-suppliers'
 import { dataSuppliers as store, keywordDiscovery, type Database, type Tx } from '@crawlfoundry/database'
+import { clientOf, LinkSecret, isLinkLogin, type Client } from './connect-relay/account.ts'
+import { exportPath, exportReceipt } from './ranking-sale.ts'
+import { transportFor } from './providers/provider-http.ts'
+import type { SeRankingAnswer } from './providers/seranking.ts'
 import { ProviderError } from './fault.ts'
 import { LeaseLost } from './lease-lost.ts'
-import { logEvent } from './log.ts'
+import { logError, logEvent } from './log.ts'
 import type { RunnerDeps } from './keyword-discovery-runner.ts'
 import { balanceBefore } from './supplier-plan.ts'
-import { supplierJobs } from './supplier-jobs.ts'
+import { supplierJobs, type SupplierStep } from './supplier-jobs.ts'
 import { seRankingBalance, seRankingHttp, seRankingReceipt } from './providers/seranking.ts'
 import { untilStop, type Purchase } from './purchase-stop.ts'
 
@@ -37,13 +41,73 @@ const issues: Record<SupplierFailure, Outcome['issue']> = {
   revoked: 'unavailable',
 }
 
-// One purchase from the second supplier. Step i is request i. A step whose intent is stored never
-// leaves again: the free balance of the account says what became of it.
+// Once a part may have left, only collect its stored answer, even after a worker restart.
+async function linkedExport(
+  relay: Client,
+  task: keywordDiscovery.Claimed,
+  part: number,
+  body: object,
+  recover: boolean,
+  hold: () => Promise<void>,
+): Promise<SeRankingAnswer> {
+  const operation = task.id
+  const fetch = () => relay.part({ action: 'fetch', operation, part })
+  const unread = (error: unknown) => {
+    logError('supplier.relay_failed', error, { operationId: operation })
+    return undefined
+  }
+  if (!recover) {
+    const opened = await relay
+      .open({
+        operation,
+        supplier: 'seranking',
+        product: 'keywordMetrics',
+        usd: '0',
+        credits: z.int().positive().parse(task.plan.maximumUnits),
+        priceVersion: z.int().parse(task.plan.priceVersion),
+        maximumCents: task.maximumCents,
+      })
+      .catch(unread)
+    // Without a confirmed order no part leaves.
+    if (!opened) return { state: 'refused', status: 503 }
+    if (opened.state === 'refused') return { state: 'refused', status: 403 }
+    await hold()
+  }
+  const first = recover
+    ? fetch()
+    : relay
+        .part({ action: 'send', operation, part, path: exportPath, body }, () => Promise.resolve(false))
+        .catch(fetch)
+  let reply = await first.catch(unread)
+  for (let i = 0; reply?.state === 'pending' && i < 3; i++) {
+    await hold()
+    reply = await fetch().catch(unread)
+  }
+  // The answer may still come. The next run asks again, the last one leaves the task unresolved.
+  if (!reply || reply.state === 'pending') throw new LeaseLost()
+  if (reply.state === 'answered') return { state: 'answered', raw: reply.answer }
+  if (reply.state === 'failed' || (reply.state === 'refused' && !recover))
+    return { state: 'refused', status: 403 }
+  return { state: 'lost' }
+}
+
+// Step i is request i. Never repeat a request with a stored intent.
 export async function supplierPurchase(db: Database, deps: RunnerDeps, lease: Lease) {
   const { task } = lease
   const job = supplierJobs[task.kind]?.(task)
   if (!job) throw new Error('Unknown purchase of the second supplier')
-  const account = deps.profile().seranking
+  const { sale } = job.binding
+  const { answerBytes } = job
+  const profile = deps.profile()
+  const account = profile.seranking
+  const link = profile.dataforseo
+  const relay =
+    sale?.channel === 'connect' &&
+    link?.opened &&
+    isLinkLogin(link.settings.login) &&
+    link.grantId === job.binding.grantId
+      ? clientOf(link.password, LinkSecret.parse(JSON.parse(link.password)))
+      : null
   const known = account?.grantId === job.binding.grantId && account.version === job.binding.version
   const http = (maximumBytes?: number) =>
     deps.send?.seranking ?? seRankingHttp(answerPatience, maximumBytes)
@@ -81,7 +145,7 @@ export async function supplierPurchase(db: Database, deps: RunnerDeps, lease: Le
   const settle = async (
     step: number,
     units: number,
-    evidence: { after: number | null; measured: boolean },
+    evidence: { after: number | null; measured: boolean; proof?: string },
     also?: (tx: Tx) => Promise<unknown>,
   ) => {
     await work(async (tx) => {
@@ -114,44 +178,90 @@ export async function supplierPurchase(db: Database, deps: RunnerDeps, lease: Le
   }
 
   const open = task.sends.find((s) => s.state === 'sent')
-  if (open) {
+  if (open && sale && !relay) return finish('lost_answer', false)
+  if (open && !sale) {
     const before = balanceBefore(task.progress, open.step)
     const most = job.units[open.step]
     // Without the same account nothing proves what the request cost.
     if (!account || !known || before === undefined || !most) return finish('lost_answer', false)
     return clearUp(open.step, most, before, account.apiKey)
   }
-  if (!account || !known) return finish('unavailable', false)
+  if (sale?.channel === 'connect' ? !relay : !account || !known) return finish('unavailable', false)
 
   const { steps, failed } = await job.prepare(work, lease.id)
-  for (const [step, { units, count, submit, save }] of steps) {
-    if (answered.has(step)) continue
+  if (open && !steps.has(open.step)) return finish('lost_answer', false)
+  async function runStep(step: number, part: SupplierStep): Promise<true | void> {
+    const { units, count, submit, request } = part
+    if (sale && !request) return finish('revoked', false)
     if (lease.purchase.stop.aborted) throw new LeaseLost()
-    const before = await balance(account.apiKey)
+    const recovering = open?.step === step
+    const key = account?.apiKey ?? ''
+    const before = sale ? { left: 0 } : await balance(key)
     if (!before) return finish('unavailable', false)
-    if (before.left < units) return finish('balance', false)
-    if (!lease.purchase.leave()) throw new LeaseLost()
-    const decision = await work((tx) => store.send(tx, task.id, lease.id, step, units, before.left))
-    if (decision === 'revoked') return finish('revoked', false)
-    if (decision !== 'ok') throw new LeaseLost()
+    if (!sale && before.left < units) return finish('balance', false)
+    let authorized = recovering
+    let revoked = false
+    let attempted = false
+    const authorize = async () => {
+      attempted = true
+      if (authorized || !lease.purchase.leave()) return false
+      const decision = await work((tx) => store.send(tx, task.id, lease.id, step, units, before.left))
+      revoked = decision === 'revoked'
+      authorized = decision === 'ok'
+      return authorized
+    }
+    // For Cloud take the intent after pacing, right before opening the connection.
+    const cloud = sale?.channel === 'cloud'
+    if (!cloud && !recovering && !(await authorize())) {
+      if (revoked) return finish('revoked', false)
+      throw new LeaseLost()
+    }
+    const send = cloud
+      ? deps.send?.seranking
+        ? transportFor(authorize)(deps.send.seranking)
+        : seRankingHttp(answerPatience, answerBytes, authorize)
+      : http(answerBytes)
+    const answer =
+      relay && request
+        ? await linkedExport(relay, task, step + 1, request, recovering, hold)
+        : await submit(send, key)
+    if (!authorized) {
+      if (!attempted) return finish('unavailable', false)
+      if (revoked) return finish('revoked', false)
+      throw new LeaseLost()
+    }
     progress.asked += count
-    const answer = await submit(http(job.answerBytes), account.apiKey)
-    if (answer.state === 'lost') return clearUp(step, units, before.left, account.apiKey)
+    if (answer.state === 'lost' || (sale && answer.state === 'refused' && answer.status === 408))
+      return sale ? finish('lost_answer', false) : clearUp(step, units, before.left, key)
     if (answer.state === 'refused') {
       await settle(step, 0, { after: null, measured: false })
       logEvent('warn', 'supplier.refused', { operationId: task.id, status: answer.status })
       const access = [401, 402, 403].includes(answer.status)
       return finish(access ? 'refused' : answer.status === 429 ? 'busy' : 'unavailable', false)
     }
-    const after = (await balance(account.apiKey))?.left ?? null
-    const proof = after === null ? null : seRankingReceipt(units, { before: before.left, after })
-    // An answer without a readable price costs at most what was confirmed.
+    return saveAnswer(step, part, answer, before.left, key)
+  }
+
+  async function saveAnswer(
+    step: number,
+    { units, request, save }: SupplierStep,
+    answer: Extract<SeRankingAnswer, { state: 'answered' }>,
+    before: number,
+    key: string,
+  ): Promise<true | void> {
+    const receipt = sale && request ? exportReceipt(request, answer.raw, sale) : null
+    if (sale && (!receipt || receipt.credits > units)) return finish('lost_answer', false)
+    const after = sale ? null : ((await balance(key))?.left ?? null)
+    const proof = after === null ? null : seRankingReceipt(units, { before, after })
     const measured = proof?.carriedOut === true
-    const used = measured ? proof.units : units
-    if (measured && before.left - (after ?? 0) > units)
+    const used = receipt?.credits ?? (measured ? proof.units : units)
+    if (measured && before - (after ?? 0) > units)
       logEvent('warn', 'supplier.price_differs', { operationId: task.id })
     let missing = 0
-    await settle(step, used, { after, measured }, async (tx) => {
+    const evidence = receipt
+      ? { after: null, measured: true, proof: receipt.proof }
+      : { after, measured }
+    await settle(step, used, evidence, async (tx) => {
       const saved = await save(tx, lease.id, answer)
       missing = saved.missing
       progress.missing += missing
@@ -171,6 +281,12 @@ export async function supplierPurchase(db: Database, deps: RunnerDeps, lease: Le
     if (missing) {
       logEvent('warn', 'supplier.unreadable', { operationId: task.id, count: missing })
     }
+    return true
+  }
+
+  for (const [step, part] of steps) {
+    if (answered.has(step)) continue
+    if (!(await runStep(step, part))) return
   }
   if (failed && !progress.asked) return finish('first_failed', false)
   const complete = !progress.missing

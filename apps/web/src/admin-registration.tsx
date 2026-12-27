@@ -10,7 +10,7 @@ import {
   WelcomeOverview,
   WelcomeSetting,
 } from '@crawlfoundry/contracts/signup'
-import { Button, Check, ChoiceCard, Field, Loading, Notice, PageHeader, Panel } from '@crawlfoundry/ui'
+import { Button, Check, ChoiceCard, Field, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import { Row, Stamp } from './admin-parts.tsx'
 import { errorLabel, read } from './api.ts'
 import { useSessionPage } from './context.ts'
@@ -64,15 +64,11 @@ const useHeaders = () => ({
 })
 
 export function AdminRegistration() {
-  const { t } = useSessionPage()
   return (
-    <>
-      <PageHeader title={t('rgTitle')} />
-      <div className="stack rg-page">
-        <Registration />
-        <Welcome />
-      </div>
-    </>
+    <div className="stack rg-page">
+      <Registration />
+      <Welcome />
+    </div>
   )
 }
 

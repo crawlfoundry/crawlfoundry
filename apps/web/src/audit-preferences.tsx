@@ -163,7 +163,7 @@ export function SavedViews({ lens }: { lens: NonNullable<Search['auditLens']> })
                 if (write({ views: [...views, next] })) close()
               }}
             >
-              <Field label={t('auViewTitle')} value={name} change={setName} maxLength={48} />
+              <Field entry label={t('auViewTitle')} value={name} change={setName} maxLength={48} />
               <Button type="submit" disabled={!title.success || used}>
                 {t('auSaveView')}
               </Button>

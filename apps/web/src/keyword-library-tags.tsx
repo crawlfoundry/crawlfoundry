@@ -70,7 +70,13 @@ export function TagsDialog({
   const [editing, edit] = useState<{ id: KeywordTag['id']; name: string }>()
   const valid = TagName.safeParse(name.trim()).success
   return (
-    <Dialog title={t('klTagsManage')} closeLabel={t('close')} close={close} dismissible>
+    <Dialog
+      title={t('klTagsManage')}
+      closeLabel={t('close')}
+      close={close}
+      dismissible
+      settled={!name && !editing}
+    >
       <div className="ktg">
         <ul className="ktg-list">
           {tags.map((tag) => (

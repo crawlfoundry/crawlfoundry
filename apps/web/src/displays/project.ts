@@ -118,6 +118,9 @@ const words = {
   paLinkChanges: ['Neue und verlorene Links', 'New and lost links'],
   paLinkGap: ['Link-Lücke', 'Link gap'],
   paLinks: ['Links', 'Links'],
+  paLostLinks: ['Verlorene Links', 'Lost links'],
+  paBestLinks: ['Stärkster Link je Domain', 'Strongest link per domain'],
+  paReferrerLinks: ['Links einer Domain', 'Links of one domain'],
 } as const satisfies Words
 type V = View<keyof typeof words>
 type Entry = ProjectContext['goals'][number]
@@ -177,6 +180,9 @@ const partNames: Record<NonNullable<PurchasedData['part']>, keyof typeof words> 
   link_changes: 'paLinkChanges',
   link_gap: 'paLinkGap',
   links: 'paLinks',
+  lost_links: 'paLostLinks',
+  best_links: 'paBestLinks',
+  referrer_links: 'paReferrerLinks',
   target_keywords: 'paKeywords',
   target_pages: 'paPages',
   target_linking_domains: 'paDomains',

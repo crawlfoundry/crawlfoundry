@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { BacklinkPrices } from '@crawlfoundry/contracts/backlinks'
-import { QuoteMarket } from '@crawlfoundry/contracts/market-library'
 import { product } from './product.ts'
-import { backlinkWorkspace } from './backlinks-seed.ts'
+import { backlinkWorkspace, seedBacklinks } from './backlinks-seed.ts'
 
 await test('a stored list without a release is explained and only bought on purpose', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
-  const { site, page, dialog } = p
+  const { site, page, dialog, visible } = p
   const { ws, own } = await backlinkWorkspace(p)
   const foreign = 'rivale.example'
   // Only the names of the closed lists are played, everything else is the real answer.
-  await page.route('**/backlinks/prices*', async (route) => {
+  await page.route('**/backlinks/prices', async (route) => {
     const response = await route.fetch()
     const json: unknown = await response.json()
     assert.ok(json && typeof json === 'object')
@@ -20,88 +19,79 @@ await test('a stored list without a release is explained and only bought on purp
       json: BacklinkPrices.parse({ ...json, withheld: ['referrers', 'anchors'] }),
     })
   })
-  const asked: string[] = []
+  const asked: unknown[] = []
   page.on('request', (request) => {
-    if (!request.url().endsWith('/quote-market')) return
-    const { report } = QuoteMarket.parse(request.postDataJSON())
-    asked.push(report?.type ?? 'links')
+    if (request.url().endsWith('/backlinks/preview')) asked.push(request.postDataJSON())
   })
-  const note = page.getByText(
-    'Verweisende Domains, Ankertexte: gespeichert, die Anzeige ist aber gerade nicht freigegeben. Der Betreiber kann das klären. Ein neuer Abruf kostet noch einmal.',
-  )
-  const cents = async (label: RegExp) => {
-    const text = (await page.getByRole('button', { name: label }).first().textContent()) ?? ''
+  const start = site.origin + '/#/backlinks?site=' + ws
+  const note =
+    'Sie sind gespeichert. Der Betreiber kann die Anzeige klären. Ein neuer Abruf kostet noch einmal.'
+  const cents = async () => {
+    const text = await dialog.locator('.ln-sum').innerText()
     const price = /(\d+),(\d\d)\s€/.exec(text)
     assert.ok(price, text)
     return Number(price[1]) * 100 + Number(price[2])
   }
+  const fetch = page.getByRole('button', { name: 'Daten holen' })
+  const links = dialog.locator('.ln-pack').filter({ hasText: 'Zielseiten' })
 
-  // The entry: the closed sources are not chosen and not part of the price.
-  await page.goto(site.origin + '/#/backlinks?site=' + ws)
-  await note.waitFor()
-  const tile = (name: string) => page.getByRole('checkbox', { name, exact: true })
-  assert.equal(await tile('Verweisende Domains').isChecked(), false)
-  assert.equal(await tile('Anker und Seiten').isChecked(), false)
-  assert.equal(await tile('Einzelne Links').isChecked(), true)
-  const before = await cents(/^Prüfen · /)
-  // Chosen on purpose the list can be bought.
-  await tile('Verweisende Domains').check()
-  assert.ok((await cents(/^Prüfen · /)) > before)
-  await page
-    .getByRole('button', { name: /^Prüfen · / })
-    .first()
-    .click()
-  await dialog.getByRole('columnheader', { name: 'Baustein' }).waitFor()
-  await dialog.getByRole('rowheader', { name: /^Verweisende Domains/ }).waitFor()
-  assert.ok(asked.includes('referrers') && !asked.includes('anchors'))
+  // The start says why nothing shows. The closed package is not chosen and not part of the price.
+  await page.goto(start)
+  await visible(note)
+  await fetch.click()
+  await links.getByText('Gespeichert, hier nicht freigegeben. Ein neuer Abruf kostet noch').waitFor()
+  assert.equal(await links.getByRole('checkbox').isChecked(), false)
+  const before = await cents()
+  await dialog.getByRole('button', { name: 'Weiter', exact: true }).click()
+  await dialog.getByRole('button', { name: /^Holen · / }).waitFor()
+  assert.deepEqual(asked, [{ domain: own.domain, packages: ['overview'] }])
+  // Chosen on purpose it can be bought.
+  await dialog.getByRole('button', { name: 'Zurück' }).click()
+  await links.locator('label').click()
+  assert.ok((await cents()) > before)
+  await dialog.getByRole('button', { name: 'Weiter', exact: true }).click()
+  await dialog.getByRole('button', { name: /^Holen · / }).waitFor()
+  assert.deepEqual(asked.at(-1), { domain: own.domain, packages: ['overview', 'links'] })
   await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Verwerfen' }).click()
+  await dialog.waitFor({ state: 'detached' })
 
-  // The choice belongs to one domain. The next one starts without its closed lists.
-  const input = page.locator('.bl3-domain input')
-  const closed = (checked: boolean) =>
-    page.getByRole('checkbox', { name: 'Verweisende Domains', exact: true, checked }).waitFor()
-  for (const name of [foreign, 'zweite.example']) {
-    const answer = page.waitForResponse(
-      (r) => r.url().includes('/backlinks/prices') && !!r.request().postData()?.includes(name),
-    )
-    await input.fill(name)
-    await answer
-    await note.waitFor()
-    await closed(false)
-    await tile('Verweisende Domains').check()
-    await closed(true)
-  }
+  // The choice belongs to one domain. The next one starts without its closed package.
+  await page.goto(start + '&blDomain=' + foreign)
+  await visible(note)
+  await fetch.click()
+  await links.waitFor()
+  assert.equal(await links.getByRole('checkbox').isChecked(), false)
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
 
-  // The situation of a domain and its list say the same.
-  for (const target of [own.domain, foreign]) {
-    await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + target)
-    await note.waitFor()
-    assert.equal(await tile('Verweisende Domains').isChecked(), false, target)
-    // A stored list is named, so nothing says that none is stored.
-    assert.equal(await page.getByText('Noch kein gespeicherter Stand').count(), 0, target)
-  }
-  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + foreign + '&blTable=domains')
-  await page
-    .getByText(
-      'Diese Liste ist gespeichert, ihre Anzeige ist aber gerade nicht freigegeben. Der Betreiber kann das klären. Ein neuer Abruf kostet noch einmal.',
-      { exact: true },
-    )
-    .waitFor()
-  assert.equal(await page.getByText('Diese Liste ist noch nicht abgerufen').count(), 0)
-  // A list that was never bought keeps its own text.
-  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + foreign + '&blTable=links')
-  await page.getByText('Diese Liste ist noch nicht abgerufen').waitFor()
+  // The lists of the domain say the same, and only the closed ones.
+  const closed = page.getByText('Diese Daten sind hier nicht freigegeben')
+  await page.goto(start + '&blDomain=' + foreign + '&blTable=domains')
+  await closed.waitFor()
+  await visible(note)
+  assert.equal(await page.getByText('Die Links fehlen noch').count(), 0)
+  // The same button leads to the package, ticked because a person asked for it.
+  await page.getByRole('button', { name: 'Links holen' }).click()
+  await links.waitFor()
+  assert.ok(await links.getByRole('checkbox').isChecked())
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  await page.goto(start + '&blDomain=' + foreign + '&blTable=links')
+  await page.getByText('Die Links fehlen noch').waitFor()
+  assert.equal(await closed.count(), 0)
   // The referring domains of a folder come from the links, so the closed list does not matter.
-  await page.goto(
-    site.origin +
-      '/#/backlinks?site=' +
-      ws +
-      '&blDomain=' +
-      foreign +
-      '&blTable=domains&tgScope=folder&tgPath=/magazin',
-  )
+  await page.goto(start + '&blDomain=' + foreign + '&blTable=domains&tgScope=folder&tgPath=/magazin')
   await page
     .getByText('Für Ordner und Seiten braucht diese Liste gespeicherte Links der Domain.')
     .waitFor()
+
+  // With figures of the domain at hand the page itself stays open.
+  await seedBacklinks(site.urls.migrate, ws, own.domain, [], {
+    only: (title) => title === 'Linkprofil' || title.startsWith('Linkverlauf'),
+  })
+  await page.goto(start)
+  await page.reload()
+  await page.getByRole('region', { name: 'Neu und verloren' }).getByText(note).waitFor()
   p.clean()
 })

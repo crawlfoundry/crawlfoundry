@@ -94,6 +94,11 @@ function credential(keys: ProfileKeys, kind: ProviderKind, settings: Record<stri
           : kind
   return { key, aad: Buffer.from(JSON.stringify([context, kind, identity ?? null])) }
 }
+export { rankingPreview, rankingProbe } from './ranking-sale.ts'
+export function sealRankingKey(key: Buffer, apiKey: string) {
+  return seal(key, apiKey, credential(key, 'seranking', {}).aad)
+}
+
 // The key of a Connect link. It is created before the link has an ID.
 const linkKeyContext = Buffer.from(JSON.stringify(['crawl-foundry/connect-key/v1']))
 export const sealLinkKey = (key: Buffer, secret: string) => seal(key, secret, linkKeyContext)

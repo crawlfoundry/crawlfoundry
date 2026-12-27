@@ -174,6 +174,24 @@ export function listing<R>(options: Listing<R>): Pick<DocumentContent, 'list' | 
     more: cutOff ? options.more(part) : null,
   }
 }
+// The columns these rows have a value for, at most as many as the page has room for. Those named
+// first in `order` go before the others. Figures keep their width, texts share what is left.
+export function filledColumns(
+  columns: PageColumn[],
+  rows: PageRow[],
+  { order, most, width }: { order: string[]; most: number; width: number },
+) {
+  const filled = (key: string) =>
+    rows.some((row) => (key === 'course' ? row.course : row.cells[key] != null))
+  const kept = new Set(order.filter(filled).slice(0, most))
+  const shown = columns.filter((column) => kept.has(column.key))
+  const isText = ({ kind }: PageColumn) => kind === 'text' || kind === 'path'
+  const sum = (list: PageColumn[]) => list.reduce((total, column) => total + column.width, 0)
+  const share = (width - sum(shown.filter((column) => !isText(column)))) / sum(shown.filter(isText))
+  return shown.map((column) =>
+    isText(column) ? { ...column, width: Math.floor(column.width * share) } : column,
+  )
+}
 export const numberColumn = (key: string, label: string, width: number, unit?: string): PageColumn => ({
   key,
   label,

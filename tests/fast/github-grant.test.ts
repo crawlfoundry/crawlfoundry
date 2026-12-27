@@ -138,7 +138,7 @@ await test('private state and S256 verifier bind the exact connection to one gra
   )
 })
 
-await test('replacement, cancellation, extra callback parameters and expiration fail before exchange', async () => {
+await test('replacement, cancellation, forged callback parameters and expiration fail before exchange', async () => {
   const { config, calls, grants, begin, expire } = fixture()
   for (const origin of [
     'http://public.example',
@@ -152,14 +152,25 @@ await test('replacement, cancellation, extra callback parameters and expiration 
   current.args.delete('code')
   current.args.set('error', 'access_denied')
   assert.throws(() => grants.redeem(current.args, session), denied)
-  for (const extra of ['code', 'access_token', 'installation_id', 'repository_id', 'redirect_uri']) {
+  const issuer = 'https://github.com/login/oauth'
+  for (const extra of [
+    'code=untrusted',
+    'error=access_denied',
+    'iss=https://other.example',
+    `iss=${issuer}&iss=${issuer}`,
+  ]) {
     const { args } = begin()
     const original = new URLSearchParams(args)
-    args.append(extra, 'untrusted')
+    for (const [name, value] of new URLSearchParams(extra)) args.append(name, value)
     assert.throws(() => grants.redeem(args, session), denied)
     assert.throws(() => grants.redeem(original, session), denied)
   }
-  const grant = grants.redeem(begin().args, session)
+  // GitHub names itself and may add more. That counts for nothing and stops nobody.
+  const { args } = begin()
+  args.set('iss', issuer)
+  args.set('installation_id', '99')
+  const grant = grants.redeem(args, session)
+  assert.deepEqual(grant.change, target.input)
   const old = begin()
   expire()
   assert.throws(() => grants.redeem(old.args, session), denied)

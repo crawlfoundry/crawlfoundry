@@ -59,7 +59,9 @@ async function refresh(db: Database, key: Buffer, access: RelayAccess, runtime: 
   const { link } = runtime
   const relay = linkOf(key, access, runtime)
   const status = await relay.status(runtime.confirmed)
-  await store.storeStatus(db, link, checked(access, link, status))
+  // A relay without this product still supplies the rest of the catalogue.
+  const ranking = status.state === 'active' ? await relay.ranking().catch(() => null) : null
+  await store.storeStatus(db, link, checked(access, link, { ...status, ...(ranking && { ranking }) }))
   if (status.state === 'ended') return
   // A relay from before does not know this call. Programs then see what the last
   // statement allows, without any statement nothing. The link itself goes on.

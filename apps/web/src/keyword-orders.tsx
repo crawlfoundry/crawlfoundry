@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Badge, Button, Dialog, Notice } from '@crawlfoundry/ui'
+import { createPortal } from 'react-dom'
+import { Button, Dialog, Notice, StepDialog } from '@crawlfoundry/ui'
 import type { KeywordRow } from '@crawlfoundry/contracts/keywords'
 import type {
   KeywordOrder,
   KeywordQuote,
   Measurement,
   QuoteRequest,
-  RankDepth,
 } from '@crawlfoundry/contracts/keyword-orders'
 import type { SupplierOrder } from '@crawlfoundry/contracts/data-suppliers'
 import { usePage } from './context.ts'
@@ -17,7 +17,9 @@ import { useCommand } from './evidence.tsx'
 import { euro } from './order-money.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import { activeOrder, HistoryDialog, OrderSummary, State } from './keyword-orders-history.tsx'
-import { Bounds, matches, Options, quoteCounts, Selection } from './keyword-orders-review.tsx'
+import { OrderCost } from './keyword-order-cost.tsx'
+import { refusals } from './keyword-orders-batch.tsx'
+import { matches, Options, quoteCounts, Selection, type Choices } from './keyword-orders-review.tsx'
 import { AutomationModal } from './automation-modal.tsx'
 import { scheduleIssue } from './ranking-schedule.ts'
 
@@ -190,69 +192,46 @@ function Trigger(props: OrderProps) {
       >
         {props.label ?? t('koRequest')}
       </Button>
-      {open && <OrderDialog {...props} close={() => show(false)} />}
+      {/* The button may stand in a line that never breaks, the window must not inherit that. */}
+      {open && createPortal(<OrderDialog {...props} close={() => show(false)} />, document.body)}
     </>
   )
 }
 
-function OrderDialog({
-  rows,
-  tracking,
-  simulated,
-  orders,
-  check,
-  close,
-  validUntil,
-  results = false,
-}: OrderProps & { close: () => void; results?: boolean }) {
-  const { client, t, site, locale, path } = usePage()
+const options = (value: Choices) => ({ ...value, depth: value.kind === 'metrics' ? null : value.depth })
+// An offer covers exactly the chosen rows and settings. `sent` once it was confirmed.
+type Offer = { quote: KeywordQuote; key: string; sent: boolean }
+
+// The way from a choice over its binding price to one order.
+function useOrder({ rows, simulated, orders, check }: OrderProps) {
+  const { client, site } = usePage()
   const { run, busy, error, dismiss, retryable } = useCommand()
-  const mixed = new Set(rows.map((row) => row.market + '/' + row.language)).size > 1
-  const tracked = rows.every((row) => row.tracked)
-  const initial: Measurement = tracking && tracked ? 'tracking' : mixed || results ? 'serp' : 'metrics'
-  const [options, choose] = useState<{ kind: Measurement; depth: RankDepth; fresh: boolean }>({
-    kind: initial,
-    depth: 10,
-    fresh: initial === 'tracking',
-  })
-  const [offer, prepare] = useState<{ quote: KeywordQuote; key: string }>()
+  const [offer, prepare] = useState<Offer>()
   const [receipt, record] = useState<KeywordOrder>()
   const [expired, expire] = useState(false)
-  const [scheduling, schedule] = useState(false)
   const locked = useRef(false)
   const quote = offer?.quote
   const order = orders.find((item) => item.id === quote?.id) ?? receipt
   const counts = quote && quoteCounts(quote)
   const noNewUnits = counts?.units === 0
+  const uncertain = !!offer?.sent && retryable
   // A dropped response may already have committed. Resolve it by reading
   // the existing order ID, never by repeating the purchase automatically.
   useEffect(() => {
-    if (retryable && quote && !order) check()
-  }, [retryable, quote, order, check])
-  const invalid = rows.some((row) => row.location !== null)
-    ? 'koLocation'
-    : options.kind === 'metrics' && mixed
-      ? 'koMixed'
-      : null
+    if (uncertain && !order) check()
+  }, [uncertain, order, check])
   useEffect(() => {
     if (!quote || order || noNewUnits) return
     const timer = window.setTimeout(() => expire(true), Math.max(0, quote.expiresAt - Date.now()))
     return () => window.clearTimeout(timer)
   }, [quote, order, noNewUnits])
 
-  function reset() {
+  function review(choice: Choices, found?: () => void) {
+    if (locked.current || busy) return
     dismiss()
-    prepare(undefined)
-    expire(false)
-  }
-  function review() {
-    if (invalid || locked.current || busy) return
-    reset()
-    const { kind, fresh, depth } = options
+    prepare((old) => old && { ...old, sent: false })
     const request: QuoteRequest = {
-      kind,
-      depth: kind === 'metrics' ? null : depth,
-      fresh,
+      ...options(choice),
       targets: rows.map(({ id, version }) => ({ id, version })),
     }
     locked.current = true
@@ -269,21 +248,16 @@ function OrderDialog({
           locked.current = false
         }
       },
-      (quote) => prepare({ quote, key: crypto.randomUUID() }),
+      (quote) => {
+        prepare({ quote, key: crypto.randomUUID(), sent: false })
+        expire(false)
+        found?.()
+      },
     )
   }
   function confirm() {
-    if (
-      !offer ||
-      !counts ||
-      noNewUnits ||
-      order ||
-      busy ||
-      locked.current ||
-      invalid ||
-      offer.quote.availability?.reason
-    )
-      return
+    if (!offer || !counts || noNewUnits || order || busy || locked.current) return
+    if (offer.quote.availability?.reason) return
     const { quote, key } = offer
     if (quote.expiresAt <= Date.now()) {
       expire(true)
@@ -291,6 +265,7 @@ function OrderDialog({
     }
     const { id, priceVersion, maximumCents, externalUsd } = quote
     locked.current = true
+    prepare({ ...offer, sent: true })
     run(
       async () => {
         try {
@@ -323,7 +298,36 @@ function OrderDialog({
       },
     )
   }
-  const uncertain = !!quote && retryable
+  return {
+    ...{ quote, order, counts, noNewUnits, uncertain, expired: expired && !uncertain },
+    ...{ busy, error, dismiss, review, confirm },
+  }
+}
+
+function OrderDialog(props: OrderProps & { close: () => void; results?: boolean }) {
+  const { rows, tracking, simulated, check, close, validUntil, results = false } = props
+  const { t, site, locale, path } = usePage()
+  const mixed = new Set(rows.map((row) => row.market + '/' + row.language)).size > 1
+  const tracked = rows.every((row) => row.tracked)
+  const initial: Measurement = tracking && tracked ? 'tracking' : mixed || results ? 'serp' : 'metrics'
+  const [choice, choose] = useState<Choices>({
+    kind: initial,
+    depth: 10,
+    fresh: initial === 'tracking',
+  })
+  const [stage, enter] = useState(0)
+  const [scheduling, schedule] = useState(false)
+  const state = useOrder(props)
+  const { quote, order, noNewUnits, uncertain, expired, busy, error } = state
+  const invalid = rows.some((row) => row.location !== null)
+    ? 'koLocation'
+    : choice.kind === 'metrics' && mixed
+      ? 'koMixed'
+      : null
+  const { kind, depth, fresh } = options(choice)
+  // Back in the choice the price stays with the settings it was made for.
+  const fits = quote?.kind === kind && quote.depth === depth && quote.fresh === fresh
+  const refused = quote?.availability?.reason
   const trackingQuote =
     path === '/rankings' && tracking && quote?.kind === 'tracking' && !uncertain && !error ? quote : null
   const planIssue = trackingQuote && scheduleIssue(rows, trackingQuote)
@@ -343,114 +347,132 @@ function OrderDialog({
         saved={close}
       />
     )
-  function renderSummary() {
+  if (order)
+    return (
+      <Dialog title={t('koRequest')} closeLabel={t('close')} close={close} settled>
+        <div className="ko-sheet stack">
+          <OrderSummary order={order} />
+          <div className="actions end">
+            <Button onClick={close}>{t('close')}</Button>
+          </div>
+        </div>
+      </Dialog>
+    )
+
+  function failure() {
+    if (!error) return null
+    const code = error instanceof RequestError ? error.code : undefined
     const issue = uncertain
       ? 'koUncertain'
-      : error instanceof RequestError && error.code === 'conflict'
+      : code === 'conflict'
         ? 'koStale'
-        : error instanceof RequestError && error.code === 'limit_reached'
+        : code === 'limit_reached'
           ? 'koLimit'
           : errorLabel(error)
-    return order ? (
-      <OrderSummary order={order} />
-    ) : (
-      <>
-        {!quote && (
-          <Options
-            busy={busy}
-            tracked={tracked}
-            value={options}
-            choose={(value) => {
-              dismiss()
-              choose(value)
-            }}
-          />
-        )}
-        <Selection kind={options.kind} rows={rows} {...(quote ? { quote } : {})} />
-        {invalid && <Notice tone="amber" title={t(invalid)} />}
-        {quote && counts && <Bounds quote={quote} counts={counts} />}
-        {planIssue && <p className="sub">{t(planIssue)}</p>}
-        {noNewUnits &&
-          (counts.pending ? (
-            <Notice icon="clock" tone="blue" title={t('koPendingOnly')} />
-          ) : (
-            <Notice icon="done" tone="teal" title={t('koAllCurrent')} />
-          ))}
-        {expired && !uncertain && <Notice alert tone="teal" title={t('koExpired')} />}
-        {!!error && (
-          <OwnLimit error={error}>
-            <Notice alert tone="teal" title={t(issue)} />
-          </OwnLimit>
-        )}
-      </>
-    )
-  }
-
-  function renderActions() {
-    const title =
-      quote &&
-      (uncertain
-        ? t('koRetry')
-        : simulated
-          ? t('koConfirmTest')
-          : quote.maximumCents > 0
-            ? t(quote.channel === 'connect' ? 'cnBuyFor' : 'koCharge', {
-                price: euro(quote.maximumCents, locale),
-              })
-            : quote.channel === 'selfhost'
-              ? t('koConfirmExternal')
-              : t('koConfirmFree'))
     return (
-      <div className="actions end">
-        {order ? (
-          <Button onClick={close}>{t('close')}</Button>
-        ) : (
-          <>
-            {!uncertain && (
-              <Button disabled={busy} onClick={quote ? reset : close}>
-                {t(quote ? 'back' : 'cancel')}
-              </Button>
-            )}
-            {uncertain && (
-              <Button disabled={busy} onClick={check}>
-                {t('koCheck')}
-              </Button>
-            )}
-            {trackingQuote && !planIssue && validUntil && !expired && (
-              <Button disabled={busy} icon="clock" onClick={() => schedule(true)}>
-                {t('rcSchedule')}
-              </Button>
-            )}
-            {noNewUnits ? (
-              <Button onClick={close}>{t('close')}</Button>
-            ) : !quote || (!uncertain && (expired || !!error || !!quote.availability?.reason)) ? (
-              <Button key="review" variant="primary" disabled={busy || !!invalid} onClick={review}>
-                {t(busy ? 'loading' : 'koReview')}
-              </Button>
-            ) : (
-              <Button key="confirm" variant="primary" disabled={busy || expired} onClick={confirm}>
-                {busy ? t('loading') : title}
-              </Button>
-            )}
-          </>
-        )}
-      </div>
+      <OwnLimit error={error}>
+        <Notice alert tone="amber" title={t(issue)} />
+      </OwnLimit>
     )
   }
-
+  // One thing at a time: what failed, what ran out or what the budget does not cover.
+  function obstacle() {
+    if (error) return failure()
+    if (expired) return <Notice alert tone="amber" title={t('koExpired')} />
+    if (!quote || !refused) return null
+    const money = refused === 'balance' || refused === 'limit'
+    return (
+      <OwnLimit
+        needed={money ? (quote.availability?.budget?.maximumCents ?? quote.maximumCents) : undefined}
+        available={quote.availability?.availableCents}
+      >
+        <Notice tone="amber" title={t(refusals[refused])} />
+      </OwnLimit>
+    )
+  }
+  function finish() {
+    if (noNewUnits) return { label: t('close'), icon: 'done' as const, run: close }
+    if (!uncertain && (expired || error || refused))
+      return { label: t('ppRenew'), icon: 'refresh' as const, run: () => state.review(choice) }
+    return { label: purchase(), icon: 'refresh' as const, run: state.confirm }
+  }
+  function purchase() {
+    if (uncertain) return t('koRetry')
+    if (simulated) return t('koConfirmTest')
+    if (quote && quote.maximumCents > 0)
+      return t(quote.channel === 'connect' ? 'cnBuyFor' : 'koCharge', {
+        price: euro(quote.maximumCents, locale),
+      })
+    return t(quote?.channel === 'selfhost' ? 'koConfirmExternal' : 'koConfirmFree')
+  }
+  function other() {
+    if (uncertain) return { label: t('koCheck'), run: check }
+    if (stage && trackingQuote && !planIssue && validUntil && !expired)
+      return { label: t('rcSchedule'), run: () => schedule(true) }
+    return undefined
+  }
+  const selection = <Selection rows={rows} kind={choice.kind} quote={fits ? quote : undefined} />
   return (
-    <Dialog title={t('koRequest')} closeLabel={t('close')} close={close}>
-      <div className="ko-sheet stack">
-        <div className="feature-row split">
-          <strong>
-            {site.domain} · {t('koCount', { count: order?.requested ?? rows.length })}
-          </strong>
-          {simulated && <Badge tone="blue">{t('koSimulated')}</Badge>}
-        </div>
-        {simulated && <p className="sub">{t('koSimulation')}</p>}
-        {renderSummary()}
-        {renderActions()}
-      </div>
-    </Dialog>
+    <StepDialog
+      title={t('koRequest')}
+      close={close}
+      closeLabel={t('close')}
+      wide
+      busy={busy}
+      start={stage}
+      turned={(step) => {
+        if (!step) state.dismiss()
+        enter(step)
+      }}
+      steps={[
+        {
+          id: 'choice',
+          label: t('koStepChoice'),
+          ready: !invalid,
+          next: { label: t('koReview'), run: (go) => state.review(choice, go) },
+          content: (
+            <>
+              <Options
+                tracked={tracked}
+                value={choice}
+                invalid={invalid}
+                choose={(value) => {
+                  state.dismiss()
+                  choose(value)
+                }}
+              />
+              {selection}
+              {!stage && failure()}
+            </>
+          ),
+        },
+        {
+          id: 'cost',
+          label: t('koStepCost'),
+          // A purchase that may have gone through is settled before anything else is chosen.
+          closed: uncertain,
+          content: quote && (
+            <div className="stack compact ln-cost">
+              {noNewUnits ? (
+                <>
+                  <Notice
+                    icon={state.counts?.pending ? 'clock' : 'done'}
+                    tone={state.counts?.pending ? 'blue' : 'teal'}
+                    title={t(state.counts?.pending ? 'koPendingOnly' : 'koAllCurrent')}
+                  />
+                  {selection}
+                </>
+              ) : (
+                <OrderCost quote={quote} rows={rows} hint={planIssue && t(planIssue)}>
+                  {stage ? obstacle() : null}
+                </OrderCost>
+              )}
+            </div>
+          ),
+        },
+      ]}
+      finish={finish()}
+      other={other()}
+    />
   )
 }

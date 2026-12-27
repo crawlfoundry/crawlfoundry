@@ -52,6 +52,18 @@ export async function reuse(tx: Tx, s: Scope, plan: Plan) {
     throw error
   }
 }
+// The saved list each of these link plans would reuse, in their order.
+export async function reusable(tx: Tx, s: Scope, plans: readonly Plan[]) {
+  const found = new Map<number, string | null>()
+  if (plans.length) {
+    const result = await tx.execute(
+      sql`SELECT place,document_id FROM jobs.reusable_lists(${s.site},${JSON.stringify(plans)}::jsonb)`,
+    )
+    const Row = z.object({ place: z.int(), document_id: z.string().nullable() })
+    for (const row of z.array(Row).parse(result.rows)) found.set(row.place, row.document_id)
+  }
+  return plans.map((_, at) => found.get(at + 1) ?? null)
+}
 export async function request(tx: Tx, s: Scope, id: string, hash: string) {
   const result = await tx.execute(
     sql`SELECT jobs.lock_market_request(${s.site},${id},${hash}) AS result`,

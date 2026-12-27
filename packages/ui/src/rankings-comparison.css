@@ -625,6 +625,31 @@ th.rk-vs-pos.own {
   .rk-add-columns {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* The window fits a phone without scrolling. */
+  .rk-add textarea {
+    height: 90px;
+  }
+  .rk-add .rk-add-settings {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+  }
+  .rk-add .rk-add-settings .segment .btn.ghost {
+    padding-inline: 4px;
+  }
+  /* The keyword needs the width, the check mark says it too. */
+  .rk-add-list .rk-add-mark {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  /* The line above the list says the same. */
+  .rk-add .rk-add-facts {
+    display: none;
+  }
+  .rk-add,
+  .rk-add .rk-add-columns {
+    gap: 10px;
+  }
   .rk-matrix-head .field {
     width: 100%;
   }

@@ -38,10 +38,12 @@ const github: NonNullable<ServerOptions['github']> = {
   // The connection starts, every step after the access check meets the closed service.
   connect: {
     service: () => Promise.resolve('ready'),
+    destination: () => null,
     // A silent service proves nothing about earlier connections.
     missing: () => Promise.resolve([]),
     lost: () => Promise.resolve(false),
     begin: refuse,
+    install: refuse,
     release: refuse,
     guest: {
       read: () => undefined,

@@ -279,12 +279,13 @@ function Rivals({ changed }: { changed: () => void }) {
         <Dialog
           title={t('csRivals')}
           closeLabel={t('close')}
+          settled
           close={() => {
             setState(undefined)
             if (state === 'changed') changed()
           }}
         >
-          <CompetitorPool source="analysis" changed={() => setState('changed')} />
+          <CompetitorPool source="analysis" window changed={() => setState('changed')} />
         </Dialog>
       )}
     </>

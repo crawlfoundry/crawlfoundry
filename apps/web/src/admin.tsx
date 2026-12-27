@@ -2,7 +2,6 @@ import './admin.css'
 import { useEffect } from 'react'
 import { Loading, Notice } from '@crawlfoundry/ui'
 import { AdminConnect } from './admin-connect.tsx'
-import { AdminFrame } from './admin-frame.tsx'
 import { AdminOrganizations } from './admin-organizations.tsx'
 import { AdminRegistration } from './admin-registration.tsx'
 import { AdminOverview } from './admin-overview.tsx'
@@ -14,9 +13,11 @@ import { AdminUser } from './admin-user.tsx'
 import { AdminUsers } from './admin-users.tsx'
 import { useSessionPage } from './context.ts'
 import { FactorGate, useFactor } from './factor-setup.tsx'
+import { operatorEntry } from './operator-places.ts'
+import { SettingsFrame } from './site-settings-frame.tsx'
 
-// Everything that concerns the whole installation. The server checks the operator
-// again on every request, this area only shows what it returns.
+// Everything that concerns the whole installation, the first group of the settings. The
+// server checks the operator again on every request, these pages only show what it returns.
 export function AdminArea() {
   const { t, data } = useSessionPage()
   return data.directory?.operator ? <Area /> : <Notice title={t('notAvailable')} />
@@ -33,42 +34,49 @@ const sections = [
 ] as const
 
 function Area() {
-  const { t, search } = useSessionPage()
+  const { search } = useSessionPage()
   const section = sections.find((item) => item === search.s)
   const person = section === 'users' ? search.entry : undefined
+  useEffect(() => {
+    document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
+  }, [section, person])
+  return (
+    <SettingsFrame point={{ path: '/betreiber', section: operatorEntry(section).section }}>
+      <Content section={section} person={person} />
+    </SettingsFrame>
+  )
+}
+
+function Content({
+  section,
+  person,
+}: {
+  section: (typeof sections)[number] | undefined
+  person: string | undefined
+}) {
+  const { t } = useSessionPage()
   const admin = useAdmin()
   // An own server without the second step answers with an error and stays open.
   const factor = useFactor()
   const gate = factor.data?.required && !factor.data.enabled
-  useEffect(() => {
-    document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
-    window.scrollTo(0, 0)
-  }, [section, person])
-  return (
-    <AdminFrame section={section} count={admin.checks.problems.length}>
-      {factor.isLoading || (admin.loading && !gate) ? (
-        <Loading label={t('loading')} />
-      ) : gate ? (
-        <FactorGate />
-      ) : section === 'providers' ? (
-        <AdminProviders admin={admin} />
-      ) : section === 'connect' ? (
-        <AdminConnect connect={admin.connect} />
-      ) : section === 'payments' ? (
-        <AdminPayments />
-      ) : section === 'system' ? (
-        <AdminSystem admin={admin} />
-      ) : section === 'users' && person ? (
-        <AdminUser key={person} id={person} />
-      ) : section === 'users' ? (
-        <AdminUsers admin={admin} />
-      ) : section === 'organizations' ? (
-        <AdminOrganizations />
-      ) : section === 'registration' ? (
-        <AdminRegistration />
-      ) : (
-        <AdminOverview admin={admin} />
-      )}
-    </AdminFrame>
-  )
+  if (factor.isLoading || (admin.loading && !gate)) return <Loading label={t('loading')} />
+  if (gate) return <FactorGate />
+  switch (section) {
+    case 'providers':
+      return <AdminProviders admin={admin} />
+    case 'connect':
+      return <AdminConnect connect={admin.connect} />
+    case 'payments':
+      return <AdminPayments />
+    case 'system':
+      return <AdminSystem admin={admin} />
+    case 'users':
+      return person ? <AdminUser key={person} id={person} /> : <AdminUsers admin={admin} />
+    case 'organizations':
+      return <AdminOrganizations />
+    case 'registration':
+      return <AdminRegistration />
+    case undefined:
+      return <AdminOverview admin={admin} />
+  }
 }

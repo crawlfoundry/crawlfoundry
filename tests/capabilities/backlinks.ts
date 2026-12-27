@@ -22,16 +22,23 @@ const counts = 'the names of the filters in this server'
 const label = 'the domain and the day of the list'
 const imported = 'the words Search Console and a day'
 const note = 'a sentence of this server around numbers'
+const groups = {
+  'groups.linkKinds': 'one of the fixed kinds of links',
+  'groups.places': 'one of the fixed places on a page',
+}
+
 export const plainTexts: Record<string, Record<string, string>> = {
   'backlinks.composition': {
     'origin.tlds.name': 'the end of a host name',
     'origin.countries.name': 'a country code',
   },
-  'backlinks.domains': { counts, note },
-  'backlinks.links': { counts, note },
+  'backlinks.domains': { counts, note, ...groups, 'groups.origins': 'one of the three sources' },
+  'backlinks.links': { counts, note, ...groups, 'items.country': 'a country code' },
   'backlinks.anchors': { counts, note },
   'backlinks.pages': { counts, note },
   'backlinks.sources': { counts },
+  'backlinks.packages': { 'packages.parts.rival': host },
+  'backlinks.link_gaps': { unknown: host, 'items.rivals': host },
   'backlinks.checks': { 'items.rival': host },
   'backlinks.check': { 'snapshot.rival': host },
   'backlinks.delete_check': { label },

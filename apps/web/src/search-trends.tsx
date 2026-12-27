@@ -30,6 +30,7 @@ import { LoadProblem } from './evidence.tsx'
 import { ExportDialog } from './export-dialog.tsx'
 import { trendArea } from './export-trends.ts'
 import { useSiteQuery } from './feature-state.tsx'
+import { KeywordDatabaseLink } from './keyword-database-link.tsx'
 import { AdoptionNote, useAdoption } from './keyword-window.tsx'
 import { KeywordBar } from './keyword-window-bar.tsx'
 import { filterText, pagerText } from './keyword-discovery-table.tsx'
@@ -110,6 +111,7 @@ export function SearchTrends() {
             <span className="audit-live-line cr-bar pending" role="img" aria-label={t('evRuns')} />
           ) : undefined
         }
+        actions={<KeywordDatabaseLink />}
       />
       {result.isError ? (
         <LoadProblem query={result} />

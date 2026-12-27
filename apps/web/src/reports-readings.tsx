@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { calendarDay, periodWindow } from '@crawlfoundry/contracts/monitoring'
 import { Button, Notice } from '@crawlfoundry/ui'
 import type { Window } from '@crawlfoundry/contracts/analytics'
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
@@ -6,8 +7,9 @@ import { reportWindow, type ReportReadings } from '@crawlfoundry/contracts/share
 import { usePage } from './context.ts'
 import { useDocuments } from './documents.tsx'
 import { useSiteQuery } from './feature-state.tsx'
-import { defaultStep, periodStep } from './period.ts'
+import { defaultStep, periodStep, periodSteps } from './period.ts'
 import { reportApi } from './reports-api.ts'
+import { day, useSourceStates } from './reports-board.tsx'
 import { useReportSource } from './reports-range.tsx'
 
 type Query = { isError: boolean; refetch: () => Promise<unknown> }
@@ -31,24 +33,37 @@ function Unavailable({ query, label }: { query: Query; label: string }) {
   )
 }
 
+// Clicks and visits are complete up to yesterday, so a period ends there. A website without them
+// has nothing to wait for: its period includes what was measured today, and as long as nobody
+// chose one it reaches back to the newest measurement.
 export function useReportPeriod() {
   const { search } = usePage()
-  const span = periodStep(search.zeit) ?? defaultStep
-  const readAt = Date.now()
-  return { span, readAt, period: reportWindow({ span, readAt }) as Window }
+  const { states, loading } = useSourceStates()
+  const measured = (key: string) => states.some((state) => state.key === key && state.at !== null)
+  const daily = measured('googleSearch') || measured('visitors')
+  const readAt = Date.now() + (daily ? 0 : day)
+  const newest = calendarDay(Math.max(0, ...states.map((state) => state.at ?? 0)))
+  const reaching = periodSteps.find(
+    (step) =>
+      Number(step) >= Number(defaultStep) && periodWindow(Number(step), readAt).current.from <= newest,
+  )
+  const span = periodStep(search.zeit) ?? (daily ? undefined : reaching) ?? defaultStep
+  return { span, readAt, loading, period: reportWindow({ span, readAt }) as Window }
 }
 
 // The stored figures of the selected period from the server, the same ones a saved report gets.
 // Both measurement sources load a missing period first, then the server reads again.
 export function useReportSnapshot(rival?: DocumentId) {
   const { t, site, data } = usePage()
-  const { period } = useReportPeriod()
+  const { period, loading } = useReportPeriod()
   const api = reportApi(data.identity.session, site)
   const monitoring = useReportSource('monitoring')
   const googleSearch = useReportSource('googleSearch')
   const loaded = [monitoring, googleSearch].map((s) => s.reading?.source?.fetchedAt ?? null)
-  const query = useSiteQuery(['report-snapshot', period, rival ?? null, loaded], (signal) =>
-    api.snapshot({ period, ...(rival && { rival }) }, signal),
+  const query = useSiteQuery(
+    ['report-snapshot', period, rival ?? null, loaded],
+    (signal) => api.snapshot({ period, ...(rival && { rival }) }, signal),
+    !loading,
   )
   const sources = [
     { query: monitoring.query, label: t('monitoring') },
@@ -59,7 +74,7 @@ export function useReportSnapshot(rival?: DocumentId) {
     snapshot: query.isError ? undefined : query.data,
     monitoring,
     googleSearch,
-    loading: monitoring.loading || googleSearch.loading || query.isLoading,
+    loading: loading || monitoring.loading || googleSearch.loading || query.isLoading,
     problems: sources
       .filter(({ query }) => query.isError)
       .map(({ query, label }) => <Unavailable key={label} query={query} label={label} />),

@@ -118,6 +118,7 @@ export function ExportDialog<R>({
     const rows = await chosen.load(signal, setProgress)
     signal.throwIfAborted()
     const checks = area.checks(rows)
+    const columns = area.used?.(rows) ?? area.columns
     if (output !== 'data') {
       const brand = await brandFor(signal)
       const shown = output === 'customer' && long && limit !== 'all' ? Number(limit) : rows.length
@@ -126,7 +127,7 @@ export function ExportDialog<R>({
       return { checks, write: () => print({ content, brand, kind: output }) }
     }
     if (format === 'csv') {
-      const table = csvTable(area.columns, rows)
+      const table = csvTable(columns, rows)
       return {
         checks,
         write: () => {
@@ -146,11 +147,11 @@ export function ExportDialog<R>({
       }
     }
     if (format === 'copy') {
-      const text = clipboardTable(area.columns, rows, locale)
+      const text = clipboardTable(columns, rows, locale)
       return { checks, write: () => write(text, rows.length) }
     }
     const file = await xlsx([
-      { name: area.title, columns: area.columns, rows: dataRows(area.columns, rows) },
+      { name: area.title, columns, rows: dataRows(columns, rows) },
       {
         name: t('exSources'),
         columns: (['exValues', 'exSource', 'exAsOf'] as const).map((key) => ({
@@ -183,7 +184,12 @@ export function ExportDialog<R>({
   const action = output === 'data' ? formatAction[format] : 'exCreatePdf'
   const finished = copy?.state === 'done'
   return (
-    <Dialog title={t('exTitle', { area: area.title })} closeLabel={t('close')} close={close}>
+    <Dialog
+      title={t('exTitle', { area: area.title })}
+      closeLabel={t('close')}
+      close={close}
+      settled={finished}
+    >
       <div className="ex-dialog">
         <div className="ex-choices" inert={busy}>
           <fieldset className="ex-cards">

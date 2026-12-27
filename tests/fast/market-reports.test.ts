@@ -88,7 +88,7 @@ await test('module requests are bound to their kind and the rival only belongs t
   assert.equal(Browse.safeParse({ kind: 'note', reportType: 'pages', page: 1 }).success, false)
 })
 
-await test('ranked keywords default to 500 rows and other lists keep 100 below a cap of 1000', () => {
+await test('ranked keywords default to 500 rows, lists of links to 1000 and other lists to 100', () => {
   assert.equal(wide.domainSnapshot?.maximumCents, 13)
   const ranked = terms({ selection: keywords, refresh: false }, wide)
   assert.deepEqual([ranked.rows, ranked.maximumCents, ranked.pricing?.externalUsd], [500, 7, '0.072'])
@@ -104,8 +104,8 @@ await test('ranked keywords default to 500 rows and other lists keep 100 below a
   assert.equal(report(keywords, 'pages'), 100)
   assert.equal(report(keywords, 'paid'), 100)
   assert.equal(report(keywords, 'history'), 12)
-  assert.equal(report(links, 'anchors'), 100)
-  assert.equal(terms({ selection: links, refresh: false }, wide).rows, 100)
+  assert.equal(report(links, 'anchors'), 1000)
+  assert.equal(terms({ selection: links, refresh: false }, wide).rows, 1000)
   assert.equal(terms({ selection: keywords, refresh: false }, direct).rows, 50)
   assert.throws(() => productionSupplier.parse({ ...directInput, domainSnapshot: { rows: 1001 } }))
 })
@@ -523,7 +523,7 @@ await test('an ad on a path we do not store keeps its keyword and position', asy
 await test('one invalid backlink leaves 99 publishable links at the original 100-row expense', async (t) => {
   const events: string[] = []
   t.mock.method(logOutput, 'write', (line: string) => void events.push(line))
-  const plan = terms({ selection: links, refresh: false }, wide)
+  const plan = terms({ selection: links, refresh: false, rows: 100 }, wide)
   const source = 'https://ref.example/'
   const link = {
     type: 'backlink',

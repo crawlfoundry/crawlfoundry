@@ -6,6 +6,7 @@ import { DocumentId, plainText, shortText } from '../documents.ts'
 import { Rule } from '../evidence.ts'
 import { Intent, Market, Phrase } from '../keyword-filters.ts'
 import { SerpType } from '../rank-features-schema.ts'
+export * from './content-score.ts'
 
 // Content of the own website for people and their agents: inventory, care list,
 // checks, internal links, decisions and briefings. The agent writes the text.

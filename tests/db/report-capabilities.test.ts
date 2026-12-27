@@ -161,7 +161,8 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
         gaps.length ? [{ fields: gaps, reason: 'not_shared' }] : [],
       )
       // Nobody confirmed the contract on this installation, so the gap says who can and where.
-      for (const { next } of missing) assert.match(next ?? '', /administrator.+admin area, Providers/)
+      for (const { next } of missing)
+        assert.match(next ?? '', /administrator.+settings, Operator, Providers/)
       return shut.sort()
     }
     assert.deepEqual(await withheld(), [])

@@ -13,7 +13,7 @@ export const origin = 'https://garten.example'
 const link = (path: string, words: string) => `<a href="${path}">${words}</a>`
 const page = (title: string, body: string, path?: string) =>
   `<html lang="de"><head><meta name="viewport" content="width=device-width">${path ? `<link rel="canonical" href="${origin}${path}">` : ''}<title>${title}</title><meta name="description" content="${title} im Überblick"></head><body><h1>${title}</h1><p>${body}</p></body></html>`
-export const pages: Record<string, string> = {
+export const pages: Readonly<Record<string, string>> = {
   '/': page(
     'Gartenbau Beispiel',
     [
@@ -35,18 +35,22 @@ export const pages: Record<string, string> = {
   ),
   '/balkon': page('Balkon mit Rosen gestalten', 'Ideen für kleine Flächen. ' + link('/', 'Start')),
 }
-export const fetchPages: FetchPage = ({ path }) => {
-  const html = pages[path]
-  return Promise.resolve({
-    ok: true,
-    path,
-    status: html ? 200 : 404,
-    redirects: 0,
-    html: html ?? page('Nicht gefunden', 'Leer'),
-  })
-}
+const reads =
+  (site: Readonly<Record<string, string>>): FetchPage =>
+  ({ path }) => {
+    const html = site[path]
+    return Promise.resolve({
+      ok: true,
+      path,
+      status: html ? 200 : 404,
+      redirects: 0,
+      html: html ?? page('Nicht gefunden', 'Leer'),
+    })
+  }
+export const fetchPages = reads(pages)
 
-export async function gardenAudit(t: TestSystem) {
+// A test with other pages hands over its own. Those above are the same for every test.
+export async function gardenAudit(t: TestSystem, site = pages) {
   const { a, owner } = t.fixture
   const worker = await t.worker()
   await authorizedHttps(t, t.admin, worker)
@@ -54,7 +58,7 @@ export async function gardenAudit(t: TestSystem) {
     mode: 'http',
     pageLimit: 25,
   })
-  await processAudit(worker, samples(undefined, fetchPages), operationId)
+  await processAudit(worker, samples(undefined, reads(site)), operationId)
   await worker.close()
   const { auditId } = await getOperation(t.app, owner, a, operationId)
   assert.ok(auditId)

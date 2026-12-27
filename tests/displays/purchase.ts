@@ -72,6 +72,16 @@ const sale = (kind: string, sold: Sold[]) => ({
   maximumCents: sold.reduce((sum, [, , , cents]) => sum + cents, 0),
 })
 
+const unread = (status: string, link: string | null = null) => ({
+  tool: 'knowledge_preview',
+  input: { language: 'de' },
+  answered: answer({
+    ...sale('knowledge.analysis', []),
+    ...{ previewId: null, state: 'nothing_to_buy', expiresAt: null, link },
+    analysis: { pages: 0, status, choices: [], unchangedFree: true },
+  }),
+})
+
 // "Watch my rankings every week for at most 40 cents a month."
 const wish = { kind: 'rankings', limits: { perMonthCents: 40 } }
 const rhythm = {
@@ -430,6 +440,24 @@ export const cases = {
     input: { action: 'check', question: 'Wo kaufe ich Laufschuhe?', assistants: ['chatgpt'] },
     answered: answer(sale('ai_visibility.check', [['answers_openai', 1, '0.03', 3]])),
   },
+  auswertung: {
+    tool: 'knowledge_preview',
+    input: { language: 'de' },
+    answered: answer({
+      ...sale('knowledge.analysis', [['website_groups', 4, '0.02', 8]]),
+      analysis: {
+        ...{ pages: 38, status: 'ready', unchangedFree: true },
+        choices: [
+          { group: 'company', pages: 8, maximumCents: 2 },
+          { group: 'offer', pages: 30, maximumCents: 6 },
+        ],
+      },
+    }),
+  },
+  // Nothing was read and nothing can be bought, for a reason somebody can do something about.
+  auswertungOhnePruefung: unread('no_audit', 'https://garten.example/o/garten/w/shop/audit'),
+  auswertungOhneModell: unread('setup'),
+  auswertungLaeuft: unread('running'),
   belegTrend: {
     tool: 'purchases_confirm',
     answered: answer({ ...bought, kind: 'research.trends', chargedCents: 1 }),

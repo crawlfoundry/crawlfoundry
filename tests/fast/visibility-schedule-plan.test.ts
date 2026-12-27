@@ -24,7 +24,7 @@ const page = (count: number) =>
     canBuy: true,
     payer: 'wallet',
     availableCents: 500,
-    offers: lines,
+    offers: lines.map((line) => ({ ...line, webSearch: true })),
     questions: Array.from({ length: count }, (_, n) => ({
       prompt: crypto.randomUUID(),
       version: 1,
@@ -67,25 +67,17 @@ await test('the window asks for one amount per run and per month and explains wh
   assert.equal(price({ ...draft, frequency: 'monthly', monthDay: 28 }, data).rhythm.monthDay, 28)
 })
 
-await test('opened from one question, the window starts with it and keeps what runs already', () => {
+await test('the window starts with the assistants of the website and keeps what runs already', () => {
   const data = page(4)
-  const [first, second, third] = data.questions.map((q) => q.prompt)
-  assert.ok(first && second && third)
-  const alone = startDraft(data, first)
-  assert.equal(alone.all, false)
-  assert.deepEqual(alone.chosen, [first])
-  assert.equal(price(alone, data).questions, 1)
-
-  // Agreeing ends every single plan of the website. Their questions must not drop out unseen.
+  const [first, second] = data.questions.map((q) => q.prompt)
+  assert.ok(first && second)
+  // A new schedule asks every question, so no question of a single plan drops out unseen.
+  const fresh = startDraft(data, ['gemini', 'perplexity'])
+  assert.equal(fresh.all, true)
+  assert.deepEqual(fresh.providers, ['gemini'])
+  assert.equal(price(fresh, data).questions, 4)
   const single = { provider: 'openai', text: 'Frage', days: 7, remaining: 2, nextAt: 1 } as const
-  const before = {
-    ...data,
-    plans: [
-      { ...single, prompt: first },
-      { ...single, prompt: second },
-    ],
-  }
-  assert.deepEqual(startDraft(before, first).chosen, [first, second])
+  assert.equal(startDraft({ ...data, plans: [{ ...single, prompt: first }] }).all, true)
 
   const existing = (scope: object) => ({
     ...data,
@@ -126,10 +118,11 @@ await test('opened from one question, the window starts with it and keeps what r
     }),
   })
   const selected = existing({ prompts: 'selected', promptIds: [first, second] })
-  assert.deepEqual(startDraft(selected, third).chosen, [first, second, third])
-  assert.deepEqual(startDraft(selected, first).chosen, [first, second])
-  assert.deepEqual(startDraft(selected, third).providers, ['openai'])
-  assert.equal(startDraft(existing({ prompts: 'tracked' }), third).all, true)
+  assert.equal(startDraft(selected).all, false)
+  assert.deepEqual(startDraft(selected).chosen, [first, second])
+  // A saved schedule keeps its assistants, whatever the website is measured with by hand.
+  assert.deepEqual(startDraft(selected, ['gemini']).providers, ['openai'])
+  assert.equal(startDraft(existing({ prompts: 'tracked' })).all, true)
 
   // An assistant without a price today must not leave the schedule unseen. An app that does not take
   // the language leaves it, and the window says so.
@@ -139,17 +132,18 @@ await test('opened from one question, the window starts with it and keeps what r
     dropped: ['gemini_app'],
   })
   // It stays chosen, and nobody can agree before it was deselected.
-  const draft = startDraft({ ...wide, locked: ['gemini_app'] }, third)
+  const draft = startDraft({ ...wide, locked: ['gemini_app'] })
   assert.deepEqual(draft.providers, ['openai', 'perplexity'])
   assert.equal(price(draft, wide).problem?.label, 'vsNeedPrice')
   assert.equal(price({ ...draft, providers: ['openai'] }, wide).problem, null)
   assert.deepEqual(missingProviders(selected), { paused: [], dropped: [] })
 
-  // The apps cost extra, so a new schedule never starts with them. A saved one keeps its choice.
-  const app = { ...lines[0], provider: 'chatgpt_app' }
-  const { offers } = VisibilitySchedulePage.parse({ ...data, offers: [...lines, app] })
+  // The apps cost extra, so a new schedule starts with them only when the website is measured with
+  // them. A saved one keeps its choice.
+  const app = { ...data.offers[0], provider: 'chatgpt_app' }
+  const { offers } = VisibilitySchedulePage.parse({ ...data, offers: [...data.offers, app] })
   assert.deepEqual(startDraft({ ...data, offers }).providers, ['openai', 'gemini'])
-  assert.deepEqual(startDraft({ ...data, offers }, third).providers, ['openai', 'gemini'])
+  assert.deepEqual(startDraft({ ...data, offers }, ['chatgpt_app']).providers, ['chatgpt_app'])
   const saved = existing({ prompts: 'tracked', providers: ['openai', 'chatgpt_app'] })
   assert.deepEqual(startDraft({ ...saved, offers }).providers, ['openai', 'chatgpt_app'])
 })

@@ -9,6 +9,8 @@ Wähle die Auswahl, die aktuelle Seite oder alle Treffer. Seiten ohne Tabelle ex
 - PDF. Es öffnet sich das Druckfenster des Browsers, wähle dort das Speichern als PDF. Das Dokument trägt das Branding deiner Berichte oder den Namen der Organisation. Bei mehr als 500 Zeilen listet es die ersten 100, wenn du nicht mehr auswählst. Kennzahlen und Diagramme rechnen immer mit allen gewählten Zeilen.
 - Excel und Zwischenablage verwenden die Sprache der App. Text, den eine Tabellenkalkulation als Formel lesen könnte, bleibt Text.
 - CSV-Dateien behalten feste Spaltennamen, Codes und UTC-Zeiten.
+- Unter **Backlinks** → **Chancen** speicherst du die gezeigte Liste als CSV: fehlende Domains mit ihrem Filter, verlorene Domains oder eigene Seiten.
+- Exporte der Keyword-Datenbank lassen Spalten ohne einen einzigen Wert weg. Dazu kommt je Monat der letzten zwölf Monate eine Spalte mit den Suchen.
 
 Ein Dokument aus einer Auswahl, einer Seite oder einer gefilterten Tabelle nennt sich Ausschnitt. Kennt der Anbieter mehr Zeilen, als gekauft wurden, nennt das Dokument die Gesamtzahl. Den Stil wählen Inhaber und Admins unter **Einstellungen** → **Organisation** → **Exporte**: **Arbeitsliste**, **Präsentation** oder **Bericht**.
 

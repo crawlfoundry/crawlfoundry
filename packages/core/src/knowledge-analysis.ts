@@ -1,0 +1,326 @@
+import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import type { z } from 'zod'
+import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { PagePath, PublicHttpsOrigin } from '@crawlfoundry/contracts/fetch'
+import {
+  AnalysisInput,
+  AnalysisLookup,
+  AnalysisPreview,
+  AnalysisStatus,
+  PageChoice,
+  PageGroup,
+  type AnalysisRun,
+  CancelAnalysis,
+  StartAnalysis,
+} from '@crawlfoundry/contracts/website-knowledge'
+import {
+  company,
+  providerSettings,
+  purchaseCover,
+  settings,
+  websiteKnowledge as records,
+  type Database,
+  type Principal,
+  type Scope,
+  type Tx,
+} from '@crawlfoundry/database'
+import { digest, Fault } from './access.ts'
+import { maximumRequestUsd } from './agent-model-catalog.ts'
+import { modelRate } from './agent-model-catalog-service.ts'
+import { decimal, eurOfUsd, units } from './amount.ts'
+import { modelTexts, textPrice, type TextHub } from './model-texts.ts'
+import { moduleCommand, moduleQuery, purchaseCommand } from './modules.ts'
+import { estimateTokens } from './providers/agent-models.ts'
+import { purchaseSource, type PurchaseDeps } from './purchases/source.ts'
+
+// Bound even text with one token per byte.
+export const groupSize = { chars: 3 * 64000, tokens: 3600 }
+const size = (pages: number) => ({ ...groupSize, groups: Math.ceil(pages / 10) })
+type Input = z.output<typeof AnalysisInput>
+type Status = z.output<typeof AnalysisPreview>['status']
+type Terms = {
+  status: Status
+  pages: number
+  choices: PageChoice[]
+  running: string[]
+  price?: {
+    plan: records.Plan
+    unitPrice: string
+    supplierUsd: string | null
+    availableCents: number | null
+    expiresAt: number
+  }
+}
+
+// Imprint and privacy are written for lawyers. A cart, a search or a sign-in says nothing at all.
+const silent =
+  /\/(impressum|imprint|legal(-notice)?|datenschutz[\w-]*|privacy([-_]policy)?|agb|terms[\w-]*|widerruf[\w-]*|cookies?([-_][\w-]*)?|warenkorb|cart|basket|kasse|checkout|login|log-in|anmelden|registrieren|register|mein-konto|my-account|account|konto|suche|search|merkliste|wishlist)(\.\w+)?\/?$/i
+const telling = (paths: string[]) =>
+  [...new Set(paths)].filter((path) => PagePath.safeParse(path).success && !silent.test(path))
+const most = 100
+
+// What the folders of an address say in German and English, the first one that says anything.
+const folders: [PageGroup, RegExp][] = [
+  [
+    'company',
+    /(^|-)(ueber-uns|über-uns|wir-ueber-uns|about(-us)?|kontakt|contact(-us)?|team|unternehmen|company|firma|standorte?|locations?|filialen?|karriere|careers?|jobs|anfahrt|geschichte|philosophie)(-|\.|$)/,
+  ],
+  [
+    'offer',
+    /(^|-)(leistung(en)?|angebote?|produkte?|products?|services?|shop|store|preise?|pricing|prices|kategorien?|categor(y|ies)|collections?|loesungen|lösungen|solutions|features|kurse|courses|sortiment|tarife|plans)(-|\.|$)/,
+  ],
+  [
+    'guide',
+    /^(blog|ratgeber|magazin|magazine|news|aktuelles|guides?|wissen|faqs?|artikel|articles?|lexikon|glossar|glossary|tipps|tips|beitraege|beiträge|beitrag|posts?|presse|journal|hilfe|help|resources)(-|\.|$)/,
+  ],
+]
+const readable = (path: string) => {
+  try {
+    return decodeURIComponent(path)
+  } catch {
+    return path
+  }
+}
+export function pageGroup(path: string): PageGroup {
+  const parts = readable(path).toLowerCase().split('/').filter(Boolean)
+  // The folder of a language says nothing about the page.
+  if (/^[a-z]{2}(-[a-z]{2})?$/.test(parts[0] ?? '')) parts.shift()
+  if (!parts.length || /^index\.\w+$/.test(parts[0]!)) return 'company'
+  for (const part of parts) {
+    const found = folders.find(([, mark]) => mark.test(part))
+    if (found) return found[0]
+  }
+  return 'other'
+}
+// One way to say the same choice, so a price can be compared with the one agreed to.
+const chosen = (groups: Input['groups']) =>
+  groups && groups.length < PageGroup.options.length
+    ? PageGroup.options.filter((group) => groups.includes(group))
+    : undefined
+
+// rate comes from before the transaction: reading it takes a connection of its own.
+async function quote(
+  db: Database,
+  tx: Tx,
+  s: Scope,
+  { hub, rate }: { hub: TextHub | undefined; rate: string | null },
+  { language, groups: wanted }: Pick<Input, 'language' | 'groups'>,
+): Promise<Terms> {
+  const running = await records.status(tx, s)
+  if (running && ['queued', 'running', 'cancelling'].includes(running.state))
+    return { status: 'running', running: [running.id], pages: running.pages, choices: [] }
+  const inventory = await records.inventory(tx, s)
+  const all = telling(inventory?.paths ?? []).map((path) => ({ path, group: pageGroup(path) }))
+  const groups = chosen(wanted)
+  const paths = all
+    .filter(({ group }) => !groups || groups.includes(group))
+    .slice(0, most)
+    .map(({ path }) => path)
+  const pages = paths.length
+  const choices = (price: (pages: number) => number | null) =>
+    PageGroup.options.flatMap((group) => {
+      const count = Math.min(most, all.filter((page) => page.group === group).length)
+      return count ? [PageChoice.parse({ group, pages: count, maximumCents: price(count) })] : []
+    })
+  const stop = (status: Status): Terms => ({ status, pages, choices: choices(() => null), running: [] })
+  if (!inventory) return stop('no_audit')
+  if (!pages) return stop('no_pages')
+  const { audit, origin } = inventory
+  if (
+    !origin ||
+    !PublicHttpsOrigin.safeParse(origin).success ||
+    !(await company.pageReady(tx, s, 'company'))
+  )
+    return stop('unreachable')
+  if (!hub) return stop('setup')
+  const account = hub.profile().ai.openrouter
+  if (!rate || !account) return stop('setup')
+  const texts = modelTexts(db, { hub }, size(pages))
+  const offer = await texts.offer(tx, s, 'analysis', undefined, rate)
+  if (typeof offer === 'string') return stop(offer)
+  const {
+    picked: { price },
+    maximumCents,
+    supplierCents,
+  } = offer
+  const binding = digest(JSON.stringify(providerSettings.priceBinding(account)))
+  const payer = texts.channel === 'cloud' ? 'wallet' : 'supplier'
+  const unit = maximumRequestUsd(price, estimateTokens(groupSize.chars), groupSize.tokens)
+  const supplierUsd = payer === 'supplier' ? decimal(units(unit) * BigInt(size(pages).groups)) : null
+  const unitPrice = payer === 'supplier' ? unit : decimal((units(eurOfUsd(unit, rate)) * 3n) / 2n)
+  const availableCents =
+    payer === 'wallet' ? (await purchaseCover(tx, s, maximumCents)).availableCents : null
+  const plan = records.Plan.parse({
+    audit,
+    origin,
+    paths,
+    price,
+    rate,
+    maximumCents,
+    supplierCents,
+    payer,
+    binding,
+    language,
+    ...(groups && { groups }),
+  })
+  return {
+    ...stop(offer.balance === 'short' ? 'balance' : 'ready'),
+    choices: choices((count) => textPrice(texts.channel, price, rate, size(count)).maximumCents),
+    price: { plan, unitPrice, supplierUsd, availableCents, expiresAt: Date.now() + 295000 },
+  }
+}
+
+const priced = async <T extends TextHub | undefined>(hub: T) => ({
+  hub,
+  rate: hub ? await modelRate(hub) : null,
+})
+async function admit(
+  db: Database,
+  tx: Tx,
+  s: Scope,
+  { hub, rate }: { hub: TextHub; rate: string | null },
+  id: string,
+  plan: records.Plan,
+) {
+  const fresh = await quote(db, tx, s, { hub, rate }, plan)
+  if (fresh.status === 'limit' || fresh.status === 'balance') throw new Fault('limit_reached')
+  if (fresh.status !== 'ready' || !isDeepStrictEqual(fresh.price?.plan, plan))
+    throw new Fault('conflict')
+  const texts = modelTexts(db, { hub }, size(plan.paths.length))
+  const claim = await texts.reserve(tx, s, {
+    ref: id,
+    automatic: false,
+    source: 'analysis',
+    agreedCents: plan.maximumCents,
+    rate: plan.rate,
+  })
+  if (
+    claim.status !== 'ok' ||
+    !isDeepStrictEqual(claim.picked.price, plan.price) ||
+    !(await records.queue(tx, s, id, plan))
+  )
+    throw new Fault('conflict')
+}
+
+// Program consent, mandates and repeated confirmations belong to purchaseService.
+export const analysisSource = ({ knowledgeHub: hub }: PurchaseDeps) =>
+  purchaseSource({
+    kind: 'knowledge.analysis',
+    input: AnalysisInput,
+    order: records.Plan,
+    offer: async ({ db, actor, site }, input) => {
+      const desk = await priced(hub)
+      return purchaseCommand('knowledge', db, actor, site, async (tx, s) => {
+        const { status, pages, choices, price, running } = await quote(db, tx, s, desk, input)
+        const plan = price?.plan
+        return {
+          payer:
+            plan?.payer ?? (db.serviceMode === 'cloud' ? ('wallet' as const) : ('supplier' as const)),
+          certain: true as const,
+          items: price
+            ? [
+                {
+                  item: 'website_groups',
+                  quantity: size(pages).groups,
+                  unitPrice: price.unitPrice,
+                  fee: null,
+                  cents: price.plan.maximumCents,
+                },
+              ]
+            : [],
+          analysis: { pages, status, choices, unchangedFree: true as const },
+          running,
+          reused: { count: 0, times: [] },
+          maximumCents: plan?.maximumCents ?? 0,
+          supplierUsd: price?.supplierUsd ?? null,
+          availableCents: price?.availableCents ?? null,
+          blocked:
+            status === 'balance' ? ('balance' as const) : status === 'limit' ? ('limit' as const) : null,
+          expiresAt: price?.expiresAt ?? Date.now() + 295000,
+          quotes: [],
+          needs: [],
+          order: plan ?? null,
+        }
+      })
+    },
+    accept: async ({ db, actor, site }, plan, id) => {
+      if (!hub) throw new Fault('unavailable')
+      const desk = await priced(hub)
+      return purchaseCommand('knowledge', db, actor, site, (tx, s) => admit(db, tx, s, desk, id, plan))
+    },
+  })
+
+const state = async (tx: Tx, s: Scope, run: AnalysisRun | null) =>
+  AnalysisStatus.parse({ run, completed: await records.status(tx, s, undefined, true) })
+export function analysisStatus(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  input: z.input<typeof AnalysisLookup>,
+) {
+  const { id } = AnalysisLookup.parse(input)
+  return moduleQuery('knowledge', db, actor, site, AnalysisStatus, async (tx, s) => {
+    const run = await records.status(tx, s, id)
+    if (id && !run) throw new Fault('not_found')
+    return state(tx, s, run)
+  })
+}
+export function analysisService(db: Database, hub: TextHub) {
+  const session = (actor: Principal) => {
+    if (actor.kind !== 'session') throw new Fault('forbidden')
+  }
+  return {
+    async preview(actor: Principal, site: WorkspaceId, input: z.input<typeof AnalysisInput>) {
+      session(actor)
+      const choice = AnalysisInput.parse(input)
+      const desk = await priced(hub)
+      return purchaseCommand('knowledge', db, actor, site, async (tx, s) => {
+        if (!(await settings.preferences(tx, s)).canBuy) throw new Fault('forbidden')
+        const { status, price, pages, choices } = await quote(db, tx, s, desk, choice)
+        if (!price) return AnalysisPreview.parse({ status, choices, offer: null })
+        const { plan, expiresAt, availableCents, unitPrice, supplierUsd } = price
+        const previewId = randomUUID()
+        if (!(await records.preview(tx, s, previewId, plan, expiresAt))) throw new Fault('conflict')
+        return AnalysisPreview.parse({
+          status,
+          choices,
+          offer: {
+            previewId,
+            expiresAt,
+            availableCents,
+            supplierUsd,
+            payer: plan.payer,
+            currency: 'EUR',
+            pages,
+            groups: size(pages).groups,
+            unitPrice,
+            feeCents: 0,
+            maximumCents: plan.maximumCents,
+            unchangedFree: true,
+          },
+        })
+      })
+    },
+    async start(actor: Principal, site: WorkspaceId, input: z.input<typeof StartAnalysis>) {
+      session(actor)
+      const { previewId: id, maximumCents } = StartAnalysis.parse(input)
+      const desk = await priced(hub)
+      return purchaseCommand('knowledge', db, actor, site, async (tx, s) => {
+        const plan = await records.preview(tx, s, id)
+        if (!plan || plan.maximumCents !== maximumCents) throw new Fault('conflict')
+        const known = await records.status(tx, s, id)
+        if (!known) await admit(db, tx, s, desk, id, plan)
+        return state(tx, s, known ?? (await records.status(tx, s, id)))
+      })
+    },
+    cancel(actor: Principal, site: WorkspaceId, input: z.input<typeof CancelAnalysis>) {
+      session(actor)
+      const { id } = CancelAnalysis.parse(input)
+      return moduleCommand('knowledge', db, actor, site, async (tx, s) => {
+        if (!(await records.cancel(tx, s, id))) throw new Fault('not_found')
+        return state(tx, s, await records.status(tx, s, id))
+      })
+    },
+  }
+}

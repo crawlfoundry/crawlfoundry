@@ -6,6 +6,7 @@ import { MutationResult } from '@crawlfoundry/contracts/keywords'
 import { featureClient, ok } from '../features.ts'
 import { confirmation, exampleRates } from '../keyword-orders.ts'
 import { product } from './product.ts'
+import { windowEverywhere } from './checks.ts'
 
 await test('the quote excludes running lookups, confirms only the remainder and rejects charges for pending rows', async () => {
   await using p = await product({ keywordRates: exampleRates({ channel: 'selfhost' }) })
@@ -57,21 +58,31 @@ await test('the quote excludes running lookups, confirms only the remainder and 
   await page.goto(site.origin + '/#/datenbank?site=' + workspace)
   await page.getByRole('checkbox', { name: 'Seite auswählen' }).check()
   await click('Daten abrufen')
-  const preview = page.waitForResponse(base + 'quotes')
-  await accept('Preis prüfen')
-  const quote = KeywordQuote.parse(await (await preview).json())
-  assert.equal(quote.items.find((item) => item.id === roses)?.pending, true)
-  assert.equal(quote.items.find((item) => item.id === tulips)?.unit, tulips)
-  assert.equal(quote.externalUsd, first.externalUsd)
-  assert.equal(quote.simulated, true)
+  const price = async () => {
+    const preview = page.waitForResponse(base + 'quotes')
+    await accept('Preis prüfen')
+    return KeywordQuote.parse(await (await preview).json())
+  }
+  const checked = await price()
+  assert.equal(checked.items.find((item) => item.id === roses)?.pending, true)
+  assert.equal(checked.items.find((item) => item.id === tulips)?.unit, tulips)
+  assert.equal(checked.externalUsd, first.externalUsd)
+  assert.equal(checked.simulated, true)
+  // Only the new lookup has a price. What runs already is named and costs nothing.
+  const fact = (text: string | RegExp) => dialog.locator('.rk-add-facts > div', { hasText: text })
+  await fact(/^Neue Abfragen · 1\s/).waitFor()
+  await fact(/^1 in Bearbeitung oder Klärungkostenlos$/).waitFor()
+  await fact(/^Höchstens beim Anbieter0,02 USD$/).waitFor()
+  assert.doesNotMatch(await dialog.innerText(), /Bereits vorhanden|Gleichwertig/)
+  assert.deepEqual(posts, [])
+  // Back in the choice each keyword says what the price covers.
   const status = (phrase: string) => dialog.getByRole('listitem').filter({ hasText: phrase })
+  await accept('Zurück')
   await status('Rosen').getByText('In Bearbeitung oder Klärung', { exact: true }).waitFor()
   await status('Tulpen').getByText('Neu abrufen', { exact: true }).waitFor()
-  await dialog.getByText(/1 neue Abfrage · 0 bereits aktuell · 1 in Bearbeitung/).waitFor()
-  await dialog.getByText(/0,02 USD/).waitFor()
-  await dialog.getByText(/Du bestätigst nur die neuen Abfragen/).waitFor()
-  assert.doesNotMatch(await dialog.innerText(), /Aktuell · kostenlos|Gleichwertige Abfragen/)
-  assert.deepEqual(posts, [])
+  await windowEverywhere(page, 'abruf-zustaende')
+  const quote = await price()
+  await fact(/^Neue Abfragen · 1\s/).waitFor()
   await screens('kw-orders-pending')
   const receipt = page.waitForResponse(
     (r) => r.url() === base + 'orders' && r.request().method() === 'POST',

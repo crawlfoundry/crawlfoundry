@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { canAdminister } from '@crawlfoundry/contracts/organization'
-import { Button } from '@crawlfoundry/ui'
-import type { Website } from './customers-data.ts'
+import { Button, Notice } from '@crawlfoundry/ui'
+import { assignmentPaused, type Website } from './customers-data.ts'
 import { orgApi } from './organization-api.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { assignmentPreview } from './team-access.ts'
@@ -16,7 +16,55 @@ const groups = [
   ['recipients', 'cuNewReport'],
 ] as const
 
-export function PendingAssignmentJobs({
+// What another client changes for a website: who may open it afterwards and what ends.
+export function AssignmentReview({
+  page,
+  selected,
+  next,
+  note,
+}: {
+  page: OrganizationPage
+  selected: Website
+  next: string | null
+  note?: string | undefined
+}) {
+  const { t, view } = page
+  const paused = assignmentPaused(selected.site)
+  return (
+    <>
+      <Notice
+        tone="amber"
+        icon="warning"
+        title={t('cuWarning')}
+        description={
+          <div className="stack compact">
+            <span>{t('cuSameOrg', { name: view.organization.name })}</span>
+            <span>{t('cuRevokeAccess')}</span>
+            {selected.site.receivedAudits && <strong>{t('cuReceived')}</strong>}
+            <details>
+              <summary>{t('cuConsequences')}</summary>
+              <p>{t('cuBindings')}</p>
+              <p>{t('cuDocuments')}</p>
+            </details>
+            {note && <span>{note}</span>}
+          </div>
+        }
+      />
+      {paused ? (
+        <PendingAssignmentJobs page={page} site={selected.site} />
+      ) : (
+        <AssignmentPreview
+          key={selected.site.workspaceId + (next ?? '')}
+          page={page}
+          selected={selected}
+          next={next}
+        />
+      )}
+    </>
+  )
+}
+
+function PendingAssignmentJobs({
   page: { t, go },
   site,
 }: {
@@ -26,7 +74,7 @@ export function PendingAssignmentJobs({
   if (!site.canStart)
     return (
       <p className="sub" role="status">
-        {t('stReadOnly')}
+        {t('arcReadOnly')}
       </p>
     )
   return (
@@ -48,7 +96,7 @@ export function PendingAssignmentJobs({
   )
 }
 
-export function AssignmentPreview({
+function AssignmentPreview({
   page,
   selected,
   next,

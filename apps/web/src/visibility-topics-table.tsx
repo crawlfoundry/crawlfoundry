@@ -1,44 +1,34 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  BarValue,
   Button,
   Check,
   DataTable,
   Field,
   Icon,
   Panel,
+  SourcedValue,
   Trend,
   type Column,
 } from '@crawlfoundry/ui'
 import { Topic } from '@crawlfoundry/contracts/visibility'
-import type { TopicFigure, TopicFigures } from '@crawlfoundry/contracts/visibility-export'
+import type { MeasuredTopic, MeasuredTopics } from '@crawlfoundry/contracts/visibility-measured'
 import { usePage, type Search } from './context.ts'
 import { Pages } from './documents.tsx'
 import type { Locale } from './messages.ts'
+import { brandOf, type Names } from './visibility-figures.ts'
+import { share, ShareBar, toneOf } from './visibility-parts.tsx'
 import { Delta } from './overview-ai-parts.tsx'
 import { sameTopic, type Chosen, type TopicMarks } from './visibility-topics-query.ts'
 
 type Sort = NonNullable<Search['kiSort']>
 const perPage = 25
-const percent = (value: number, locale: Locale) =>
-  (value / 100).toLocaleString(locale, { style: 'percent' })
-const part = (value: number, of: number) => (of ? Math.round((100 * value) / of) : null)
-
-const sortValue = (row: TopicFigure, by: Sort) =>
-  by === 'topic'
-    ? row.topic
-    : by === 'important'
-      ? Number(row.important)
-      : by === 'searches'
-        ? row.demand.searches
-        : by === 'mentioned' || by === 'cited'
-          ? part(row[by], row.answers)
-          : by === 'weight'
-            ? // Several small topics round to the same percent.
-              row.weight && row.answers
-            : row[by]
+const sortValue = (row: MeasuredTopic, by: Sort) => {
+  if (by === 'important') return Number(row.important)
+  if (by === 'searches') return row.demand.searches
+  return by === 'share' ? row.mentionedPercent : row[by]
+}
 // Questions without a topic stay last, and so does a value nobody knows, in either direction.
-function sorted(rows: readonly TopicFigure[], by: Sort, descending: boolean, locale: Locale) {
+function sorted(rows: readonly MeasuredTopic[], by: Sort, descending: boolean, locale: Locale) {
   return [...rows].sort((a, b) => {
     if (a.topic === null || b.topic === null) return a.topic === null ? 1 : -1
     const [x, y] = [sortValue(a, by), sortValue(b, by)]
@@ -70,10 +60,13 @@ export function TopicTable({
   problem,
   marks,
   assign,
+  names,
 }: {
-  data: TopicFigures
+  data: MeasuredTopics
+  // What the brands are called.
+  names: Names
   chosen: Chosen
-  show: (topic: Chosen) => void
+  show: (topic: string | null) => void
   picked: ReadonlySet<string>
   pick: (topics: ReadonlySet<string>) => void
   naming: string | undefined
@@ -87,7 +80,7 @@ export function TopicTable({
 }) {
   const { t, locale, path, search, go, site } = usePage()
   const [text, find] = useState('')
-  const by = search.kiSort ?? 'weight'
+  const by = search.kiSort ?? 'questions'
   const descending = search.direction !== 'asc'
   const words = text.trim().toLocaleLowerCase(locale)
   const many = data.topics.length > perPage
@@ -115,13 +108,9 @@ export function TopicTable({
       : Math.floor(at / perPage) + 1
   const rows = found.slice((page - 1) * perPage, page * perPage)
   const turn = (next: number) => go(path, { ...search, page: next > 1 ? next : undefined }, true)
-  const answers = data.topics.reduce((sum, row) => sum + row.answers, 0)
-  const heaviest = Math.max(1, ...data.topics.map((row) => row.weight ?? 0))
   const n = (value: number) => value.toLocaleString(locale)
-  const weightOf = (row: TopicFigure) =>
-    row.weight === null ? '–' : !row.weight && row.answers ? t('ktUnder') : percent(row.weight, locale)
-  const names = rows.flatMap(({ topic }) => (topic === null ? [] : [topic]))
-  const every = !!names.length && names.every((topic) => picked.has(topic))
+  const visible = rows.flatMap(({ topic }) => (topic === null ? [] : [topic]))
+  const every = !!visible.length && visible.every((topic) => picked.has(topic))
   const toggle = (topics: string[], on: boolean) => {
     const next = new Set(picked)
     for (const topic of topics)
@@ -129,7 +118,6 @@ export function TopicTable({
       else next.delete(topic)
     pick(next)
   }
-  const choose = (topic: string | null) => show(sameTopic(topic, chosen) ? undefined : topic)
 
   const star = (topic: string | null) => {
     if (topic === null) return null
@@ -155,7 +143,7 @@ export function TopicTable({
       )
     )
   }
-  const select: Column<TopicFigure> = {
+  const select: Column<MeasuredTopic> = {
     id: 'pick',
     title: t('ktSelectAll'),
     mobile: true,
@@ -164,8 +152,8 @@ export function TopicTable({
         label={t('ktSelectAll')}
         hiddenLabel
         checked={every}
-        disabled={!names.length}
-        change={(on) => toggle(names, on)}
+        disabled={!visible.length}
+        change={(on) => toggle(visible, on)}
       />
     ),
     display: ({ topic }) =>
@@ -181,15 +169,15 @@ export function TopicTable({
   const column = (
     id: Sort,
     title: string,
-    display: (row: TopicFigure) => ReactNode,
+    display: (row: MeasuredTopic) => ReactNode,
     extra: { mobile?: boolean; numeric?: boolean } = { numeric: true },
-  ): Column<TopicFigure> => ({
+  ): Column<MeasuredTopic> => ({
     ...extra,
     ...{ id, title, display },
     sort: (row) => sortValue(row, id) ?? '',
     sortLabel: t('ktSortBy', { column: title }),
   })
-  const columns: Column<TopicFigure>[] = [
+  const columns: Column<MeasuredTopic>[] = [
     ...(site.canStart ? [select] : []),
     {
       ...column('important', t('ktMarkColumn'), ({ topic }) => star(topic), {}),
@@ -215,7 +203,7 @@ export function TopicTable({
               className={row.topic === null ? 'kt-name kt-without' : 'kt-name'}
               aria-pressed={sameTopic(row.topic, chosen)}
               title={row.topic ?? undefined}
-              onClick={() => choose(row.topic)}
+              onClick={() => show(row.topic)}
             >
               <bdi>{row.topic ?? t('ktWithout')}</bdi>
             </Button>
@@ -229,22 +217,68 @@ export function TopicTable({
                 onClick={() => rename(row.topic ?? undefined)}
               />
             )}
-            <span className="sub kt-note">{t('ktRowNote', { weight: weightOf(row) })}</span>
             {star(row.topic)}
           </div>
         ),
       { mobile: true },
     ),
-    column('weight', t('ktWeight'), (row) => (
-      <span className={row.stakes.includes('answers') ? 'kt-weight kt-high' : 'kt-weight'}>
-        <BarValue
-          value={row.weight ?? 0}
-          max={heaviest}
-          label={weightOf(row)}
-          title={t('ktWeightTitle', { answers: n(row.answers), total: n(answers) })}
+    column(
+      'share',
+      t('kvNamed'),
+      (row) => {
+        const tone = toneOf(row.mentionedPercent)
+        return (
+          <span className="kt-share">
+            <SourcedValue
+              tip={{
+                title: row.topic ?? t('ktWithout'),
+                rows: [
+                  { name: t('kvNamed'), value: t('kvOf', { part: row.mentioned, whole: row.answers }) },
+                  { name: t('kvCited'), value: t('kvOf', { part: row.cited, whole: row.answers }) },
+                ],
+              }}
+            >
+              <ShareBar percent={row.mentionedPercent} look={tone ? 'kv-' + tone : ''} />
+              <strong className={tone && 'kv-' + tone}>{share(row.mentionedPercent, locale)}</strong>
+            </SourcedValue>
+            {!!row.stakes.length && <Worth stakes={row.stakes} />}
+          </span>
+        )
+      },
+      { mobile: true },
+    ),
+    column('change', t('kvChangeColumn'), (row) =>
+      row.change === null ? (
+        <span className="sub">–</span>
+      ) : (
+        <Delta value={row.change} title={t('kvPoints')} />
+      ),
+    ),
+    {
+      id: 'course',
+      title: t('kvCourse'),
+      numeric: true,
+      display: (row) => (
+        <Trend
+          label={t('kvCourse') + ': ' + (row.topic ?? t('ktWithout'))}
+          values={row.points.flatMap(({ mentionedPercent }) => mentionedPercent ?? [])}
         />
-      </span>
-    )),
+      ),
+    },
+    {
+      id: 'leader',
+      title: t('kvLeader'),
+      display: ({ leader }) =>
+        leader ? (
+          <span className={'kt-leader ' + brandOf(names, leader.domain, leader.own).look}>
+            <i aria-hidden="true" />
+            <bdi title={leader.domain}>{brandOf(names, leader.domain, leader.own).name}</bdi>
+            <span className="sub">{share(leader.mentionedPercent, locale)}</span>
+          </span>
+        ) : (
+          <span className="sub">–</span>
+        ),
+    },
     ...(data.demand === 'closed'
       ? []
       : [
@@ -272,43 +306,8 @@ export function TopicTable({
             ),
           ),
         ]),
-    column('questions', t('vtQuestions'), (row) => n(row.questions)),
-    column('answers', t('vtVolume'), (row) => n(row.answers)),
-    ...(['mentioned', 'cited'] as const).map((id) =>
-      column(id, t(id === 'mentioned' ? 'vtBrand' : 'vtDomain'), (row) => {
-        const value = part(row[id], row.answers)
-        return value === null ? '–' : percent(value, locale)
-      }),
-    ),
-    column(
-      'share',
-      t('ktVoice'),
-      (row) => (
-        <span className="kt-share">
-          {!!row.stakes.length && <Worth stakes={row.stakes} />}
-          <strong className={row.stakes.length ? 'kt-weak' : undefined}>
-            {row.share === null ? '–' : percent(row.share, locale)}
-          </strong>
-          <span className="kt-move">
-            <Delta value={row.change} unit={t('ovaPointsShort')} title={t('ktChange')} />
-          </span>
-        </span>
-      ),
-      { mobile: true, numeric: true },
-    ),
-    {
-      id: 'course',
-      title: t('ktCourse'),
-      numeric: true,
-      display: (row) => (
-        <Trend
-          label={t('ktCourse') + ' ' + (row.topic ?? t('ktWithout'))}
-          values={row.points.flatMap((point) => (point.share === null ? [] : [point.share]))}
-        />
-      ),
-    },
+    column('questions', t('kvTabQuestions'), (row) => n(row.questions)),
   ]
-  const lagging = data.topics.some((row) => row.stakes.length)
   return (
     <Panel
       className="kt-table"
@@ -326,20 +325,12 @@ export function TopicTable({
               }}
             />
           )}
-          {data.waiting ? (
-            <span className="sub kt-counting" role="status">
-              <Icon name="clock" />
-              {t('ktCounting', { count: data.waiting })}
-            </span>
-          ) : (
-            data.origin && <span className="sub">{t(`ktAnswers_${data.origin}`)}</span>
-          )}
           <Button
             icon="star"
             className="kt-only"
             aria-pressed={only}
             disabled={!only && !data.names.some(({ topic }) => marks.of(topic))}
-            title={t('ktLegendMark')}
+            title={t('ktMarkNote')}
             onClick={() =>
               go(path, { ...search, kiMark: only ? undefined : 'important', page: undefined }, true)
             }
@@ -362,7 +353,7 @@ export function TopicTable({
         identify={(row) => row.topic ?? '\u0000'}
         marked={(row) => sameTopic(row.topic, chosen)}
         pick={(row) => {
-          if (row.topic === null || row.topic !== naming) choose(row.topic)
+          if (row.topic === null || row.topic !== naming) show(row.topic)
         }}
         empty={<p className="sub kt-none">{t(only && !sought ? 'ktMarkNone' : 'ktFindNone')}</p>}
         serverSort={{
@@ -382,39 +373,11 @@ export function TopicTable({
         }}
       />
       <Pages page={page} total={found.length} limit={perPage} change={turn} />
-      <dl className="kt-legend">
-        <div>
-          <dt>{t('ktWeight')}</dt>
-          <dd>{t('ktLegendWeight', { answers: n(answers) })}</dd>
-        </div>
-        {data.demand !== 'closed' && (
-          <div>
-            <dt>{t('ktSearches')}</dt>
-            <dd>{t('ktLegendSearches')}</dd>
-          </div>
-        )}
-        <div>
-          <dt className="kt-star">
-            <Icon name="star" />
-            {t('ktImportant')}
-          </dt>
-          <dd>{t('ktLegendMark')}</dd>
-        </div>
-        {data.share !== null && (
-          <div>
-            <dt className={lagging ? 'kt-weak' : undefined}>
-              <Icon name="target" />
-              {t('ktLegendWorth')}
-            </dt>
-            <dd>{t('ktLegendWorthNote', { share: percent(data.share, locale) })}</dd>
-          </div>
-        )}
-      </dl>
     </Panel>
   )
 }
 
-function Worth({ stakes }: { stakes: TopicFigure['stakes'] }) {
+function Worth({ stakes }: { stakes: MeasuredTopic['stakes'] }) {
   const { t } = usePage()
   const text = t(`ktWorth_${stakes.length > 1 ? 'both' : (stakes[0] ?? 'answers')}`)
   return (
@@ -435,7 +398,7 @@ function Rename({
   close,
 }: {
   topic: string
-  names: TopicFigures['names']
+  names: MeasuredTopics['names']
   questionsOf: (topics: readonly string[]) => number
   pending: boolean
   save: (from: string, to: string) => void

@@ -168,7 +168,8 @@ export function LinksSlot({
 // ---------------------------------------------------------------- situation
 
 export type SecondTile = {
-  value?: string
+  value: string
+  amount: number
   // The value of the second supplier stands on top.
   foreign?: boolean
   tip: ReturnType<ReturnType<typeof useCompared>['tip']>
@@ -185,7 +186,6 @@ export function useLinkTiles(view: BacklinkView, second: SecondLinks | undefined
     other: number | null | undefined,
     scale = false,
   ): SecondTile | undefined => {
-    if (!second) return undefined
     const own =
       first == null
         ? undefined
@@ -193,28 +193,25 @@ export function useLinkTiles(view: BacklinkView, second: SecondLinks | undefined
             'dataforseo',
             first,
             number(first, locale),
-            Date.parse(view.modules.linkTotals ?? '') || second.at.dataforseo,
+            Date.parse(view.modules.linkTotals ?? '') || (second?.at.dataforseo ?? Number.NaN),
           )
     const far =
       other == null || !summary
         ? undefined
         : sourced('seranking', other, number(other, locale), summary.observedAt)
-    const used = far && (!own || second.main === 'seranking') ? far : own
+    const used = far && (!own || second?.main === 'seranking') ? far : own
     if (!used) return undefined
     const against = used === far ? own : far
     return {
       ...{ value: used.text, foreign: used === far },
+      amount: (used === far ? other : first) ?? 0,
       ...(against ? compared(title, used, against, scale) : { tip: tip(title, [used]) }),
     }
   }
   return {
     domains: tile(t('b2Domains'), view.totals?.domains, summary?.refdomains),
     links: tile(t('b2Backlinks'), view.totals?.links, summary?.backlinks),
-    // The strength worked out here is no value of a supplier. It keeps the tile until there are two.
-    authority:
-      view.score && !second?.both
-        ? undefined
-        : tile(t('b2Authority'), view.totals?.authority, summary?.domain_inlink_rank, true),
+    authority: tile(t('b2Authority'), view.totals?.authority, summary?.domain_inlink_rank, true),
   }
 }
 
@@ -354,7 +351,7 @@ export function useRowSource(
         rows.set(linkKey(row.from, row.to), { authority: row.inlink_rank })
     return rows
   }, [data, table])
-  if (!second || !day || table === 'pages') return (_row, _field, _own, value) => value
+  if (!day || table === 'pages') return (_row, _field, _own, value) => value
   const observed = data?.[table]?.observedAt ?? 0
   return (row, field, own, value) => {
     if (own === null) return value
@@ -362,7 +359,7 @@ export function useRowSource(
       'from' in row ? linkKey(row.from, row.to) : 'domain' in row ? row.domain : (row.anchor ?? '')
     const title = t(field === 'links' ? 'b2Links' : 'b2Authority')
     const used = sourced('dataforseo', own, number(own, locale), Date.parse(day))
-    const far = second.both ? others.get(key)?.[field] : undefined
+    const far = second?.both ? others.get(key)?.[field] : undefined
     const first = <SourcedValue tip={tip(title, [used])}>{value}</SourcedValue>
     if (far == null) return first
     const beside = compared(

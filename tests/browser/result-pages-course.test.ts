@@ -44,7 +44,7 @@ await test('result pages: the course of a phrase with a line for each website', 
   await panel.locator('.ca-line').first().waitFor()
   const views = main.getByRole('navigation', { name: 'Ansichten der Phrase' })
   assert.equal(await views.getByRole('link', { name: 'Verlauf' }).getAttribute('aria-current'), 'page')
-  await views.getByRole('link', { name: 'Treffer' }).click()
+  await main.getByRole('link', { name: 'Zurück zu den Treffern' }).click()
   await main.locator('.srp-page').getByRole('link', { name: 'Verlauf', exact: true }).click()
   await panel.locator('.ca-line').first().waitFor()
 

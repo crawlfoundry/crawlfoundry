@@ -36,6 +36,7 @@ import {
   RecordedVitalsQuery,
   RecordedVitals,
 } from '@crawlfoundry/contracts/sources'
+import { LocalClicksLoaded } from '@crawlfoundry/contracts/documents'
 import { Fault, type WebsiteSources } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
@@ -223,6 +224,17 @@ export function sourceRoutes({ actor }: Services, sources: WebsiteSources) {
           ),
           200,
         ),
+    )
+    .post('/local-clicks', async (c) =>
+      respond(
+        c,
+        LocalClicksLoaded,
+        await sources.localClicks(
+          await actor(c.req.raw),
+          input(WorkspaceId, c.req.param('workspaceId')),
+        ),
+        200,
+      ),
     )
     .post(
       '/live',

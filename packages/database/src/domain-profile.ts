@@ -22,10 +22,13 @@ const names = (domain: string) =>
   sql`unnest(${list(marketNames(domain))}) WITH ORDINALITY AS target(name,place)`
 
 export async function exportDecision(tx: Tx, s: Scope, query: MarketExport) {
-  // The list is read under both names of its domain, so its export is too.
+  // A list is read under both names of its domain, so its export is too.
   const asked = query.kind === 'backlinks' ? { ...query, names: marketNames(query.domain) } : query
   const result = await tx.execute(
-    sql`SELECT data.market_export(${s.site},${JSON.stringify(asked)}::jsonb) AS allowed`,
+    query.kind === 'linkGaps'
+      ? sql`SELECT data.link_gap_export(${s.site},${list(marketNames(s.domain))},
+          ${JSON.stringify(query.rivals.map(marketNames))}::jsonb) AS allowed`
+      : sql`SELECT data.market_export(${s.site},${JSON.stringify(asked)}::jsonb) AS allowed`,
   )
   return { allowed: result.rows[0]?.allowed === true }
 }

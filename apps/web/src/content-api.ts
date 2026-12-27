@@ -1,0 +1,140 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { hc } from 'hono/client'
+import type { Site, UrlId } from '@crawlfoundry/contracts/access'
+import {
+  BriefFactSaved,
+  ContentBrief,
+  ContentBriefs,
+  ContentDecided,
+  LinksQuery,
+  LinkSuggestions,
+  Opportunities,
+  OpportunityInput,
+  PageClicks,
+  PageScore,
+  type BriefFact,
+  type BriefId,
+  type BriefRequest,
+  type ContentDecision,
+  type PageClicksInput,
+  type StepTask,
+} from '@crawlfoundry/contracts/agent/content'
+import { WritingPlan } from '@crawlfoundry/contracts/agent/content-api'
+import { TaskCreated } from '@crawlfoundry/contracts/task-work'
+import { TrashEntry } from '@crawlfoundry/contracts/trash'
+import type { ContentApi } from '@crawlfoundry/server/content'
+import { z } from 'zod'
+import { read, RequestError } from './api.ts'
+import { usePage } from './context.ts'
+import { useSiteQuery } from './feature-state.tsx'
+
+const Deleted = z.strictObject({ items: z.array(TrashEntry) })
+
+// Scores, opportunities and briefs of the website (docs/public/mcp-content.md).
+export function contentApi(session: string, { workspaceId, accessRevision }: Site) {
+  const headers = { 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
+  const route = hc<ContentApi>('/', { headers }).api.v1.workspaces[':workspaceId'].content
+  const param = { workspaceId }
+  const own = (briefId: BriefId) => ({ param: { ...param, briefId } })
+  return {
+    opportunities: (json: OpportunityInput, signal: AbortSignal) =>
+      read(
+        route.opportunities.$post({ param, json: OpportunityInput.parse(json) }, { init: { signal } }),
+        Opportunities,
+      ),
+    score: (pageId: UrlId, signal: AbortSignal) =>
+      read(
+        route.scores[':pageId'].$get({ param: { ...param, pageId } }, { init: { signal } }),
+        PageScore,
+      ),
+    clicks: (json: PageClicksInput, signal: AbortSignal) =>
+      read(route.clicks.$post({ param, json }, { init: { signal } }), PageClicks),
+    links: (json: LinksQuery, signal: AbortSignal) =>
+      read(
+        route.links.$post({ param, json: LinksQuery.parse(json) }, { init: { signal } }),
+        LinkSuggestions,
+      ),
+    decide: (json: ContentDecision) => read(route.decisions.$post({ param, json }), ContentDecided),
+    stepTask: (json: StepTask) => read(route['step-tasks'].$post({ param, json }), TaskCreated),
+    plan: (json: BriefRequest, signal: AbortSignal) =>
+      read(route.plan.$post({ param, json }, { init: { signal } }), WritingPlan),
+    briefs: (signal: AbortSignal) =>
+      read(
+        route.briefs.list.$post({ param, json: { limit: 100, offset: 0 } }, { init: { signal } }),
+        ContentBriefs,
+      ),
+    brief: (briefId: BriefId, signal: AbortSignal) =>
+      read(route.briefs[':briefId'].$get(own(briefId), { init: { signal } }), ContentBrief),
+    saveBrief: (json: BriefRequest) => read(route.briefs.$post({ param, json }), ContentBrief),
+    removeBrief: (briefId: BriefId) => read(route.briefs[':briefId'].$delete(own(briefId)), Deleted),
+    fact: (json: BriefFact) => read(route.facts.$post({ param, json }), BriefFactSaved),
+    briefTask: (briefId: BriefId) => read(route.tasks.$post({ param, json: { briefId } }), TaskCreated),
+  }
+}
+export function useContentApi() {
+  const { data, site } = usePage()
+  const { session } = data.identity
+  return useMemo(() => contentApi(session, site), [session, site.workspaceId, site.accessRevision])
+}
+// Every query of this area starts with this word, so a change reads all of them again.
+export const contentKey = 'content'
+export function useContentChanged() {
+  const queries = useQueryClient()
+  return () => {
+    queries
+      .invalidateQueries({ predicate: ({ queryKey }) => queryKey.includes(contentKey) })
+      .catch(() => undefined)
+  }
+}
+
+export function useOpportunities(input: OpportunityInput, enabled = true) {
+  const api = useContentApi()
+  // Sorting and paging keep the rows on screen until the next ones are there.
+  const key = { part: input.pageId ?? 'list', ...input }
+  return useSiteQuery([contentKey, 'list', key], (signal) => api.opportunities(input, signal), enabled)
+}
+export function usePageScore(pageId: UrlId) {
+  const api = useContentApi()
+  return useSiteQuery([contentKey, 'score', pageId], (signal) => api.score(pageId, signal))
+}
+
+// The course of one page. A missing or old period is read from Google once, free of charge and
+// without a click, by whoever may do that.
+export function usePageClicks(pageId: UrlId, period: '3m' | '6m' | '12m') {
+  const api = useContentApi()
+  const { site } = usePage()
+  const query = useSiteQuery([contentKey, 'clicks', { part: pageId, period }], (signal) =>
+    api.clicks({ pageId, period }, signal),
+  )
+  const asked = useRef(new Set<string>())
+  const changed = useContentChanged()
+  const key = pageId + ' ' + period
+  const found = query.isPlaceholderData ? undefined : query.data
+  const load = useMutation({
+    mutationFn: () => api.clicks({ pageId, period, load: true }, AbortSignal.timeout(60_000)),
+    onSettled: changed,
+  })
+  const wanted =
+    !!found &&
+    site.canStart &&
+    !!site.indicators?.search?.history?.canRefresh &&
+    (found.stale || found.missing === 'not_measured')
+  useEffect(() => {
+    if (!wanted || asked.current.has(key)) return
+    asked.current.add(key)
+    load.mutate()
+  }, [wanted, key])
+  return { query, reading: load.isPending || (wanted && !asked.current.has(key)) }
+}
+
+// A search that waits until somebody stops typing.
+export function useSettled<T>(value: T, delay = 300) {
+  const [settled, settle] = useState(value)
+  useEffect(() => {
+    const timer = setTimeout(() => settle(value), delay)
+    return () => clearTimeout(timer)
+  }, [value, delay])
+  return settled
+}
+export const gone = (error: unknown) => error instanceof RequestError && error.code === 'not_found'

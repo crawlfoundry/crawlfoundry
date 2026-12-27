@@ -43,9 +43,19 @@ export const usualBudget: BudgetTerms = BudgetTerms.parse({
   days: budgetDays.usual,
 })
 // Every confirmation starts a new budget and ends the one before. To raise or to extend
-// a budget means to confirm it again. payer is what the owner saw.
+// a budget means to confirm it again. payer and sites are what the owner saw: a website that
+// joined the connection meanwhile is a conflict, never silently part of the budget.
 export const ConfirmBudget = z
-  .strictObject({ ...terms, payer: Payer, language: z.enum(['de', 'en']), confirmed: z.literal(true) })
+  .strictObject({
+    ...terms,
+    payer: Payer,
+    sites: z
+      .array(WorkspaceId)
+      .max(1000)
+      .refine((ids) => new Set(ids).size === ids.length),
+    language: z.enum(['de', 'en']),
+    confirmed: z.literal(true),
+  })
   .refine(ordered)
 export type ConfirmBudget = z.infer<typeof ConfirmBudget>
 // The sentence above the button. The server stores the same one with the confirmation.
@@ -60,6 +70,7 @@ const groupNames: Record<PurchaseGroup, Texts> = {
   ai_visibility: { de: 'KI-Sichtbarkeit', en: 'AI visibility' },
   audit: { de: 'Site Audits', en: 'site audits' },
   content: { de: 'Inhalte', en: 'content' },
+  knowledge: { de: 'Website auswerten', en: 'website analysis' },
   automation: { de: 'Zeitpläne', en: 'schedules' },
 }
 const payerNames: Record<Payer, (name: string) => Texts> = {

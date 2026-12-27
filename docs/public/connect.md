@@ -2,11 +2,11 @@
 
 A self-hosted installation can buy SEO data and answers of AI models from your balance at Crawl Foundry. You then need no account with a data provider. Once connected, it keeps working without an expiry date. Connect is optional, and [your own provider account](providers.md) still works.
 
-Until Crawl Foundry has opened the service, the admin area shows no **Connect** entry.
+Until Crawl Foundry has opened the service, **Settings** → **Operator** → **Providers** shows no **Connect** entry.
 
 ## Connect
 
-1. In your installation, open **Admin area** → **Connect** and choose **Connect to Crawl Foundry**.
+1. In your installation, open **Settings** → **Operator** → **Providers** → **Connect** and choose **Connect to Crawl Foundry**.
 2. The browser opens Crawl Foundry. Sign in, choose the organization that pays and set the most the installation may spend per month. Only an owner of that organization can confirm.
 3. You return to your installation. If you have not stored an account of your own for SEO data or AI answers, it uses your balance for them from now on.
 
@@ -35,7 +35,7 @@ The tightest limit always applies. An organization without a limit of its own ca
 
 ## Switch between the balance and your own key
 
-**Admin area** → **Providers** shows where SEO data comes from. Use **Change source** to switch at any time without installing again. Purchases under way finish with the source they started with. Then check your schedules for local rankings and confirm the new price.
+**Settings** → **Operator** → **Providers** shows where SEO data comes from. Use **Change source** to switch at any time without installing again. Purchases under way finish with the source they started with. Then check your schedules for local rankings and confirm the new price.
 
 AI answers have a line and a source of their own:
 
@@ -57,14 +57,14 @@ Crawl Foundry receives the address of your installation, the phrases, domains or
 
 ## When something does not work
 
-| Message                         | What it means and what helps                                                                                                                                              |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Crawl Foundry cannot be reached | Existing data stays visible. Open orders continue once the connection is back. Nothing is bought twice.                                                                   |
-| Waiting for you                 | The installation was restored from a backup. Confirm that the former one no longer runs.                                                                                  |
-| Active twice                    | Two copies of the same installation buy at the same time. Purchases are paused. Stop the copy that should not keep running and choose **Connect again** in the other one. |
-| Paused                          | An owner of the paying organization has paused purchases. They release them under **Connected installations**.                                                            |
-| A program gets `not_shared`     | Crawl Foundry has not allowed this use yet, or your installation has not asked since. Update the installation and open **Admin area** → **Connect** once.                 |
-| A purchase is **under review**  | The outcome is still open. The amount stays reserved for at most 24 hours and is then settled by the actual result. Do not order again until then.                        |
+| Message                         | What it means and what helps                                                                                                                                                           |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Crawl Foundry cannot be reached | Existing data stays visible. Open orders continue once the connection is back. Nothing is bought twice.                                                                                |
+| Waiting for you                 | The installation was restored from a backup. Confirm that the former one no longer runs.                                                                                               |
+| Active twice                    | Two copies of the same installation buy at the same time. Purchases are paused. Stop the copy that should not keep running and choose **Connect again** in the other one.              |
+| Paused                          | An owner of the paying organization has paused purchases. They release them under **Connected installations**.                                                                         |
+| A program gets `not_shared`     | Crawl Foundry has not allowed this use yet, or your installation has not asked since. Update the installation and open **Settings** → **Operator** → **Providers** → **Connect** once. |
+| A purchase is **under review**  | The outcome is still open. The amount stays reserved for at most 24 hours and is then settled by the actual result. Do not order again until then.                                     |
 
 ### Why nothing is bought
 
@@ -80,10 +80,10 @@ If Crawl Foundry cannot accept a purchase after you confirmed it, the order ends
 
 ## Leave the former Connect profile
 
-Installations that used the former pairing with a provider profile switch once with `node cf.mjs release-connect --home DIR`. Without `--confirm` the command changes nothing and names what is lost: there is no way back, metrics bought with the former profile are no longer shown and schedules need a new confirmation. Receipts stay. Then repeat it with `--confirm` and connect again in the admin area.
+Installations that used the former pairing with a provider profile switch once with `node cf.mjs release-connect --home DIR`. Without `--confirm` the command changes nothing and names what is lost: there is no way back, metrics bought with the former profile are no longer shown and schedules need a new confirmation. Receipts stay. Then repeat it with `--confirm` and connect again under **Settings** → **Operator** → **Providers**.
 
 ## Disconnect
 
-Either side can disconnect at any time, in the installation under **Admin area** → **Connect** and at Crawl Foundry under **Connected installations**. New purchases end at once, and those under way are still settled. Your balance stays at Crawl Foundry.
+Either side can disconnect at any time, in the installation under **Settings** → **Operator** → **Providers** → **Connect** and at Crawl Foundry under **Connected installations**. New purchases end at once, and those under way are still settled. Your balance stays at Crawl Foundry.
 
 If you later connect the same installation to the same organization again, the former connection continues with its receipts.

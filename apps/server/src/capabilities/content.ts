@@ -43,6 +43,7 @@ import {
   TasksOpened,
   TextLinksFound,
   TextLinksInput,
+  WritingPlan,
   type Basis,
   type Brief,
   type CareRow,
@@ -70,11 +71,13 @@ import {
   pageIds,
   prepareBrief,
   readBrief,
+  writingPlan,
   Fault,
 } from '@crawlfoundry/core'
 import { samePageTasks } from '@crawlfoundry/core/task-work'
 import type { z } from 'zod'
 import { rulesForChecks } from '../seo-knowledge.ts'
+import { clicks, fact, opportunities, score, steps, task } from './content-scores.ts'
 import { wrong } from './execute.ts'
 import { refused } from './overview.ts'
 import { asFile, fromTrash, toTrash } from './items.ts'
@@ -737,6 +740,35 @@ const briefTexts = [
   'brief.linkTargets',
   'brief.overlaps',
 ]
+const plan = capability({
+  id: 'content.plan',
+  right: 'read',
+  title: { de: 'Text planen', en: 'Plan a text' },
+  text: {
+    de: 'Zeigt das Ziel, den Aufbau, bestätigte Fakten, offene Fragen und Linkziele für ein Keyword.',
+    en: 'Shows the goal, outline, confirmed facts, open questions and link targets for a keyword.',
+  },
+  input: BriefSaveInput,
+  output: WritingPlan,
+  rest: { method: 'POST', path: '/content/plan' },
+  untrusted: ['goal', 'outline', 'pageOne.topics', 'facts', 'missingFacts', 'linkTargets'],
+  example: { keyword: 'rosen pflegen' },
+  async run({ db, actor, site }, input) {
+    const data = await writingPlan(db, actor, site.id, request(input))
+    return {
+      data,
+      source: 'mixed',
+      link,
+      missing: [
+        ...(data.missingFacts === null
+          ? [{ fields: ['facts', 'missingFacts'], reason: 'no_right' as const }]
+          : []),
+        ...(data.outlineFrom === null ? [{ fields: ['outline'], reason: 'not_measured' as const }] : []),
+        ...(data.pageOne === null ? [{ fields: ['pageOne'], reason: 'not_measured' as const }] : []),
+      ],
+    }
+  },
+})
 const preview = capability({
   id: 'content.brief_preview',
   right: 'read',
@@ -897,11 +929,11 @@ export const content = area(
           name: 'content_inventory',
           title: { de: 'Inhalte lesen', en: 'Read the content' },
           text: {
-            de: 'Womit sollte ich anfangen? care nennt die Seiten, die Arbeit brauchen, das Dringendste zuerst. pages listet alle Seiten, page zeigt eine genau, overlaps nennt Suchanfragen mit mehreren eigenen Seiten. Kostenlos, aus dem letzten Audit und der Search Console. Danach content_briefs mit preview oder content_check.',
-            en: 'Where to start with content work: care names the pages that need work, the most urgent first. pages lists all pages, page shows one in detail, overlaps names queries several own pages compete for. Free, from the newest audit and Search Console. Next: content_briefs with preview, or content_check.',
+            de: 'opportunities findet Chancen, score bewertet eine Seite mit Verlauf, clicks zeigt ihre Klicks je Woche. care nennt die Seiten, die Arbeit brauchen, das Dringendste zuerst. pages listet alle Seiten, page zeigt eine genau, overlaps nennt Suchanfragen mit mehreren eigenen Seiten. Kostenlos, aus dem letzten Audit und der Search Console. Danach content_briefs mit preview oder content_check.',
+            en: 'opportunities finds gaps, score rates a page and shows history, clicks its clicks per week. care names the pages that need work, the most urgent first. pages lists all pages, page shows one in detail, overlaps names queries several own pages compete for. Free, from the newest audit and Search Console. Next: content_briefs with preview, or content_check.',
           },
         },
-        { view: { care, pages: inventory, page: byAddress, overlaps } },
+        { view: { opportunities, score, clicks, care, pages: inventory, page: byAddress, overlaps } },
       ),
       tool(
         {
@@ -930,14 +962,17 @@ export const content = area(
           name: 'content_decide',
           title: { de: 'Entscheiden und einplanen', en: 'Decide and plan' },
           text: {
-            de: 'Hält fest, was entschieden ist, damit es nicht wieder vorgeschlagen wird. pages lässt Seiten in Ruhe, links markiert Vorschläge als erledigt oder abgelehnt, open nimmt beides zurück. page_tasks und link_tasks machen daraus Aufgaben für das Team oder einen Agenten. An der Website ändert sich nichts.',
-            en: 'Records what is decided, so it is not suggested again. pages leaves pages alone, links marks suggestions as done or turned down, open takes either back. page_tasks and link_tasks turn them into tasks for the team or an agent. Changes nothing on the website.',
+            de: 'fact ergänzt Wissen zur Prüfung, brief_task beauftragt einen Entwurf, step_task nächste Schritte aus score. Hält fest, was entschieden ist, damit es nicht wieder vorgeschlagen wird. pages lässt Seiten in Ruhe, links markiert Vorschläge als erledigt oder abgelehnt, open nimmt beides zurück. page_tasks und link_tasks machen daraus Aufgaben für das Team oder einen Agenten. An der Website ändert sich nichts.',
+            en: 'fact proposes knowledge for review, brief_task requests a draft, step_task next steps from score. Records what is decided, so it is not suggested again. pages leaves pages alone, links marks suggestions as done or turned down, open takes either back. page_tasks and link_tasks turn them into tasks for the team or an agent. Changes nothing on the website.',
           },
         },
         {
           action: {
             pages: decidePages,
             links: decideLinks,
+            fact,
+            brief_task: task,
+            step_task: steps,
             page_tasks: pageTasks,
             link_tasks: suggestionTasks,
           },
@@ -949,11 +984,11 @@ export const content = area(
           name: 'content_briefs',
           title: { de: 'Briefings zusammenstellen und lesen', en: 'Compile and read briefings' },
           text: {
-            de: 'preview stellt vor dem Schreiben zu einem Keyword zusammen, was gespeichert ist: Suchabsicht, Fragen, Ergebnisse, geprüfte Fakten, Linkziele und offene Punkte. Speichert nichts, danach content_brief_save. Fehlen Suchergebnisse, nennt keyword_data_preview den Preis. list findet gespeicherte Briefings, brief liest eines, mit format md als Arbeitsvorlage. Kostenlos.',
-            en: 'preview compiles before writing what is stored about a keyword: intent, questions, results, reviewed facts, link targets and open points. It stores nothing, next: content_brief_save. If search results are missing, keyword_data_preview names their price. list finds stored briefings, brief reads one, as a working document with format md. Free.',
+            de: 'plan zeigt Ziel, Aufbau und fehlende Fakten. preview stellt vor dem Schreiben zu einem Keyword zusammen, was gespeichert ist: Suchabsicht, Fragen, Ergebnisse, geprüfte Fakten, Linkziele und offene Punkte. Speichert nichts, danach content_brief_save. Fehlen Suchergebnisse, nennt keyword_data_preview den Preis. list findet gespeicherte Briefings, brief liest eines, mit format md als Arbeitsvorlage. Kostenlos.',
+            en: 'plan shows the goal, outline and missing facts. preview compiles before writing what is stored about a keyword: intent, questions, results, reviewed facts, link targets and open points. It stores nothing, next: content_brief_save. If search results are missing, keyword_data_preview names their price. list finds stored briefings, brief reads one, as a working document with format md. Free.',
           },
         },
-        { view: { list, preview, brief: read } },
+        { view: { list, plan, preview, brief: read } },
       ),
     ],
     rest: [byId, decidePage, decideLink, remove, restore, file],

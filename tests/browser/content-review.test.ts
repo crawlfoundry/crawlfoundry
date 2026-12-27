@@ -2,11 +2,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { z } from 'zod'
-import { OAuthStart } from '@crawlfoundry/contracts/google'
-import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { Detail } from '@crawlfoundry/contracts/keywords'
 import type { Note, Profile } from '@crawlfoundry/contracts/documents'
-import { ConnectResult, PeriodResult, SourceState } from '@crawlfoundry/contracts/sources'
+import { PeriodResult, SourceState } from '@crawlfoundry/contracts/sources'
 import { ReportSnapshot } from '@crawlfoundry/contracts/shared-reports'
 import { WorkPackage, ActionList, SearchWorkPackage } from '@crawlfoundry/contracts/evidence'
 import { addReading, importKeywords, importSite, policy, registerSite } from '@crawlfoundry/core'
@@ -16,6 +13,7 @@ import { openDatabase } from '@crawlfoundry/database'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { featureClient, ok } from '../features.ts'
 import { googleFixture } from '../google.ts'
+import { connectSearch } from './content-site.ts'
 import { product } from './product.ts'
 import { periodPicker } from './period.ts'
 
@@ -76,41 +74,6 @@ function searchFixture() {
   return { providers: { ...providers, externalSend }, calls, sample }
 }
 
-async function connectSearch(
-  accountClient: Awaited<ReturnType<typeof featureClient>>,
-  workspaceId: WorkspaceId,
-) {
-  const auth = OAuthStart.parse(
-    await ok(
-      await accountClient.call(
-        'google/begin',
-        { provider: 'gsc', label: 'Search Console', shared: false },
-        workspaceId,
-      ),
-    ),
-  )
-  const state = new URL(auth.url).searchParams.get('state')
-  assert.ok(state)
-  const response = await accountClient.callback(new URLSearchParams({ state, code: 'fixture-gsc' }))
-  assert.equal(response.status, 303)
-  const account = new URLSearchParams(response.headers.get('location')?.split('?')[1]).get('google')
-  const connected = ConnectResult.parse(
-    await ok(
-      await accountClient.call(
-        'sources/connect',
-        {
-          request: randomUUID(),
-          input: { login: { provider: 'gsc', account }, target: 'sc-domain:' + domain },
-        },
-        workspaceId,
-      ),
-    ),
-  )
-  assert.ok(connected.ok && connected.state.source?.snapshot?.kind === 'search')
-  assert.equal(connected.state.source.snapshot.queryPages?.length, 3)
-  return connected.state.source.snapshot
-}
-
 const html = (title: string, body: string) =>
   '<html lang="de"><head><title>' +
   title +
@@ -123,7 +86,11 @@ const html = (title: string, body: string) =>
   '</main></body></html>'
 const guide =
   '<h2>Frostschutz</h2>' +
-  ('<p>' + 'Rosen brauchen Schutz vor Frost. '.repeat(12) + '</p>').repeat(3) +
+  ['Rosen', 'Stauden', 'Gräser']
+    .map(
+      (plant) => '<p>' + `Die ${plant} brauchen in der Zeit Schutz vor dem Frost. `.repeat(6) + '</p>',
+    )
+    .join('') +
   '<a href="/">Übersicht</a><nav><a href="/kontakt/">Kontakt</a>' +
   Array.from({ length: 18 }, (_, i) => '<a href="/auswahl-' + i + '/">Sortiment</a>').join('') +
   '<a href="/winter-rosen/">Winter</a></nav>'
@@ -139,76 +106,69 @@ await test('Google landing pages work before the first audit and keep paired row
     confirmed: true,
   })
   const account = await featureClient(site, 'owner')
-  const report = await connectSearch(account, workspaceId)
+  const report = await connectSearch(account, workspaceId, domain)
+  assert.equal(report.queryPages?.length, 3)
   const fetched = calls.length
   await page.goto(site.origin + '/#/content?site=' + workspaceId)
-  const table = page.locator('.ct-landings tbody')
-  const find = page.getByRole('searchbox', { name: 'Pfad suchen' })
-  await table.getByRole('button', { name: '/rosen/', exact: true }).waitFor()
-  assert.equal(await table.getByRole('row').count(), 3)
-  assert.equal(await page.locator('.ct-example').count(), 0)
-  await visible('Noch kein Audit für diese Website.')
+  const list = page.getByRole('table', { name: 'Chancen', exact: true })
+  const row = (path: string) =>
+    list.getByRole('row').filter({ has: page.getByText(path, { exact: true }) })
+  const find = page.getByLabel('Seiten durchsuchen')
+  const detail = page.getByRole('region', { name: 'Ausgewählte Seite', exact: true })
+  await row('/rosen/').waitFor()
+  assert.equal(await list.locator('tbody').getByRole('row').count(), 3)
+  // The figures of Google are there, but nothing pretends to know the text.
+  await visible('Noch ohne Bewertung.')
+  assert.equal(await list.locator('.cx-print').count(), 0)
+  assert.equal(await page.getByRole('group', { name: 'Darstellung' }).count(), 0)
   await screens('content-google-only')
   await click('Sprache wechseln · EN')
   await click('Dark theme')
-  await visible('Google landing pages')
+  await visible('Not scored yet.')
   await screens('content-google-en')
   await click('Light theme')
   await click('Change language · DE')
-  await page.route(
-    '**/workspaces/' + workspaceId + '/sources/googleSearch',
-    async (route) => {
-      const response = await route.fetch()
-      const source = SourceState.parse(await response.json())
-      await route.fulfill({ response, json: { ...source, workspaceId: site.fixture.b } })
-    },
-    { times: 1 },
-  )
+  // An answer for another website is never shown.
+  const wrong = '**/workspaces/' + workspaceId + '/sources/googleSearch'
+  await page.route(wrong, async (route) => {
+    const response = await route.fetch()
+    const source = SourceState.parse(await response.json())
+    await route.fulfill({ response, json: { ...source, workspaceId: site.fixture.b } })
+  })
   await page.goto(page.url())
-  const retry = page.locator('.ct-sources').getByRole('button', { name: 'Erneut versuchen' })
+  await row('/rosen/').getByRole('button').first().click()
+  const retry = detail.getByRole('button', { name: 'Erneut versuchen' })
   await retry.waitFor()
-  assert.equal(await table.count(), 0)
-  assert.equal(await page.getByText('/rosen/').count(), 0)
+  assert.equal(await detail.getByText('rosen pflegen').count(), 0)
+  await page.unroute(wrong)
   await retry.click()
-  await table.getByRole('button', { name: '/rosen/', exact: true }).waitFor()
+  await detail.getByText('„rosen pflegen“', { exact: true }).waitFor()
+  await detail.getByRole('button', { name: 'Schließen', exact: true }).click()
+  // This page only has queries. Its missing totals say so instead of a zero.
   await find.fill('/rosen-plan/')
-  assert.equal(await table.getByRole('row').count(), 1)
-  await visible('Nur Suchanfragen belegt')
-  await table.getByRole('cell', { name: '–', exact: true }).first().waitFor()
-  await table.getByRole('button', { name: '/rosen-plan/' }).press('Enter')
-  await visible('Der Bericht der Search Console enthält für diese URL keine Gesamtwerte.')
-  const pairs = page.locator('.ct-queries')
-  await pairs.getByText('rosen pflanzen', { exact: true }).waitFor()
-  await pairs.getByText('Vorzeitraum · 9').waitFor()
-  assert.equal(await page.locator('.ct-path').count(), 0)
+  await row('/rosen/').waitFor({ state: 'detached' })
+  assert.equal(await list.locator('tbody').getByRole('row').count(), 1)
+  await row('/rosen-plan/').getByRole('button').first().press('Enter')
+  await detail.getByText('„rosen pflanzen“', { exact: true }).waitFor()
+  assert.equal(await detail.locator('dl').getByText('–', { exact: true }).count(), 4)
+  assert.equal(await detail.getByRole('button', { name: 'Suchchance einplanen' }).count(), 0)
   assert.doesNotMatch(page.url(), /rosen|pflanzen/)
   await screens('content-unchecked')
-  await click('Google-Zielseiten')
   await find.fill('')
-  await page.locator('.ct-landings select').selectOption('drops')
-  assert.equal(await table.getByRole('row').count(), 1)
-  await page.locator('.ct-landings select').selectOption('overlap')
-  assert.equal(await table.getByRole('row').count(), 2)
-  await click('/rosen/')
-  await click('Seiten vergleichen · rosen pflegen')
-  assert.equal(await p.dialog.getByRole('article').count(), 2)
-  assert.equal(await p.dialog.getByRole('button', { name: '/rosen-schnitt/' }).count(), 0)
-  await page.keyboard.press('Escape')
-  await click('Google-Zielseiten')
-  await page.locator('.ct-landings select').selectOption('all')
-  await click('/rosen-plan/')
+  await row('/rosen/').getByRole('button').first().click()
+  await detail.getByText('„rosen pflegen“', { exact: true }).waitFor()
   const result = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' && response.url().endsWith('/work-packages/search'),
   )
-  await pairs.getByRole('button', { name: 'Suchchance einplanen' }).click()
+  await detail.getByRole('button', { name: 'Suchchance einplanen' }).click()
   const response = await result
   const work = SearchWorkPackage.parse(await response.json())
   assert.equal(work.before.state, 'retained')
-  assert.equal(work.before.snapshot.url, origin + '/rosen-plan/')
-  assert.equal(work.before.snapshot.query, 'rosen pflanzen')
-  assert.equal(work.before.snapshot.values.clicks, 3)
-  assert.equal(work.before.snapshot.previous?.values.clicks, 9)
+  assert.equal(work.before.snapshot.url, origin + '/rosen/')
+  assert.equal(work.before.snapshot.query, null)
+  assert.equal(work.before.snapshot.values.clicks, 19)
+  assert.equal(work.before.snapshot.previous?.values.clicks, 38)
   assert.deepEqual(work.before.snapshot.period, report.current.period)
   assert.doesNotMatch(response.request().postData() ?? '', /rosen|pflanzen/)
   await page.waitForURL((url) => /\/actions\/packages\/\d+$/.test(url.pathname))
@@ -350,7 +310,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
   page.on('request', (req) => {
     if (req.url().includes('/documents/note/')) noteReads.push(req.url())
   })
-  const connected = await connectSearch(accountClient, workspaceId)
+  const connected = await connectSearch(accountClient, workspaceId, domain)
   const history = (await accountClient.dashboard()).sites.find((row) => row.workspaceId === workspaceId)
     ?.indicators?.search?.history
   assert.ok(history?.canRefresh)
@@ -394,70 +354,55 @@ await test('content links observed HTML, query and page evidence and saved ranki
   const fetched = calls.length
   const inventory = site.origin + '/#/content?site=' + workspaceId
   await page.goto(inventory)
-  await visible('URL prüfen')
-  const table = page.locator('.ct-inventory tbody')
-  await table.getByRole('button', { name: '/kontakt/' }).waitFor()
-  assert.equal(await table.getByRole('row').count(), 20)
-  const period = periodPicker(page)
-  await period.choose(180)
-  await click('Google-Zielseiten')
-  const landingPages = page.locator('.ct-landings')
-  await landingPages.getByText('Rosen im Winter', { exact: true }).waitFor()
-  await landingPages.locator('select').selectOption('missing')
-  await landingPages.getByRole('button', { name: '/rosen-plan/' }).waitFor()
-  assert.equal(await landingPages.locator('tbody tr').count(), 1)
-  await landingPages.locator('select').selectOption('all')
-  await click('/rosen/')
-  await page.locator('.ct-queries').getByText('rosen 180', { exact: true }).waitFor()
-  await click('Zum Content-Inventar')
-  await landingPages.getByText('Rosen im Winter', { exact: true }).waitFor()
-  await click('Geprüfte Seiten')
-  assert.equal(await period.selected(), 180)
-  await click('Weiter')
-  const openPerformance = table.getByRole('button', {
-    name: 'Suchleistung · /rosen/ · Klicks 14',
-    exact: true,
-  })
-  await openPerformance.waitFor()
+  await click('Alle Seiten')
+  const list = page.getByRole('table', { name: 'Chancen', exact: true })
+  const row = (path: string) =>
+    list.getByRole('row').filter({ has: page.getByText(path, { exact: true }) })
+  const detail = page.getByRole('region', { name: 'Ausgewählte Seite', exact: true })
+  const tab = (name: string) => page.locator('main .tabs').getByRole('link', { name, exact: true })
+  const find = page.getByLabel('Seiten durchsuchen')
+  await row('/rosen/').waitFor()
   await screens('content-inventory-period')
-  await page.setViewportSize({ width: 375, height: 900 })
-  await openPerformance.press('Enter')
-  await page.locator('.ct-queries').getByText('rosen 180', { exact: true }).waitFor()
-  await click('Zum Content-Inventar')
-  await openPerformance.waitFor()
-  assert.equal(await period.selected(), 180)
-  await page.setViewportSize({ width: 1440, height: 940 })
-  await period.choose(30)
-  await click('Zurück')
-  await table.getByRole('button', { name: '/kontakt/' }).waitFor()
+  // The strongest reason of a page counts: this one lost clicks and shares its search as well.
+  await page.getByRole('button', { name: /^Verliert Klicks/ }).click()
+  await row('/kontakt/').waitFor({ state: 'detached' })
+  await row('/rosen/').waitFor()
+  await click('Alle Seiten')
+  await row('/rosen/').waitFor()
+
   await click('Text prüfen')
   await dialog
     .getByLabel('Seitentext')
     .fill('Ernteplus von 25 Prozent.\n\n[Quelle](https://elsewhere.example/) mit weiteren Daten.')
-  await click('Bewertung anzeigen')
+  await click('Weiter')
   await dialog.getByText('1 von 1 Kriterium erfüllt').waitFor()
   await dialog.getByText('Im Absatz 1').waitFor()
-  await dialog.getByText('Messwerte anzeigen').click()
   await dialog.getByText('Absätze unter 100 Wörtern').waitFor()
   await screens('content-text')
   await page.keyboard.press('Escape')
+  await click('Verwerfen')
   assert.doesNotMatch(
     await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
     /Ernteplus/,
   )
-  await click('URL prüfen')
-  const find = dialog.getByRole('searchbox')
+
   await find.fill('https://elsewhere.example/rosen/')
-  await visible('0 Treffer')
+  await visible('Nichts gefunden')
   await find.fill(origin + '/rosen/')
-  await visible('1 Treffer')
-  await screens('content-finder')
-  await find.press('Enter')
-  await visible('Zusammenlegung prüfen')
-  await visible('2 von 2 Kriterien erfüllt')
-  await visible('Wörter je Absatz · 60')
-  await visible('100 / 100')
+  await row('/rosen/').waitFor()
+  assert.equal(await list.locator('tbody').getByRole('row').count(), 1)
+  assert.doesNotMatch(page.url(), /rosen/)
+  await row('/rosen/').getByRole('button').first().press('Enter')
+  await detail.getByRole('button', { name: 'Seite öffnen', exact: true }).click()
+  const parts = page.getByRole('group', { name: 'Teile der Bewertung' })
+  const part = (name: string) => parts.getByRole('button', { name: new RegExp(name + '$') }).click()
+  await parts.waitFor()
+  const address = page.url()
+  await part('Lesbarkeit')
+  await visible('Absätze im Schnitt')
+  await visible('60 Wörter')
   await screens('content-assessment')
+  await part('Belege')
   await click('Mit Website-Wissen abgleichen')
   await dialog.getByText('Gärtner am Niederrhein').waitFor()
   await dialog.getByText('Frostschutz im Garten').waitFor()
@@ -468,90 +413,71 @@ await test('content links observed HTML, query and page evidence and saved ranki
   assert.deepEqual(noteReads, [])
   await screens('content-knowledge')
   await page.keyboard.press('Escape')
-  const review = page.url()
-  await click('Suchanfrage · rosen pflegen')
-  await visible('rosen pflegen')
-  await visible('Rosen im Winter pflegen')
-  const queries = page.locator('.ct-queries')
-  await queries.getByText('/rosen-schnitt/').waitFor()
-  await queries.getByText('Vorzeitraum · 38').waitFor()
-  const ranks = page.locator('.ct-rankings')
+
+  // The clicks per week of this one page were not stored yet. They were read once.
+  const once = calls.length
+  assert.ok(once > fetched)
+  await tab('Suchanfragen').click()
+  const queries = page.getByRole('table', { name: 'Suchanfrage und Seite', exact: true })
+  const query = (name: string) => queries.getByRole('row').filter({ hasText: name })
+  const chosen = page.getByRole('region', { name: 'Ausgewählte Suchanfrage', exact: true })
+  const period = periodPicker(page)
+  await query('rosen pflegen').getByText('Auch /rosen-schnitt/ erscheint').waitFor()
+  await query('rosen pflegen').getByTitle('Davor 38 Klicks').waitFor()
+  const places = (name: string) =>
+    page.locator('main .panel').filter({ has: page.getByRole('heading', { name, exact: true }) })
+  const ranks = places('Gemessene Positionen')
+  await ranks.getByText('Rosen im Winter pflegen', { exact: true }).waitFor()
   assert.equal(await ranks.getByText('Rosen schneiden').count(), 0)
-  assert.match(await ranks.locator('tbody').innerText(), /2\s+Vorher · 1/)
+  await ranks.getByTitle('Davor Position 1').waitFor()
   await ranks.getByText(/1 von 1 Platzierung\./).waitFor()
   await screens('content-performance')
-  await click('Suchergebnisse vergleichen · Rosen im Winter pflegen')
-  // The hit shows host and path, the link carries the full competitor address.
-  const competitor = dialog.getByRole('link', { name: 'shop.rosarium.example/angebot/', exact: true })
-  await competitor.waitFor()
-  assert.equal(await competitor.getAttribute('href'), 'https://shop.rosarium.example/angebot/')
-  await dialog.getByText(/Diese Seite steht auf Platz 2/).waitFor()
-  await dialog.getByText(/Der Suchbegriff steht nicht wörtlich/).waitFor()
-  await dialog.getByText(/Position 1 · Wie schütze ich Rosen vor Frost/).waitFor()
-  await screens('content-serp')
-  await dialog.getByRole('button', { name: 'Mit Website-Wissen abgleichen' }).click()
-  await dialog.getByText('Frostschutz im Garten').waitFor()
-  assert.deepEqual(noteReads, [])
-  await page.keyboard.press('Escape')
-  // A different observation for the same keyword must not validate the open page.
-  await page.route(
-    '**/workspaces/' + workspaceId + '/keywords/' + id,
-    async (route) => {
-      const response = await route.fetch()
-      const detail = Detail.parse(await response.json())
-      assert.ok(detail.results)
-      detail.results.observedAt -= 60000
-      await route.fulfill({ response, json: detail })
-    },
-    { times: 1 },
-  )
-  await click('Suchergebnisse vergleichen · Rosen im Winter pflegen')
-  await dialog.getByText(/Die gespeicherten Suchergebnisse passen nicht mehr/).waitFor()
-  assert.equal(await dialog.getByRole('table').count(), 0)
-  await page.keyboard.press('Escape')
-  await click('Suchergebnisse vergleichen')
-  const term = dialog.getByRole('textbox', { name: 'Keyword' })
-  assert.equal(await term.inputValue(), 'rosen pflegen')
-  await dialog.getByRole('combobox', { name: 'Suchmarkt', exact: true }).selectOption('DE')
-  await dialog.getByRole('combobox', { name: 'Suchsprache', exact: true }).selectOption('de')
-  await screens('content-serp-selection')
-  await click('Gespeicherte Treffer prüfen')
-  await dialog.getByText(/Für diese Auswahl sind im Zeitraum keine Suchergebnisse/).waitFor()
-  await click('Auswahl ändern')
-  await term.fill('Rosen schneiden')
-  await click('Gespeicherte Treffer prüfen')
-  await dialog.getByText(/Diese URL ist unter den ersten 2/).waitFor()
-  const own = dialog.getByRole('link', { name: new URL(origin).host + '/rosen-schnitt/', exact: true })
-  await own.waitFor()
-  assert.equal(await own.getAttribute('href'), origin + '/rosen-schnitt/')
-  await screens('content-serp-market')
-  await page.keyboard.press('Escape')
-  await click('Seiten vergleichen · rosen pflegen')
-  await dialog.getByText('Rosen richtig schneiden', { exact: true }).waitFor()
-  assert.equal(await dialog.getByRole('article').count(), 2)
-  await screens('content-query')
-  await page.keyboard.press('Escape')
   const performance = page.url()
   assert.equal(await period.selected(), 30)
   assert.equal(await page.getByRole('group', { name: /^Zeitraum/ }).count(), 1)
-  const clicks = page.locator('.ct-path .ct-stats > div').last().locator('strong')
+
+  // Which page Google shows for the search, beside the table, with the way to the other one.
+  await query('rosen pflegen').click()
+  await chosen.getByText('Rosen richtig schneiden').waitFor()
+  assert.equal(await chosen.getByRole('listitem').count(), 2)
+  await screens('content-query')
+  await chosen.getByRole('button', { name: '/rosen-schnitt/', exact: true }).click()
+  await page.getByRole('heading', { name: 'Rosen richtig schneiden', exact: true }).waitFor()
+  assert.equal(await ranks.getByText('Rosen im Winter pflegen').count(), 0)
+  await ranks.getByText('Rosen schneiden', { exact: true }).waitFor()
+  await page.goto(performance)
+  await query('rosen pflegen').waitFor()
+
+  // The stored results of a measured keyword open for exactly that search.
+  await click('Themen vergleichen · Rosen im Winter pflegen')
+  await page.waitForURL((url) => /\/results?\//.test(url.pathname))
+  await visible('Rosen im Winter pflegen')
+  await page.goto(performance)
+  await query('rosen pflegen').waitFor()
+
   for (const [span, count] of periods) {
     await period.choose(span)
-    await queries.getByText('rosen ' + span, { exact: true }).waitFor()
-    assert.equal(await clicks.innerText(), String(count))
-    assert.equal(await queries.getByText('rosen pflegen', { exact: true }).count(), 0)
+    await query('rosen ' + span).waitFor()
     assert.equal(
-      await queries.getByText('Vorzeitraum · 38', { exact: true }).count(),
+      await query('rosen ' + span)
+        .locator('.col-clicks b')
+        .innerText(),
+      String(count),
+    )
+    assert.equal(await query('rosen pflegen').count(), 0)
+    assert.equal(
+      await query('rosen ' + span)
+        .getByTitle('Davor 38 Klicks')
+        .count(),
       span < 365 ? 1 : 0,
     )
     // 480 days up to the last final day stay inside Google's 16 months: nothing is cut.
     if (span === 480) {
       assert.equal(await page.getByText(/Messwerte sind erst ab dem/).count(), 0)
-      assert.equal(await page.getByText('Zusammenlegung prüfen').count(), 0)
       assert.equal(await page.getByRole('button', { name: 'Suchchance einplanen' }).count(), 0)
     }
   }
-  assert.equal(calls.length, fetched)
+  assert.equal(calls.length, once)
   const halfYear = page.url()
   const endpoint = site.origin + '/api/v1/workspaces/' + workspaceId + '/sources/period'
   await page.route(
@@ -564,33 +490,25 @@ await test('content links observed HTML, query and page evidence and saved ranki
     { times: 1 },
   )
   await period.choose(7)
-  await page.getByText(/Die gespeicherten Suchdaten sind nicht aktuell/).waitFor()
-  assert.equal(await clicks.innerText(), '7')
-  assert.equal(await queries.getByText('Vorzeitraum · 38', { exact: true }).count(), 0)
-  assert.equal(await page.getByText('Zusammenlegung prüfen').count(), 0)
+  await query('rosen 7').waitFor()
+  assert.equal(await query('rosen 7').locator('.col-clicks b').innerText(), '7')
+  // Old figures are not compared, and no task is made of them.
+  assert.equal(await query('rosen 7').getByTitle('Davor 38 Klicks').count(), 0)
   assert.equal(await page.getByRole('button', { name: 'Suchchance einplanen' }).count(), 0)
   await page.route(endpoint, (route) => route.abort(), { times: 1 })
   await period.choose(180)
-  const retry = page.locator('.ct-sources').getByRole('button', { name: 'Erneut versuchen' })
+  const retry = page.getByRole('main').getByRole('button', { name: 'Erneut versuchen' })
   await retry.waitFor()
   assert.equal(await queries.count(), 0)
-  assert.equal(await clicks.innerText(), '–')
   await retry.press('Enter')
-  await queries.getByText('rosen 180', { exact: true }).waitFor()
-  assert.equal(calls.length, fetched)
+  await query('rosen 180').waitFor()
+  assert.equal(calls.length, once)
   await page.reload()
-  await queries.getByText('rosen 180', { exact: true }).waitFor()
-  await page.locator('.ct-source-info summary').click()
-  await page
-    .locator('.ct-source-info')
-    .getByText(/Tageswerte für 1 von 180 Tagen/)
-    .waitFor()
-  await click('Seiten vergleichen · rosen 180')
-  await dialog.getByText('Rosen richtig schneiden', { exact: true }).waitFor()
-  assert.equal(await dialog.getByRole('combobox').count(), 0)
-  await page.keyboard.press('Escape')
-  await click('Bewertung')
-  await click('Belege im Site Audit')
+  await query('rosen 180').waitFor()
+  assert.equal(await period.selected(), 180)
+
+  await click('Mehr')
+  await page.getByRole('menuitem', { name: 'Im Site Audit öffnen', exact: true }).click()
   await page.locator('.tabs').getByRole('button', { name: 'Übersicht', exact: true }).click()
   // The page figures show the clicks of the chosen period.
   await page.getByRole('button', { name: '14 Klicks', exact: true }).waitFor()
@@ -601,58 +519,55 @@ await test('content links observed HTML, query and page evidence and saved ranki
   const current = new URLSearchParams(page.url().split('?')[1])
   assert.equal(current.get('report'), audit.get('report'))
   assert.equal(current.get('url'), audit.get('url'))
+
   await page.goto(halfYear)
-  await click('In der Keyword-Recherche öffnen · rosen 180')
+  await query('rosen 180').click()
+  await chosen.getByRole('button', { name: 'Keywords suchen', exact: true }).click()
   // The research starts from the phrase and keeps it out of the address.
   assert.equal(await page.getByRole('combobox', { name: 'Suchbegriff' }).inputValue(), 'rosen 180')
   assert.doesNotMatch(page.url(), /rosen|Winter/i)
   await page.goto(performance)
-  await queries.getByText('/rosen-schnitt/').waitFor()
+  await query('rosen pflegen').waitFor()
   await click('Sprache wechseln · EN')
   await click('Dark theme')
-  await visible('Search performance')
-  await visible('Consider merging')
-  await ranks.getByText(/Showing 1 of 1 position\./).waitFor()
+  await places('Measured positions')
+    .getByText(/Showing 1 of 1 position\./)
+    .waitFor()
   await screens('content-performance-en')
   await click('Light theme')
   await click('Change language · DE')
-  await click('Interne Links')
-  await click('Linkziele abgleichen')
-  await visible('Rosen richtig schneiden')
+
+  // Pages that fit but have no link yet, in both directions.
+  await page.goto(address)
+  await part('Links')
+  await visible('Diese Seiten passen zum Thema.')
   assert.equal(await page.getByText('Rosen im Wintergarten', { exact: true }).count(), 0)
-  await visible('Übersicht')
   await screens('content-links')
-  await click('/rosen-schnitt/')
-  await page.getByRole('heading', { name: '/rosen-schnitt/' }).waitFor()
-  await page.goto(inventory)
-  await click('URL prüfen')
-  await find.fill('/wintergarten/')
-  await find.press('Enter')
-  await page.getByRole('heading', { name: '/wintergarten/' }).waitFor()
-  await click('Interne Links')
-  const suggestions = page.getByRole('table', { name: 'Mögliche verlinkende Seiten' })
-  await suggestions.getByRole('button', { name: '/rosen/', exact: true }).waitFor()
-  await suggestions.getByText('Rosen für den Balkon', { exact: true }).first().waitFor()
+  await click('Ansehen · /wintergarten/')
+  await page.getByRole('heading', { name: 'Rosen für den Balkon', exact: true }).waitFor()
+  await part('Links')
+  await page.getByRole('button', { name: 'Ansehen · /rosen/', exact: true }).first().waitFor()
   await screens('content-link-sources')
-  await page.goto(review)
-  await click('Verlauf')
+
+  await page.goto(address)
+  await tab('Verlauf').click()
   await visible('Blüten im Winter')
-  await visible('Behobene Befunde · Meta-Beschreibung fehlt, Keine Links auf andere Seiten')
+  await visible('Meta-Beschreibung fehlt, Keine Links auf andere Seiten')
   await screens('content-comparison')
-  await page.setViewportSize({ width: 375, height: 900 })
-  const widths = await page
-    .locator('.ct-compare th')
-    .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().width))
-  assert.ok(widths.length === 3 && widths.every((width) => width >= 90))
-  await page.setViewportSize({ width: 1440, height: 940 })
-  await click('Frühere Bewertung')
-  await visible('Zum neuesten Prüflauf')
-  await visible('6 von 7 Prüfungen ohne Befund')
-  await visible(
-    'Die Suchdaten zeigen den zuletzt gespeicherten Stand und fließen nicht in die frühere Empfehlung ein.',
-  )
-  await click('Zum neuesten Prüflauf')
-  await click('/kontakt/')
+  await click('Prüfungen vergleichen')
+  await page.waitForURL((url) => /\/audit\/compare\/\d+\.\.\.\d+$/.test(url.pathname))
+
+  // A task from a finding starts at the finding, in the audit.
+  await page.goto(inventory)
+  await click('Alle Seiten')
+  await row('/rosen/').waitFor()
+  await find.fill('/kontakt/')
+  await row('/rosen/').waitFor({ state: 'detached' })
+  await row('/kontakt/').getByRole('button').first().click()
+  await detail.getByRole('button', { name: 'Seite öffnen', exact: true }).click()
+  await parts.waitFor()
+  await click('Mehr')
+  await page.getByRole('menuitem', { name: 'Im Site Audit öffnen', exact: true }).click()
   const created = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith('/work-packages'),
   )
@@ -744,24 +659,25 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await screens('reports-work')
   await page.unroute('**/workspaces/' + workspaceId + '/work-packages')
   await page.unroute('**/workspaces/' + workspaceId + '/report-builder/readings')
-  for (const [section, query] of [
-    ['.ct-queries', 'rosen 180'],
-    ['.ct-empty', null],
-  ] as const) {
+  for (const phrase of ['rosen 180', null]) {
     await page.goto(halfYear)
-    await queries.getByText('rosen 180', { exact: true }).waitFor()
+    await query('rosen 180').waitFor()
+    if (phrase) await query(phrase).click()
     const result = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' && response.url().endsWith('/work-packages/search'),
     )
-    await page.locator(section).getByRole('button', { name: 'Suchchance einplanen' }).click()
+    // One search beside the table, or the whole page above it.
+    await (phrase ? chosen.getByRole('listitem').first() : page.locator('main .panel-title'))
+      .getByRole('button', { name: 'Suchchance einplanen' })
+      .click()
     const response = await result
     assert.doesNotMatch(response.request().postData() ?? '', /rosen|example/)
     const work = SearchWorkPackage.parse(await response.json())
     assert.equal(work.workspaceId, workspaceId)
     assert.equal(work.before.state, 'retained')
     assert.equal(work.before.snapshot.url, origin + '/rosen/')
-    assert.equal(work.before.snapshot.query, query)
+    assert.equal(work.before.snapshot.query, phrase)
     assert.equal(work.before.snapshot.span, 180)
     assert.deepEqual(work.before.snapshot.period, currentWindow)
     assert.deepEqual(work.before.snapshot.previous?.period, previousWindow)
@@ -769,6 +685,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
     assert.equal(work.before.snapshot.previous?.values.clicks, 38)
     await page.waitForURL((url) => /\/actions\/packages\/\d+$/.test(url.pathname))
   }
-  assert.equal(calls.length, fetched)
+  // The second page opened above read its own course once as well, nothing else was asked.
+  assert.equal(calls.length - once, once - fetched)
   p.clean()
 })

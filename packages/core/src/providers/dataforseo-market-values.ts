@@ -375,7 +375,15 @@ export function readMarketValues(
   channel: 'organic' | 'paid' = 'organic',
   onLinks?: (rows: BacklinkRows) => void,
   // The row a link list continues from, and whether it holds lost links.
-  { offset = 0, lost = false }: { offset?: number; lost?: boolean } = {},
+  {
+    offset = 0,
+    lost = false,
+    linkScope,
+  }: {
+    offset?: number
+    lost?: boolean
+    linkScope?: string
+  } = {},
 ): DomainSnapshot | MarketLinks {
   const { kind, domain, market } = selection
   if (kind === 'domainSnapshot') {
@@ -396,7 +404,8 @@ export function readMarketValues(
   const { data, items } = opened(selection, result, day, limit, offset)
   const snapshot = { domain, market, date: day, origin: 'snapshot', total: data.total_count }
   if (channel === 'paid') throw new Error('Invalid paid scope')
-  if ((globalLinks.parse(result).mode ?? 'as_is') !== 'as_is') throw new Error('Invalid link mode')
+  const mode = linkScope === 'one_per_domain' ? linkScope : 'as_is'
+  if ((globalLinks.parse(result).mode ?? mode) !== mode) throw new Error('Invalid link mode')
   const links = readLinks(items, data, (item) => wholeLink(item, domain, day, lost), lost, onLinks)
   // Only the highest-ranked link per referring page is returned, even in as_is mode.
   // The selected market binds the order. The link index itself is global.
@@ -404,6 +413,8 @@ export function readMarketValues(
     ...snapshot,
     kind,
     source: 'Backlinks · global',
+    ...(lost && { lostOnly: true }),
+    ...(linkScope && { linkScope }),
     globalLinks: true,
     partial: true,
     links,

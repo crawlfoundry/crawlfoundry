@@ -44,7 +44,7 @@ await test('a day, a tool, a website and the undelivered costs each filter the j
   await using t = await open()
   const { page, main, jobs, sum, visible, requests, sites, current } = t
   await t.goto()
-  await main.getByRole('heading', { name: 'Ausgaben', exact: true }).waitFor()
+  await main.getByRole('heading', { name: 'Team und Guthaben', exact: true }).waitFor()
   await visible('Kosten bei Anbietern')
   const { totals, tools } = current().report
   const count = (n: number) => sum.filter({ hasText: new RegExp('^' + n + ' ·') }).waitFor()
@@ -152,7 +152,7 @@ await test('balance and provider costs stay apart, with every width readable', a
   cleanup.defer(() => db.end())
   await db.query('UPDATE billing.wallet SET balance=2000,price=100 WHERE organization_id=$1', [org])
   await t.goto()
-  await main.getByRole('heading', { name: 'Guthaben und Ausgaben', exact: true }).waitFor()
+  await main.getByRole('heading', { name: 'Team und Guthaben', exact: true }).waitFor()
   await visible('vom Guthaben abgebucht')
   const figures = main.locator('.fd-figures')
   await figures.getByText(/^20,00\s*€$/).waitFor()
@@ -180,7 +180,7 @@ await test('without money the page counts jobs, and an unused organization start
   await using t = await open({ wallet: false, supplier: false })
   const { main, jobs, visible, requests, page } = t
   await t.goto()
-  await main.getByRole('heading', { name: 'Verbrauch', exact: true }).waitFor()
+  await main.getByRole('heading', { name: 'Team und Guthaben', exact: true }).waitFor()
   await visible('Aufträge der letzten 30 Tage')
   assert.doesNotMatch(await main.locator('.fd-above').innerText(), /€|USD|Kosten/)
   assert.equal(await jobs.getByRole('columnheader', { name: /Kosten|Guthaben/ }).count(), 0)

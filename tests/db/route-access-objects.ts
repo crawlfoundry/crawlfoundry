@@ -11,11 +11,15 @@ import { agentModels, agents } from '@crawlfoundry/database'
 import * as repository from '@crawlfoundry/database/repository'
 import { samples } from '@crawlfoundry/worker/sample'
 import { agent, day, fixed, site, task } from './action-agent-fixture.ts'
+import { backlinkObjects } from './route-access-backlinks.ts'
 import { watchPages } from './index-fixture.ts'
 import { googleFixture } from '../analytics-fixture.ts'
 import { connectionObjects } from './route-access-connections.ts'
+import { analysisObject } from './route-access-company.ts'
 import { evaluationObjects } from './route-access-evaluations.ts'
+import { gridObjects } from './route-access-grids.ts'
 import { resultObjects } from './route-access-results.ts'
+import { measured, visibilityRows } from './visibility-rows.ts'
 import type { Session } from './route-access-fixture.ts'
 import type { TestSystem } from '../setup.ts'
 
@@ -123,6 +127,7 @@ export async function routeObjects(
       offer: 'Hochbeete',
       tone: 'freundlich',
     })
+    const { briefId } = await post('site/content/briefs', { keyword: 'hochbeet' })
     const promptId = await document('Frage', {
       kind: 'prompt',
       text: 'Welches Hochbeet ist gut?',
@@ -581,51 +586,7 @@ export async function routeObjects(
       rhythm,
     })
 
-    // A finished search on Google Maps. Its schedule is saved as usual, only the run is stored
-    // directly, because every service that sells one is closed here.
-    const maps = await post('site/documents/change-area-schedule', {
-      action: 'save',
-      config: {
-        surface: 'maps',
-        grid: 'point',
-        place: { code: 1004234, name: 'Teststadt' },
-        market: 'DE',
-        language: 'de',
-        engine: 'google',
-        keywords: ['hochbeet'],
-        devices: ['mobile'],
-        depth: 20,
-      },
-      cadence: 'weekly',
-      maximumRuns: 1,
-      firstAt: null,
-      capPerRunCents: null,
-      capTotalCents: null,
-    })
-    const mapsScheduleId = text(part(maps.item).id)
-    await row(
-      `INSERT INTO jobs.area_run(schedule_id,workspace_id,organization_id,customer_id,epoch,approval_hash,
-         slot_at,accepted_at,maximum_cents,cost_cents,state,next_check,surface,found)
-       SELECT id,workspace_id,organization_id,customer_id,epoch,$2,$3::bigint,$3::bigint,1,1,'ready',$3::bigint,'maps',
-         '{"checked":0,"rank":null,"places":[]}' FROM jobs.area_schedule WHERE id=$1 RETURNING id`,
-      [mapsScheduleId, 'a'.repeat(64), at],
-    )
-
-    // A stored grid nobody has measured yet.
-    const grid = await post('site/documents/change-area-schedule', {
-      action: 'save',
-      config: {
-        ...{ location: 'Köln', market: 'DE', language: 'de', engine: 'google', depth: 10 },
-        ...{ center: { lat: 50.9, lon: 6.9 }, radiusM: 1000, grid: '3x3' },
-        ...{ keywords: ['hochbeet'], devices: ['mobile'] },
-      },
-      cadence: 'weekly',
-      maximumRuns: 2,
-      firstAt: null,
-      capPerRunCents: null,
-      capTotalCents: null,
-    })
-    const areaGridId = text(part(grid.item).id)
+    const { mapsScheduleId, areaGridId, measurementId } = await gridObjects(t, post, at)
 
     const binding = async (id: string) =>
       (
@@ -866,6 +827,9 @@ export async function routeObjects(
       sources: [],
       followUps: [],
     })
+    const visibilityRunId = await measured(visibilityRows(t), a, at - 3 * 86_400_000, [
+      [promptId, 'openai', { response: 'Garten.', citations: ['https://garten.example/hochbeete'] }],
+    ])
     await countAnswers(t.app, new AbortController().signal)
     const files = exportService(t.app, exportSources(t.app))
     const releaseState = await call('GET', 'site/report-release/' + reportId)
@@ -893,6 +857,7 @@ export async function routeObjects(
       editorDiscoveryOrderId,
       editorMarketOrderId: text(editorMarketOrder.id),
       agentId: text(maker.agentId),
+      briefId: text(briefId),
       // Values
       customerId: customerA,
       orgSlug: 'studio-nord',
@@ -906,6 +871,7 @@ export async function routeObjects(
       sharedKey: text(first(shared.items).key),
       reportId,
       answerId,
+      visibilityRunId,
       freshReportId,
       trashedReportId: text(first(removedReport.items).id),
       trashedStep: text(first(removedReport.items).step),
@@ -951,11 +917,13 @@ export async function routeObjects(
       proposerId: text(proposer.grantId),
       proposerToken: text(proposer.token),
       companyProposalId,
+      analysisId: await analysisObject(t),
       profileId,
       promptId,
       competitorId,
       marketSeriesId: text(series.id),
       marketQuote,
+      backlink: await backlinkObjects(t, worker, post),
       localVolumeQuote,
       localVolumeOrderId: text(localVolumeOrder.id),
       editorVolumeOrderId: text(editorVolumeOrder.id),
@@ -989,6 +957,7 @@ export async function routeObjects(
       observedAt,
       rankingsId,
       areaGridId,
+      measurementId,
       uploadSite: text(upload.workspaceId) as WorkspaceId,
       uploadAudit: { auditId: text(upload.auditId), urlId: text(upload.urlId) },
       waitingId: waiting.id,

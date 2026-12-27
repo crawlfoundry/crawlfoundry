@@ -184,6 +184,7 @@ export async function askGeminiVisibility(
   }
 
   const res = await dispatchJsonPost({
+    directAi: true,
     url: `${origin}/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     headers: {
       'x-goog-api-key': config.apiKey,

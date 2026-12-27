@@ -13,6 +13,7 @@ import {
 } from '@crawlfoundry/contracts/market-reports'
 import { Answer } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
+import { gap, save } from '../db/market-lists-fixture.ts'
 import { product } from './product.ts'
 
 const shots = process.env.CF_SHOTS
@@ -347,6 +348,20 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   await page.locator('.ca-pairs').waitFor()
   await page.getByRole('img', { name: 'Positionsfeld' }).waitFor()
   await shot('duell-light')
+  // Every volume names where it came from in the tip.
+  const origin = page.getByRole('tooltip')
+  const typed = async (place: string) => {
+    await page
+      .locator(place + ' .src-v')
+      .first()
+      .hover()
+    await origin.getByText('Suchvolumen im Monat').waitFor()
+    assert.deepEqual(await origin.locator('dt').allTextContents(), ['Eigene Eingabe'])
+    await shot('herkunft' + place.replaceAll(/[^a-z]+/g, '-'))
+    await page.mouse.move(0, 0)
+    await origin.waitFor({ state: 'hidden' })
+  }
+  await typed('main table')
 
   // Topics and keywords.
   await page.goto(base + '&zeit=90')
@@ -365,6 +380,7 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   await page.locator('.ca-keywords h2', { hasText: 'Keywords: Rosen' }).waitFor()
   for (const cell of await page.locator('.ca-keywords tbody th').allTextContents())
     assert.match(cell, /^rosen /)
+  await typed('.ca-keywords')
   await shot('themen-light')
   await page.getByRole('button', { name: 'Rosen', exact: true }).click()
   await page.waitForURL((url) => !url.href.includes('theme=Rosen'))
@@ -577,7 +593,22 @@ await test('competitor analysis without rankings: market data, full analysis, du
       .or(page.getByRole('link', { name: 'Keywords' }))
       .first()
       .click()
-    await page.locator('.ca-keyword-gap').waitFor()
+    const lists = page.locator('.ca-keyword-gap')
+    await lists.waitFor()
+    // A bought list names its supplier and its day only in the tip. The simulation sells no volumes.
+    assert.equal(await lists.locator('.src-v').count(), 0)
+    await save(
+      ...([{ admin }, site.fixture.a, 'domainReport', 0] as const),
+      gap(pool[1]!, [['gartenbank', 3, 900]]),
+    )
+    await page.reload()
+    await lists.locator('.src-v').first().hover()
+    const tip = page.getByRole('tooltip')
+    await tip.getByText('Suchvolumen im Monat').waitFor()
+    assert.deepEqual(await tip.locator('dt').allTextContents(), ['DataForSEO'])
+    await shot('herkunft-luecke')
+    await page.mouse.move(0, 0)
+    await tip.waitFor({ state: 'hidden' })
 
     // The duel with market data only.
     await page.goto(

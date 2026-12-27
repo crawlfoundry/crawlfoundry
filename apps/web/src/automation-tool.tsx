@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { AutomationSchedule, AutomationToolKind } from '@crawlfoundry/contracts/automation'
-import { Button, Dialog, Field, Icon, Notice, PageHeader, Panel, Table } from '@crawlfoundry/ui'
+import {
+  Button,
+  Dialog,
+  Field,
+  HeadRoom,
+  Icon,
+  Notice,
+  PageHeader,
+  Panel,
+  Table,
+} from '@crawlfoundry/ui'
 import { RequestError, errorLabel } from './api.ts'
 import {
   automationApi,
@@ -26,7 +36,11 @@ import {
 } from './automation-helpers.tsx'
 import { limitText } from './automation-alert-text.ts'
 import { AutomationModal } from './automation-modal.tsx'
+import { DeviceToggle } from './audit-devices.tsx'
+import { useAuditTabs } from './audit-tabs.ts'
 import { usePage } from './context.ts'
+import { AuditActions } from './first-audit-crawl.tsx'
+import { useStartState } from './start.tsx'
 
 export function AutomationHeadControl({
   tool,
@@ -694,33 +708,30 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
 }
 
 export function AuditAutomationScreen() {
-  const { go, search, t } = usePage()
-
-  const changeTab = (tab: string) => {
-    go('/audit', { ...search, ansicht: tab as never })
-  }
+  const { go, search, site, t } = usePage()
+  const start = useStartState()
+  const tabs = useAuditTabs('automation', site.latest, (id) =>
+    go('/audit', { ...search, ansicht: id === 'summary' ? undefined : id }),
+  )
 
   return (
     <div className="stack audit-screen">
       <PageHeader
         title={t('audit')}
-        tabs={{
-          label: t('audit'),
-          selected: 'automation' as never,
-          items: [
-            { id: 'summary', label: t('overview') },
-            { id: 'findings', label: t('findings') },
-            { id: 'urls', label: t('auditPages') },
-            { id: 'statistik', label: t('asTabStatistics') },
-            { id: 'leistung', label: t('auPerformance') },
-            { id: 'daten', label: t('auStructured') },
-            { id: 'links', label: t('auLinks') },
-            { id: 'vergleich', label: t('asTabCompare') },
-            { id: 'history', label: t('auCrawls') },
-          ],
-          change: changeTab,
-        }}
-        actions={<AutomationHeadControl tool="audit" compactOnly activeView />}
+        tabs={tabs}
+        actions={
+          <>
+            <HeadRoom on={false}>
+              <DeviceToggle />
+            </HeadRoom>
+            <AutomationHeadControl tool="audit" compactOnly activeView />
+            <AuditActions
+              state={start}
+              result={site.latest}
+              start={!!site.latest || !!site.operations.length}
+            />
+          </>
+        }
       />
       <AutomationToolView tool="audit" />
     </div>

@@ -206,6 +206,7 @@ export function KeywordWindow({
       closeLabel={t('close')}
       close={close}
       dismissible
+      settled
       actions={
         back && (
           <Button className="kw-back" icon="left" title={back.title} onClick={back.go}>

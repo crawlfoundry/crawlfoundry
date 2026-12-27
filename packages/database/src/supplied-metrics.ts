@@ -78,12 +78,18 @@ const ownMetrics = (s: Scope, ids: SQL) =>
    FROM data.keyword_metrics(${s.site},${ids})`
 // The same with the second supplier, without figures from research or the domain profile.
 export const comparedMetrics = (s: Scope, ids: SQL) => withSecond(s, ids, ownMetrics(s, ids))
-// Volumes for rankings. first: keyword_id, volume, cpc_minor and cpc_currency. The second supplier
-// names no currency for its click price, so that one stays with the first.
+// Volumes for rankings, each with its source and day. first: keyword_id, volume, cpc_minor,
+// cpc_currency and for both figures _source and _at. The second supplier names no currency for its
+// click price, so that one stays with the first.
 export const withSecondVolume = (s: Scope, ids: SQL, first: SQL) =>
-  sql`SELECT coalesce(f.keyword_id,x.keyword_id) AS keyword_id,
-    CASE WHEN (SELECT data.second_volumes_held(${s.site})) THEN NULL WHEN ${beats(s, sql`f.volume`)} THEN (x.value->>'volume')::bigint ELSE f.volume END AS volume,f.cpc_minor,f.cpc_currency
-  FROM (${first}) f FULL JOIN (${secondMetrics(s, ids, { places: true })}) x ON x.keyword_id=f.keyword_id`
+  sql`SELECT keyword_id,cpc_minor,cpc_currency,cpc_source,cpc_at,
+    CASE WHEN (SELECT data.second_volumes_held(${s.site})) THEN NULL WHEN wins THEN second ELSE volume END AS volume,
+    CASE WHEN wins THEN 'provider' ELSE volume_source END AS volume_source,
+    CASE WHEN wins THEN second_at ELSE volume_at END AS volume_at,CASE WHEN wins THEN supplier END AS volume_supplier
+  FROM (SELECT coalesce(f.keyword_id,x.keyword_id) AS keyword_id,f.volume,f.volume_source,f.volume_at,
+      f.cpc_minor,f.cpc_currency,f.cpc_source,f.cpc_at,(x.value->>'volume')::bigint AS second,
+      x.observed_at AS second_at,x.supplier,${beats(s, sql`f.volume`)} AS wins
+    FROM (${first}) f FULL JOIN (${secondMetrics(s, ids, { places: true })}) x ON x.keyword_id=f.keyword_id) both_volumes`
 
 // The displayed source and time belong to the same primary reading. Smart lists
 // need a separate timestamp for the volume, which may come from a fallback.

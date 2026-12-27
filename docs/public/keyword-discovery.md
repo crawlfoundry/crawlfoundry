@@ -71,7 +71,7 @@ Keywords with common word stems form topics. The opportunity runs from 0 to 100 
 
 ## Save and keep
 
-Saved keywords go to the keyword database together with metrics you have bought. You take over selected keywords or all matches of the current filter. A keyword that is already there keeps its topic, tags, status, target page and note. It only gets the list and the tracking in rankings in addition, if you choose them. That is possible for German and English. For French and Spanish use the CSV export.
+Saved keywords go to the keyword database together with metrics you have bought. You take over selected keywords or all matches of the current filter, without the ones you take out again. A keyword that is already there keeps its topic, tags, status, target page and note. It only gets the list and the tracking in rankings in addition, if you choose them. That is possible for German and English. For French and Spanish use the CSV export.
 
 In the keyword database you can request metrics for up to 1,000 selected keywords at once. The preview names the maximum for the whole request, and one confirmation covers it. Behind it are orders of up to 100 keywords. If an order cannot start, for example because the balance is used up, the remaining ones are not charged and you can check them again.
 

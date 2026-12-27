@@ -69,6 +69,7 @@ export type RunCall = {
   renew(): Promise<boolean>
 }
 type Call = RunCall & {
+  authorizeClose?: (ref: string) => Promise<boolean>
   round: number
   request: ChatRequest
   specChars: number
@@ -100,6 +101,7 @@ type Result =
 // Never retry a call or run tools while its payment is unresolved.
 export async function meteredCall(call: Call): Promise<Result> {
   const { budget, price, lease, meter, request, model, round } = call
+  if (call.authorizeClose && request.tools.length) return 'stopped'
   if (request.model !== model.price.model) return 'no_model'
   const reservation = reserveOutput(call)
   if (!reservation) return 'budget'
@@ -109,6 +111,7 @@ export async function meteredCall(call: Call): Promise<Result> {
     lease,
     ref,
     round,
+    ...(call.authorizeClose && { closing: true }),
     model: request.model,
     channel: price.billed ? price.channel : 'selfhost',
     eurPerUsd: model.eurPerUsd,
@@ -127,7 +130,7 @@ export async function meteredCall(call: Call): Promise<Result> {
   const authorize = async () => {
     if (stopped) return false
     try {
-      stopped = !(await call.renew())
+      stopped = !(await (call.authorizeClose ? call.authorizeClose(ref) : call.renew()))
     } catch (error) {
       lost = error instanceof StaleLease
       stopped = true

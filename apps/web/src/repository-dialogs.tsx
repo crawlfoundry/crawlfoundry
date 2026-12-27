@@ -102,12 +102,15 @@ export function SetUp({
   from,
   close,
 }: Pick<Part, 'place' | 'from' | 'close'> & {
-  view: Pick<RepositoryView, 'service' | 'canSetUp'>
+  view: Pick<RepositoryView, 'service' | 'canSetUp'> & { canManage?: boolean }
 }) {
   const { t } = useSessionPage()
   const { register } = useRepositoryCommands(place, from)
   const command = useCommand('repository-setup')
   const [where, setWhere] = useState<'mine' | 'org'>('mine')
+  const [way, setWay] = useState<'me' | 'customer'>('me')
+  const canInvite = from === 'settings' && view.canManage === true
+  const customer = canInvite && way === 'customer'
   const [name, setName] = useState('')
   const account = name.trim()
   if (!view.canSetUp)
@@ -139,13 +142,29 @@ export function SetUp({
           variant="primary"
           icon={command.busy ? 'loading' : 'external'}
           disabled={command.busy || (where === 'org' && !account)}
-          onClick={() => command.run(() => register(where === 'org' ? account : undefined))}
+          onClick={() => command.run(() => register(where === 'org' ? account : undefined, customer))}
         >
           {t('ghSetupGo')}
         </Button>
       }
     >
       <p>{t('ghSetupText')}</p>
+      {canInvite && (
+        <>
+          <strong>{t('gkWho')}</strong>
+          <Segments
+            label={t('gkWho')}
+            value={way}
+            change={setWay}
+            options={[
+              { value: 'me', label: t('gkMe') },
+              { value: 'customer', label: t('gkCustomer') },
+            ]}
+          />
+          <p>{t(customer ? 'gkCustomerHint' : 'gkMeHint')}</p>
+        </>
+      )}
+      <strong>{t('ghSetupWhere')}</strong>
       <Segments
         label={t('ghSetupWhere')}
         value={where}
@@ -537,12 +556,14 @@ export function Add({
   places,
   from,
   canInvite,
+  inviteOnly = false,
   close,
 }: {
   // The first one is chosen. Several only in the settings of the organization.
   places: [Place, ...Place[]]
   from?: 'settings' | undefined
   canInvite: boolean
+  inviteOnly?: boolean
   close: () => void
 }) {
   const { t } = useSessionPage()
@@ -557,10 +578,10 @@ export function Add({
     ['me', 'user', 'gkMe', 'gkMeHint'],
     ['customer', 'mail', 'gkCustomer', 'gkCustomerHint'],
   ] as const
-  const mine = way === 'me'
+  const mine = !inviteOnly && way === 'me'
   return (
     <Frame
-      title={t(canInvite ? 'gkWho' : 'gkAdd')}
+      title={t(inviteOnly ? 'gkCreateLink' : canInvite ? 'gkWho' : 'gkAdd')}
       command={command}
       close={close}
       back={close}
@@ -577,7 +598,9 @@ export function Add({
         </Button>
       }
     >
-      {canInvite ? (
+      {inviteOnly ? (
+        <p>{t('gkCustomerHint')}</p>
+      ) : canInvite ? (
         <fieldset className="gk-ways">
           <legend className="sr">{t('gkWho')}</legend>
           {cards.map(([value, icon, title, hint]) => (

@@ -1,110 +1,47 @@
-import { useState } from 'react'
-import { Badge, Button, Dialog, Icon, Notice, Panel } from '@crawlfoundry/ui'
-import type { Connections, RemoveConnection } from '@crawlfoundry/contracts/connections'
-import type { GoogleProvider } from '@crawlfoundry/contracts/google'
+import './connections.css'
+import { useState, type ReactNode } from 'react'
+import { Button, Panel } from '@crawlfoundry/ui'
+import type { ConnectionOverview, Connections } from '@crawlfoundry/contracts/connections'
+import type { Organization } from '@crawlfoundry/contracts/organization'
 import type { SourceFeature } from '@crawlfoundry/contracts/sources'
-import { usePage } from './context.ts'
-import { WebsiteSources } from './data-sources.tsx'
-import { sourceName } from './source-info.tsx'
-import { GooglePicker } from './google-picker.tsx'
-import { AccountEditor } from './google-account.tsx'
-import { accountName, type GoogleAccount } from './google-match.ts'
-import { ProviderRow } from './agents-connections.tsx'
+import { ProviderRow, ServiceMark } from './agents-connections.tsx'
 import { BingConnection, BingReturn } from './bing-connection.tsx'
+import { RemovalDialog } from './connection-accounts.tsx'
+import { services, serviceState, useConnectionOverview } from './connection-overview.ts'
+import { usePage, type Route, type Search } from './context.ts'
+import { ResultPanel, useSiteQuery } from './feature-state.tsx'
+import type { Label } from './messages.ts'
 import { IndexNowConnection } from './index-now-connection.tsx'
-import { useSiteQuery, useCommand, ResultPanel } from './feature-state.tsx'
+import { useConnections } from './program-api.ts'
+import { isUnfinished } from './program-list.tsx'
+import { clientAt, reaches, reachOf, treeOf } from './program-reach.ts'
+import { sourceName } from './source-info.tsx'
 
-const pairs = [
-  ['googleSearch', 'gsc'],
-  ['monitoring', 'ga4'],
-] as const
-type Removal = { label: string; request: RemoveConnection }
-function SettingsConnections({
-  organization,
-  data,
-  owner,
-}: {
-  organization: boolean
-  data: Connections
-  owner: boolean
-}) {
-  const { t, site, client, locale, openSite, go } = usePage()
-  const [removing, remove] = useState<Removal>()
-  const [provider, manage] = useState<GoogleProvider>()
-  const [editing, edit] = useState<{ provider: GoogleProvider; account: GoogleAccount }>()
-  const { run, pending, problem } = useCommand()
+export function CardHead({ title, text }: { title: Label; text: Label }) {
+  const { t } = usePage()
+  return (
+    <span className="card-head">
+      {t(title)}
+      <span className="sub">{t(text)}</span>
+    </span>
+  )
+}
+
+// Where the numbers of one website come from, and who works on it. `more` adds the rows
+// that only the settings show.
+function SiteConnections({ data, more }: { data: Connections; more?: ReactNode }) {
+  const { t, site, client, openSite, go } = usePage()
+  const [removing, remove] = useState<Connections['sites'][number]>()
   const show = (feature: SourceFeature) =>
     openSite(site, '/uebersicht', { tab: feature === 'googleSearch' ? 'google' : 'besucher' })
-  const items = pairs.flatMap(([feature, service]) => {
+  const items = (['googleSearch', 'monitoring'] as const).flatMap((feature) => {
     const linked = data.sites.find((v) => v.feature === feature)
-    const accounts = data[service]
     const enabled = site.modules?.includes(feature)
-    if (!enabled && !(organization ? accounts.length : linked)) return []
-    if (organization)
-      return [
-        <Panel
-          key={service}
-          className="cn-sources"
-          title={
-            <>
-              {sourceName(t, service)} <span className="sub">{t('gcOrgHintShort')}</span>
-            </>
-          }
-          tools={
-            enabled ? (
-              <Button icon="plus" onClick={() => manage(service)}>
-                {t('gcCreate')}
-              </Button>
-            ) : (
-              <Badge>{t('gcDisabled')}</Badge>
-            )
-          }
-        >
-          <div className="feature-pad stack compact">
-            {!accounts.length && <p className="sub">{t('gcNoAccount')}</p>}
-            {accounts.map((account) => (
-              <div key={account.id} className="feature-row split">
-                <div>
-                  <strong className="url-path">{accountName(account, accounts, locale)}</strong>
-                  <div className="sub">
-                    {t(account.shared ? 'gcShared' : 'gcPrivate')}
-                    {account.inUse && ' · ' + t('gcBound')}
-                  </div>
-                </div>
-                <span className="actions">
-                  {account.own && (
-                    <Button
-                      icon="edit"
-                      variant="ghost"
-                      onClick={() => edit({ provider: service, account })}
-                    >
-                      {t('gcEdit')}
-                    </Button>
-                  )}
-                  {!account.inUse && (account.own || (account.shared && owner)) && (
-                    <Button
-                      icon="trash"
-                      variant="ghost"
-                      onClick={() =>
-                        remove({
-                          label: account.label,
-                          request: { kind: 'account', provider: service, account: account.id },
-                        })
-                      }
-                    >
-                      {t('gcRemove')}
-                    </Button>
-                  )}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Panel>,
-      ]
+    if (!enabled && !linked) return []
     return [
       <ProviderRow
         key={feature}
-        mark={<Icon name={feature === 'monitoring' ? 'chart' : 'search'} />}
+        mark={<ServiceMark icon={feature === 'monitoring' ? 'chart' : 'search'} />}
         name={t(feature)}
         by={
           linked
@@ -118,17 +55,23 @@ function SettingsConnections({
             {linked && (
               <Button
                 variant="ghost"
+                className="icon-only"
                 icon="offline"
-                onClick={() =>
-                  remove({ label: linked.label, request: { kind: 'website', feature, id: linked.id } })
-                }
-              >
-                {t('scDrop')}
-              </Button>
+                aria-label={t('scDrop')}
+                title={t('scDrop')}
+                onClick={() => remove(linked)}
+              />
             )}
             {enabled && (
-              <Button icon={linked ? 'chart' : 'link'} onClick={() => show(feature)}>
-                {t(linked ? 'gcOpen' : feature === 'monitoring' ? 'msMonitorSetup' : 'msSearchSetup')}
+              <Button
+                aria-label={
+                  linked
+                    ? t('vbActionOf', { action: t('vbView'), name: t(feature) })
+                    : t('vbConnectOf', { name: t(feature) })
+                }
+                onClick={() => show(feature)}
+              >
+                {t(linked ? 'vbView' : 'vbConnect')}
               </Button>
             )}
           </span>
@@ -136,109 +79,144 @@ function SettingsConnections({
       />,
     ]
   })
-  const account = removing?.request.kind === 'account'
-  // The hint lives in the card head, never as a loose line between cards.
-  const head = (
-    <>
-      {t('gcSources')} <span className="sub">{t('gcConnectHint', { domain: site.domain })}</span>
-    </>
-  )
   return (
     <>
-      {organization ? (
-        <>{items.length ? items : <Notice title={t('gcNoneEnabled')} icon="offline" />}</>
-      ) : (
-        <>
-          <BingReturn />
-          <WebsiteSources site={site} />
-          <Panel
-            className="cn-sources"
-            title={head}
-            tools={
-              <Button
-                variant="link"
-                icon="org"
-                onClick={() =>
-                  go('/org/einstellungen', {
-                    org: site.organizationId,
-                    site: site.workspaceId,
-                    s: 'connections',
-                  })
-                }
-              >
-                {t('gcOrganization')}
-              </Button>
+      <BingReturn />
+      <Panel
+        className="cn-sources"
+        title={<CardHead title="vbSite" text="vbSiteText" />}
+        tools={
+          <Button
+            variant="link"
+            icon="org"
+            onClick={() =>
+              go('/org/einstellungen', {
+                org: site.organizationId,
+                site: site.workspaceId,
+                s: 'connections',
+              })
             }
           >
-            <div className="feature-pad">
-              <ul className="feature-plain ac-providers">
-                {items}
-                {site.modules?.includes('googleSearch') && <BingConnection />}
-                <IndexNowConnection />
-              </ul>
-            </div>
-          </Panel>
-        </>
-      )}
-      {provider && <GooglePicker provider={provider} close={() => manage(undefined)} />}
-      {editing && <AccountEditor {...editing} close={() => edit(undefined)} />}
+            {t('gcOrganization')}
+          </Button>
+        }
+      >
+        <div className="feature-pad">
+          <ul className="feature-plain ac-providers">
+            {items}
+            {site.modules?.includes('googleSearch') && <BingConnection />}
+            <IndexNowConnection />
+            {more}
+          </ul>
+        </div>
+      </Panel>
       {removing && (
-        <Dialog
-          title={t(account ? 'gcRemove' : 'scDrop')}
-          closeLabel={t('close')}
-          close={() => {
-            if (!pending) remove(undefined)
-          }}
-        >
-          <div className="stack">
-            <strong className="url-path">{removing.label}</strong>
-            <p>
-              {account
-                ? t('gcRemoveHint', { name: removing.label })
-                : t('scDropHint', { domain: site.domain })}
-            </p>
-            {removing.request.kind === 'website' &&
-              data.sites.some(
-                (v) =>
-                  v.provider === 'tracking' && 'id' in removing.request && v.id === removing.request.id,
-              ) && <p>{t('scRemoveTag')}</p>}
-            {problem}
-            <div className="actions end">
-              <Button disabled={pending} onClick={() => remove(undefined)}>
-                {t('cancel')}
-              </Button>
-              <Button
-                disabled={pending}
-                icon="trash"
-                onClick={() =>
-                  run(
-                    () => client.removeConnection(removing.request),
-                    () => remove(undefined),
-                  )
-                }
-              >
-                {t(account ? 'gcRemove' : 'scDrop')}
-              </Button>
-            </div>
-          </div>
-        </Dialog>
+        <RemovalDialog
+          title={t('scDrop')}
+          label={removing.label}
+          text={t('scDropHint', { domain: site.domain })}
+          hint={removing.provider === 'tracking' ? t('scRemoveTag') : undefined}
+          request={{ kind: 'website', feature: removing.feature, id: removing.id }}
+          send={client.removeConnection}
+          close={() => remove(undefined)}
+        />
       )}
     </>
   )
 }
 
-export function ConnectionPanel({
-  organization = false,
-  owner,
+// The project and the programs of this website. Both belong to the organization.
+export function SiteServices({ org }: { org: Organization }) {
+  const { site } = usePage()
+  const query = useConnectionOverview(org, { search: site.domain })
+  const row = query.data?.items.find((item) => item.workspaceId === site.workspaceId)
+  if (!row) return null
+  return (
+    <>
+      <ServiceRow
+        row={row}
+        service="github"
+        text="vbGithubText"
+        place={['/org/einstellungen', { org: org.organizationId, site: site.workspaceId, s: 'github' }]}
+      />
+      {org.role === 'owner' ? (
+        <NamedPrograms org={org} row={row} />
+      ) : (
+        <ServiceRow row={row} service="programs" text="vbWorkingText" />
+      )}
+    </>
+  )
+}
+// Only owners see which programs work here.
+function NamedPrograms({ org, row }: { org: Organization; row: SiteRow }) {
+  const { t, site } = usePage()
+  const { data } = useConnections(org)
+  const tree = data ? treeOf(data.customers, undefined) : []
+  const names = data?.connections
+    .filter((c) => !isUnfinished(c))
+    .filter((c) => reaches(reachOf(c, tree), clientAt(tree, site.workspaceId), site.workspaceId))
+    .map(({ label }) => label)
+    .sort((a, b) => a.localeCompare(b))
+  const shown = names?.slice(0, 4) ?? []
+  const more = (names?.length ?? 0) - shown.length
+  return (
+    <ServiceRow
+      row={row}
+      service="programs"
+      text="vbWorkingText"
+      names={[...shown, ...(more > 0 ? [t('agMore', { count: more })] : [])].join(', ')}
+      place={['/einstellungen', { site: site.workspaceId, s: 'access' }]}
+    />
+  )
+}
+
+type SiteRow = ConnectionOverview['items'][number]
+function ServiceRow({
+  row,
+  service,
+  text,
+  names,
+  place,
 }: {
-  organization?: boolean
-  owner: boolean
+  row: SiteRow
+  service: 'github' | 'programs'
+  text: Label
+  names?: string
+  place?: [Route, Search]
 }) {
+  const { t, locale, href, go } = usePage()
+  const name = t(service === 'programs' ? 'vbWorking' : services[service].name)
+  const { tone, long } = serviceState(t, locale, row, service)
+  const linked = tone === 'good' || tone === 'bad'
+  return (
+    <ProviderRow
+      mark={<ServiceMark icon={services[service].icon} />}
+      name={name}
+      by={tone === 'bad' ? long : names || t(text)}
+      state={
+        service === 'programs' && linked
+          ? t('vbProgramCount', { count: row.programCount })
+          : t(linked ? 'gcLinked' : 'agNotConnected')
+      }
+      note={tone === 'good' && long !== t('vbOn') ? long : undefined}
+      tone={tone === 'good' ? 'good' : 'quiet'}
+      action={
+        place && (
+          <Button
+            href={href(...place)}
+            aria-label={t(linked ? 'vbManageOf' : 'vbConnectOf', { name })}
+            onClick={() => go(...place)}
+          >
+            {t(linked ? 'vbManage' : 'vbConnect')}
+          </Button>
+        )
+      }
+    />
+  )
+}
+
+export function ConnectionPanel({ more }: { more?: ReactNode }) {
   const { client } = usePage()
   const query = useSiteQuery(['connections'], client.connections)
-  return (
-    <ResultPanel query={query}>
-      {(data) => <SettingsConnections data={data} organization={organization} owner={owner} />}
-    </ResultPanel>
-  )
+  return <ResultPanel query={query}>{(data) => <SiteConnections data={data} more={more} />}</ResultPanel>
 }

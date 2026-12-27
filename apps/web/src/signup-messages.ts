@@ -167,10 +167,10 @@ export const signupMessages = {
     'Danach reicht wieder dein Passwort. Alle anderen Sitzungen enden.',
     'Your password alone is enough again. All other sessions end.',
   ],
-  sfGateTitle: ['Admin-Bereich schützen', 'Protect the admin area'],
+  sfGateTitle: ['Betreiber schützen', 'Protect the operator pages'],
   sfGateText: [
     'Hier geht es um alle Konten und um Geld. Deshalb öffnet sich der Bereich erst mit einer zweiten Anmeldung.',
-    'This area is about all accounts and money. That is why it opens only with a second step.',
+    'These pages are about all accounts and money. That is why they open only with a second step.',
   ],
 
   osTitle: ['Deine erste Website', 'Your first website'],

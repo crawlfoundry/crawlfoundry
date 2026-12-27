@@ -94,15 +94,13 @@ export function Rankings() {
   const ready = !!summary.data
   const empty = ready && total === 0
   // Tabs and controls only once the summary says there are keywords: a head that
-  // guessed them would fold its title away and then lose them again.
+  // guessed them would lose them again.
   const tools = summary.isError || (ready && !empty)
   const output = useRankingExport(r, {
     query,
     filtered,
     total,
     table: tab === 'keywords' ? table.data : undefined,
-    // The other tabs list something else.
-    offered: tools && (tab === 'keywords' ? !!table.data : tab === 'overview' && !search.ansicht),
     // Without market data the page shows its empty state.
     blocked: !!provider && !summary.data?.current.measured,
   })

@@ -36,7 +36,7 @@ await test('one agreement, one connection', async (suite) => {
     return asked.requestToken
   }
   const budget: ConfirmBudget = {
-    ...{ ...usualBudget, payer: 'wallet', language: 'de', confirmed: true },
+    ...{ ...usualBudget, payer: 'wallet', sites: [a], language: 'de', confirmed: true },
   }
   type Approval = Parameters<typeof agentConnections.approveConnection>[2]
   const approve = (request: string, more: Partial<Approval> = {}, person = owner) =>

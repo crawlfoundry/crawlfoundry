@@ -51,6 +51,7 @@ export function SuggestField({
         <Icon name="search" />
         <input
           type="search"
+          data-entry=""
           role="combobox"
           aria-expanded={!!shown}
           aria-controls={id}

@@ -30,7 +30,7 @@ export async function storeDiscoveryRows(
     strongestFirst(rows).map((r) => ({ phrase: r.phrase, provenance })),
   )
   const keep = new Set(merged.map((r) => r.key))
-  const inserted = await store.upsertCandidates(
+  const { inserted, changed } = await store.upsertCandidates(
     tx,
     site,
     run.id,
@@ -42,7 +42,7 @@ export async function storeDiscoveryRows(
     const key = fold(r.phrase)
     return keep.has(key) ? (metricInput(key, r.phrase, r.stats, at) ?? []) : []
   })
-  await store.upsertMetrics(tx, site, run.market, run.language, metrics)
-  await store.updateRun(tx, site, run.id, {}, at)
+  const measured = await store.upsertMetrics(tx, site, run.market, run.language, metrics)
+  if (changed || measured) await store.updateRun(tx, site, run.id, { resultsChanged: true }, at)
   return { merged: merged.length, inserted }
 }

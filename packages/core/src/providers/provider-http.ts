@@ -11,6 +11,7 @@ const { AllowedOrigin, publicAddress } = outboundPolicy({ isIP, BlockList })
 export type ProviderRequest = {
   url: string
   html?: boolean
+  onRedirect?: (target: string) => void
   headers?: Record<string, string>
   body?: string
   method?: 'GET' | 'POST' | 'DELETE'
@@ -98,6 +99,12 @@ function numbered(raw?: string): SourceFailure {
 // Only known machine codes and parameter names may reach a receipt.
 const codes = new Set([
   'credit_balance_exhausted',
+  'insufficient_credits',
+  'insufficient_balance',
+  'authentication_error',
+  'billing_error',
+  'enforced_spend_limit_reached',
+  'API_KEY_INVALID',
   'organization_spend_limit_exceeded',
   'project_spend_limit_exceeded',
   'api_key_spend_limit_exceeded',
@@ -147,8 +154,30 @@ function kindOf(raw?: string): ProviderResponse['kind'] {
 function diagnostic(raw?: string): { errorCode?: string; invalidParameter?: string } {
   if (!raw) return {}
   try {
-    const { error } = JSON.parse(raw) as { error?: { code?: string; type?: string; param?: string } }
-    const code = error?.code ?? error?.type
+    const { error } = JSON.parse(raw) as {
+      error?: { code?: string; type?: string; param?: string; details?: unknown; message?: unknown }
+    }
+    const details = error?.details
+    if (
+      Array.isArray(details) &&
+      details.some(
+        (d: unknown) =>
+          typeof d === 'object' && d !== null && 'reason' in d && d.reason === 'API_KEY_INVALID',
+      )
+    )
+      return { errorCode: 'API_KEY_INVALID' }
+    if (
+      typeof error?.message === 'string' &&
+      ((error.type === 'invalid_request_error' &&
+        error.message.startsWith('Your credit balance is too low to access the Anthropic API')) ||
+        // Gemini answers a used-up prepaid balance and a rate limit with the same code.
+        error.message.startsWith('Your prepayment credits are depleted'))
+    )
+      return { errorCode: 'credit_balance_exhausted' }
+    // Anthropic names a spend limit only in the details, others put the HTTP status into code.
+    const detail =
+      typeof details === 'object' && details && 'error_code' in details ? details.error_code : undefined
+    const code = [detail, error?.code, error?.type].find((c) => typeof c === 'string')
     return {
       ...(code && codes.has(code) && { errorCode: code }),
       ...(error?.param && parameters.has(error.param) && { invalidParameter: error.param }),
@@ -229,7 +258,7 @@ export function providerHttp(
       throw new ProviderError('setup')
     return rows[0].address
   }
-  return async ({ url, headers, body, method, html }) => {
+  return async ({ url, headers, body, method, html, onRedirect }) => {
     const address = new URL(url)
     const signal = !deadline
       ? AbortSignal.timeout(timeout)
@@ -269,6 +298,12 @@ export function providerHttp(
       const req = request(options, (response) => {
         response.on('error', () => fail(new ProviderError('unavailable')))
         const status = response.statusCode ?? 500
+        if (onRedirect && [301, 302, 303, 307, 308].includes(status) && response.headers.location) {
+          onRedirect(response.headers.location)
+          response.destroy()
+          ok('')
+          return
+        }
         // SE Ranking refuses a website that is too large with 244 and charges nothing.
         if (status < 200 || status >= 300 || status === 244) {
           return rejectStatus(response, status, fail)

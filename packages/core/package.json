@@ -72,6 +72,7 @@
     "./site-comparisons": "./src/site-comparisons.ts",
     "./result-pages": "./src/result-pages.ts",
     "./result-comparison": "./src/result-comparison.ts",
+    "./website-knowledge": "./src/website-knowledge.ts",
     "./company": "./src/company.ts",
     "./company-brief": "./src/company-brief.ts",
     "./backlinks": "./src/backlinks.ts",

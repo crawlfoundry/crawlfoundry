@@ -1,23 +1,11 @@
-import { useState } from 'react'
 import { Badge, Notice, type SymbolName } from '@crawlfoundry/ui'
 import type { AreaQuote } from '@crawlfoundry/contracts/documents'
 import { usePage } from './context.ts'
-import { useExpired } from './evidence.tsx'
 import { areaAmounts } from './area-quote-data.ts'
 import { decimal, euro } from './order-money.tsx'
 import { PurchasePreview } from './purchase-preview.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import type { Locale } from './messages.ts'
-
-export function useAreaConsent(quote: AreaQuote | undefined) {
-  const [accepted, accept] = useState<string>()
-  const expired = useExpired(quote?.validUntil ?? Infinity)
-  return {
-    expired: Boolean(quote?.validUntil) && expired,
-    confirmed: Boolean(accepted && accepted === quote?.offerId && !expired),
-    setConfirmed: (checked: boolean) => accept(checked && !expired ? quote?.offerId : undefined),
-  }
-}
 
 export function AreaQuoteView({
   quote,

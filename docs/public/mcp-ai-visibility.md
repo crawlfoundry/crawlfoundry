@@ -51,7 +51,7 @@ With `mentioned=false`, `ai_answers` with `view: cited_pages` shows only the pag
 
 ## Missing data
 
-Answers come from four origins: the apps, search, the interfaces of the models and entries by hand without a known source. They are never added up. Without `origin` you get the one with the most answers.
+Answers come from four origins: the apps, search, the interfaces of the models and entries by hand without a known source. Only the `measurements` view combines them. Without `origin` you get the one with the most answers.
 
 Answers bought from a data supplier, among them those of the apps and of Google, reach a program only where the agreement covers it. Otherwise `missing` says `not_shared` and names the assistants. After a change of spellings `waiting` counts the stored answers that still have to be counted again.
 
@@ -74,3 +74,20 @@ All paths are below `/api/v1/sites/{siteId}/ai`, except for the checks.
 | `GET /export`                                                                                               | A selection as a file                                |
 
 Checks belong to the organization, so their paths start with `/api/v1/organizations/{organizationId}/ai-checks`. `GET` lists them, `GET /{check}` opens one by its number, `POST /{check}/cancel` stops it, `DELETE /{check}` and `POST /{check}/restore` lead to the trash and back, `GET /{check}/export` makes a file.
+
+## Defaults and combined measurements
+
+Read `defaults` and `measurements` with `ai_visibility_get`. For `measurements`, `days` sets the period and `rowLimit` limits each list to 1 through 100 rows. `total` gives the full count. The shares per assistant and brand belong to the current measurement, with `split=all` to every one. `current` names that measurement, `comparison` the single earlier one for all changes. `asked` and `answers` show gaps. Answers that have to stay in the app are listed in `missing`. Use `ai_visibility_save` with `action=defaults` and `providers` to save defaults. An empty list resets them. The API offers GET and PUT on `/ai/defaults` and GET on `/ai/measurements`.
+
+Four more views read the same measurement:
+
+| View                 | GET                          | Content                                                                                                                                                                                          |
+| -------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `measured_questions` | `/ai/measurements/questions` | Every question at every assistant with state, newest answer, rank and comparison. `show` filters by `missing`, `won`, `lost` and `open`. `promptId` with `course=true` adds every earlier answer |
+| `measured_topics`    | `/ai/measurements/topics`    | Share, change, leading brand and searches per topic. `topic` adds the course of every brand                                                                                                      |
+| `measured_sources`   | `/ai/measurements/sources`   | Pages or, with `level=domains`, websites with share and change. Filter by `owner`, `kind`, `assistant`, `domain` and `search`                                                                    |
+| `measured_source`    | `/ai/measurements/source`    | The questions and answers behind the page or website in `item`                                                                                                                                   |
+
+During a run `measured_questions` shows each answer as soon as it is there. `state` is `waiting`, `asking`, `counting`, `answered`, `failed` or `unresolved`, and `reason` says why an answer is missing, for example `balance` when the credit at the provider is used up. Do not ask again for that, read again later. `provisional` marks answers of a run that is not finished.
+
+For new questions use `ai_preview` with `action=questions` or POST `/ai/runs/preview`. Pass `providers` and a list of `drafts` with `id` (new UUID), `text`, `brand`, `market`, `language`, `tracked` and optional `topic`. You need write and buy rights. Only an accepted purchase saves the questions. If a question exists already, `duplicate` names its `id` in `fields`. A running paid schedule also asks new watched questions from its next run on, up to its confirmed limit. Retry `purchases_confirm` with the same `previewId`. On a price increase, `preview_outdated` includes the new ceiling in `newMaximumCents`.

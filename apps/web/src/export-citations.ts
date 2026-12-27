@@ -1,39 +1,32 @@
-import type { AnswerOrigin } from '@crawlfoundry/contracts/visibility-summary'
-import type {
-  CitationKind,
-  CitationRow,
-  CitationSource,
-  CitationView,
-} from '@crawlfoundry/contracts/visibility-citations'
-import type { Window } from '@crawlfoundry/contracts/analytics'
+import type { CitationKind, CitationView } from '@crawlfoundry/contracts/visibility-citations'
+import type { MeasuredAssistant, MeasuredSourceRow } from '@crawlfoundry/contracts/visibility-measured'
 import type { ExportArea, ExportColumn, PageColumn, PageRow, Statement } from './export-data.ts'
-import { cut, dayRange, isoTime, listing, numberColumn, share, source } from './export-values.ts'
+import { cut, dayRange, listing, numberColumn, share, source } from './export-values.ts'
 import { groupNames, sourceTitle } from './citations-data.ts'
 import type { Locale, Translate } from './messages.ts'
 
 type Context = {
   t: Translate
   locale: Locale
-  period: Window
-  origin: AnswerOrigin
+  // When the measurement started that every row belongs to.
+  at: number | null
   view: CitationView
   kind: CitationKind
   // The base of every share.
   answers: number
-  sources: CitationSource[]
+  assistants: MeasuredAssistant[]
 }
 
 // The addresses AI answers link to, most frequent first.
-export function citationArea(context: Context): ExportArea<CitationRow> {
-  const { t, locale, period, origin, view, kind, answers, sources } = context
+export function citationArea(context: Context): ExportArea<MeasuredSourceRow> {
+  const { t, locale, at, view, kind, answers, assistants } = context
   const n = (value: number) => value.toLocaleString(locale)
-  const owner = (row: CitationRow) => t(`ztOwner_${row.owner}`)
+  const owner = (row: MeasuredSourceRow) => t(`ztOwner_${row.owner}`)
   const name = t(view === 'pages' ? 'ztPage' : 'ztDomain')
-  const days = dayRange([period.from, period.to], locale)
-  const from = () =>
-    source(t('ztAnswers'), t('ztxSourceName', { origin: t(`ztOrigin_${origin}`) }), days)
-  const many = sources.length > 1 ? sources : []
-  const columns: ExportColumn<CitationRow>[] = [
+  const day = dayRange([at], locale)
+  const from = () => source(t('ztAnswers'), t('visibility'), day)
+  const many = assistants.length > 1 ? assistants : []
+  const columns: ExportColumn<MeasuredSourceRow>[] = [
     {
       key: view === 'pages' ? 'page' : 'domain',
       label: name,
@@ -48,7 +41,7 @@ export function citationArea(context: Context): ExportArea<CitationRow> {
             label: t('ztDomain'),
             kind: 'text' as const,
             width: 28,
-            value: (r: CitationRow) => r.domain,
+            value: (r: MeasuredSourceRow) => r.domain,
           },
         ]
       : []),
@@ -62,16 +55,15 @@ export function citationArea(context: Context): ExportArea<CitationRow> {
       value: (r) => (answers ? Math.round((1000 * r.answers) / answers) / 10 : null),
     },
     { key: 'questions', label: t('ztQuestions'), kind: 'number', width: 12, value: (r) => r.questions },
-    ...many.map((item): ExportColumn<CitationRow> => ({
-      key: 'answers_' + item.id,
+    ...many.map((item): ExportColumn<MeasuredSourceRow> => ({
+      key: 'answers_' + item.id.replace(':', '_'),
       label: sourceTitle(item),
       kind: 'number',
       width: 16,
-      value: (r) => r.sources[item.id] ?? 0,
+      value: (r) => r.assistants[item.id] ?? 0,
     })),
-    { key: 'last_seen', label: t('ztLast'), kind: 'date', width: 14, value: (r) => isoTime(r.last) },
   ]
-  const page = (row: CitationRow): PageRow => ({
+  const page = (row: MeasuredSourceRow): PageRow => ({
     id: row.item,
     cells: {
       item: row.item,
@@ -114,9 +106,7 @@ export function citationArea(context: Context): ExportArea<CitationRow> {
       else if (!own.length) statements.push({ title: t('ztxOwnNone'), text: t('ztxOwnNoneText') })
       return {
         title: t('ztTitle'),
-        scope: [t(kind === 'read' ? 'ztxScopeRead' : 'ztxScope'), t(`ztOrigin_${origin}`), days]
-          .filter(Boolean)
-          .join(', '),
+        scope: [t(kind === 'read' ? 'ztxScopeRead' : 'ztxScope'), day].filter(Boolean).join(', '),
         figures: [
           { label: t(view === 'pages' ? 'ztPages' : 'ztDomains'), value: n(rows.length), note: '' },
           { label: t('ztxOwn'), value: n(own.length), note: '' },

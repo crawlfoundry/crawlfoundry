@@ -1,8 +1,8 @@
-// The admin area: everything that concerns the whole installation.
+// The pages of the operator: everything that concerns the whole installation.
 export const adminMessages = {
-  adArea: ['Admin-Bereich', 'Admin area'],
+  adArea: ['Betreiber', 'Operator'],
+  adAreaWhat: ['Nutzer, Zahlungen und System', 'Users, payments and system'],
   adWhole: ['Ganze Installation', 'Whole installation'],
-  adBack: ['Zurück zur App', 'Back to the app'],
   adProviders: ['Anbieter', 'Providers'],
   adSystem: ['System', 'System'],
   adRefresh: ['Neu prüfen', 'Check again'],
@@ -113,6 +113,5 @@ export const adminMessages = {
   adModules: ['Verfügbare Module', 'Available modules'],
   adModulesText: ['Auswahl für alle Organisationen', 'Selection for all organizations'],
   adModulesOf: ['{count} von {all}', '{count} of {all}'],
-  adLatestEvent: ['{event}, {at}', '{event}, {at}'],
   adEventBy: ['{event}, von {name}', '{event}, by {name}'],
 } as const

@@ -16,8 +16,7 @@ import type { OrderAccess } from './keyword-orders.tsx'
 import { quoteCounts } from './keyword-orders-review.tsx'
 import { unitPrice, usdCeiling } from './order-money.tsx'
 import { PurchasePreview } from './purchase-preview.tsx'
-import { offerBudget, offerPrice } from './rankings-measure.tsx'
-import { remainingQuotes } from './rankings-price.ts'
+import { offerBudget, offerPrice, remainingQuotes } from './rankings-price.ts'
 import { OwnLimit } from './team-spending-request.tsx'
 
 type Offer = { batch: BatchQuote; key: string }

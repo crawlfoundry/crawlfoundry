@@ -46,7 +46,7 @@ export const connectionRequests = (x: RouteObjects): Record<string, RouteRequest
     'POST team/connections': { body: { ...scope, kind: 'api', requestId: randomUUID() } },
     'POST team/connections/:connectionId/change': { body: { label: 'Neu' } },
     'POST team/connections/:connectionId/end': {},
-    'POST team/connections/:connectionId/budget': { body: budgetOf('wallet') },
+    'POST team/connections/:connectionId/budget': { body: budgetOf('wallet', [x.website]) },
     'POST team/connections/:connectionId/budget/lower': {
       body: { budgetId: x.budgetId, perPurchaseCents: 1 },
     },

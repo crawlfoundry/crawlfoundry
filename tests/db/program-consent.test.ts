@@ -243,11 +243,11 @@ await test('programs read and buy with the consent and not without it', async (s
       const { volumes, held: missing, text } = await read(who)
       assert.equal(volumes['früher gekauft'] ?? null, null)
       assert.equal(missing.length, 1)
-      assert.match(missing[0]?.next ?? '', /admin area, Providers.*box "Connected programs/)
+      assert.match(missing[0]?.next ?? '', /settings, Operator, Providers.*box "Connected programs/)
       assert.ok(!text.includes(site.accountHash) && !text.includes(login))
       const reply = await offer(who, await t.add(['neu']))
       assert.deepEqual(refusal(reply), held)
-      if (who.channel === 'mcp') assert.match(reply.text, /admin area, Providers/)
+      if (who.channel === 'mcp') assert.match(reply.text, /settings, Operator, Providers/)
       assert.ok(!reply.text.includes(site.accountHash) && !reply.text.includes(login))
     }
   })

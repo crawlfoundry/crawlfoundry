@@ -20,6 +20,7 @@ import { reportLink, reportNames, reportOwner } from './market-report-data.ts'
 import { useFailureLabel } from './failure-reasons.ts'
 import { RunLines } from './visibility-run-lines.tsx'
 import { JobScheduleBackrefButton } from './automation-job-backref.tsx'
+import { refusalHints, visibilityRunHint } from './visibility-run-hint.ts'
 import { volumeHint } from './local-volume-hint.ts'
 
 const kinds = {
@@ -32,6 +33,7 @@ const kinds = {
   visibility: 'odQuery',
   companyBrief: 'odBrief',
   reviewAnswer: 'odReviewAnswer',
+  websiteAnalysis: 'odWebsiteAnalysis',
   localVolume: 'odVolume',
 } as const
 const origins = { manual: 'odManual', schedule: 'odSchedule', automatic: 'odAutomatic' } as const
@@ -201,6 +203,7 @@ const briefSources = {
   address: 'abPage',
   document: 'abFile',
   review: 'odReview',
+  analysis: 'abPage',
 } as const
 function Scope({ detail: d }: { detail: Detail }) {
   const { t, locale } = usePage()
@@ -343,6 +346,7 @@ export function orderHint(
     if (d.failure)
       return (
         {
+          ...refusalHints,
           unavailable: 'visRunUnavailable',
           invalid: 'visRunInvalid',
           interrupted: 'visRunInterrupted',
@@ -353,14 +357,7 @@ export function orderHint(
       )[d.failure]
     return status === 'completed' && !d.answerId ? 'visRunRemoved' : null
   }
-  if (d.channel === 'visibilityRun')
-    return status === 'unresolved'
-      ? 'vsRestHint'
-      : status !== 'partial'
-        ? null
-        : d.lines.some((line) => line.empty > 0)
-          ? 'vsPartialEmpty'
-          : 'vsPartialHint'
+  if (d.channel === 'visibilityRun') return visibilityRunHint(d.lines, status)
   if (d.channel === 'audit') {
     if (d.cancelRequested && status !== 'cancelled') return 'cancellingAudit'
     if (d.reason === 'access_changed') return 'accessChanged'
@@ -379,10 +376,11 @@ export function orderHint(
     return null
   }
   if (status === 'partial') return 'koPartialHint'
+  if (status === 'unresolved') return 'koFollowUp'
   if (status === 'blocked') return d.failure ? failure(d.failure) : 'koBlockedHint'
   if (d.failure) return failure(d.failure)
   if (status === 'acceptance_unknown' || status === 'waiting') return 'koAwait'
-  return status === 'unresolved' || status === 'failed' ? 'koFollowUp' : null
+  return status === 'failed' ? 'koFollowUp' : null
 }
 
 type Props = { order: SingleOrder; site: WorkspaceOverview; close: () => void; openAudit: () => void }

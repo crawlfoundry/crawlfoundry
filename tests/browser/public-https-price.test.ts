@@ -33,7 +33,7 @@ await test('A priced HTTPS audit cannot use a free confirmation and the approval
   await dialog.getByText(/The crawl price has changed/).waitFor()
   assert.doesNotMatch(await dialog.innerText(), /\bfree\b|Start audit/i)
   assert.equal(await dialog.getByRole('checkbox').count(), 0)
-  await accept('Revoke HTTPS approval')
+  await accept('Revoke approval')
   const withdrawn = page.waitForResponse(api + 'revoke')
   await accept('Revoke')
   assert.equal((await withdrawn).status(), 200)

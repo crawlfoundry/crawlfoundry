@@ -268,6 +268,8 @@ await test('MCP offers the tools of the rights, all at once or few', async (suit
       'project_context',
       'updates_list',
       'runs_get',
+      'sites_card',
+      'sites_connections',
       'keywords_list',
       'keyword_groups_list',
       'exports_create',

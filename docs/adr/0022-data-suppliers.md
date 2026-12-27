@@ -6,7 +6,7 @@ Status · Accepted · Angenommen
 
 ### Decision
 
-**A second supplier stands beside DataForSEO.** SE Ranking delivers the kinds listed in `secondSupplies`. Installations with one supplier look and behave as before.
+**A second supplier stands beside DataForSEO.** SE Ranking delivers the kinds listed in `secondSupplies`. Installations with one supplier look and behave as before. Since December 2026 the hint of a value names its supplier and date there too.
 
 **One purchase has one supplier.** For each kind of data one supplier leads, chosen for the installation in `app.data_source` and, if wanted, for one website. The first one connected leads until somebody chooses. The other one may be asked once for what the leading one has no value for. Person and server see one price with one binding maximum, but each supplier has its own order and its own receipt. If the first supplier fails as a whole, there is no gap to fill and nothing is asked.
 
@@ -28,7 +28,7 @@ Other work with the same account lowers the balance too. That can raise a charge
 
 **The price is a setting.** The supplier bills credits at a price that depends on the contract. The operator enters euros per 1,000 credits. The price version is part of the preview, and a change of price or account ends open previews and purchases that have not left yet.
 
-**Only own accounts for now.** The key is sealed like the others and never leaves the server. Selling through Cloud or Connect stays closed, and SQL refuses the setting outside self-hosted installations. Programs neither read nor buy these values until an agreement for the account names their channel.
+**Only keyword metrics are sold through Cloud and Connect.** The key is sealed like the others and never leaves the server of the operator. A sale needs an account of the operator, a recorded agreement, a paid probe with the same key, account and price, and an opened channel. The price for 1,000 credits comes from the operator and stays the same from the offer to the receipt. Only credits proven by an answer are charged. Through Connect an answer counts once the installation has collected it. The other kinds need an own account in a self-hosted installation. Programs neither read nor buy these values until an agreement for the account names their channel.
 
 **One consent per supplier for programs.** The operator confirms for each account on its own that its contract allows programs (`supplier_consent.sql`). The consent for one supplier never opens the other. An account of the second supplier has no login, so another key counts as another account and ends its consent. A value that a program may not have is `null` with `not_shared`. Where the second supplier leads, the first one never stands in for it. Answers name the supplier once and again at a value only if it differs.
 
@@ -42,7 +42,7 @@ Other work with the same account lowers the balance too. That can raise a charge
 
 ### Entscheidung
 
-**Neben DataForSEO steht ein zweiter Anbieter.** SE Ranking liefert die Datenarten aus `secondSupplies`. Installationen mit einem Anbieter sehen aus und verhalten sich wie bisher.
+**Neben DataForSEO steht ein zweiter Anbieter.** SE Ranking liefert die Datenarten aus `secondSupplies`. Installationen mit einem Anbieter sehen aus und verhalten sich wie bisher. Seit Dezember 2026 nennt der Hinweis am Wert auch dort Anbieter und Datum.
 
 **Ein Kauf hat einen Anbieter.** Je Datenart führt ein Anbieter, gewählt für die Installation in `app.data_source` und auf Wunsch für eine einzelne Website. Der zuerst verbundene führt, bis jemand wählt. Der andere darf einmal nach dem gefragt werden, wozu der führende keinen Wert hat. Person und Server sehen einen Preis mit einem verbindlichen Höchstbetrag, jeder Anbieter hat aber eine eigene Bestellung und einen eigenen Beleg. Scheitert der erste Anbieter ganz, gibt es keine Lücke zu füllen und nichts wird abgefragt.
 
@@ -64,7 +64,7 @@ Auch andere Arbeit mit demselben Konto senkt das Guthaben. Das kann den Betrag b
 
 **Der Preis ist eine Einstellung.** Der Anbieter rechnet Punkte ab, deren Preis vom Vertrag abhängt. Der Betreiber trägt Euro je 1.000 Punkte ein. Die Preisversion ist Teil der Vorschau, und ein neuer Preis oder ein neues Konto beendet offene Vorschauen und Käufe, die noch nicht unterwegs sind.
 
-**Vorerst nur eigene Konten.** Der Schlüssel wird wie die anderen verschlüsselt und verlässt den Server nie. Der Verkauf über Cloud oder Connect bleibt geschlossen, und SQL lehnt die Einstellung außerhalb selbst gehosteter Installationen ab. Programme lesen und kaufen diese Werte erst, wenn eine Vereinbarung für das Konto ihren Kanal nennt.
+**Über Cloud und Connect werden nur Keyword-Kennzahlen verkauft.** Der Schlüssel wird wie die anderen verschlüsselt und verlässt den Server des Betreibers nie. Ein Verkauf braucht ein Konto des Betreibers, eine erfasste Vereinbarung, einen bezahlten Probeabruf mit demselben Schlüssel, Konto und Preis und einen geöffneten Kanal. Den Preis für 1.000 Punkte legt der Betreiber fest, er gilt unverändert vom Angebot bis zum Beleg. Berechnet werden nur Punkte, die eine Antwort belegt. Über Connect zählt eine Antwort, sobald die Installation sie abgeholt hat. Die anderen Arten brauchen ein eigenes Konto in einer selbst gehosteten Installation. Programme lesen und kaufen diese Werte erst, wenn eine Vereinbarung für das Konto ihren Kanal nennt.
 
 **Je Anbieter eine Zusage für Programme.** Der Betreiber bestätigt für jedes Konto einzeln, dass dessen Vertrag Programme erlaubt (`supplier_consent.sql`). Die Zusage für den einen Anbieter öffnet nie den anderen. Ein Konto des zweiten Anbieters hat keinen Login, deshalb zählt ein anderer Schlüssel als anderes Konto und beendet dessen Zusage. Ein Wert, den ein Programm nicht bekommen darf, ist `null` mit `not_shared`. Führt der zweite Anbieter, springt der erste nie für ihn ein. Antworten nennen den Anbieter einmal und am Wert nur, wenn er abweicht.
 

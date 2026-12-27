@@ -93,6 +93,8 @@ const order = Window.safeExtend({
   market: MarketSelection.shape.market,
   // Only the bound simulation accepts modules. A gateway order never carries one.
   report: MarketReport.optional(),
+  lost: z.literal(true).optional(),
+  linkScope: MarketPlan.shape.linkScope,
 })
 const receipt = z.discriminatedUnion('state', [
   z.strictObject({ id, state: z.literal('pending') }),
@@ -149,7 +151,11 @@ function deliveryKind(kind: MarketSelection['kind'], report?: MarketReport) {
   return kind === 'marketLinks' ? 'linkReport' : 'domainReport'
 }
 // The delivered module, rival, target and paid label must match the approved order.
-function sameModule(body: Body, report?: MarketReport) {
+function sameModule(body: Body, kind: MarketSelection['kind'], plan?: MarketPlan) {
+  const report = plan?.report
+  if (body.kind !== deliveryKind(kind, report)) return false
+  if (body.kind === 'marketLinks')
+    return !!body.lostOnly === !!plan?.lost && body.linkScope === plan?.linkScope
   if (body.kind === 'targetReport' || body.kind === 'targetLinkReport')
     return (
       body.report.type === report?.type &&
@@ -163,6 +169,13 @@ function sameModule(body: Body, report?: MarketReport) {
   return (
     (body.kind === 'domainSnapshot' && body.source === reportSource.paid) === (report?.type === 'paid')
   )
+}
+
+function linkOptions(plan?: MarketPlan): Pick<MarketPlan, 'lost' | 'linkScope'> {
+  return {
+    ...(plan?.lost && { lost: plan.lost }),
+    ...(plan?.linkScope && { linkScope: plan.linkScope }),
+  }
 }
 
 // Pass the plan to dispatch a module or a smaller simulated row count.
@@ -218,6 +231,7 @@ export async function purchaseMarket(
               from,
               to,
               ...(report && { report }),
+              ...linkOptions(plan),
             } satisfies z.infer<typeof order>),
           },
     )
@@ -230,8 +244,7 @@ export async function purchaseMarket(
       chargedCents > limits.maximumCents ||
       ('delivery' in body && body.delivery !== undefined) ||
       body.domain !== domain ||
-      body.kind !== deliveryKind(kind, report) ||
-      !sameModule(body, report) ||
+      !sameModule(body, kind, plan) ||
       !sameMarket(market, body.market) ||
       body.date < from ||
       body.date > to ||
@@ -480,13 +493,18 @@ function sample(request: z.infer<typeof order>): Body {
     return {
       ...info,
       kind,
+      ...(request.lost && { lostOnly: true as const }),
+      ...(request.linkScope && { linkScope: request.linkScope }),
       links: pages.map(({ phrase, url }, i) => ({
-        from: 'https://journal' + (i + 1) + '.example/garden',
+        from:
+          request.linkScope && request.linkScope !== 'one_per_domain'
+            ? 'https://' + request.linkScope + '/garden/' + i
+            : 'https://journal' + (i + 1) + (request.lost ? '.example/old' : '.example/garden'),
         to: url,
         anchor: phrase,
         follow: i !== 1,
         first: info.date,
-        lost: null,
+        lost: request.lost ? info.date : null,
         status: 200,
       })),
     }

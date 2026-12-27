@@ -1,8 +1,25 @@
 # Buy SEO data
 
-Rankings, search results, keyword metrics, domain analyses and backlinks come from DataForSEO. In a self-hosted installation you use your own account there. Most operators only [enter it under **Admin area** → **Providers**](providers.md). [SE Ranking can deliver keyword metrics as well](providers.md#two-suppliers-of-seo-data). This page explains quotes and receipts, the account in a file and the connection of a gateway of your own.
+Rankings, search results, keyword metrics, domain analyses and backlinks come from DataForSEO. In a self-hosted installation you use your own account there. Most operators only [enter it under **Settings** → **Operator** → **Providers**](providers.md). [SE Ranking can deliver keyword metrics as well](providers.md#two-suppliers-of-seo-data). This page explains quotes and receipts, the account in a file and the connection of a gateway of your own.
 
 Before you start, make sure that you may store the results for the customer. Compare the [rates of your account](https://docs.dataforseo.com/v3/appendix/user_data/) with the first quote.
+
+## SE Ranking keyword metrics in Cloud and Connect
+
+The operator uses a separate account and key for each channel. Keep the private file and agreement on the operator's host. Cloud needs the Cloud market worker. For Connect set `seranking` with `account` and `apiKey` in the operator's `connect-relay` secret and set the monthly limit with `limit-connect`. Customer installations receive only the signed tariff and the requested figures.
+
+1. Prepare private JSON with `account` (stable account name), `apiKey`, `eurPer1000Units` (positive EUR amount as text, up to seven decimals), `basis` and `credits` (positive integer). Use the contractual number of credits per answered export (`export`) or per returned keyword including explicit misses (`row`). Leave sales closed if neither rule is confirmed.
+2. Run the first command for a free preview. Add its `maximumCents` and `validUntil` to the private file. The second command buys one German keyword export at the operator's expense. A successful answer records the consumption, price and receipt and closes sales. Check any missing reply with the supplier before trying again.
+3. Record the written agreement for `seranking`, the channel, the returned `accountHash`, product `keywordMetrics` and use `wallet`. Connect also needs `connect`, `app` and `export`. Open sales explicitly. For Connect use `connect` in both probe commands, the agreement and the sales command.
+
+```sh
+node cf.mjs probe-seranking --home DIR --channel cloud < private.json
+node cf.mjs probe-seranking --home DIR --channel cloud --confirm < private.json
+node cf.mjs record-agreement --home DIR --receipt FILE --confirm < agreement.json
+node cf.mjs open-sales --home DIR --channel cloud --supplier seranking --confirm
+```
+
+Close sales with `close-sales` before changing the key, account or tariff. Repeat the probe and reopen sales. A new account needs its own agreement. The maximum is reserved once. Only verified answers count, with 50% added in Cloud or 40% in Connect, rounded up once to cents. The rest returns to the payer. An unclear request is never resent. Its reservation is released after 24 hours. Changes in the supplier balance never count as a receipt.
 
 ## Quote and purchase
 

@@ -50,7 +50,12 @@ export function ComparisonProof({
     timeZone: 'UTC',
   })
   return (
-    <Dialog title={t('dmPages') + ' · ' + data.domains[index]} close={close} closeLabel={t('close')}>
+    <Dialog
+      title={t('dmPages') + ' · ' + data.domains[index]}
+      close={close}
+      closeLabel={t('close')}
+      settled
+    >
       <div className="stack dm-evidence">
         <div className="feature-row">
           <Select<MatchGroup>

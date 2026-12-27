@@ -1,4 +1,5 @@
 import { ConfirmMarket, MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
+import { TaskCreated } from '@crawlfoundry/contracts/task-work'
 import { QuietPurchaseCents, quietPurchaseHeader } from '@crawlfoundry/contracts/account'
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
@@ -38,6 +39,10 @@ import {
 import {
   AdoptedRivals,
   AdoptRivals,
+  AssistantChoice,
+  AssistantDefaults,
+  MeasurementQuery,
+  Measurements,
   VisibilitySummary,
   VisibilitySummaryQuery,
 } from '@crawlfoundry/contracts/visibility-summary'
@@ -87,11 +92,21 @@ import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
   AreaNow,
   AreaQuote,
-  AreaQuoteRequest,
-  AreaScheduleCommand,
+  AreaPreviewInput,
+  AreaChangeInput,
   AreaSchedulePage,
   AreaScheduleResult,
   AskAreaNow,
+  PreviewShown,
+  LocalDays,
+  LocalDaysQuery,
+  LocalOverview,
+  LocalOverviewQuery,
+  LocalQuery,
+  LocalRivals,
+  LocalSuggestionQuery,
+  LocalSuggestions,
+  LocalTaskInput,
   MeasureShown,
   Kind,
   DocumentId,
@@ -112,6 +127,11 @@ import {
   withoutSupplier,
   type VisibilityService,
   areaNowService,
+  readLocalDays,
+  readLocalOverview,
+  readLocalRivals,
+  suggestLocalKeywords,
+  openLocalTask,
   areaScheduleService,
   visibility,
   adoptRivals,
@@ -131,6 +151,8 @@ import {
   readCitations,
   readOwnBrand,
   readTopics,
+  assistantDefaults,
+  readMeasurements,
   readVisibilitySummary,
   readVoiceCourse,
   saveOwnBrand,
@@ -143,6 +165,7 @@ import {
 } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
+import { measuredRoutes } from './visibility-measured.ts'
 
 const SeriesPage = z.strictObject({ page: z.int().min(1).max(9999) })
 
@@ -214,6 +237,40 @@ export function documentRoutes(
             c,
             Visibility,
             await visibility(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-defaults',
+        validator('json', (raw) => input(AssistantChoice.partial(), raw)),
+        async (c) =>
+          respond(
+            c,
+            AssistantDefaults,
+            await assistantDefaults(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              runs,
+              c.req.valid('json').providers,
+            ),
+            200,
+          ),
+      )
+      .route('/', measuredRoutes({ db, actor }))
+      .post(
+        '/visibility-measurements',
+        validator('json', (raw) => input(MeasurementQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            Measurements,
+            await readMeasurements(
               db,
               await actor(c.req.raw),
               input(WorkspaceId, c.req.param('workspaceId')),
@@ -659,7 +716,7 @@ export function documentRoutes(
       )
       .post(
         '/preview-area-schedule',
-        validator('json', (raw) => input(AreaQuoteRequest, raw)),
+        validator('json', (raw) => input(AreaPreviewInput, raw)),
         async (c) => {
           const user = await actor(c.req.raw)
           return respond(
@@ -681,7 +738,7 @@ export function documentRoutes(
       )
       .post(
         '/change-area-schedule',
-        validator('json', (raw) => input(AreaScheduleCommand, raw)),
+        validator('json', (raw) => input(AreaChangeInput, raw)),
         async (c) =>
           respond(
             c,
@@ -704,10 +761,68 @@ export function documentRoutes(
             await now.read(
               await actor(c.req.raw),
               input(WorkspaceId, c.req.param('workspaceId')),
-              c.req.valid('json').document,
+              c.req.valid('json'),
             ),
             200,
           ),
+      )
+      .post(
+        '/preview-area-now',
+        validator('json', (raw) => input(PreviewShown, raw)),
+        async (c) => {
+          const user = await actor(c.req.raw)
+          const site = input(WorkspaceId, c.req.param('workspaceId'))
+          const quote = await now.preview(user, site, c.req.valid('json'))
+          return respond(c, AreaQuote, await withoutSupplier(db, user, quote, balanceArea), 200)
+        },
+      )
+      .post(
+        '/local-overview',
+        validator('json', (raw) => input(LocalOverviewQuery, raw)),
+        async (c) => {
+          const user = await actor(c.req.raw)
+          const site = input(WorkspaceId, c.req.param('workspaceId'))
+          const found = await readLocalOverview(db, user, site, c.req.valid('json'))
+          return respond(c, LocalOverview, found, 200)
+        },
+      )
+      .post(
+        '/local-days',
+        validator('json', (raw) => input(LocalDaysQuery, raw)),
+        async (c) => {
+          const user = await actor(c.req.raw)
+          const site = input(WorkspaceId, c.req.param('workspaceId'))
+          return respond(c, LocalDays, await readLocalDays(db, user, site, c.req.valid('json')), 200)
+        },
+      )
+      .post(
+        '/local-suggestions',
+        validator('json', (raw) => input(LocalSuggestionQuery, raw)),
+        async (c) => {
+          const user = await actor(c.req.raw)
+          const site = input(WorkspaceId, c.req.param('workspaceId'))
+          const found = await suggestLocalKeywords(db, user, site, c.req.valid('json'))
+          return respond(c, LocalSuggestions, found, 200)
+        },
+      )
+      .post(
+        '/local-task',
+        validator('json', (raw) => input(LocalTaskInput, raw)),
+        async (c) => {
+          const user = await actor(c.req.raw)
+          const site = input(WorkspaceId, c.req.param('workspaceId'))
+          const hands = { reader: user, writer: user }
+          return respond(c, TaskCreated, await openLocalTask(db, hands, site, c.req.valid('json')), 200)
+        },
+      )
+      .post(
+        '/local-rivals',
+        validator('json', (raw) => input(LocalQuery.pick({ id: true, band: true }), raw)),
+        async (c) => {
+          const user = await actor(c.req.raw)
+          const site = input(WorkspaceId, c.req.param('workspaceId'))
+          return respond(c, LocalRivals, await readLocalRivals(db, user, site, c.req.valid('json')), 200)
+        },
       )
       .post(
         '/measure-area',

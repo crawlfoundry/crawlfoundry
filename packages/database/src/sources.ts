@@ -22,7 +22,12 @@ import {
   RecordedVitals,
 } from '@crawlfoundry/contracts/sources'
 import { Day } from '@crawlfoundry/contracts/analytics'
-import { dashboardStart, type PeriodSeries, type ReportData } from '@crawlfoundry/contracts/monitoring'
+import {
+  dashboardStart,
+  PeriodBinding,
+  type PeriodSeries,
+  type ReportData,
+} from '@crawlfoundry/contracts/monitoring'
 import { GoalChoice, type GoalCourse } from '@crawlfoundry/contracts/visitor-goals'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
@@ -159,6 +164,56 @@ export async function publishPeriod(
   const result = await tx.execute(sql`SELECT data.publish_period(${periodArgs(s, q)},${lease},${stamp},
     ${typeof received === 'string' ? null : periodDocument(received)}::jsonb,${typeof received === 'string' ? received : null}) AS ok`)
   return result.rows[0]?.ok === true
+}
+
+// The daily clicks of the locally measured keywords, saved beside the periods of the source.
+const LocalClaim = Claimed.extend({
+  id: SourceId,
+  stamp: z.string().regex(/^[0-9a-f]{64}$/),
+  key: PeriodBinding,
+  through: Day,
+  terms: z.array(z.string().min(1)).min(1).max(100),
+})
+export type LocalClaim = z.infer<typeof LocalClaim>
+const localPeriod = (s: Scope, claim: LocalClaim) =>
+  sql`${s.site},'googleSearch',${claim.key},365,'{"group":"local"}'::jsonb,${claim.lease},${claim.stamp}`
+export async function claimLocalClicks(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT data.claim_local_clicks(${s.site}) AS value`)
+  return LocalClaim.or(z.enum(['cached', 'quota']))
+    .nullable()
+    .parse(result.rows[0]?.value)
+}
+export async function continueLocalClicks(tx: Tx, s: Scope, claim: LocalClaim) {
+  const result = await tx.execute(sql`SELECT data.continue_period(${localPeriod(s, claim)}) AS ok`)
+  return result.rows[0]?.ok === true
+}
+type TermDays = { from: string; to: string; terms: { term: string; days: number[][] }[] }
+// A saved period holds at most 512 KiB of text. The last terms go first and stay marked as asked.
+const mostBytes = 440 * 1024
+export async function publishLocalClicks(
+  tx: Tx,
+  s: Scope,
+  claim: LocalClaim,
+  received: TermDays | SourceFailure,
+) {
+  const [text, issue] =
+    typeof received === 'string' ? [null, received] : [localDocument(claim, received), null]
+  const result = await tx.execute(
+    sql`SELECT data.publish_period(${localPeriod(s, claim)},${text}::jsonb,${issue}) AS ok`,
+  )
+  return result.rows[0]?.ok === true
+}
+function localDocument({ through, terms: asked }: LocalClaim, { from, to, terms }: TermDays) {
+  let size = 0
+  const kept = terms.filter(({ term, days }) => {
+    // PostgreSQL writes a space after every comma.
+    const text = JSON.stringify([term, days])
+    size += Buffer.byteLength(text) + text.split(',').length
+    return size <= mostBytes
+  })
+  const values = Object.fromEntries(kept.map(({ term, days }) => [term, days]))
+  const current = { period: { from, to: through } }
+  return JSON.stringify({ kind: 'search', current, from, to, asked, terms: values })
 }
 
 export async function recordedVitals(tx: Tx, s: Scope, query: RecordedVitalsQuery) {

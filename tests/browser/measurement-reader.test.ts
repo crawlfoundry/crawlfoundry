@@ -57,7 +57,7 @@ await test('a key with measurements from before keeps its exact scope until it i
     await click('Revoke · daily-reader')
     await dialog.getByText(/Daily visitor and page view totals/).waitFor()
     await accept('Revoke')
-    await page.getByText('Access revoked', { exact: true }).waitFor()
+    await page.getByText('daily-reader is revoked', { exact: true }).waitFor()
     await assert.rejects(client.callTool(request))
   } finally {
     await client.close()

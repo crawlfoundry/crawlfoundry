@@ -625,6 +625,23 @@ export const files = [
   'supplier_links.sql',
   'supplier_ideas.sql',
   'supplier_consent.sql',
+  '0092_address_limits.sql',
+  'quiet_writes.sql',
+  '0093_measurement_delivery.sql',
+  '0094_agent_defaults_visibility.sql',
+  'agent_pause.sql',
+  '0095_organization_connections.sql',
+  'organization_connections.sql',
+  'ranking_sales.sql',
+  '0096_visibility_assistants.sql',
+  'website_settings.sql',
+  'local_grid_days.sql',
+  '0097_content_scores.sql',
+  'website_knowledge.sql',
+  'backlink_packages.sql',
+  'backlink_scopes.sql',
+  '0098_connection_reach.sql',
+  'backlink_rest.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

@@ -1,4 +1,4 @@
-// The admin area: its own frame with one way in and one way back, former addresses,
+// The operator's pages: the first group of the settings with one way in, former addresses,
 // and pages that show only what the server returns to the operator.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -6,21 +6,31 @@ import { Client } from 'pg'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
-await test('the operator enters the admin area, sees the state and returns to the same page', async () => {
+await test('the operator finds the installation at the top of the settings and sees its state', async () => {
   await using app = await product()
   const { site, page, dialog, accept, click, clean } = app
   const pg = new Client({ connectionString: site.urls.migrate })
   await pg.connect()
   try {
-    const rail = page.locator('aside')
+    const rail = page
+      .locator('.settings-nav')
+      .getByRole('group', { name: 'Betreiber Ganze Installation' })
     const main = page.getByRole('main')
     const title = (name: string) => page.getByRole('heading', { name, level: 1, exact: true }).waitFor()
+    // The settings keep one title, the marked entry says which page is open.
+    const opened = async (name: string) => {
+      await title('Einstellungen')
+      await rail.locator('[aria-current=page]').filter({ hasText: name }).waitFor()
+    }
     const at = (path: string) => page.waitForURL((url) => url.pathname === path)
 
     // Everybody else finds no entry, no page and no data.
     await click('Konto · RK')
-    assert.equal(await dialog.getByRole('link', { name: 'Admin-Bereich' }).count(), 0)
+    assert.equal(await dialog.getByRole('link', { name: 'Betreiber' }).count(), 0)
     await page.keyboard.press('Escape')
+    await page.goto(site.origin + '/account')
+    await main.getByRole('navigation', { name: 'Bereiche der Einstellungen' }).waitFor()
+    assert.equal(await rail.count(), 0)
     const asked: string[] = []
     const watch = (request: { url: () => string }) => {
       if (request.url().includes('/api/v1/operator')) asked.push(request.url())
@@ -29,7 +39,7 @@ await test('the operator enters the admin area, sees the state and returns to th
     for (const path of ['/admin', '/admin/providers', '/admin/system']) {
       await page.goto(site.origin + path)
       await page.getByText('Dieses Ziel ist nicht verfügbar', { exact: true }).waitFor()
-      assert.equal(await page.locator('.admin-shell').count(), 0, path)
+      assert.equal(await page.locator('.site-settings-main.operator-blue').count(), 0, path)
     }
     assert.deepEqual(asked, [], 'the page asks for nothing it may not read')
     page.off('request', watch)
@@ -42,29 +52,44 @@ await test('the operator enters the admin area, sees the state and returns to th
     const start = '/o/studio-nord/w/garten-example/keywords'
     await page.goto(site.origin + start)
     await page.locator('.top .avatar').click()
-    await dialog.getByRole('link', { name: 'Admin-Bereich', exact: true }).click()
+    await dialog.getByRole('link', { name: 'Betreiber', exact: true }).click()
     await at('/admin')
-    await title('Übersicht')
-    assert.equal(await rail.getByText('Keyword-Recherche').count(), 0, 'the app navigation is gone')
+    await opened('Übersicht')
+    // The app stays around it, with the settings marked and the way back to everything.
+    const shell = page.locator('aside')
+    assert.equal(await shell.locator('.btn.row.active').innerText(), 'Einstellungen')
+    await shell.getByRole('link', { name: 'Keyword-Recherche' }).waitFor()
+    const trail = page.locator('.breadcrumb')
+    assert.equal((await trail.innerText()).replace(/\s+/g, ' '), 'Dashboard Betreiber Übersicht')
     assert.deepEqual(
-      (await rail.locator('.nav-features').getByRole('link').allInnerTexts()).map(
-        (text) => text.split('\n')[0],
-      ),
+      (await rail.getByRole('link').allInnerTexts()).map((text) => text.split('\n')[0]),
       ['Übersicht', 'Nutzer', 'Organisationen', 'Registrierung', 'Anbieter', 'Zahlungen', 'System'],
     )
-    await rail.getByRole('link', { name: 'Zurück zur App' }).click()
+    await page.goBack()
     await at(start)
+    // Every page of the settings names it first, with what waits there. No group folds away.
+    await page.goto(site.origin + '/account')
+    const groups = main.locator('.settings-group')
+    await rail.getByLabel('2 offen').waitFor()
+    assert.match((await groups.first().getAttribute('aria-label')) ?? '', /^Betreiber/)
+    assert.equal(await main.locator('.settings-nav details').count(), 0)
+    assert.equal(await main.locator('.settings-nav button:visible').count(), 0)
+    await rail.getByRole('link', { name: /^Übersicht/ }).click()
+    await at('/admin')
+    await opened('Übersicht')
 
     // Former addresses lead to the new one without an extra step in the history.
     for (const [from, to] of [
       ['/#/betreiber', '/admin'],
       ['/operator', '/admin'],
       ['/operator/providers', '/admin/providers'],
+      ['/betreiber', '/admin'],
+      ['/betreiber/users', '/admin/users'],
       ['/admin/unknown', '/admin'],
       ['/#/einstellungen?site=' + site.fixture.a + '&s=operator', '/admin'],
     ] as const) {
       await page.goto(site.origin + '/o/studio-nord/team')
-      await title('Team')
+      await title('Team und Guthaben')
       await page.goto(site.origin + from)
       await at(to)
       await page.reload()
@@ -73,13 +98,13 @@ await test('the operator enters the admin area, sees the state and returns to th
       assert.equal(await rail.locator('[aria-current=page]').count(), 1, from + ' marks one entry')
       await page.goBack()
       await at('/o/studio-nord/team')
-      await title('Team')
+      await title('Team und Guthaben')
       await page.goForward()
       await at(to)
     }
 
     // The overview names the most urgent problem and never claims more than it read.
-    await title('Übersicht')
+    await opened('Übersicht')
     await main.getByText('Es gibt noch keine Sicherung', { exact: true }).waitFor()
     const now = Date.now() - 4000
     await pg.query('UPDATE app.installation SET backup_at=$1,verified_at=$2', [now - 1000, now])
@@ -117,7 +142,7 @@ await test('the operator enters the admin area, sees the state and returns to th
     // Providers and mail open in a dialog, a stored one moves to the top of the page.
     await rail.getByRole('link', { name: 'Anbieter', exact: true }).click()
     await at('/admin/providers')
-    await title('Anbieter')
+    await opened('Anbieter')
     await main
       .getByRole('listitem')
       .filter({ hasText: 'OpenRouter' })
@@ -206,7 +231,7 @@ await test('the operator enters the admin area, sees the state and returns to th
     // System starts folded when all is well. A module changes after one confirmation.
     await rail.getByRole('link', { name: 'System', exact: true }).click()
     await at('/admin/system')
-    await title('System')
+    await opened('System')
     await main.getByText('Verfügbare Module', { exact: true }).click()
     await main.getByRole('button', { name: 'Deaktivieren: Backlinks' }).click()
     await accept('Deaktivieren')
@@ -244,10 +269,11 @@ await test('the operator enters the admin area, sees the state and returns to th
         }
       }
     }
-    // A small screen has one way back in the head and the same entries below.
-    assert.equal(await page.getByRole('link', { name: 'Zurück zur App' }).count(), 1)
-    await page.locator('nav.bottom').getByRole('link', { name: 'Anbieter' }).click()
+    // A small screen names the open page in one line, which shows the whole list.
+    await main.getByRole('button', { name: 'Betreiber · System' }).click()
+    await rail.getByRole('link', { name: 'Anbieter', exact: true }).click()
     await at('/admin/providers')
+    await main.getByRole('button', { name: 'Betreiber · Anbieter' }).waitFor()
     clean()
   } finally {
     await pg.end()

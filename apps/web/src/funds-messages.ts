@@ -1,7 +1,5 @@
 export const fundsMessages = {
-  fundsTitle: ['Guthaben und Ausgaben', 'Balance and spending'],
   fundsSpending: ['Ausgaben', 'Spending'],
-  fundsUsage: ['Verbrauch', 'Usage'],
   fundsAvailable: ['Verfügbar', 'Available'],
   fundsHeld: ['Reserviert', 'Reserved'],
   fundsPriceVersion: ['Preisversion', 'Price version'],

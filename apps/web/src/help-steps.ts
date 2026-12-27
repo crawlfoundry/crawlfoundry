@@ -6,7 +6,10 @@ type Topic = { [K in Names]: `${K}Text` extends Names ? K : never }[Names]
 export type Hint = readonly [selector: string, topic: Topic]
 
 const dashboard: Hint[] = [
-  ['.db-board > .page-head .page-actions > .select:first-child select:enabled', 'hpScope'],
+  [
+    '.db-board > .page-head .page-actions > :is(.select:first-child, .head-room + .select) select:enabled',
+    'hpScope',
+  ],
   ['.db-board > .page-head .tabs', 'hpDashTabs'],
   ['.db-summaries button.db-metric', 'hpMetrics'],
   ['.db-states button', 'hpStatus'],
@@ -61,10 +64,10 @@ const reports: Hint[] = [
   ['.rp-composer .field input', 'hpReportSettings'],
 ]
 const knowledge: Hint[] = [
-  [
-    'main .empty-state .btn.primary, .stack:has(> .kn-library) > .page-head .page-actions .btn.primary',
-    'hpKnowledge',
-  ],
+  ['main .empty-state .btn.primary, .kx-top .kx-two .btn.primary', 'hpKnowledge'],
+  ['.stack:has(> :is(.kx-top, .kn-library)) .page-actions .btn.primary', 'hpKnowledgeRead'],
+  ['.kx-area .kx-tools .btn', 'hpKnowledgeAdd'],
+  ['.kx-area .kx-text', 'hpKnowledgeEvidence'],
   ['.kn-library .segment', 'hpKnowledgeTabs'],
   ['.kn-tools button', 'hpKnowledgeFilter'],
   ['.kn-form fieldset .field input[type=text]', 'hpKnowledgeWrite'],

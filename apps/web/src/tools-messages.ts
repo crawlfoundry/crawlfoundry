@@ -194,12 +194,12 @@ export const toolsMessages = {
   tpPaid: ['Kosten {amount}.', 'Cost {amount}.'],
   tpUnsettled: ['Eine Antwort ist noch nicht abgerechnet.', 'One answer has not been settled yet.'],
   tpInstead: [
-    'Du kannst die Frage trotzdem im KI-Tracking speichern und dort ein verbundenes KI-Modell fragen.',
-    'You can still save the question in AI tracking and ask a connected AI model there.',
+    'Du kannst die Frage trotzdem in der KI-Sichtbarkeit speichern und dort ein verbundenes KI-Modell fragen.',
+    'You can still save the question in AI visibility and ask a connected AI model there.',
   ],
-  tpOpenTracked: ['Im KI-Tracking öffnen', 'Open in AI tracking'],
-  tpTrack: ['Ins KI-Tracking übernehmen', 'Add to AI tracking'],
-  tpTracked: ['Im KI-Tracking', 'In AI tracking'],
+  tpOpenTracked: ['In KI-Sichtbarkeit öffnen', 'Open in AI visibility'],
+  tpTrack: ['In KI-Sichtbarkeit übernehmen', 'Add to AI visibility'],
+  tpTracked: ['In KI-Sichtbarkeit', 'In AI visibility'],
   tpWho: ['Wer wird genannt?', 'Who is named?'],
   tpWhoHint: [
     'Die Zahl ist die Reihenfolge, in der die Marke in der Antwort vorkommt.',

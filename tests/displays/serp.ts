@@ -97,6 +97,18 @@ const measure = (
   gap: own === null || median === null ? null : Math.max(0, median - own),
 })
 const topic = (word: string, pages: number) => ({ word, pages })
+const topics = [
+  topic('pronation', 6),
+  topic('dämpfung', 6),
+  topic('sprengung', 5),
+  topic('laufanalyse', 5),
+  topic('wettkampf', 4),
+  topic('zwischensohle', 4),
+  topic('einlagen', 4),
+]
+const read = pages.flatMap(({ state, position }) => (state === 'read' && position ? [position] : []))
+const coverage = (own: boolean | null) =>
+  topics.map(({ word, pages: count }) => ({ word, own, positions: read.slice(0, count) }))
 export const compared = {
   ...{ ...started, state: 'complete', finishedAt: at, done: 10 },
   ...{ own: mine, pages, compared: 7, basis: 'all', basisReason: 'too_few' },
@@ -112,15 +124,8 @@ export const compared = {
     measure('externalLinks', 2, 6, [0, 12]),
     measure('authority', 33, 57, [19, 72]),
   ],
-  topics: [
-    topic('pronation', 6),
-    topic('dämpfung', 6),
-    topic('sprengung', 5),
-    topic('laufanalyse', 5),
-    topic('wettkampf', 4),
-    topic('zwischensohle', 4),
-    topic('einlagen', 4),
-  ],
+  topics,
+  coverage: coverage(false),
 }
 const outline = heads.map((text, index) => ({ level: index === 0 ? 1 : index % 3 ? 2 : 3, text }))
 export const outlined = {
@@ -173,7 +178,14 @@ export const cases: Record<string, Sample> = {
     ...{ tool: 'serp_get', input: { view: 'benchmark', benchmarkId } },
     answered: answered(
       {
-        ...{ ...compared, url: null, position: null, own: null, basisReason: null },
+        ...{
+          ...compared,
+          url: null,
+          position: null,
+          own: null,
+          basisReason: null,
+          coverage: coverage(null),
+        },
         pages: pages.map((entry) => ({ ...entry, missingTopics: null })),
         measures: compared.measures.map((entry) => ({ ...entry, own: null, gap: null })),
       },
@@ -188,7 +200,7 @@ export const cases: Record<string, Sample> = {
   unlesbar: {
     ...{ tool: 'serp_get', input: { view: 'benchmark', benchmarkId } },
     answered: answered({
-      ...{ ...compared, state: 'stopped', done: 6, topics: [], compared: 4 },
+      ...{ ...compared, state: 'stopped', done: 6, topics: [], coverage: [], compared: 4 },
       own: page([7, site, '/damen/laufschuhe'], [null, null, null, null, 33], null, [null, null, null], {
         ...{ state: 'unreachable', reason: 'denied' },
       }),

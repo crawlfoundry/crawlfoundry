@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react'
-import { Button, Check, Icon, Meter, Select, Table, ToneStack } from '@crawlfoundry/ui'
+import { Button, Check, Icon, Meter, Select, SourcedValue, Table, ToneStack } from '@crawlfoundry/ui'
+import { supplierNames } from '@crawlfoundry/contracts/data-suppliers'
 import {
   Intent as IntentSchema,
   type KeywordStatus,
@@ -19,14 +20,17 @@ import {
   nationalAtPlace,
   rankChange,
   originLabel,
+  readingLabel,
 } from './keyword-library-data.ts'
 import { intentTone } from './keyword-library-filters.tsx'
 import { DoubtNote } from './rank-doubt.tsx'
 import { StageBar } from './keyword-library-rail.tsx'
 import { useStages } from './keyword-library-stages.ts'
 import { otherScale } from './supplier-reading.ts'
-import { SourcedFigure, SuppliersProvider } from './supplier-value.tsx'
-import { LocalValue, shortTown, type ShownTown } from './local-volume-cells.tsx'
+import { SourcedFigure, SuppliersProvider, useSourceTips } from './supplier-value.tsx'
+import { useCompared } from './supplied-figures.ts'
+import { LocalSource, LocalValue, shortTown, type ShownTown } from './local-volume-cells.tsx'
+import { MonthSpark } from './month-spark.tsx'
 import type { Translate } from './messages.ts'
 
 export { intentKey } from './keyword-library-data.ts'
@@ -125,45 +129,6 @@ export function DifficultyBar({
     </span>
   )
 }
-// Twelve months of demand as a line with area, colored by its direction.
-// A small course. With names per point every point shows its value on hover.
-export function Spark({
-  values,
-  label,
-  names,
-}: {
-  values: number[]
-  label: string
-  names?: string[] | undefined
-}) {
-  if (values.length < 2) return dash
-  const min = Math.min(...values)
-  const max = Math.max(...values)
-  const pts = values.map(
-    (v, i) =>
-      [(56 * i) / (values.length - 1), max === min ? 9 : 16 - (14 * (v - min)) / (max - min)] as const,
-  )
-  const line = pts.map(([x, y]) => x.toFixed(1) + ',' + y.toFixed(1)).join(' ')
-  const first = values[0] ?? 0
-  const last = values.at(-1) ?? 0
-  const tone = last > first * 1.05 ? 'up' : last < first * 0.95 ? 'down' : 'flat'
-  return (
-    <svg className={'kt-spark ' + tone} viewBox="-1 -1 58 19" role="img" aria-label={label}>
-      <title>{label}</title>
-      <polygon points={'0,17 ' + line + ' 56,17'} />
-      <polyline points={line} />
-      {names &&
-        pts.map(([x, y], i) => (
-          <g key={i} className="kt-spark-point">
-            <rect x={x - 28 / values.length} y={-1} width={56 / values.length} height={19} />
-            <circle cx={x} cy={y} r={2.2} />
-            <title>{names[i]}</title>
-          </g>
-        ))}
-    </svg>
-  )
-}
-
 const unloaded = ({ open = 0, refused = 0 }: KeywordTotals['states']) => open + refused
 
 export function KeywordTable({
@@ -213,6 +178,8 @@ export function KeywordTable({
   const n = (v: number) => v.toLocaleString(locale)
   const color = new Map(tags.map((g) => [g.name, g.color]))
   const stages = useStages()
+  const tips = useSourceTips()
+  const { from } = useCompared()
   const all = rows.length > 0 && rows.every(checked)
   // Only while both suppliers measured keywords here.
   const suppliers = library?.suppliers && { leading: library.suppliers.leading, picked }
@@ -237,16 +204,29 @@ export function KeywordTable({
   const shown: Shown[] = town ? withTown(columns) : columns
   const trendOf = (row: KeywordRow) => (town ? row.local : row.metrics?.value)?.trend ?? []
   const cpcOf = (row: KeywordRow) => (town ? row.local : row.metrics?.value)?.cpc
+  // Who measured the demand of a row, and when.
+  const fromOf = (row: KeywordRow) =>
+    town
+      ? row.local?.observedAt
+        ? from('dataforseo', row.local.observedAt)
+        : undefined
+      : row.metrics
+        ? tips.from(row.metrics)
+        : undefined
   const demand = (town ? library?.local?.demand : library?.demand) ?? []
   const cells: Record<Shown, (row: KeywordRow) => ReactNode> = {
     local: (row) => town && <LocalValue row={row} town={town} />,
     intent: (row) => {
       const m = row.metrics?.value
       return m?.intent ? (
-        <span className={'kt-intent look-' + intentTone[m.intent]}>
-          <i />
-          {t(intentKey[m.intent])}
-        </span>
+        <SourcedValue
+          tip={{ title: t('klIntent'), rows: [tips.line(row.metrics!, t(intentKey[m.intent]))] }}
+        >
+          <span className={'kt-intent look-' + intentTone[m.intent]}>
+            <i />
+            {t(intentKey[m.intent])}
+          </span>
+        </SourcedValue>
       ) : (
         dash
       )
@@ -256,30 +236,23 @@ export function KeywordTable({
         {numberCell(row.metrics?.value.volume)}
       </SourcedFigure>
     ),
-    change: (row) => <Delta value={monthChange(trendOf(row))} />,
-    trend: (row) => {
-      const points = trendOf(row).slice(-12)
-      const first = points[0]
-      const last = points.at(-1)
-      const volumes = points.map((p) => p.volume)
+    change: (row) => {
+      const value = monthChange(trendOf(row))
+      if (value === null) return dash
+      const months = trendOf(row).slice(-2).reverse()
       return (
-        <Spark
-          values={volumes}
-          names={points.map((p) => month(p.month) + ' · ' + n(p.volume))}
-          label={
-            first && last
-              ? t('klTrendLabel', {
-                  from: month(first.month),
-                  to: month(last.month),
-                  volume: n(last.volume),
-                  min: n(Math.min(...volumes)),
-                  max: n(Math.max(...volumes)),
-                })
-              : ''
-          }
-        />
+        <SourcedValue
+          tip={{
+            title: t('klMoM'),
+            rows: months.map((p) => ({ name: month(p.month), value: n(p.volume) })),
+            note: fromOf(row),
+          }}
+        >
+          <Delta value={value} />
+        </SourcedValue>
       )
     },
+    trend: (row) => <MonthSpark trend={trendOf(row)} from={fromOf(row)} />,
     difficulty: (row) => (
       <SourcedFigure row={row} field="difficulty">
         <DifficultyBar
@@ -291,7 +264,9 @@ export function KeywordTable({
     cpc: (row) => {
       const price = cpcOf(row) ? currency(cpcOf(row), locale) : dash
       return town ? (
-        price
+        <LocalSource title={t('dvsPrice')} value={cpcOf(row) && price} at={row.local?.observedAt}>
+          {price}
+        </LocalSource>
       ) : (
         <SourcedFigure row={row} field="cpc">
           {price}
@@ -319,7 +294,23 @@ export function KeywordTable({
       if (organic === null) return dash
       return (
         <span className="kt-pos">
-          <b>{organic}</b>
+          <SourcedValue
+            tip={{
+              title: t('kwPosition'),
+              rows: [
+                {
+                  name:
+                    row.position?.source === 'provider'
+                      ? supplierNames.dataforseo
+                      : t(readingLabel(row.position?.source ?? 'manual')),
+                  value: String(organic),
+                  date: row.position ? date(row.position.observedAt) : undefined,
+                },
+              ],
+            }}
+          >
+            <b>{organic}</b>
+          </SourcedValue>
           {row.doubt && row.doubt.state !== 'shallow' ? (
             <DoubtNote doubt={row.doubt} />
           ) : change === 'new' ? (
@@ -458,16 +449,8 @@ export function KeywordTable({
         )
       case 'change':
         return <Delta value={monthChange(demand)} />
-      case 'trend': {
-        const d = demand
-        return (
-          <Spark
-            values={d.map((p) => p.volume)}
-            names={d.map((p) => month(p.month) + ' · ' + n(p.volume))}
-            label={t('klDemand')}
-          />
-        )
-      }
+      case 'trend':
+        return <MonthSpark trend={demand} label={t('klDemand')} />
       case 'difficulty':
         return s?.difficulty == null ? (
           dash

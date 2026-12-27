@@ -163,12 +163,12 @@ export const connecting = {
     'Only the operator of this installation can set up this source. Tell the user and go on without these values.',
   // The first one of not_configured.
   source:
-    'The operator of this installation has to set up the source of this data in the admin area under Providers. Tell the user and go on without these values.',
+    'The operator of this installation has to set up the source of this data in the settings under Operator, Providers. Tell the user and go on without these values.',
   // The one cause of not_shared that a person can remove at once.
   consent:
-    'The administrator of this installation has not allowed it yet: admin area, Providers, provider of SEO data, box "Connected programs may read purchased data and buy more". Tell the user.',
+    'The administrator of this installation has not allowed it yet: settings, Operator, Providers, provider of SEO data, box "Connected programs may read purchased data and buy more". Tell the user.',
   second:
-    'Programs get no data of SE Ranking yet. The administrator of this installation can allow it: admin area, Providers, window of SE Ranking, box "Connected programs may read purchased data and buy more". Tell the user.',
+    'Programs get no data of SE Ranking yet. The administrator of this installation can allow it: settings, Operator, Providers, window of SE Ranking, box "Connected programs may read purchased data and buy more". Tell the user.',
 } as const
 // The country and language of the website, one of the settings every website may have.
 const homeFields = ['market', 'language'] as const

@@ -26,6 +26,8 @@ import {
 } from './recovery.ts'
 import { previewSettings } from './preview.ts'
 import { atomicFile } from './files.ts'
+import { rankingPreview, rankingProbe, sealRankingKey } from '@crawlfoundry/core/provider-settings'
+import { derivedProviderKey } from './mail.ts'
 import { agreementActions, agreementCommand, supplierCommand } from './supplier-contract.ts'
 import { agentSellerCommand } from './agent-contract.ts'
 import { reviewWelcomeOwner } from './welcome-owner.ts'
@@ -57,7 +59,7 @@ import {
 import { localEngine, release } from './docker.ts'
 import { requireKeptTarget } from './kept-path.ts'
 import { MapProfile } from '@crawlfoundry/contracts/documents'
-import { ConnectTicket, Mode, open, prepare } from './config.ts'
+import { ConnectTicket, Mode, open, prepare, serviceMode } from './config.ts'
 import { requireOwnPort, requirePort } from './port.ts'
 import { readProviders } from './providers.ts'
 import { changingProviders } from './provider-change.ts'
@@ -315,6 +317,25 @@ register(['approve-supplier', 'revoke-supplier'], async ({ i, v }, action) => {
   console.log(JSON.stringify(control(i, request)))
 })
 
+register(['probe-seranking'], async ({ i, v }) => {
+  const mode = serviceMode(i)
+  if (mode !== 'cloud' && !(mode === 'connect-cloud' && v.channel === 'connect'))
+    throw new Error('Select the operator installation for this channel')
+  if (v.channel !== 'connect' && v.channel !== 'cloud') throw new Error('Select cloud or connect')
+  if (v.channel === 'cloud' && !i.providers?.cloudMetrics)
+    throw new Error('Set up the Cloud market worker')
+  const input = await readInput(4096)
+  if (!v.confirm) {
+    console.log(JSON.stringify(await rankingPreview(input)))
+    return
+  }
+  const request = await rankingProbe(i.epoch, v, input, (apiKey) => {
+    const signing = readFileSync(join(i.home, 'secrets', 'signing'), 'utf8').trim()
+    return sealRankingKey(Buffer.from(derivedProviderKey(signing, i.epoch), 'hex'), apiKey)
+  })
+  console.log(JSON.stringify(control(i, request)))
+})
+
 register(agreementActions, async ({ i, v }, action) => {
   const request = agreementCommand(
     action,
@@ -477,7 +498,9 @@ register(['providers'], async ({ i, v }) => {
 
 register(['release-connect'], ({ i, v }) => {
   releaseConnect(i, v.confirm)
-  console.log('The former Connect profile is gone. Connect again under Admin area, Providers.')
+  console.log(
+    'The former Connect profile is gone. Connect again in the settings under Operator, Providers.',
+  )
 })
 
 // Sites and HTTPS access

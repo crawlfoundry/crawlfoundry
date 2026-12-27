@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { Client } from 'pg'
 import type { Locator } from 'playwright'
 import { SaveSchedule, SchedulePreviewInput } from '@crawlfoundry/contracts/schedules'
-import { verifyLayout } from './checks.ts'
+import { stepsFit, verifyLayout, windowEverywhere } from './checks.ts'
 import { product } from './product.ts'
 
 const shots = process.env.CF_SHOTS
@@ -76,19 +76,20 @@ await test('a backlink check is set up, run and opened from its page', async () 
   await control.click()
   await dialog.getByText('Alle Domains, die auf garten.example verlinken').waitFor()
   assert.equal(await dialog.getByRole('button', { name: 'Täglich', exact: true }).count(), 0)
-  await dialog.getByText(/Preis verbindlich bis/).waitFor()
+  // What a limit means and what it is compared with stands at the limit itself.
+  const hints = dialog.locator('.auto-toggle-row[title]')
+  const texts = await hints.evaluateAll((all) => all.map((el) => el.getAttribute('title') ?? ''))
+  assert.equal(texts.length, 1)
+  assert.match(texts[0]!, /Autorität ab 30.*Verglichen wird/s)
+  await dialog.locator('.auto-numbers', { hasText: /\d/ }).waitFor()
+  await stepsFit(page, 'zeitplan-links')
+  await dialog.locator('.auto-cost-box > div', { hasText: /Preis gültig bis.*\d/s }).waitFor()
   await dialog.getByText('bis zu 1.000').waitFor()
-  await dialog.getByText('Autorität ab 30', { exact: false }).waitFor()
   // Each limit shows its name once. The field keeps it for screen readers.
   for (const name of ['Max. pro Lauf (EUR)', 'Max. pro Monat (EUR)', 'Max. insgesamt (EUR)']) {
     const label = dialog.getByRole('textbox', { name }).locator('xpath=preceding-sibling::span')
     assert.ok((await label.boundingBox())!.width <= 1)
   }
-  // What the limit means, and what it is compared with.
-  const hints = dialog.locator('.auto-toggles > small')
-  const gaps = await hints.evaluateAll((all) => all.map((el) => getComputedStyle(el).paddingTop))
-  assert.deepEqual(gaps, ['10px', '10px'])
-  await shot('backlinks-dialog')
   await dialog.getByRole('button', { name: /^Kostenpflichtig aktivieren/ }).click()
   await dialog.waitFor({ state: 'detached' })
   // What is saved is the priced draft. Nobody typed an amount or an end.
@@ -151,9 +152,12 @@ await test('without an own supplier account the dialog says so and saves nothing
   await page.locator('.auto-ctl').click()
   await dialog
     .getByText(/^Regelmäßige Backlink-Prüfungen brauchen ein eigenes DataForSEO-Konto/)
+    .filter({ visible: true })
     .waitFor()
-  // Without a price there is no amount to agree to.
-  assert.ok(await dialog.getByRole('button', { name: 'Zeitplan aktivieren', exact: true }).isDisabled())
+  // Without a price there is no amount to agree to, so nothing leads there.
+  assert.ok(await dialog.getByRole('button', { name: 'Weiter', exact: true }).isDisabled())
+  assert.equal(await dialog.getByRole('button', { name: /aktivieren/ }).count(), 0)
+  await windowEverywhere(page, 'zeitplan-links-ohne-konto')
   if (shots) await page.screenshot({ path: `${shots}/backlinks-ohne-konto.png` })
   clean()
 })

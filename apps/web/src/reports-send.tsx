@@ -8,6 +8,7 @@ import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import type { Label } from './messages.ts'
 import { deliveryApi, reportApi } from './reports-api.ts'
 import { Recipients } from './reports-create.tsx'
+import { RowPages } from './reports-preview.tsx'
 
 type Mail = ReportDeliveries['items'][number]
 const failures: Record<NonNullable<Mail['failure']>, Label> = {
@@ -44,8 +45,13 @@ export function SendDialog({ record, close }: { record: DocumentInfo; close: () 
     mails.refetch().catch(() => undefined)
   }
   return (
-    <Dialog title={t('rsByMail')} closeLabel={t('close')} close={close}>
-      <div className="stack rs-done">
+    <Dialog
+      title={t('rsByMail')}
+      closeLabel={t('close')}
+      close={close}
+      settled={!!result && !list.length}
+    >
+      <div className="stack compact rs-send">
         <Recipients list={list} change={setList} suggestions={suggestions.data ?? []} />
         <TextArea label={t('rsNote')} rows={2} maxLength={2000} value={note} change={setNote} />
         <div className="rs-template">
@@ -63,16 +69,11 @@ export function SendDialog({ record, close }: { record: DocumentInfo; close: () 
           )}
         </div>
         {problem}
-        {result && (
-          <Notice
-            icon={result.state === 'waiting' ? 'warning' : 'mail'}
-            tone={result.state === 'waiting' ? 'amber' : 'neutral'}
-            title={
-              result.state === 'sent'
-                ? t('rsSentTo', { count: result.queued })
-                : t(result.state === 'planned' ? 'rlPlanned' : 'rlHeld')
-            }
-          />
+        {result?.state === 'waiting' && <Notice icon="warning" tone="amber" title={t('rlHeld')} />}
+        {result && result.state !== 'waiting' && (
+          <p role="status">
+            {result.state === 'sent' ? t('rsSentTo', { count: result.queued }) : t('rlPlanned')}
+          </p>
         )}
         <div className="actions">
           <Button onClick={close}>{t('close')}</Button>
@@ -108,8 +109,8 @@ export function SendDialog({ record, close }: { record: DocumentInfo; close: () 
         <ResultPanel query={mails}>
           {({ items }) =>
             items.length > 0 && (
-              <ul className="rs-rows" aria-label={t('rlList')}>
-                {items.map((mail) => (
+              <RowPages label={t('rlList')} items={items} size={2}>
+                {(mail) => (
                   <li key={mail.id}>
                     <span>
                       <strong>{t(states[mail.state], { date: displayDate(mail.at, locale) })}</strong>
@@ -135,8 +136,8 @@ export function SendDialog({ record, close }: { record: DocumentInfo; close: () 
                       </Button>
                     )}
                   </li>
-                ))}
-              </ul>
+                )}
+              </RowPages>
             )
           }
         </ResultPanel>

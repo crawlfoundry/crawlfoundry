@@ -4,7 +4,7 @@ import type { DocumentId } from '@crawlfoundry/contracts/documents'
 import type { AnswerOrigin, VisibilitySummary } from '@crawlfoundry/contracts/visibility-summary'
 import { pointLabel } from './analytics-labels.ts'
 import { OriginPicker, useRivalStep } from './citations-parts.tsx'
-import { usePage, type Search } from './context.ts'
+import { usePage } from './context.ts'
 import { useDocument } from './documents.tsx'
 import { DomainEditor } from './domains-editor.tsx'
 import { assistantName, brandRows, samplePoints, sourceRows, type Measured } from './overview-ai-data.ts'
@@ -17,14 +17,12 @@ export function AnswersPanel({
   data: VisibilitySummary
   choose: (origin: AnswerOrigin) => void
 }) {
-  const { t, locale, site, search, openSite, href } = usePage()
+  const { t, locale, site, openSite, href } = usePage()
   const n = (value: number) => value.toLocaleString(locale)
   const { total, running, waiting, share } = data
-  // The next page shows the same answers: origin and period go along.
-  const scope: Search = { zeit: search.zeit, ztOrigin: data.origin ?? undefined }
   const tracking = {
-    href: href('/ki/tracking', { ...scope, site: site.workspaceId }),
-    onClick: () => openSite(site, '/ki/tracking', scope),
+    href: href('/ki/tracking', { site: site.workspaceId }),
+    onClick: () => openSite(site, '/ki/tracking'),
   }
   return (
     <Panel
@@ -48,7 +46,7 @@ export function AnswersPanel({
       }
     >
       {total ? (
-        <Answers data={data} total={total} scope={scope} />
+        <Answers data={data} total={total} />
       ) : running ? (
         <CardEmpty
           shape="line"
@@ -68,7 +66,7 @@ export function AnswersPanel({
   )
 }
 
-function Answers({ data, total, scope }: { data: VisibilitySummary; total: Measured; scope: Search }) {
+function Answers({ data, total }: { data: VisibilitySummary; total: Measured }) {
   const { t, locale } = usePage()
   const { change, comparison } = data
   const pairs =
@@ -108,7 +106,7 @@ function Answers({ data, total, scope }: { data: VisibilitySummary; total: Measu
           <Assistants total={total} />
         </div>
         <Brands data={data} />
-        <Sources total={total} scope={scope} />
+        <Sources total={total} />
       </div>
     </>
   )
@@ -267,15 +265,7 @@ function NameRival({ id, close }: { id: DocumentId; close: () => void }) {
   )
 }
 
-export function Sources({
-  total,
-  scope,
-  open,
-}: {
-  total: Measured
-  scope: Search
-  open?: (domain: string) => void
-}) {
+export function Sources({ total, open }: { total: Measured; open?: (domain: string) => void }) {
   const { t, site, openSite, href } = usePage()
   if (!total.sources.length)
     return (
@@ -308,8 +298,8 @@ export function Sources({
       <p className="oa-more">
         <Button
           variant="link"
-          href={href('/ki/zitate', { ...scope, site: site.workspaceId })}
-          onClick={() => openSite(site, '/ki/zitate', scope)}
+          href={href('/ki/zitate', { site: site.workspaceId })}
+          onClick={() => openSite(site, '/ki/zitate')}
         >
           {t('ovaAllSources')}
         </Button>

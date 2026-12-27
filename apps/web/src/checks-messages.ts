@@ -35,6 +35,7 @@ export const checksMessages = {
   ckAmount: ['Umfang', 'Scope'],
   ckClient: ['Kunde (freiwillig)', 'Client (optional)'],
   ckNoClient: ['Ohne Kunde', 'No client'],
+  ckNoSite: ['Ohne Website', 'No website'],
   ckUpTo: ['Bis {count} Links', 'Up to {count} links'],
   ckUpToBoth: ['Bis {count} Links und Domains', 'Up to {count} links and domains'],
   ckPlace: ['Markt und Sprache', 'Market and language'],

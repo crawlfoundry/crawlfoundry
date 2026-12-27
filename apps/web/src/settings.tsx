@@ -1,52 +1,20 @@
 import { useEffect } from 'react'
-import { canAdminister } from '@crawlfoundry/contracts/organization'
 import type { Settings as SettingsData } from '@crawlfoundry/contracts/settings'
-import { Button, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { Loading, Notice } from '@crawlfoundry/ui'
 import { AuditAlerts } from './audit-alerts.tsx'
 import { AgentConnections } from './agents-connections.tsx'
-import { CloseCard } from './closure-card.tsx'
-import { ConnectionPanel } from './connections.tsx'
+import { ConnectionPanel, SiteServices } from './connections.tsx'
+import { WebsiteSources } from './data-sources.tsx'
 import { usePage, type Route, type Search } from './context.ts'
-import { OverviewAreasPanel } from './overview-hidden.tsx'
 import { ResultPanel } from './feature-state.tsx'
-import { ReadersPanel } from './readers.tsx'
+import { AccessLocked, SiteAccess } from './site-access.tsx'
 import { useSiteOptions } from './site-options.ts'
-import { CustomerSettings } from './site-settings-customer.tsx'
+import { SiteEndCard } from './site-end-card.tsx'
+import { SiteDetails } from './site-settings-details.tsx'
 import { SettingsFrame } from './site-settings-frame.tsx'
-import { TransferPanel } from './site-transfer.tsx'
-import { CrawlerPanel, PreferencesPanel } from './site-settings-preferences.tsx'
-import { slugApi } from './address-book.ts'
-import { SlugPanel } from './slug-dialog.tsx'
-import { AgentPermissions, WebsiteNotifications } from './site-settings-status.tsx'
+import { CrawlerPanel } from './site-settings-preferences.tsx'
 
-function Selection() {
-  const { t, site } = usePage()
-  return (
-    <Panel className="site-setting-selection">
-      <details>
-        <summary>{t('currentSelection')}</summary>
-        <dl className="facts">
-          <dt>{t('organization')}</dt>
-          <dd>{site.organization}</dd>
-          <dt>{t('organizationId')}</dt>
-          <dd>
-            <code>{site.organizationId}</code>
-          </dd>
-          <dt>{t('site')}</dt>
-          <dd>{site.origin ?? site.domain}</dd>
-          <dt>{t('workspaceId')}</dt>
-          <dd>
-            <code>{site.workspaceId}</code>
-          </dd>
-          <dt>{t('audit')}</dt>
-          <dd>{t(site.canStart ? 'start' : 'readOnly')}</dd>
-        </dl>
-      </details>
-    </Panel>
-  )
-}
-
-const sections = ['general', 'crawler', 'connections', 'access', 'agents', 'notifications'] as const
+const sections = ['general', 'crawler', 'connections', 'access'] as const
 type Section = (typeof sections)[number]
 
 function SectionContent({
@@ -58,82 +26,39 @@ function SectionContent({
   prefs: SettingsData
   refresh: () => void
 }) {
-  const { site, data, t, openSite, href } = usePage()
+  const { site, data, t } = usePage()
   const org = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   if (prefs.workspaceId === site.workspaceId) {
-    const paused = prefs.canManage && !site.canStart
-    // The notice above an archived website says what is closed.
-    const pending = paused && !site.archived && (
-      <Notice
-        title={t('stPaused')}
-        action={
-          prefs.owner ? (
-            <Button
-              href={href('/einstellungen', { s: 'access', site: site.workspaceId })}
-              onClick={() => openSite(site, '/einstellungen', { s: 'access' })}
-            >
-              {t('stStatus')}
-            </Button>
-          ) : null
-        }
-      />
-    )
     switch (current) {
       case 'general':
         return (
           <>
-            {pending}
-            <PreferencesPanel current={prefs} reload={refresh} />
-            <OverviewAreasPanel />
-            {org && canAdminister(org) && prefs.canManage && !paused && <CustomerSettings org={org} />}
-            <SlugPanel
-              kind="workspace"
-              slug={site.slug}
-              canManage={!!org && canAdminister(org) && prefs.canManage && !paused}
-              save={(value) => slugApi(data.identity.session).renameWorkspace(site, value)}
-            />
-            {org && (
-              <CloseCard
-                org={org}
-                target={{ kind: 'site', id: site.workspaceId, name: site.domain }}
-                manages={prefs.canManage}
-                archived={!!site.archived}
-              />
-            )}
-            <Selection />
+            <SiteDetails current={prefs} org={org} reload={refresh} />
+            {org && prefs.canManage && <SiteEndCard org={org} />}
           </>
         )
-      case 'notifications':
-        return <WebsiteNotifications />
-      case 'agents':
-        return <AgentPermissions owner={prefs.owner} />
       case 'crawler':
         return (
           <>
-            {pending}
             <CrawlerPanel current={prefs} reload={refresh} />
             <AuditAlerts key={site.workspaceId} />
           </>
         )
       case 'connections':
-        if (paused) return pending
+        // The notice above an archived website says what is closed.
+        if (prefs.canManage && !site.canStart) return null
         if (prefs.canManage)
           return (
             <>
+              <ConnectionPanel more={org && <SiteServices org={org} />} />
+              <WebsiteSources site={site} />
               <AgentConnections />
-              <ConnectionPanel owner={prefs.owner} />
             </>
           )
         break
       case 'access':
-        if (prefs.owner)
-          return (
-            <>
-              {!paused && <ReadersPanel />}
-              {org?.role === 'owner' && <TransferPanel org={org} site={site} />}
-            </>
-          )
-        break
+        if (!prefs.owner || !org) return <AccessLocked org={prefs.canManage ? org : undefined} />
+        return site.canStart ? <SiteAccess org={org} /> : null
     }
   }
   return <Notice title={t('notAvailable')} description={t('wrongTarget')} />

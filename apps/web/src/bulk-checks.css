@@ -375,10 +375,4 @@
   .dc-target .site-mark {
     display: none;
   }
-  .dc-again {
-    padding-inline: 10px;
-    & > span {
-      display: none;
-    }
-  }
 }

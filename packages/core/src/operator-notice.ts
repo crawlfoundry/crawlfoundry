@@ -7,11 +7,13 @@ import {
   localVolume,
   marketOrders,
   purchaseChannels,
+  visibilityRuns,
   type Database,
   type Tx,
 } from '@crawlfoundry/database'
 import { logEvent } from './log.ts'
 import { enqueueMail } from './mail.ts'
+import { VISIBILITY_MODEL_DEFAULTS } from './providers/visibility-models.ts'
 
 // Failures only the operator of the installation can fix (docs/adr/0013-errors.md):
 // the activity of the organization names the reason, and the operator receives at
@@ -297,6 +299,60 @@ export async function warnAgreements(db: Database) {
           key: 'operator:agreement:' + a.id + ':' + String(a.days),
           to: to.data,
           ...agreementMail(a),
+        })
+    }
+    return due.length
+  })
+}
+
+const refusedAnswers = {
+  balance: {
+    title: ['Guthaben aufgebraucht', 'balance used up'],
+    fix: ['Lade das Guthaben im Konto des Anbieters auf.', 'Top up the balance in your account there.'],
+  },
+  access: {
+    title: ['Zugang abgelehnt', 'access refused'],
+    fix: [
+      'Prüfe den Schlüssel in den Anbieter-Einstellungen und die Abrechnung im Konto des Anbieters.',
+      'Check the key in the provider settings and the billing in your account there.',
+    ],
+  },
+  provider_limit: {
+    title: ['Guthaben oder Kostenlimit aufgebraucht', 'credit or cost limit used up'],
+    fix: [
+      'Prüfe im Konto des Anbieters Guthaben, Limit und Kontingent.',
+      'Check the credit, the limit and the quota in your account there.',
+    ],
+  },
+} as const satisfies Record<OperatorReason<'visibility'>, Remedy>
+
+// The AI provider answers no question of any website until the operator acts.
+export async function noticeVisibility(db: Database) {
+  return db.process(async (tx) => {
+    const due = await visibilityRuns.notices(tx)
+    for (const { provider, reason, day, operator } of due) {
+      const { title, fix } = refusedAnswers[reason]
+      const { label } = VISIBILITY_MODEL_DEFAULTS[provider]
+      logEvent('warn', 'operator.notice', { kind: provider, code: reason, family: 'operator' })
+      const to = MailAddress.safeParse(operator)
+      if (to.success)
+        await enqueueMail(tx, db.queue, {
+          key: ['operator:visibility', provider, reason, day].join(':'),
+          to: to.data,
+          subject: `Crawl Foundry · ${label}: ${title[1]} · ${day}`,
+          text: [
+            'Crawl Foundry · Betreiberhinweis / Operator notice',
+            '',
+            `${label}: ${title[0]} (${reason})`,
+            fix[0],
+            'Bis dahin bleiben Fragen der KI-Sichtbarkeit an diesen Anbieter ohne Antwort. Berechnet wird dafür nichts. Diese Mail kommt höchstens einmal je Tag und Grund.',
+            '',
+            `${label}: ${title[1]} (${reason})`,
+            fix[1],
+            'Until then this provider answers no questions of AI visibility. Nothing is charged for them. This mail arrives at most once per day and reason.',
+            '',
+            'Tag / Day: ' + day + ' (UTC)',
+          ].join('\r\n'),
         })
     }
     return due.length

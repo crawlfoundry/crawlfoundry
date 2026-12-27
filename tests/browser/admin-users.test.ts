@@ -1,4 +1,4 @@
-// People, organizations and credit in the admin area, and the page behind the
+// People, organizations and credit on the operator's pages, and the page behind the
 // mailed link. Everything runs against the real server and database.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -14,8 +14,10 @@ await test('the operator finds a person, helps with credit and access, and remov
   await pg.connect()
   try {
     const main = page.getByRole('main')
-    const rail = page.locator('aside')
-    const title = (name: string) => main.getByRole('heading', { name, level: 1, exact: true }).waitFor()
+    const rail = page
+      .locator('.settings-nav')
+      .getByRole('group', { name: 'Betreiber Ganze Installation' })
+    const title = (name: string) => main.getByRole('heading', { name, level: 2, exact: true }).waitFor()
     const at = (path: string) => page.waitForURL((url) => url.pathname === path)
     const line = (text: string | RegExp) => main.getByRole('listitem').filter({ hasText: text })
     const names = new Map<string, { name: string; email: string }>()

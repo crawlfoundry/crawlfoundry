@@ -1,4 +1,16 @@
-import type { z } from 'zod'
+import { z } from 'zod'
+import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
+import {
+  AnalysisInput,
+  AnalysisLookup,
+  AnalysisStatus,
+  Statement,
+  StatementFilter,
+  ProposedStatements,
+  ProposeStatements,
+} from '@crawlfoundry/contracts/website-knowledge'
+import { analysisStatus, listStatements, proposeStatements } from '@crawlfoundry/core/website-knowledge'
+import { previewed } from './purchases.ts'
 import { instant } from '@crawlfoundry/contracts/agent/common'
 import { Deleted, FileReady, Restored } from '@crawlfoundry/contracts/agent/items'
 import type {
@@ -79,7 +91,7 @@ const list = capability({
   output: Documents,
   rest: { method: 'GET', path: '/documents' },
   untrusted: ['items.title', 'items.excerpt', 'items.tags'],
-  example: { search: 'versand', state: 'open' },
+  example: { search: 'versand', state: 'ready' },
   async run(call, filter) {
     const { page, db, actor, site } = call
     const { items, total } = await searchNotes(db, actor, site.id, {
@@ -140,8 +152,8 @@ const profile = capability({
   right: 'read',
   title: { de: 'Firmenprofil lesen', en: 'Read the company profile' },
   text: {
-    de: 'Marke, Angebot, Zielgruppe, Ansprache und Ziele des Kunden, dazu ein offener Änderungsvorschlag.',
-    en: 'Brand, offer, audience, tone and goals of the client, and a change that waits for a person.',
+    de: 'Bestätigtes Firmenprofil und geprüfte Ziele.',
+    en: 'Confirmed company profile and reviewed goals.',
   },
   input: nothing,
   output: Profile,
@@ -355,8 +367,8 @@ async function store({ db, actor, site }: Call, fields: z.infer<typeof SaveProfi
 const profileTexts = {
   title: { de: 'Firmenprofil anlegen oder ändern', en: 'Create or change the company profile' },
   text: {
-    de: 'Legt das erste Firmenprofil mit brand, offer und audience an. Gibt es schon eines, wird die Änderung mit Quellen als Vorschlag gespeichert, den eine Person in der App annimmt.',
-    en: 'Creates the first company profile from brand, offer and audience. With a profile in place the change is stored as a proposal with sources, and a person accepts it in the app.',
+    de: 'Schlägt ein Firmenprofil mit Quellen vor. Eine Person bestätigt es in der App.',
+    en: 'Proposes a company profile with sources. A person confirms it in the app.',
   },
 }
 const profileExample = {
@@ -465,17 +477,129 @@ const wholeText = capability({
   },
 })
 
+const statements = capability({
+  id: 'knowledge.statements',
+  right: 'read',
+  paged: true,
+  usual: 3,
+  title: { de: 'Bestätigte Aussagen', en: 'Confirmed statements' },
+  text: {
+    de: 'Liest bestätigte Aussagen mit Belegen. Lange Notizen kannst du über document weiterlesen.',
+    en: 'Reads confirmed statements with evidence. Read the rest of long notes with document.',
+  },
+  input: StatementFilter,
+  output: z.strictObject({
+    items: z.array(Statement.omit({ previous: true })),
+  }),
+  untrusted: ['items.title', 'items.text', 'items.page', 'items.quote'],
+  rest: { method: 'GET', path: '/knowledge/statements' },
+  example: {},
+  async run({ db, actor, site, page }, filter) {
+    const limit = Math.min(100, page.limit)
+    const start = offset(page)
+    const found = await listStatements(db, actor, site.id, { ...filter, limit, offset: start })
+    const items = []
+    let size = 0
+    for (const {
+      id,
+      version,
+      field,
+      area,
+      title,
+      text,
+      state,
+      origin,
+      quote,
+      page: source,
+      readAt,
+      evidenceMissing,
+      updatedAt,
+      shortened,
+    } of found.items) {
+      const row = {
+        id,
+        version,
+        field,
+        area,
+        title,
+        text: text.slice(0, 900).toWellFormed(),
+        shortened: shortened || text.length > 900,
+        state,
+        origin,
+        quote,
+        page: source,
+        readAt,
+        evidenceMissing,
+        updatedAt,
+      }
+      size += JSON.stringify(row).length
+      if (items.length && size > 52000) break
+      items.push(row)
+    }
+    const end = start + items.length
+    return { data: { items }, total: found.total, next: end < found.total ? String(end) : null, link }
+  },
+})
+const propose = capability({
+  id: 'knowledge.propose',
+  right: 'write',
+  additive: true,
+  title: { de: 'Aussagen vorschlagen', en: 'Suggest statements' },
+  text: {
+    de: 'Schlägt Aussagen mit optionaler Textstelle vor. Eine Person prüft sie in der App.',
+    en: 'Suggests statements with optional quotes. A person reviews them in the app.',
+  },
+  input: ProposeStatements,
+  output: ProposedStatements,
+  rest: { method: 'POST', path: '/knowledge/statements' },
+  example: { items: [{ area: 'offer', text: 'Wir liefern Rosen.', page: null, quote: null }] },
+  async run({ db, actor, site }, input) {
+    return { data: await proposeStatements(db, actor, site.id, input), link }
+  },
+})
+const analysis = capability({
+  id: 'knowledge.analysis',
+  right: 'read',
+  title: { de: 'Stand der Auswertung', en: 'Website analysis status' },
+  text: {
+    de: 'Zeigt den Stand der letzten oder einer bestimmten Auswertung.',
+    en: 'Shows progress of the latest or a selected website analysis.',
+  },
+  input: AnalysisLookup,
+  output: AnalysisStatus,
+  rest: { method: 'GET', path: '/knowledge/analysis' },
+  example: {},
+  async run({ db, actor, site }, input) {
+    return { data: await analysisStatus(db, actor, site.id, input), link }
+  },
+})
+const preview = capability({
+  id: 'knowledge.analysis_preview',
+  right: 'buy',
+  title: { de: 'Website auswerten lassen', en: 'Preview website analysis' },
+  text: {
+    de: 'Zeigt den Höchstpreis für bis zu 100 Seiten und je Seitengruppe. Mit groups wählst du Gruppen. Erst purchases_confirm startet die Auswertung. Eine Person prüft die Vorschläge.',
+    en: 'Shows the maximum for up to 100 pages and per page group. groups selects some of them. Only purchases_confirm starts analysis. A person reviews the suggestions.',
+  },
+  input: AnalysisInput,
+  output: PurchasePreview,
+  rest: { method: 'POST', path: '/knowledge/analysis/preview' },
+  example: { language: 'de' },
+  run: (call, input) => previewed(call, 'knowledge.analysis', input),
+})
+
 export const documentTools = [
+  tool({ name: 'knowledge_preview', title: preview.title, text: preview.text }, preview),
   tool(
     {
       name: 'knowledge_get',
       title: { de: 'Kundenwissen lesen', en: 'Read client knowledge' },
       text: {
-        de: 'Was über den Kunden bekannt ist. documents findet Einträge nach Wörtern, Art und Stand. document liest einen im Wortlaut, lange in Teilen, briefing bis zu 25 auf einmal, etwa vor dem Schreiben eines Textes. profile liest das Firmenprofil. Nur Einträge mit reviewed true gelten als Fakt. Kostenlos.',
-        en: 'What is known about the client. documents finds entries by words, category and state. document reads one word for word, long ones in parts, briefing up to 25 at once, for example before writing a text. profile reads the company profile. Only entries with reviewed true count as facts. Free.',
+        de: 'Was über den Kunden bekannt ist. documents findet Einträge nach Wörtern, Art und Stand. document liest einen im Wortlaut, lange in Teilen, briefing bis zu 25 auf einmal, etwa vor dem Schreiben eines Textes. profile liest das Firmenprofil. statements zeigt bestätigte Aussagen, analysis den Stand der Auswertung. Kostenlos.',
+        en: 'What is known about the client. documents finds entries by words, category and state. document reads one word for word, long ones in parts, briefing up to 25 at once, for example before writing a text. profile reads the company profile. statements shows confirmed statements, analysis shows progress. Free.',
       },
     },
-    { view: { documents: list, document, briefing, profile } },
+    { view: { documents: list, document, briefing, profile, statements, analysis } },
   ),
   tool(
     {
@@ -485,14 +609,14 @@ export const documentTools = [
         de:
           'add legt Einträge an, change ändert einen, bulk mehrere, import übernimmt eine Webseite.' +
           waits.de +
-          ' profile legt das Firmenprofil mit brand, offer und audience an. Gibt es schon eines, wird die Änderung mit Quellen ein Vorschlag, den eine Person in der App annimmt. Für eine kurze Entscheidung oder Regel genügt project_remember. Dateien nimmt nur die REST-Schnittstelle an, POST /documents/import/file. Text aus einer Datei kannst du mit add senden.',
+          ' propose schlägt Aussagen vor, profile ein Firmenprofil mit Quellen. Für eine kurze Entscheidung oder Regel genügt project_remember. Dateien nimmt nur die REST-Schnittstelle an, POST /documents/import/file. Text aus einer Datei kannst du mit add senden.',
         en:
           'add stores entries, change edits one, bulk several, import takes over a web page.' +
           waits.en +
-          ' profile creates the company profile from brand, offer and audience. With a profile in place the change becomes a proposal with sources that a person accepts in the app. For a short decision or rule project_remember is enough. Files are taken by the REST API only, POST /documents/import/file. Text you read from a file goes through add.',
+          ' propose suggests statements, profile suggests a profile with sources. For a short decision or rule project_remember is enough. Files are taken by the REST API only, POST /documents/import/file. Text you read from a file goes through add.',
       },
     },
-    { action: { add, change, bulk, import: importPage, profile: createProfile } },
+    { action: { add, change, bulk, import: importPage, profile: createProfile, propose } },
   ),
 ]
 export const documentCapabilities = [changeProfile, importFile, remove, restore, file, wholeText]

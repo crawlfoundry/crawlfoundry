@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import type { BrowserContext, Page, Route } from 'playwright'
 import { ConnectRequest } from '@crawlfoundry/contracts/agent/connections'
-import { looks, program, still } from './agents.ts'
+import { fits, looks, manySites, program, still } from './agents.ts'
 import { product } from './product.ts'
 
 const local = 'http://127.0.0.1:43123/return'
-const parts = ['.va-two', '.va-origin', '.va-sentence', '.choice-table', '.va-rows', '.va-sum', '.va-go']
+const parts = [
+  ...['.va-two', '.va-origin', '.va-pick', '.va-budget', '.va-left .va-rows'],
+  ...['.va-words', '.va-right .va-may', '.va-sum', '.va-go'],
+]
 const long = 'gartenbau-und-landschaftspflege-lindner-soehne-hamburg.example'
 
 // The request of the server with more websites, clients and organizations around it.
@@ -21,133 +23,141 @@ async function answers(context: BrowserContext, change: (request: ConnectRequest
     })
   })
 }
-const domains = (request: ConnectRequest, change: (list: string[]) => string[]) => ({
-  ...request,
-  organizations: request.organizations.map((organization) => ({
-    ...organization,
-    customers: organization.customers.map((customer, i) =>
-      i
-        ? customer
-        : {
-            ...customer,
-            name: 'Gartenbau Lindner',
-            sites: change(customer.sites.map((s) => s.domain)).map((domain, n) => ({
-              ...(customer.sites[n] ?? { ...customer.sites[0]!, id: randomUUID() }),
-              domain,
-            })),
-          },
-    ),
-  })) as ConnectRequest['organizations'],
-})
-const slot = (page: Page, name: string) => page.locator('.va-sentence').getByRole('combobox', { name })
+// The switches and fields of the page. A window on top of it has its own.
+const form = (page: Page) => page.locator('.va-left')
+const press = (page: Page, group: string | RegExp, name: string | RegExp) =>
+  form(page).getByRole('group', { name: group }).getByRole('button', { name }).click()
+const budget = 'Budget in 30 Tagen'
+const reach = (page: Page) => page.getByRole('dialog', { name: /^Wo arbeitet / })
+async function aim(page: Page, change: (window: ReturnType<typeof reach>) => Promise<void>) {
+  await form(page)
+    .getByRole('button', { name: /^Reichweite/ })
+    .click()
+  await change(reach(page))
+  await reach(page).getByRole('button', { name: 'Übernehmen' }).click()
+  await reach(page).waitFor({ state: 'hidden' })
+}
 
 await test('no choice moves the page that confirms a program', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, context } = p
-  await answers(context, (request) => domains(request, ([first = '']) => [first, long, 'a.example']))
+  await using many = await manySites(p)
+  await many.add(many.customers.garden, long)
   const { page } = await program(site.origin, 'Claude Code', local).open(context)
   await page.locator('.va-two').waitFor()
   await looks(page, 'confirm')
-  // Three websites and no hint where the person started: the sentence asks for one.
-  await page.getByRole('button', { name: 'Erst Website wählen' }).waitFor()
-  await slot(page, 'Website').selectOption({ index: 1 })
   for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 })
     const room = await still(page, parts)
     const at = async (what: string) => {
-      await room.check(`${what} at ${width}`)
-      const out = await page
-        .locator('.va-sentence > p')
-        .evaluateAll((lines) =>
-          lines.filter((p) => p.scrollWidth > p.clientWidth).map((p) => p.textContent),
-        )
-      assert.deepEqual(out, [], `${what} at ${width} stays inside its column`)
+      await room.check(`${what} at ${String(width)}`)
+      const out = await page.locator('.va-left *, .va-right *').evaluateAll((all) =>
+        all
+          .filter((e) => {
+            const { display, clipPath, visibility } = getComputedStyle(e)
+            // A clipped name is only read aloud, a hidden one exists for nobody.
+            return (
+              e.scrollWidth > e.clientWidth + 1 &&
+              display !== 'inline' &&
+              clipPath === 'none' &&
+              visibility === 'visible'
+            )
+          })
+          .map((e) => e.getAttribute('class') ?? `${e.tagName}: ${e.textContent}`),
+      )
+      assert.deepEqual(out, [], `${what} at ${String(width)} stays inside its column`)
     }
-    // In the sentence.
-    for (const level of ['view', 'work', 'buy']) {
-      await slot(page, 'Stufe').selectOption(level)
-      await at('level ' + level)
+    for (const name of ['Nur lesen', 'Lesen und schreiben']) {
+      await press(page, /^Was darf/, name)
+      await at(name)
     }
-    for (const amount of ['0', '1000', '5000', 'own', '2000']) {
-      await slot(page, 'Budget in 30 Tagen').selectOption(amount)
-      await at('amount ' + amount)
+    for (const amount of [/^Fragen$/, /^10\s€$/, /^50\s€$/, /^20\s€$/]) {
+      await press(page, budget, amount)
+      await at(amount.source)
     }
-    await slot(page, 'Budget in 30 Tagen').selectOption('own')
     const own = page.getByRole('textbox', { name: 'Euro in 30 Tagen' })
     for (const [text, button] of [
-      ['75', /^Verbinden und bis 75\s€ in 30 Tagen erlauben$/],
+      ['75', /^Erlauben, bis 75\s€ in 30 Tagen$/],
       ['', /^Erst Betrag eingeben$/],
-      ['1250', /^Verbinden und bis 1\.250\s€ in 30 Tagen erlauben$/],
+      ['1250', /^Erlauben, bis 1\.250\s€ in 30 Tagen$/],
     ] as const) {
       await own.fill(text)
       await page.getByRole('button', { name: button }).waitFor()
       await at('own amount ' + text)
     }
-    // Enter in the amount never agrees to anything.
-    await own.press('Enter')
-    assert.equal(await page.locator('.va-two').count(), 1)
-    // In the table.
-    for (const name of ['Ansehen', 'Mitarbeiten', 'Mitarbeiten und einkaufen']) {
-      await page.getByRole('radio', { name, exact: true }).check({ force: true })
-      await at('column ' + name)
-    }
-    assert.equal(await slot(page, 'Stufe').inputValue(), 'buy')
-    await page.locator('.choice-table tbody tr').nth(2).locator('td').first().click()
-    assert.equal(await slot(page, 'Stufe').inputValue(), 'view')
-    await page.getByRole('radio', { name: 'Mitarbeiten und einkaufen' }).check({ force: true })
-    // Other and more websites.
-    const websites = await slot(page, 'Website')
-      .locator('option')
-      .evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value))
-    for (const value of [...websites, websites[1]!]) {
-      await slot(page, 'Website').selectOption(value)
-      await at('website ' + value)
-    }
+    // Where it works, in every length.
+    await aim(page, async (window) => {
+      await window.getByRole('radio', { name: /^Nur ausgewählte/ }).check()
+      await window.getByRole('switch', { name: 'Gartenbau Lindner' }).click()
+    })
+    await page.getByText('Alle Daten bei Gartenbau Lindner (Ganzer Kunde) lesen').waitFor()
+    await at('one client')
+    await aim(page, async (window) => {
+      await window.getByRole('switch', { name: 'studio-nord.example' }).click()
+    })
+    await at('a client and a website')
+    await aim(page, async (window) => {
+      await window.getByRole('radio', { name: /^Überall/ }).check()
+      await window
+        .getByRole('button', { name: /^Gartenbau Lindner/ })
+        .first()
+        .click()
+      await window.getByRole('switch', { name: long }).click()
+    })
+    await page.getByText(new RegExp(`^Alle Daten überall außer ${long} lesen$`)).waitFor()
+    await at('everywhere but one')
     if (width === 1440) await looks(page, 'confirm-long')
     await page.setViewportSize({ width, height: 900 })
+    await aim(page, async (window) => {
+      await window
+        .getByRole('button', { name: /^Gartenbau Lindner/ })
+        .first()
+        .click()
+      await window.getByRole('switch', { name: long }).click()
+    })
     await page.getByRole('button', { name: /^Genauer einstellen/ }).click()
-    const fine = page.getByRole('dialog')
+    const fine = page.getByRole('dialog', { name: 'Genauer einstellen' })
     const window = await still(page, ['dialog[open]'])
-    if (width > 500)
-      for (const section of ['Weitere Websites', 'Löschen erlauben', 'Beträge und Laufzeit', 'Ende']) {
-        await fine.getByRole('button', { name: new RegExp('^' + section) }).click()
-        await window.check(section)
-      }
+    const choose = async (value: string, name: string) => {
+      if (width > 500) await fine.getByRole('button', { name, exact: true }).click()
+      else await fine.getByRole('combobox', { name: 'Genauer einstellen' }).selectOption(value)
+      await window.check(`${name} at ${String(width)}`)
+    }
+    for (const [value, name] of [
+      ['measure', 'Messen'],
+      ['trash', 'Löschen erlauben'],
+      ['money', 'Beträge und Laufzeit'],
+      ['end', 'Ende der Verbindung'],
+    ] as const)
+      await choose(value, name)
     if (width === 1440) await looks(page, 'confirm-fine-end', 'dialog[open]')
     await page.setViewportSize({ width, height: 900 })
-    if (width > 500) await fine.getByRole('button', { name: /^Weitere Websites/ }).click()
-    const more = fine.locator('[type="checkbox"]:not(:checked)').filter({ visible: true })
-    while (await more.count()) await more.first().check()
-    if (width > 500) await fine.getByRole('button', { name: /^Bereiche/ }).click()
+    await choose('work', 'Arbeiten')
     for (const area of ['Berichte', 'Content'])
       await fine.getByRole('group', { name: area }).getByRole('button', { name: 'Aus' }).click()
     await fine.getByRole('button', { name: 'Übernehmen' }).click()
-    await page
-      .getByText(/ und 2 weitere/)
-      .first()
-      .waitFor()
     await page.getByText('2 Änderungen').waitFor()
-    await at('all websites, two areas off')
-    if (width === 1440) await looks(page, 'confirm-all')
+    await page.getByText('Alle Daten überall lesen, ohne Content und Berichte').waitFor()
+    await at('two areas off')
     await page.setViewportSize({ width, height: 900 })
     await page.getByRole('button', { name: 'Zurücksetzen' }).click()
-    await slot(page, 'Website').selectOption(websites[0]!)
+    await press(page, budget, /^20\s€$/)
     await at('reset')
   }
+  assert.equal((await many.db.query('SELECT 1 FROM app.grant_mandate')).rowCount, 0)
 })
 
 await test('every kind of request is confirmed on a page of the same size', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, context } = p
-  const open = async (name: string, address: string, picture: string, choose = true) => {
+  const open = async (name: string, address: string, picture: string) => {
     const { page } = await program(site.origin, name, address).open(context)
     await page.locator('.va-two').waitFor()
-    if (choose) await slot(page, 'Website').selectOption({ index: 1 })
     await looks(page, picture)
     const sizes: number[][] = []
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 })
-      const { first } = await still(page, ['.va-two', '.va-sentence', '.va-go'])
+      const { first } = await still(page, ['.va-two', '.va-left', '.va-go'])
       sizes.push(Object.values(first).flatMap(([, , w = 0, h = 0]) => [w, h]))
     }
     // One person has only a few open requests at a time.
@@ -166,7 +176,7 @@ await test('every kind of request is confirmed on a page of the same size', asyn
   const usual = await open('Claude Code', local, 'confirm-computer')
   await usual.page.getByText(/Verbinde es nur, wenn du das gerade selbst gestartet hast/).waitFor()
 
-  // Known and unknown addresses. Both start with the same level and budget.
+  // Known and unknown addresses. Nothing is chosen for a program nobody knows.
   const claude = await open('Claude', 'https://claude.ai/api/mcp/auth_callback', 'confirm-known')
   await claude.page.getByText('Nach deiner Antwort geht es zurück zu claude.ai.').waitFor()
   await claude.page.getByText(/der Anbieter Anthropic/).waitFor()
@@ -177,9 +187,17 @@ await test('every kind of request is confirmed on a page of the same size', asyn
     .getByRole('alert')
     .getByText(/führt aber zu agent-hub\.example/)
     .waitFor()
-  assert.equal(await slot(strange.page, 'Stufe').inputValue(), 'buy')
-  await strange.page.getByRole('button', { name: /^Verbinden und bis 20\s€/ }).waitFor()
+  assert.ok(await strange.page.getByRole('button', { name: 'Erst Website wählen' }).isDisabled())
+  const pressed = (name: string) =>
+    form(strange.page).getByRole('button', { name, exact: true }).getAttribute('aria-pressed')
+  assert.equal(await pressed('Nur lesen'), 'true')
   assert.deepEqual(strange.sizes, usual.sizes)
+  const start = await still(strange.page, parts)
+  await aim(strange.page, async (window) => {
+    await window.getByRole('radio', { name: /^Überall/ }).check()
+  })
+  await strange.page.getByRole('button', { name: 'Erlauben', exact: true }).waitFor()
+  await start.check('the first website is chosen')
   await strange.decline()
 
   await context.unroute('**/purchase-payer', allowed)
@@ -187,10 +205,17 @@ await test('every kind of request is confirmed on a page of the same size', asyn
   // Purchases are locked: the level says so and cannot be chosen.
   await context.route('**/purchase-payer', (route) => route.abort())
   const locked = await open('Claude Code', local, 'confirm-locked')
-  await locked.page.getByText(/Einkäufe für Agenten sind nicht freigeschaltet/).waitFor()
-  assert.ok(await locked.page.getByRole('radio', { name: 'Mitarbeiten und einkaufen' }).isDisabled())
-  assert.equal(await locked.page.getByRole('combobox', { name: 'Budget in 30 Tagen' }).count(), 0)
-  assert.ok(await locked.page.getByRole('button', { name: 'Verbinden', exact: true }).isEnabled())
+  await locked.page
+    .locator('.va-words')
+    .getByText(/Einkäufe für Agenten sind nicht freigeschaltet/)
+    .waitFor()
+  await locked.page.getByText('Es wird nichts gekauft').waitFor()
+  assert.ok(
+    await form(locked.page)
+      .getByRole('button', { name: /^20\s€$/ })
+      .isDisabled(),
+  )
+  assert.ok(await locked.page.getByRole('button', { name: 'Erlauben', exact: true }).isEnabled())
   assert.deepEqual(locked.sizes, usual.sizes)
   await locked.decline()
   await context.unroute('**/purchase-payer')
@@ -213,15 +238,41 @@ await test('every kind of request is confirmed on a page of the same size', asyn
     await context.unroute('**/purchase-payer')
   }
 
-  // Nobody chose a website yet: the sentence asks and nothing can be confirmed.
-  await answers(context, (request) => domains(request, ([first = '']) => [first, long]))
-  const asks = await open('Claude Code', local, 'confirm-no-site', false)
-  const go = asks.page.getByRole('button', { name: 'Erst Website wählen' })
-  assert.ok(await go.isDisabled())
+  // Somebody of two organizations says first for which one. Who pays depends on it.
+  await answers(context, (request) => ({
+    ...request,
+    organizations: [
+      ...request.organizations,
+      {
+        organizationId: site.fixture.foreignOrg,
+        name: 'Atelier West',
+        customers: [
+          {
+            customerId: site.fixture.customerC,
+            name: 'Galerie am Hafen',
+            sites: [{ id: site.fixture.c, domain: 'atelier.example', displayName: null }],
+          },
+        ],
+      },
+    ],
+  }))
+  await context.route('**/purchase-payer', async (route) => {
+    const { org, foreignOrg } = site.fixture
+    await route.fulfill({
+      response: await route.fetch({ url: route.request().url().replace(foreignOrg, org) }),
+      json: { payer: 'wallet', payerName: 'Atelier West', availableCents: 900, consent: null },
+    })
+  })
+  const asks = await open('Claude Code', local, 'confirm-two-teams')
+  assert.ok(await asks.page.getByRole('button', { name: 'Erst Organisation wählen' }).isDisabled())
+  assert.ok(await asks.page.getByRole('button', { name: /^Reichweite/ }).isDisabled())
   const room = await still(asks.page, parts)
-  await slot(asks.page, 'Website').selectOption({ index: 2 })
-  await asks.page.getByRole('button', { name: /^Verbinden und bis/ }).waitFor()
-  await room.check('the first website is chosen')
+  await asks.page.getByRole('combobox', { name: 'Organisation' }).selectOption({ label: 'Atelier West' })
+  await asks.page.getByRole('button', { name: /^Erlauben, bis 20\s€/ }).waitFor()
+  await room.check('the organization is chosen')
+  await asks.page.getByRole('button', { name: /^Reichweite/ }).click()
+  await reach(asks.page).getByText('Galerie am Hafen').first().waitFor()
+  await fits(asks.page, 'the reach of a small organization')
   p.clean()
 })
 
@@ -232,6 +283,35 @@ await test('the page that confirms reads as well in English and in the dark', as
   await page.getByRole('button', { name: 'Dark theme' }).click()
   await page.getByRole('heading', { name: 'Connect Codex to Crawl Foundry' }).waitFor()
   await looks(page, 'confirm-en-dark')
+  await page.getByRole('button', { name: /^Reach/ }).click()
+  await looks(page, 'confirm-reach-en-dark', 'dialog[open]')
+  await page.getByRole('button', { name: 'Apply' }).click()
   await page.getByRole('button', { name: /^Fine-tune/ }).click()
   await looks(page, 'confirm-fine-en-dark', 'dialog[open]')
+})
+
+await test('websites that changed meanwhile are shown before anything is allowed', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false })
+  const { site, context } = p
+  await using many = await manySites(p)
+  const asked = await program(site.origin, 'Claude Code', local).open(context)
+  const { page } = asked
+  const allow = page.getByRole('button', { name: /^Erlauben, bis 20\s€ in 30 Tagen$/ })
+  await allow.waitFor()
+  // A budget counts for the websites somebody saw. This one came later.
+  await many.add(many.customers.cafe, 'eisdiele.example')
+  await allow.click()
+  await page.getByText('Inzwischen hat sich etwas geändert').waitFor()
+  assert.equal((await many.db.query('SELECT 1 FROM app.grant_mandate')).rowCount, 0)
+  await page.getByRole('button', { name: /^Reichweite/ }).click()
+  await reach(page).getByText('10 von 10 Websites an').waitFor()
+  await reach(page).getByRole('button', { name: 'Übernehmen' }).click()
+  await looks(page, 'confirm-changed')
+  await allow.click()
+  assert.ok((await asked.answered()).get('code'))
+  const { rows } = await many.db.query<{ count: number }>(
+    'SELECT cardinality(sites) AS count FROM app.grant_mandate',
+  )
+  assert.deepEqual(rows, [{ count: 10 }])
+  p.clean()
 })

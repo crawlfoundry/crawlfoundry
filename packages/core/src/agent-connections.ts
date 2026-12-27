@@ -7,7 +7,7 @@ import {
   ChangeConnection,
   ConnectionActivity,
   ConnectionId,
-  ConnectionList,
+  type ConnectionList,
   ConnectionTargets,
   ConnectRequest,
   CreateConnection,
@@ -25,7 +25,6 @@ import {
 } from '@crawlfoundry/contracts/oauth'
 import { readerKeyPrefix } from '@crawlfoundry/contracts/settings'
 import {
-  addresses,
   agentConnections,
   oauth as oauthQueries,
   type Database,
@@ -49,16 +48,55 @@ function written<T extends object>(
   return result
 }
 
+type Customer = ConnectionList['customers'][number]
+type SiteAccess = Customer['sites'][number]['access']
+
+function accessBySite(connections: Connection[]) {
+  const access = new Map<WorkspaceId, SiteAccess>()
+  for (const connection of connections) {
+    const customers = new Set(connection.customers)
+    for (const site of connection.sites) {
+      const entries = access.get(site.id) ?? []
+      const whole = site.customerId && customers.has(site.customerId)
+      const all = connection.selection === 'allIncludingFuture' || connection.selection === 'allCurrent'
+      const reason = all ? 'everywhere' : whole ? 'customer' : 'site'
+      entries.push({ connectionId: connection.id, reason })
+      access.set(site.id, entries)
+    }
+  }
+  return access
+}
+
+function customerAccess(sites: Customer['sites']): Customer['access'] {
+  const counts = new Map<string, number>()
+  const grants = new Map<string, SiteAccess[number]>()
+  for (const site of sites) {
+    for (const grant of site.access) {
+      grants.set(grant.connectionId, grant)
+      counts.set(grant.connectionId, (counts.get(grant.connectionId) ?? 0) + 1)
+    }
+  }
+  return [...grants.values()].map((grant) => ({
+    ...grant,
+    partial: counts.get(grant.connectionId) !== sites.length,
+  }))
+}
+
 export async function listConnections(db: Database, actor: Principal, organization: OrganizationId) {
   person(actor)
   const organizationId = OrganizationId.parse(organization)
   return db.read(actor, async (tx) => {
     await namePayer(db, tx)
-    return ConnectionList.parse({
+    const overview = await agentConnections.list(tx, organizationId)
+    const access = accessBySite(overview.connections)
+    return {
       organizationId,
-      connections: await agentConnections.list(tx, organizationId),
-      spending: await agentConnections.spending(tx, organizationId),
-    })
+      ...overview,
+      customers: overview.customers.map((customer) => {
+        const sites = customer.sites.map((site) => ({ ...site, access: access.get(site.id) ?? [] }))
+        return { ...customer, sites, access: customerAccess(sites) }
+      }),
+    } satisfies ConnectionList
   })
 }
 // The token is shown once. Only its hash is stored.
@@ -84,7 +122,7 @@ export async function createConnection(
       ),
     )
     if (budget) await writeBudget(db, tx, team, created.id, budget)
-    return created
+    return budget ? { ...created, budgetCoversAll: true } : created
   })
   return CreatedConnection.parse({ connection, token, resource })
 }
@@ -96,12 +134,11 @@ export async function changeConnection(
   raw: ChangeConnection,
 ): Promise<Connection> {
   person(actor)
-  const { label, sites, rights } = ChangeConnection.parse(raw)
+  const { rights, ...change } = ChangeConnection.parse(raw)
   return written(
     await db.write(actor, (tx) =>
       agentConnections.change(tx, OrganizationId.parse(organization), ConnectionId.parse(id), {
-        ...(label !== undefined && { label }),
-        ...(sites && { sites }),
+        ...change,
         ...(rights && { rights, preset: presetOf(rights) }),
       }),
     ),
@@ -206,22 +243,37 @@ export async function connectionTargets(db: Database, actor: Principal, origin: 
   })
 }
 
+const nameOf = (wanted: string) => wanted.trim().toLowerCase()
+export function resolveSite<T extends SiteRef>(sites: readonly T[], wanted: string) {
+  const name = nameOf(wanted)
+  const [site, other] = sites.filter(({ id, domain }) => id === name || domain === name)
+  return other ? ('ambiguous' as const) : site
+}
+
 export type ReachedSite = Omit<SiteRef, 'id'> & { id: WorkspaceId; path: string }
 export type OpenConnection = { connection: Connection; sites: ReachedSite[]; organizationPath: string }
 // The connection behind this sign-in with the websites it still reaches.
-// Undefined for a key of one website.
-export function openConnection(db: Database, actor: Principal): Promise<OpenConnection | undefined> {
+// Undefined for a key of one website. A connection for several customers looks up only the
+// wanted website. Without such a one it lists all of them, which its answer names.
+export function openConnection(
+  db: Database,
+  actor: Principal,
+  wanted?: string,
+): Promise<OpenConnection | undefined> {
   return db.read(actor, async (tx) => {
-    const connection = await agentConnections.current(tx)
-    if (!connection) return undefined
-    const slugs = await addresses.slugs(tx)
-    const org = slugs.organizations[connection.organizationId]
+    const name = wanted === undefined ? undefined : nameOf(wanted)
+    const known = name && name.length <= 253 && !name.includes('\0') ? name : undefined
+    let open = await agentConnections.open(tx, known)
+    if (known && open?.connection.selection && !open.connection.sites.length)
+      open = await agentConnections.open(tx)
+    if (!open) return undefined
+    const { connection, organization, sites } = open
     return {
       connection,
-      organizationPath: org ? appPaths.organization(org) : appPaths.dashboard(),
+      organizationPath: appPaths.organization(organization),
       sites: connection.sites.map(({ id, domain }) => {
-        const ws = slugs.sites[id]
-        return { id, domain, path: org && ws ? appPaths.workspace(org, ws) : appPaths.dashboard() }
+        const slug = sites[id]
+        return { id, domain, path: slug ? appPaths.workspace(organization, slug) : appPaths.dashboard() }
       }),
     }
   })

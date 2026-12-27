@@ -25,6 +25,14 @@ export function logContext(): LogFields {
 export function logEvent<E extends string>(level: Level, event: Literal<E>, fields?: LogFields) {
   write(level, event, fields)
 }
+
+let localRole: 'developer' | 'worker' | undefined
+export function traceLocalWork(role: typeof localRole) {
+  localRole = role
+}
+export function backgroundStarted(kind: string) {
+  if (localRole) logEvent('info', 'background.started', { role: localRole, pid: process.pid, kind })
+}
 export function logError<E extends string>(event: Literal<E>, error: unknown, fields?: LogFields) {
   write('error', event, fields, describe(error, 0))
 }

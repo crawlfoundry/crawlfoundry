@@ -4,7 +4,14 @@ import { z } from 'zod'
 import {
   buildAreaPoints,
   gridPointCount,
+  LocalClicks,
   LocalCourse,
+  LocalDay,
+  LocalFigures,
+  LocalSuggestions,
+  type LocalDaysQuery,
+  type LocalSuggestionQuery,
+  localHoldDays,
   localPlacePage,
   localSeriesPage,
   LocalMeasurements,
@@ -14,6 +21,10 @@ import {
   type LocalListQuery,
   type LocalSummaryQuery,
 } from '@crawlfoundry/contracts/documents'
+import { Market, normalize } from '@crawlfoundry/contracts/keywords'
+import { marketNames } from '@crawlfoundry/contracts/market-domain'
+import { membership, selected } from './keyword-insights.ts'
+import { latestOrganic, volume } from './keyword-library.ts'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
 
@@ -125,6 +136,166 @@ export async function summary(tx: Tx, s: Scope, q: z.output<typeof LocalSummaryQ
           ORDER BY page.place->>'location',page.place->>'surface',spot)
         FROM page JOIN counted USING (spot) LEFT JOIN change USING (spot)),'[]') AS items`)
   return Summary.parse(rows[0])
+}
+
+const term = (value: SQL) => sql`data.search_term(${value})`
+
+// The names Search Console has for the countries.
+const countries = {
+  DE: 'DEU',
+  AT: 'AUT',
+  CH: 'CHE',
+  GB: 'GBR',
+  US: 'USA',
+  CA: 'CAN',
+  AU: 'AUS',
+  IE: 'IRL',
+  FR: 'FRA',
+  ES: 'ESP',
+  IT: 'ITA',
+  NL: 'NLD',
+  BE: 'BEL',
+  PT: 'PRT',
+} satisfies Record<Market['market'], string>
+
+const Days = z.object({
+  items: z
+    .array(
+      LocalDay.extend({
+        figures: LocalFigures.extend({ share3: z.number().nullable(), share10: z.number().nullable() }),
+      }),
+    )
+    .max(366),
+  words: z.array(z.string()),
+  markets: z.array(Market.shape.market),
+})
+// The figures of every stored grid are kept by local_grid_days.sql. The days only add them up.
+export async function days(tx: Tx, s: Scope, { businessId, ...q }: LocalDaysQuery) {
+  const rules = [
+    q.location && sql`AND location=${q.location}`,
+    q.device && sql`AND device=${q.device}`,
+    q.market && sql`AND market=${q.market}`,
+    businessId && sql`AND business=${businessId}`,
+  ].filter(Boolean) as SQL[]
+  const { rows } = await tx.execute(sql`WITH kept AS (
+      SELECT DISTINCT ON (term,place,day) * FROM data.local_figure WHERE workspace_id=${s.site} AND surface=${q.surface}
+        AND day>${q.from}::date-${localHoldDays}::integer AND day<=${q.to}::date ${sql.join(rules, sql` `)}
+      ORDER BY term,place,day,observed_at DESC,updated_at DESC,document_id
+    ), read AS MATERIALIZED (
+      SELECT *,lead(day) OVER (PARTITION BY term,place ORDER BY day) AS replaced FROM kept
+    ), dates AS (
+      SELECT day,row_number() OVER (ORDER BY day) AS n FROM (SELECT DISTINCT day FROM kept WHERE day>=${q.from}::date) x
+    ), state AS (
+      SELECT t.n,t.day AS date,r.*,max(r.planned) OVER (PARTITION BY t.n)::numeric/r.planned AS weight,
+        lag(t.n) OVER w AS earlier,lag(r.grid) OVER w AS earlier_grid
+      FROM read r CROSS JOIN LATERAL generate_series(0,least(r.replaced-r.day,${localHoldDays}::integer)-1) held
+        JOIN dates t ON t.day=r.day+held
+      WINDOW w AS (PARTITION BY r.term,r.place ORDER BY t.n)
+    ), totals AS (
+      SELECT n,date,count(DISTINCT term) AS keywords,count(*) AS series,count(*) FILTER (WHERE day=date) AS renewed,
+        sum(measured) AS measured,sum(found) AS found,
+        count(*) FILTER (WHERE earlier=n-1) AS stayed,bool_or(earlier=n-1 AND earlier_grid<>grid) AS moved,
+        jsonb_build_object('planned',sum(planned),'measured',sum(measured),'found',sum(found),
+          'top3',jsonb_build_object('hits',sum(hits3),'eligible',sum(deep3)),
+          'top10',jsonb_build_object('hits',sum(hits10),'eligible',sum(deep10)),
+          'average',(sum(ranks*weight)/nullif(sum(found*weight),0))::float8,
+          'share3',(sum(hits3*weight)/nullif(sum(deep3*weight),0))::float8,
+          'share10',(sum(hits10*weight)/nullif(sum(deep10*weight),0))::float8) AS figures
+      FROM state GROUP BY n,date
+    )
+    SELECT coalesce((SELECT jsonb_agg(jsonb_build_object('day',date,'keywords',keywords,'series',series,'renewed',renewed,
+        'figures',figures,'averageReason',CASE WHEN measured=0 THEN 'not_measured' WHEN found=0 THEN 'nothing_found' END,
+        'keywordsChanged',n>1 AND (stayed<series OR stayed<previous),'gridChanged',coalesce(moved,false)) ORDER BY n)
+      FROM (SELECT *,lag(series) OVER (ORDER BY n) AS previous FROM totals) x),'[]') AS items,
+      ARRAY(SELECT DISTINCT term FROM state ORDER BY 1) AS words,
+      ARRAY(SELECT DISTINCT market FROM state ORDER BY 1) AS markets`)
+  return Days.parse(rows[0])
+}
+
+const Counted = LocalClicks.pick({
+  scope: true,
+  loaded: true,
+  loadedAt: true,
+  issue: true,
+  canLoad: true,
+  days: true,
+})
+// The stored figures of Search Console for these keywords, or why there are none.
+export async function clicks(
+  tx: Tx,
+  s: Scope,
+  { words, markets }: Pick<z.output<typeof Days>, 'words' | 'markets'>,
+  { from, to }: Pick<LocalDaysQuery, 'from' | 'to'>,
+) {
+  const [market, second] = markets
+  const land = market && !second ? countries[market] : null
+  const { rows } =
+    await tx.execute(sql`SELECT data.local_clicks(${s.site},${sql.param(words)}::text[],${land},
+    ${from}::date,${to}::date) AS value,data.search_gap(${s.site},${to}::date) AS gap`)
+  const row = z.object({ value: Counted.nullable(), gap: z.string() }).parse(rows[0])
+  if (row.value) return row.value
+  return row.gap === 'searchClosed'
+    ? 'no_right'
+    : row.gap === 'searchNotConnected'
+      ? 'not_connected'
+      : 'not_loaded'
+}
+
+// The list filter applies after merging, so it never hides another source of the same term.
+export async function suggestions(tx: Tx, s: Scope, q: z.output<typeof LocalSuggestionQuery>) {
+  const names = await membership(tx, s, 'list')
+  const base = await selected(
+    tx,
+    s,
+    {},
+    sql`k.normalized AS word,k.phrase,${volume} AS volume,
+    k.tracked OR ${latestOrganic} IS NOT NULL AS ranked,${names} AS lists`,
+  )
+  const domains = marketNames(s.domain)
+  const { rows } = await tx.execute(sql`${base},
+    rights AS MATERIALIZED (
+      SELECT data.lends(${s.site},'rankings') AS ranks,data.lends(${s.site},'keywords') AS lists,
+        data.lends(${s.site},'domains') AS domains
+    ), library AS (
+      SELECT word,phrase,volume,r.ranks AND k.ranked AS ranks,
+        CASE WHEN r.lists THEN k.lists ELSE '{}'::text[] END AS lists,false AS domain
+      FROM sel k CROSS JOIN rights r WHERE r.lists OR r.ranks AND k.ranked
+    ), saved AS (
+      SELECT ${term(sql`entry->>'phrase'`)} AS word,entry->>'phrase' AS phrase,
+        (entry#>>'{stats,volume}')::bigint AS volume,false AS ranks,'{}'::text[] AS lists,true AS domain
+      FROM data.domain_documents(${s.site},${sql.param(domains)}::text[],ARRAY['domainSnapshot'],
+        ${new Date().toISOString().slice(0, 10)},1,10,NULL) d
+      CROSS JOIN LATERAL jsonb_array_elements(d.body->'rows') entry
+      WHERE (SELECT domains FROM rights) AND d.workspace_id=${s.site}
+        AND EXISTS(SELECT FROM jsonb_array_elements(entry->'organic') hit
+          CROSS JOIN LATERAL (SELECT split_part(hit->>'url','/',3) AS host) x
+          WHERE x.host=d.body->>'domain' OR right(x.host,length(d.body->>'domain')+1)='.'||(d.body->>'domain'))
+    ), merged AS (
+      SELECT word,coalesce(min(phrase) FILTER (WHERE NOT domain),min(phrase)) AS phrase,
+        coalesce(max(volume) FILTER (WHERE NOT domain),max(volume)) AS volume,
+        array_remove(ARRAY[CASE WHEN bool_or(ranks) THEN 'rankings' END,
+          CASE WHEN bool_or(cardinality(lists)>0) THEN 'lists' END,
+          CASE WHEN bool_or(domain) THEN 'domain' END],NULL) AS sources
+      FROM (SELECT * FROM library UNION ALL SELECT * FROM saved) x
+      ${q.search ? sql`WHERE strpos(word,${normalize(q.search)})>0` : sql``}
+      GROUP BY word ${q.list ? sql`HAVING bool_or(${q.list}=ANY(lists))` : sql``}
+    ), matching AS (
+      SELECT * FROM merged WHERE cardinality(sources)>0
+      ${q.source ? sql`AND ${q.source}=ANY(sources)` : sql``}
+    ), page AS (
+      SELECT * FROM matching ORDER BY volume DESC NULLS LAST,word LIMIT ${q.limit} OFFSET ${q.offset}
+    ), measured AS (
+      SELECT DISTINCT term AS word FROM data.local_figure WHERE workspace_id=${s.site}
+      ${q.surface ? sql`AND surface=${q.surface}` : sql``}
+      ${q.location ? sql`AND location=${q.location}` : sql``}
+      ${q.businessId ? sql`AND business=${q.businessId}` : sql``}
+    )
+    SELECT (SELECT count(*)::int FROM matching) AS total,coalesce(jsonb_agg(jsonb_build_object(
+      'phrase',p.phrase,'sources',p.sources,'volume',p.volume,'measured',m.word IS NOT NULL,
+      'volumeReason',CASE WHEN p.volume IS NULL THEN 'not_measured' END)
+      ORDER BY p.volume DESC NULLS LAST,p.word),'[]') AS items
+    FROM page p LEFT JOIN measured m USING(word)`)
+  return LocalSuggestions.omit({ workspaceId: true }).parse(rows[0])
 }
 
 // Whether these measurements may leave Crawl Foundry. An unknown one may not.

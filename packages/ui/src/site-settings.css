@@ -11,12 +11,11 @@
   grid-template-columns: 200px minmax(0, 1fr);
   gap: 32px;
 }
+/* Every group stays open. The list is as long as it is and moves with the page. */
 .site-settings .settings-nav {
-  position: sticky;
-  top: calc(var(--header) + 24px);
   display: block;
 }
-/* Entries of organization, website and person, each under its own name. */
+/* Entries of operator, organization, website and person, each under its own name. */
 .settings-groups {
   display: grid;
   gap: 18px;
@@ -33,7 +32,7 @@
 .settings-group-title {
   display: grid;
   min-width: 0;
-  padding: 0 12px 6px;
+  padding: 0 10px 6px;
   font-size: 12.5px;
   color: var(--sub);
 }
@@ -42,6 +41,23 @@
   font-weight: 610;
   color: var(--fg);
 }
+/* What concerns the whole installation is blue where the app is teal. */
+.operator-blue {
+  --primary: #2458c5;
+  --primary-text: #fff;
+  --teal: #1f4fb4;
+  --teal-bg: #e8effc;
+}
+:root[data-theme='dark'] .operator-blue {
+  --primary: #8fb4ff;
+  --primary-text: #0e1c38;
+  --teal: #a9c5ff;
+  --teal-bg: #1d3058;
+}
+.operator-blue .nav-count {
+  background: var(--viz-bad-text);
+  color: var(--surface);
+}
 .site-settings .settings-nav .settings-nav-toggle {
   display: none;
 }
@@ -49,13 +65,14 @@
   font-size: 13.5px;
   font-weight: 460;
   letter-spacing: -0.014em;
-  padding: 0 12px;
+  padding: 0 10px;
   min-height: 34px;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
 }
+/* The longest name stays on its line when it is chosen. */
 .site-settings .settings-nav .btn.active {
-  font-weight: 610;
+  font-weight: 540;
 }
 .site-settings .settings-nav svg {
   width: 18px;
@@ -263,7 +280,7 @@
   }
 }
 @media (max-width: 520px) {
-  .site-setting-head {
+  .site-setting-head:not(:has(.icon-only)) {
     flex-wrap: wrap;
   }
   .site-setting .setting-item {
@@ -373,5 +390,201 @@
   }
   .pdf-style .choice-card {
     align-items: center;
+  }
+}
+
+/* Details of a website, edited in their own line (site-settings-rows.tsx). */
+.detail-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  min-height: 56px;
+  margin: 0;
+  padding: 8px 14px 8px var(--pad);
+}
+.detail-row + .detail-row {
+  border-top: 1px solid var(--line);
+}
+.detail-row.open {
+  background: var(--inset);
+}
+.detail-row:last-child {
+  border-radius: 0 0 14px 14px;
+}
+.detail-name {
+  font-size: 13px;
+}
+.detail-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.detail-value > strong {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+.detail-value > :is(p, .notice, .stack) {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 13px;
+}
+.detail-value > :is(.field, .select, .detail-prefix, .detail-pair) {
+  flex: 1 1 260px;
+  max-width: 520px;
+}
+.detail-value :is(.field, input, .select, select) {
+  width: 100%;
+  max-width: none;
+}
+/* The name of the line already labels its field. */
+.detail-value .field > span:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.detail-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.detail-address {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.detail-address code,
+.detail-prefix code {
+  padding: 0;
+  background: none;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.detail-prefix {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.detail-problem {
+  color: var(--viz-bad-text);
+  font-size: 13px;
+}
+.detail-checks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 14px;
+  width: 100%;
+}
+.detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+/* Three equal ways out, each with its button on one line. */
+.site-ends {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.site-ends > li {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  justify-items: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px var(--pad) 18px;
+}
+.site-ends > li + li {
+  border-left: 1px solid var(--line);
+}
+.site-ends > li > div {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+}
+.site-ends strong {
+  font-size: 14px;
+  font-weight: 570;
+}
+.site-ends .sub {
+  font-size: 13px;
+}
+.site-ends .btn {
+  min-height: 34px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+.end-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+.end-mark[data-danger='true'] {
+  background: var(--viz-bad-soft);
+  color: var(--viz-bad-text);
+}
+.end-mark svg {
+  width: 18px;
+  height: 18px;
+}
+@media (max-width: 700px) {
+  .detail-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 10px;
+    padding-block: 10px;
+  }
+  .detail-row > .detail-name {
+    grid-column: 1;
+  }
+  .detail-row > .detail-value {
+    grid-column: 1;
+  }
+  .detail-row:not(.open) > .btn {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .detail-row.open > :is(.detail-name, .detail-value, .detail-actions) {
+    grid-column: 1 / -1;
+  }
+  .detail-row.open {
+    gap: 8px;
+  }
+  .detail-value > :is(.field, .select, .detail-prefix, .detail-pair) {
+    flex-basis: 100%;
+  }
+  .detail-value :is(input, select) {
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .detail-checks {
+    grid-template-columns: 1fr;
+  }
+  .site-ends {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .site-ends > li {
+    grid-template: auto / auto minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .site-ends > li + li {
+    border-left: 0;
+    border-top: 1px solid var(--line);
   }
 }

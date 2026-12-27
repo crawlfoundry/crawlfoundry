@@ -163,14 +163,108 @@ await test('several GitHub accounts from sign-in to removal', async (ctx) => {
     const { reply } = await call(path, undefined, cookie ? { cookie } : {})
     return { status: reply.status, to: reply.headers.get('location') ?? '' }
   }
+  // GitHub names itself in every return from a sign-in.
+  const iss = '&iss=' + encodeURIComponent('https://github.com/login/oauth')
   const signedIn = (state: string, cookie = '') =>
-    back('/api/v1/github/callback?code=usercode&state=' + state, cookie)
+    back('/api/v1/github/callback?code=usercode&state=' + state + iss, cookie)
   const signIn = async (who: typeof owner, w: WorkspaceId, extra: object = {}) =>
     signedIn(stateOf(urlOf(await forSite(who, w, '/authorize', { action: 'start', ...extra }))))
   const stored = async () => JSON.parse(await readFile(join(directory, 'github.json'), 'utf8')) as object
 
-  const setUp = await call('/api/v1/operator/github', {}, session(owner, undefined))
-  await back('/api/v1/github/registered?code=manifestcode&state=' + stateOf(urlOf(setUp)))
+  const setupApp = async (customer = false) => {
+    const stamp = await site(t, owner, a, 'read', (_, s) => Promise.resolve(s.stamp))
+    const body = { workspaceId: a, from: 'settings', customer }
+    const request = await call('/api/v1/operator/github', body, session(owner, stamp))
+    return back('/api/v1/github/registered?code=manifestcode&state=' + stateOf(urlOf(request)))
+  }
+  // What a person sees in the browser: always a page, never a bare error.
+  const navigate = async (path: string, extra: Record<string, string> = {}) => {
+    const { reply } = await call(path, undefined, { 'sec-fetch-mode': 'navigate', ...extra })
+    assert.equal(reply.status, 303)
+    return reply.headers.get('location') ?? ''
+  }
+  const settings = '/o/studio-nord/settings/github?github='
+  const fromSettings = async (add: boolean) =>
+    urlOf(await forSite(owner, a, '/authorize', { action: 'start', from: 'settings', add }))
+  const installing = (url: URL) => {
+    assert.equal(
+      url.origin + url.pathname,
+      'https://github.com/apps/crawl-foundry-test/installations/new',
+    )
+    return stateOf(url)
+  }
+
+  await ctx.test(
+    'creating the app leads through installation and one sign-in to the settings',
+    async () => {
+      const install = installing(new URL((await setupApp()).to))
+      const setup = '/api/v1/github/installed?installation_id=23&setup_action=install&state=' + install
+      actor = other
+      assert.equal((await back(setup)).status, 403)
+      actor = owner
+      const login = new URL((await back(setup)).to)
+      assert.equal(login.searchParams.get('redirect_uri'), origin + '/api/v1/github/callback')
+      assert.equal((await back(setup)).status, 403)
+      const state = stateOf(login)
+      assert.notEqual(state, install)
+      assert.equal((await signedIn(state)).to, settings + 'choose')
+      assert.equal((await signedIn(state)).status, 403)
+      assert.equal((await accounts()).accounts.length, 2)
+    },
+  )
+
+  await ctx.test('a second attempt with an app that is installed nowhere still connects', async () => {
+    hub.state.listed = []
+    const login = await fromSettings(true)
+    const install = installing(new URL((await signedIn(stateOf(login))).to))
+    hub.state.listed = [23, 31]
+    const setup = '/api/v1/github/installed?installation_id=23&setup_action=install&state=' + install
+    const again = new URL((await back(setup)).to)
+    // The person just signed in, so GitHub does not ask for a login again.
+    assert.equal(again.searchParams.has('prompt'), false)
+    assert.equal((await signedIn(stateOf(again))).to, settings + 'choose')
+  })
+
+  await ctx.test('GitHub returns without a state from its own settings', async () => {
+    const update = '/api/v1/github/installed?installation_id=23&setup_action=update'
+    installing(new URL((await signedIn(stateOf(await fromSettings(true)))).to))
+    actor = other
+    assert.equal(await navigate(update), '/?github=saved')
+    actor = owner
+    const login = new URL(await navigate(update))
+    assert.equal(login.pathname, '/login/oauth/authorize')
+    // Without an open step nothing is linked and nobody is sent on.
+    assert.equal(await navigate(update), settings + 'saved')
+    assert.equal((await signedIn(stateOf(login))).to, settings + 'choose')
+    // Somebody without an account here, such as a customer weeks after the link.
+    actor = null
+    assert.equal(await navigate(update), '/github/share?github=saved')
+    assert.equal(await navigate(update + '&state=unknown'), '/?github=failed')
+    actor = owner
+    installing(new URL((await signedIn(stateOf(await fromSettings(true)))).to))
+    const request = '/api/v1/github/installed?setup_action=request'
+    assert.equal(await navigate(request), settings + 'requested')
+    assert.equal(await navigate(update), settings + 'saved')
+  })
+
+  await ctx.test('every failed return ends in the settings with its reason', async () => {
+    const callback = '/api/v1/github/callback?code=usercode&state='
+    const cancelled = stateOf(await fromSettings(false))
+    const cancel = '/api/v1/github/callback?error=access_denied&state=' + cancelled + iss
+    assert.equal(await navigate(cancel + '&next=https://other.example'), settings + 'cancelled')
+    assert.equal(await navigate(callback + cancelled + iss), settings + 'failed')
+    for (const forged of ['&iss=https://other.example', iss + iss, iss + '&code=second']) {
+      const state = stateOf(await fromSettings(false))
+      assert.equal(await navigate(callback + state + forged), settings + 'failed')
+      assert.equal((await signedIn(state)).status, 403)
+    }
+    assert.equal(await navigate(callback + 'unknown' + iss), '/?github=failed')
+    // The number in the address is a hint. GitHub has to list it for this person.
+    const install = installing(new URL((await signedIn(stateOf(await fromSettings(true)))).to))
+    const foreign = '/api/v1/github/installed?installation_id=999&state=' + install
+    const login = new URL(await navigate(foreign))
+    assert.equal((await signedIn(stateOf(login))).to, settings + 'empty')
+  })
 
   await ctx.test('one sign-in lists both accounts, the server names the project', async () => {
     assert.match((await signIn(owner, a)).to, /\/actions\/setup\?github=choose$/)
@@ -303,6 +397,19 @@ await test('several GitHub accounts from sign-in to removal', async (ctx) => {
       assert.equal((await signedIn(state, cookie)).to, '/github/share')
       return parsed(GithubGuest, await call(page, {}, { cookie }))
     }
+    const seen = async () => parsed(GithubGuest, await call(page, {}, { cookie })).state
+    const again = stateOf(urlOf(await call(page + '/start', {}, { cookie })))
+    const broken = '/api/v1/github/installed?state=' + again
+    assert.equal(await navigate(broken, { cookie }), '/github/share')
+    assert.equal(await seen(), 'failed')
+    // The number belongs to another account than the only one GitHub lists.
+    const elsewhere = '/api/v1/github/installed?installation_id=23&setup_action=update'
+    const login = new URL(await navigate(elsewhere, { cookie }))
+    assert.equal((await signedIn(stateOf(login), cookie)).to, '/github/share')
+    assert.equal(await seen(), 'empty')
+    // An opened link that this server no longer knows never leads to the sign-in page.
+    const old = { cookie: 'cf_github_guest=' + 'x'.repeat(43) }
+    assert.equal(await navigate('/api/v1/github/callback?code=x&state=y', old), '/github/share')
     hub.state.everything = true
     assert.equal((await walk()).state, 'all')
     hub.state.everything = false
@@ -359,13 +466,13 @@ await test('several GitHub accounts from sign-in to removal', async (ctx) => {
     await assert.rejects(versions, { code: 'forbidden' })
 
     // The new app alone brings no connection back. A person confirms each website.
-    const again = await call('/api/v1/operator/github', {}, session(owner, undefined))
-    await back('/api/v1/github/registered?code=manifestcode&state=' + stateOf(urlOf(again)))
+    assert.equal((await setupApp(true)).to, settings + 'invite')
     assert.deepEqual([(await view()).service, (await view()).lost], ['ready', true])
     await assert.rejects(service.reader.listFiles(before.connection), { code: 'not_found' })
     assert.deepEqual(await states(), [['studio', 'lost']])
     hub.state.listed = [23]
-    assert.match((await signIn(owner, a)).to, /github=choose$/)
+    // The app is installed already. GitHub would only show its settings, so the sign-in is enough.
+    assert.match((await signIn(owner, a, { add: true })).to, /github=choose$/)
     assert.deepEqual(await states(), [['studio', 'ready']])
     assert.equal((await view()).lost, true)
     const { installationId, repositoryId, access } = before.connection

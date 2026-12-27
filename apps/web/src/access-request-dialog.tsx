@@ -29,7 +29,12 @@ export function AccessRequestDialog({
   const name = contact?.name ?? ''
   if (receipt)
     return (
-      <Dialog title={t('rqSent', { name: receipt.approver })} close={close} closeLabel={t('close')}>
+      <Dialog
+        title={t('rqSent', { name: receipt.approver })}
+        close={close}
+        closeLabel={t('close')}
+        settled
+      >
         <div className="stack">
           <p>{t('rqSentHint', { name: receipt.approver })}</p>
           <div className="actions end">

@@ -7,7 +7,6 @@ import {
   Icon,
   Pager,
   TableFilters,
-  Trend,
   UrlLink,
   type Column,
   type FilterField,
@@ -20,13 +19,14 @@ import {
 import {
   CandidateSort,
   DiscoverySource,
+  runLimits,
   type CandidatePage,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Intent } from '@crawlfoundry/contracts/keywords'
 import { aiModels, difficultyBand, trendChange, type AiModel } from '@crawlfoundry/contracts/research'
 import { usePage, type Search } from './context.ts'
 import { Meter } from './audit-statistics-charts.tsx'
-import { LocalValue, shortTown, type ShownTown } from './local-volume-cells.tsx'
+import { LocalSource, LocalValue, shortTown, type ShownTown } from './local-volume-cells.tsx'
 import {
   candidateQuery,
   filtered,
@@ -42,9 +42,28 @@ import {
 } from './keyword-discovery-view.ts'
 import type { Label, Locale } from './messages.ts'
 import { useIdeaSource, type IdeaFigure } from './keyword-discovery-source.tsx'
+import { MonthSpark } from './month-spark.tsx'
+import { useCompared } from './supplied-figures.ts'
 
-export type Selection = { all: boolean; keys: string[] }
-export const noSelection: Selection = { all: false, keys: [] }
+// all: every match of the filters across pages, except the unticked rows.
+export type Selection = { all: boolean; keys: string[]; except: string[] }
+export const noSelection: Selection = { all: false, keys: [], except: [] }
+export const isChosen = ({ all, keys, except }: Selection, key: string) =>
+  all ? !except.includes(key) : keys.includes(key)
+export const chosenCount = ({ all, keys, except }: Selection, total: number) =>
+  all ? Math.max(0, total - except.length) : keys.length
+// Ticks rows on or off, as exceptions while every match is chosen.
+function ticked(selection: Selection, keys: string[], on: boolean): Selection {
+  const { all, except } = selection
+  const without = (list: string[]) => list.filter((key) => !keys.includes(key))
+  if (!all)
+    return {
+      ...noSelection,
+      keys: on ? [...new Set([...selection.keys, ...keys])] : without(selection.keys),
+    }
+  const left = on ? without(except) : [...new Set([...except, ...keys])]
+  return left.length > runLimits.saved ? selection : { ...selection, except: left }
+}
 export const sourceLabels: Record<DiscoverySource, Label> = {
   seed: 'kdSrcSeed',
   autocomplete: 'kdSrcAutocomplete',
@@ -108,23 +127,28 @@ export function SourceMarks({
 }
 
 export function Difficulty({ value }: { value: number }) {
-  const { t } = usePage()
   const band = difficultyBand(value)
   return (
-    <span className="kd-difficulty" title={t(bandLabels[band])}>
+    <span className="kd-difficulty">
       <Meter value={value} total={100} tone={bandTone[band]} />
       <b className={bandTone[band]}>{value}</b>
     </span>
   )
 }
 
-export function TrendCell({ trend }: { trend: { month: string; volume: number }[] }) {
+export function TrendCell({
+  trend,
+  from,
+}: {
+  trend: { month: string; volume: number }[]
+  from?: string | undefined
+}) {
   const { t, locale } = usePage()
   const change = trendChange(trend)
   if (trend.length < 2) return <span className="sub">–</span>
   return (
     <span className="kd-trend">
-      <Trend label={t('kdTrendLabel')} values={trend.map((p) => p.volume)} />
+      <MonthSpark label={t('kdTrendLabel')} trend={trend} from={from} />
       {change !== null && (
         <small className={change > 0 ? 'up' : change < 0 ? 'down' : ''}>
           {change.toLocaleString(locale, { signDisplay: 'exceptZero' })} %
@@ -162,23 +186,22 @@ export function CandidateTable({
   const shift = useRef(false)
   const anchor = useRef<number | null>(null)
   const rows = page.rows
-  const chosen = (row: Row) => selection.all || selection.keys.includes(row.key)
+  const chosen = (row: Row) => isChosen(selection, row.key)
   const pageChosen = rows.length > 0 && rows.every(chosen)
   function toggle(index: number, on: boolean) {
     const row = rows[index]
     if (!row) return
-    let keys = selection.all ? rows.map((r) => r.key) : selection.keys
     const range =
       shift.current && anchor.current !== null
         ? rows
             .slice(Math.min(anchor.current, index), Math.max(anchor.current, index) + 1)
             .map((r) => r.key)
         : [row.key]
-    keys = on ? [...new Set([...keys, ...range])] : keys.filter((k) => !range.includes(k))
     anchor.current = index
-    select({ all: false, keys })
+    select(ticked(selection, range, on))
   }
   const source = useIdeaSource()
+  const { from } = useCompared()
   const measured = (
     row: Row,
     value: (m: NonNullable<Row['metrics']>) => ReactNode,
@@ -186,7 +209,7 @@ export function CandidateTable({
   ) =>
     row.metrics ? (
       field ? (
-        source(row.metrics, field, value(row.metrics))
+        source.figure(row.metrics, field, value(row.metrics))
       ) : (
         value(row.metrics)
       )
@@ -212,6 +235,11 @@ export function CandidateTable({
     }
   }
   const dash = <span className="sub">–</span>
+  const localPrice = (cpc: Parameters<typeof cpcText>[0], at: number | null) => (
+    <LocalSource title={t('dvsPrice')} value={cpcText(cpc, locale)} at={at}>
+      {cpcText(cpc, locale)}
+    </LocalSource>
+  )
   const columns: Column<Row>[] = [
     {
       id: 'select',
@@ -224,9 +252,11 @@ export function CandidateTable({
           checked={pageChosen}
           change={(on) =>
             select(
-              on
-                ? { all: false, keys: [...new Set([...selection.keys, ...rows.map((r) => r.key)])] }
-                : { all: false, keys: selection.keys.filter((k) => !rows.some((r) => r.key === k)) },
+              ticked(
+                selection,
+                rows.map((r) => r.key),
+                on,
+              ),
             )
           }
         />
@@ -309,9 +339,12 @@ export function CandidateTable({
       ...place('kdTrend', town?.name),
       display: (row) =>
         town ? (
-          <TrendCell trend={row.local?.trend ?? []} />
+          <TrendCell
+            trend={row.local?.trend ?? []}
+            from={row.local?.observedAt ? from('dataforseo', row.local.observedAt) : undefined}
+          />
         ) : (
-          measured(row, (m) => <TrendCell trend={m.trend} />)
+          measured(row, (m) => <TrendCell trend={m.trend} from={source.from(m)} />)
         ),
     },
     {
@@ -330,7 +363,14 @@ export function CandidateTable({
       ...place('kdIntent', town?.country),
       display: (row) =>
         measured(row, (m) =>
-          m.intent ? <span className={'kd-intent ' + m.intent}>{t(intentLabels[m.intent])}</span> : '–',
+          m.intent
+            ? source.named(
+                m,
+                'kdIntent',
+                t(intentLabels[m.intent]),
+                <span className={'kd-intent ' + m.intent}>{t(intentLabels[m.intent])}</span>,
+              )
+            : '–',
         ),
     },
     {
@@ -341,7 +381,7 @@ export function CandidateTable({
       display: (row) =>
         town
           ? row.local?.cpc
-            ? cpcText(row.local.cpc, locale)
+            ? localPrice(row.local.cpc, row.local.observedAt)
             : dash
           : measured(row, (m) => cpcText(m.cpc, locale), 'cpc'),
     },

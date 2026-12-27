@@ -32,7 +32,7 @@ await test('Discovery charges only the reviewed price after an explicit click', 
           const price=usePrice(discovery,run,filtered||request.kind==='competitor'?undefined:request)
           return <main data-busy={purchases.busy} data-index={index}>
             {filtered?<ActionBar discovery={discovery} run={run} purchases={purchases} known={new Map()} town={town}
-              query={{exact:'Rosen',page:3}} selection={{all:true,keys:[]}} total={1} />:
+              query={{exact:'Rosen',page:3}} selection={{all:true,keys:[],except:[]}} total={1} />:
               <button onClick={()=>purchases.start(request,price.data)}>Buy {price.data?.maximumCents}</button>}
             {purchases.elements}
           </main>

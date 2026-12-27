@@ -57,10 +57,26 @@ await test('an address counts once and a citation wins over a source', () => {
   assert.deepEqual([found.mentioned, found.cited], [true, true])
   // A read page is no citation. A brand without any hit has no row.
   assert.deepEqual(found.brands, [
-    { domain: 'beispiel.de', own: true, named: true, cited: true },
-    { domain: 'rivale.de', own: false, named: true, cited: false },
-    { domain: 'meinbeispiel.de', own: false, named: false, cited: true },
+    { domain: 'beispiel.de', own: true, named: true, cited: true, spot: 0, stated: null },
+    { domain: 'rivale.de', own: false, named: true, cited: false, spot: 12, stated: null },
+    { domain: 'meinbeispiel.de', own: false, named: false, cited: true, spot: null, stated: null },
   ])
+})
+
+await test('the place of a name counts from the start of the text, whatever is left out before it', () => {
+  const places = (change: Partial<Answer>) =>
+    answerFindings(
+      answer(change),
+      { domain: 'beispiel.de', brand: 'Foundry', spelling: { names: [], excludes: ['Foundry Nord'] } },
+      [{ domain: 'rivale.de', brand: 'Rivale' }],
+    ).brands.map(({ domain, spot, stated }) => [domain, spot, stated])
+  const response = 'Foundry Nord schließt. Rivale liefert, Foundry auch.'
+  assert.deepEqual(places({ response, mentionRank: 4 }), [
+    ['beispiel.de', response.lastIndexOf('Foundry'), 4],
+    ['rivale.de', response.indexOf('Rivale'), null],
+  ])
+  // A place without the name in the text belongs to nobody.
+  assert.deepEqual(places({ response: 'Rivale.', mentionRank: 2 }), [['rivale.de', 0, null]])
 })
 
 await test('a website entered with www counts like the one without', () => {

@@ -8,7 +8,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { AuditSummary, Operation } from '@crawlfoundry/contracts/audit'
 import { Rule } from '@crawlfoundry/contracts/evidence'
 import { AuditId, OperationId, UrlId } from '@crawlfoundry/contracts/access'
-import { Badge, Button, Loading, Metric, Notice, PageHeader, Panel } from '@crawlfoundry/ui'
+import { Badge, Button, HeadRoom, Loading, Metric, Notice, PageHeader, Panel } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
 import { Status } from './dashboard.tsx'
@@ -17,6 +17,7 @@ import { useSiteQuery } from './feature-state.tsx'
 import { AuditUnavailable } from './audit-state.tsx'
 import { AuditOverview } from './audit-overview.tsx'
 import { AuditHistory } from './audit-history.tsx'
+import { auditSections, inspects, useAuditTabs, type AuditSection } from './audit-tabs.ts'
 import { AuditStatistics } from './audit-statistics.tsx'
 import { AuditCompare } from './audit-compare.tsx'
 import { AuditLinks } from './audit-links.tsx'
@@ -175,19 +176,7 @@ function AuditSummaryView({ result }: { result: AuditSummary }) {
     </div>
   )
 }
-const sections = [
-  'findings',
-  'urls',
-  'statistik',
-  'leistung',
-  'daten',
-  'links',
-  'index',
-  'vergleich',
-  'history',
-] as const
-type Section = (typeof sections)[number] | 'summary'
-function Report({ selected, result }: { selected: Section; result: AuditSummary }) {
+function Report({ selected, result }: { selected: AuditSection; result: AuditSummary }) {
   switch (selected) {
     case 'summary':
       return <AuditSummaryView result={result} />
@@ -224,13 +213,11 @@ function Report({ selected, result }: { selected: Section; result: AuditSummary 
 }
 
 export function AuditPage() {
-  const { site, t, search, openSite, locale, client } = usePage()
+  const { site, t, search, openSite, client } = usePage()
   const start = useStartState()
   const current = site.operations[0]
-  const canInspect =
-    site.modules?.includes('googleSearch') && site.indicators?.search?.management?.permitted === true
   const selected =
-    sections.find((id) => search.ansicht === id && (id !== 'index' || canInspect)) ?? 'summary'
+    auditSections.find((id) => search.ansicht === id && (id !== 'index' || inspects(site))) ?? 'summary'
   const requested = AuditId.optional().safeParse(search.report)
   const pinned = requested.data && requested.data !== site.latest?.auditId
   const stored = useSiteQuery(
@@ -267,7 +254,7 @@ export function AuditPage() {
       if (search.report || selected !== 'summary') openSite(site, '/audit')
     }
   }, [start.busy, start.error, site, openSite, search.report, selected])
-  const change = (id: Section) =>
+  const tabs = useAuditTabs(selected, result, (id) =>
     openSite(site, '/audit', {
       // Only real visitors are known for all devices together.
       device: search.device === 'all' ? undefined : search.device,
@@ -280,9 +267,8 @@ export function AuditPage() {
             : id === 'summary'
               ? undefined
               : site.latest?.auditId,
-    })
-  const count = (value: number | undefined) =>
-    value === undefined ? {} : { count: value.toLocaleString(locale) }
+    }),
+  )
   // Never audited and nothing running: every tab shows the start in place.
   const never = !site.latest && !current && !pinned
   const content = () => {
@@ -323,35 +309,13 @@ export function AuditPage() {
       {!detail && (
         <PageHeader
           title={t('audit')}
-          tabs={{
-            label: t('audit'),
-            selected,
-            items: [
-              { id: 'summary', label: t('overview') },
-              { id: 'findings', label: t('findings'), ...count(result?.findingCount) },
-              { id: 'urls', label: t('auditPages'), ...count(result?.pagesChecked) },
-              { id: 'statistik', label: t('asTabStatistics') },
-              { id: 'leistung', label: t('auPerformance') },
-              { id: 'daten', label: t('auStructured') },
-              { id: 'links', label: t('auLinks') },
-              ...(canInspect ? [{ id: 'index' as const, label: t('giTitle') }] : []),
-              { id: 'vergleich', label: t('asTabCompare') },
-              { id: 'history', label: t('auCrawls') },
-            ],
-            change,
-            more: t('more'),
-          }}
+          tabs={tabs}
           actions={
             <>
-              {selected === 'leistung' ? (
-                // Loading times have it in their own tool row, also for all devices together.
-                // The head keeps its room, so nothing moves from tab to tab.
-                <span className="audit-device-room" aria-hidden="true" inert>
-                  <DeviceToggle />
-                </span>
-              ) : (
+              {/* Loading times have it in their own tool row, also for all devices together. */}
+              <HeadRoom on={selected !== 'leistung'}>
                 <DeviceToggle />
-              )}
+              </HeadRoom>
               <AutomationHeadControl tool="audit" compactOnly />
               <AuditActions state={start} result={result} start={!never} />
             </>

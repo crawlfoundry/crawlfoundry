@@ -74,6 +74,7 @@ import {
 import { gapTasks, taskHands } from './link-tasks.ts'
 import { competitorPreview } from './market-purchases.ts'
 import { pages, periodOf, reach, slice } from './paging.ts'
+import { measuredBy } from './ranking-query.ts'
 import { area, capability, tool, type Call } from './registry.ts'
 
 const link = addresses.sitePaths.competitors
@@ -467,6 +468,7 @@ const ranked = capability({
           id: row.id,
           phrase: row.phrase,
           volume: closed.metrics ? null : row.volume,
+          ...(!closed.metrics && measuredBy('volume', row.volumeSource)),
           relation: row.relation,
           gap: row.gap,
           position: row.own?.position ?? null,
@@ -578,7 +580,10 @@ const duel = capability({
           ...{ url, keywords, top10, best },
           volume: volume(page.volume),
         })),
-        items: items.map((point) => ({ ...point, volume: volume(point.volume) })),
+        items: items.map(({ volumeSource, ...point }) => ({
+          ...{ ...point, volume: volume(point.volume) },
+          ...(!closed.metrics && measuredBy('volume', volumeSource)),
+        })),
       },
       period: span,
       total: found.points.length,
@@ -651,7 +656,12 @@ const keywordGaps = capability({
         compared: found.compared,
         unknown: found.missing,
         note: listed,
-        items: found.rows.map((row) => ({ ...row, traffic: short(row.traffic) })),
+        // Only the first supplier sells these lists.
+        items: found.rows.map(({ volumeDay, ...row }) => ({
+          ...{ ...row, traffic: short(row.traffic) },
+          ...(volumeDay &&
+            measuredBy('volume', { source: 'provider', observedAt: Date.parse(volumeDay) })),
+        })),
       },
       total: found.total,
       next: found.nextCursor,
@@ -685,56 +695,61 @@ const linkGapQuery = (_: Call, asked: z.output<typeof LinkGapsInput>) =>
     spam: range('spam', undefined, asked.spamMax),
     ...ordered(gapSorts.links, asked.sort),
   })
-const linkGaps = capability({
-  id: 'competitors.link_gaps',
-  right: 'read',
-  paged: true,
-  title: { de: 'Link-Lücken', en: 'Link gaps' },
-  text: {
-    de: 'Domains, die auf Wettbewerber verlinken und nicht auf die Website.',
-    en: 'Domains that link to competitors and not to the website.',
-  },
-  input: LinkGapsInput,
-  output: LinkGaps,
-  rest: { method: 'GET', path: '/link-gaps' },
-  untrusted: ['items.note'],
-  example: { authorityMin: 10, flag: 'open' },
-  async run(call, asked) {
-    const found = await competitorInsightService(call.db).linkGaps(call.actor, call.site.id, {
-      ...linkGapQuery(call, asked),
-      ...paging(call),
-    })
-    return {
-      data: {
-        domain: found.domain,
-        compared: found.compared,
-        unknown: found.missing,
-        items: found.rows,
-      },
-      total: found.total,
-      next: found.nextCursor,
-      asOf: newest(found.compared.map(({ day }) => day)),
-      source: 'purchased',
-      coverage: {
-        known: found.compared.length,
-        total: found.compared.length + found.missing.length,
-      },
-      missing:
-        !found.compared.length && !found.missing.length
-          ? noCompetitors
-          : await lacking(
-              call,
-              'backlinks',
-              [found.domain, ...found.missing],
-              {
-                [found.compared.length ? 'compared' : 'items']: found.missing.length > 0 && ['linkGap'],
-              },
-              !found.compared.length,
-            ),
-      link,
-    }
-  },
-})
+const gapList = (backlinks: boolean) =>
+  capability({
+    id: backlinks ? 'backlinks.link_gaps' : 'competitors.link_gaps',
+    right: 'read',
+    paged: true,
+    title: { de: 'Link-Lücken', en: 'Link gaps' },
+    text: {
+      de: 'Domains, die auf Wettbewerber verlinken und nicht auf die Website.',
+      en: 'Domains that link to competitors and not to the website.',
+    },
+    input: LinkGapsInput,
+    output: LinkGaps,
+    rest: { method: 'GET', path: backlinks ? '/backlinks/gaps' : '/link-gaps' },
+    untrusted: ['items.note'],
+    example: { authorityMin: 10, flag: 'open' },
+    async run(call, asked) {
+      const found = await competitorInsightService(call.db).linkGaps(call.actor, call.site.id, {
+        ...linkGapQuery(call, asked),
+        ...paging(call),
+      })
+      return {
+        data: {
+          domain: found.domain,
+          compared: found.compared,
+          unknown: found.missing,
+          items: found.rows,
+        },
+        total: found.total,
+        next: found.nextCursor,
+        asOf: newest(found.compared.map(({ day }) => day)),
+        source: 'purchased',
+        coverage: {
+          known: found.compared.length,
+          total: found.compared.length + found.missing.length,
+        },
+        missing:
+          !found.compared.length && !found.missing.length
+            ? noCompetitors
+            : await lacking(
+                call,
+                'backlinks',
+                [found.domain, ...found.missing],
+                {
+                  [found.compared.length ? 'compared' : 'items']: found.missing.length > 0 && [
+                    'linkGap',
+                  ],
+                },
+                !found.compared.length,
+              ),
+        link: backlinks ? addresses.sitePaths.backlinks : link,
+      }
+    },
+  })
+const linkGaps = gapList(false)
+export const backlinkGaps = gapList(true)
 const saveKeywords = capability({
   id: 'competitors.save_keyword_gaps',
   right: 'write',

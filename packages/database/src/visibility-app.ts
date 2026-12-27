@@ -106,7 +106,7 @@ export type AppReceipt = {
 }
 type Steps = {
   receipt: { tasks: AppReceipt[] }
-  refused: { http: number }
+  refused: { http: number; code?: number | undefined }
   unclear: undefined
   found: { tasks: { answer: string; id: string }[] }
   wait: undefined

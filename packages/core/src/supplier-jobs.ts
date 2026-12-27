@@ -4,6 +4,7 @@ import type { Transport } from './providers/provider-http.ts'
 import type { SeRankingAnswer } from './providers/seranking.ts'
 import { domainJob } from './supplier-domains.ts'
 import { ideasJob } from './supplier-ideas.ts'
+import { exportUnits } from './ranking-sale.ts'
 import { SupplierMetricsPlan } from './supplier-plan.ts'
 import { supplierLinks } from './supplier-links.ts'
 
@@ -12,6 +13,7 @@ import { supplierLinks } from './supplier-links.ts'
 export type SupplierStep = {
   // The most credits this request uses and how many things it asks for.
   units: number
+  request?: { source: string; keywords: string[] }
   count: number
   submit: (send: Transport, key: string) => Promise<SeRankingAnswer>
   // Stores what the answer brought, in the transaction that settles it. delivered: of the whole
@@ -39,7 +41,10 @@ export type SupplierJob = {
 function metrics(task: keywordDiscovery.Claimed): SupplierJob {
   const plan = SupplierMetricsPlan.parse(task.plan)
   const supply = keywordMetricSupplies.seranking
-  const most = (targets: number) => Number(supply.quote({ count: targets }).maximum)
+  const most = (targets: number) =>
+    plan.binding.sale
+      ? exportUnits(plan.binding.sale, targets)
+      : Number(supply.quote({ count: targets }).maximum)
   return {
     binding: plan.binding,
     units: plan.requests.map((request) => most(plan.asked(request, null).targets.length)),
@@ -53,6 +58,7 @@ function metrics(task: keywordDiscovery.Claimed): SupplierJob {
         if (!count) continue
         steps.set(index, {
           units: most(count),
+          request: { source: request.source, keywords: request.targets.map((t) => t.phrase) },
           count,
           submit: (send, key) => supply.submit(send, request, { key }),
           async save(tx, held, answer) {

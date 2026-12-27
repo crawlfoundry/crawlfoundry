@@ -6,9 +6,9 @@ Das vollständige und immer aktuelle Verzeichnis ist das OpenAPI-3.1-Dokument de
 
 ## Einen Schlüssel holen
 
-1. Öffne **Einstellungen → Verbundene Agenten** und wähle **Eigener Code**.
-2. Wähle den Kunden, die Website und die [Rechte](mcp.md#rechte-wählen). Unter **Genauer einstellen** fügst du Websites hinzu und wählst kein Ende, 30 Tage, 90 Tage oder ein Jahr.
-3. Wähle **Schlüssel erstellen** und lege ihn im geschützten Speicher deines Programms ab. Er wird einmal angezeigt und beginnt mit `cfk_`.
+1. Öffne **Einstellungen → Agenten und API → API-Schlüssel** und wähle **Schlüssel anlegen**.
+2. Wähle die [Reichweite](mcp.md#reichweite-wählen), die [Rechte](mcp.md#rechte-wählen) und wann der Schlüssel abläuft: nach 30 Tagen, 90 Tagen, einem Jahr oder nie.
+3. Kopiere den Schlüssel und lege ihn im geschützten Speicher deines Programms ab. Er wird einmal angezeigt und beginnt mit `cfk_`.
 
 Sende ihn mit jeder Anfrage. Weitere Kopfzeilen sind nicht nötig.
 
@@ -17,7 +17,7 @@ curl https://<dein-host>/api/v1/sites \
   -H "Authorization: Bearer <Schlüssel>"
 ```
 
-Du kannst 20 aktive Verbindungen je Kunde haben. Schreib einen Schlüssel nie in eine Adresse, einen Chat oder deinen Quellcode.
+Höchstens 20 aktive Verbindungen können einen Kunden erreichen. Schreib einen Schlüssel nie in eine Adresse, einen Chat oder deinen Quellcode.
 
 ## Pfade
 

@@ -6,6 +6,7 @@ import {
   platformModels,
   platformPrice,
 } from '../../packages/core/src/providers/agent-models.ts'
+import { AgentId } from '@crawlfoundry/contracts/agents'
 import type {
   AgentModelCatalog,
   AgentModelPrice,
@@ -19,6 +20,7 @@ import {
   modelOptions,
   modelState,
   orderedPrice,
+  orderModel,
   pickModel,
   priceProof,
   ratesAt,
@@ -469,4 +471,80 @@ await test('a request goes out only at the ordered price and to the ordered oper
       max_price: { prompt: 4, completion: 20 },
     })
   }
+})
+
+await test('automatic follows a tested series on the next order even when its price rose', () => {
+  const data = sample()
+  const old = 'anthropic/claude-sonnet-5.6'
+  const first = build(data).catalog
+  const source = data.models.data.find((m) => m.id === old)!
+  const id = 'anthropic/claude-sonnet-9.1'
+  const release = id + '-20300101'
+  data.models.data.push({ ...source, id, canonical_slug: release, created: source.created + 100 })
+  const endpoint = data.endpoints.data.find((e) => e.model_id === old && !e.safety_retention)!
+  const pricing = { ...endpoint.pricing, prompt: '0.0000022' }
+  data.endpoints.data.push({ ...endpoint, model_id: id, pricing })
+  const pending = build(data, first, now + catalogEvery)
+  assert.ok(pending.untested.some((m) => m.release === release))
+  assert.ok(ids(pending.catalog).includes(old))
+  const probes = [...allPassed, pass(release)]
+  const update = () => buildCatalog(data, probes, first, now + catalogEvery, [old])!.catalog
+  const catalog = update()
+  const base = { catalog, sale, role: 'maker' as const, selection: { policy: 'auto' as const } }
+  const next = pickModel({ ...base, assigned: old })
+  assert.ok(typeof next === 'object')
+  assert.equal(next.price.model, id)
+  assert.equal(next.price.inputUsdPer1M, '2.2')
+  const pinned = pickModel({ ...base, fixed: old })
+  assert.ok(typeof pinned === 'object')
+  assert.equal(pinned.price.model, old)
+  pricing.prompt = '0.00001'
+  assert.equal(modelState(update(), id, sale), 'price_changed')
+  pricing.prompt = ''
+  assert.ok(!ids(update()).includes(id))
+})
+
+await test('built-in models cost what OpenRouter charges and none of them stores input', () => {
+  const recorded = usableModels(sample())
+  for (const { model } of platformModels) {
+    const { price, storage } = recorded.find((m) => m.model === model)!
+    assert.equal(storage.kind, 'none', model)
+    const { release, route } = price
+    assert.deepEqual({ ...platformPrice(model)!, release, route }, price)
+  }
+})
+
+await test('a model a person assigned to a task stays, one of the strategist follows its series', () => {
+  const old = 'anthropic/claude-sonnet-5.5'
+  const { catalog } = buildCatalog(sample(), allPassed, null, now, [old])!
+  const desk = { catalog, rules, selection: { policy: 'auto' as const } }
+  const agentId = AgentId.parse('2b1d6f0e-6c1b-4a57-8f0e-0d9a4f1c7e55')
+  const order = (chosenBy: 'user' | 'strategist') => {
+    const assignment = {
+      ...{ agent: agentId, provider: 'crawlfoundry' as const, model: old },
+      ...{ chosenBy, reason: 'Writes well', decidedAt: now, briefVersion: 1 },
+    }
+    const picked = orderModel({
+      ...{ desk, sale, role: 'maker', agentId, policy: { policy: 'auto' }, assignment },
+    })
+    return typeof picked === 'string' ? picked : [picked.price.model, picked.chosenBy]
+  }
+  assert.deepEqual(order('user'), [old, 'user'])
+  assert.deepEqual(order('strategist'), ['anthropic/claude-sonnet-5.6', 'strategist'])
+})
+
+await test('self-hosted task defaults respect the selection and price ceiling', () => {
+  const { catalog } = build()
+  const model = 'anthropic/claude-sonnet-5.6'
+  const local = { ...sale, channel: 'selfhost' as const, rules: { ...rules, byRole: { maker: model } } }
+  const base = { catalog, sale: local, role: 'maker' as const, selection: { policy: 'auto' as const } }
+  const picked = pickModel(base)
+  assert.ok(typeof picked === 'object')
+  assert.equal(picked.price.model, model)
+  const limited = { ...local, rules: { ...local.rules, maximumRunCents: 1 } }
+  assert.equal(pickModel({ ...base, sale: limited }), 'model_blocked')
+  const only = 'anthropic/claude-haiku-5.5'
+  const restricted = pickModel({ ...base, selection: { policy: 'chosen', models: [only] } })
+  assert.ok(typeof restricted === 'object')
+  assert.equal(restricted.price.model, only)
 })

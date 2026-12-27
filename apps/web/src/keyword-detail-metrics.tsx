@@ -156,18 +156,18 @@ function useScope(row: KeywordRow) {
 // A figure with its source, and what the other supplier says for the line below it.
 function useSupplied(row: KeywordRow, values: SuppliedValues | undefined) {
   const { tipOf, beside } = useSourceTips()
-  const used = values && row.metrics
+  const used = row.metrics
   const sourced = (field: SuppliedFigure, shown: ReactNode) =>
-    used ? (
-      <SourcedValue tip={tipOf(field, [used])} mark={values.filled}>
+    used?.value[field] == null ? (
+      shown
+    ) : (
+      <SourcedValue tip={tipOf(field, [used])} mark={!!values?.filled}>
         {shown}
       </SourcedValue>
-    ) : (
-      shown
     )
   // What the other supplier says takes the line below the figure.
   function second(field: SuppliedFigure) {
-    const next = used && beside(field, used, values.other)
+    const next = used && values && beside(field, used, values.other)
     return (
       next && (
         <SourcedValue mark tip={next.tip} className="kp-range">
@@ -349,9 +349,7 @@ function PriceCard({
         (value?.competition != null && (
           <>
             <Meter value={value.competition} className="kp-meter" />
-            <span className="sub" title={t('kwCompetition') + ' ' + value.competition + ' / 100'}>
-              {t('kwCompetition')}
-            </span>
+            {sourced('competition', <span className="sub">{t('kwCompetition')}</span>)}
           </>
         ))
       }
@@ -385,7 +383,7 @@ export function DemandCard({ row, values }: { row: KeywordRow; values?: Supplied
     }).format(new Date(date))
   const change = monthChange(row.metrics?.value.trend ?? [])
   const { line } = useSourceTips()
-  const used = values && row.metrics
+  const used = row.metrics
   const other = values?.both ? values.other : undefined
   const second = other && sameMonths(points, other)
   function lines(p: (typeof points)[number], i: number): ReactNode {

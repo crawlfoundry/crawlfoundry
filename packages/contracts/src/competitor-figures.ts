@@ -225,12 +225,13 @@ export function authorityOf(rank: number | null | undefined) {
 }
 
 type Gaps<R> = ReadonlyMap<string, { date: string; report: R }>
-type GapStats = NonNullable<KeywordGap['rows'][number]['stats']>
+// volumeDay: the day of the list the volume came from.
+type GapStats = NonNullable<KeywordGap['rows'][number]['stats']> & { volumeDay?: string }
 // Volume, difficulty and intent belong to the keyword and not to a rival. Of several lists the
 // newest one that knows a figure counts, so every view of the gaps names the same.
 export function gapStats(lists: Iterable<{ date: string; report: KeywordGap }>) {
   const found = new Map<string, GapStats>()
-  for (const { report } of [...lists].sort((a, b) => a.date.localeCompare(b.date)))
+  for (const { date, report } of [...lists].sort((a, b) => a.date.localeCompare(b.date)))
     for (const { phrase, stats } of report.rows) {
       if (!stats) continue
       const key = phrase.toLowerCase()
@@ -239,6 +240,7 @@ export function gapStats(lists: Iterable<{ date: string; report: KeywordGap }>) 
         ...stats,
         ...found.get(key),
         ...(Object.fromEntries(known) as Partial<GapStats>),
+        ...(typeof stats.volume === 'number' && { volumeDay: date }),
       })
     }
   return found
@@ -255,6 +257,7 @@ export function keywordGapRows(gaps: Gaps<KeywordGap>, rivals: readonly string[]
     {
       phrase: string
       volume: number | null
+      volumeDay: string | undefined
       traffic: number | null
       stats: Row['stats']
       rivals: { host: string; position: number; url: Row['url'] }[]
@@ -266,7 +269,8 @@ export function keywordGapRows(gaps: Gaps<KeywordGap>, rivals: readonly string[]
       const key = row.phrase.toLowerCase()
       const stats = figures.get(key)
       const entry = rows.get(key) ?? {
-        ...{ phrase: row.phrase, volume: stats?.volume ?? null, traffic: null, stats },
+        ...{ phrase: row.phrase, volume: stats?.volume ?? null, volumeDay: stats?.volumeDay },
+        ...{ traffic: null, stats },
         rivals: [],
       }
       entry.rivals.push({ host, position: row.position, url: row.url })

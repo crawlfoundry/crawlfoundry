@@ -1,0 +1,48 @@
+/* A window in steps (StepDialog). All steps lie on one place, so its height never changes. */
+.step-form {
+  display: grid;
+  gap: var(--gap);
+}
+.step-stage {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.step-stage > section {
+  grid-area: 1 / 1;
+  align-content: start;
+  min-width: 0;
+  outline: 0;
+}
+/* A line that is cut off must not widen the window. */
+.step-stage > section > * {
+  min-width: 0;
+}
+.step-stage > section[inert] {
+  visibility: hidden;
+}
+dialog:has(> .dialog-content > .step-form[data-wide='true']) {
+  width: min(760px, calc(100vw - 28px));
+}
+/* A long label with its price stays beside the other button. */
+@media (width <= 560px) {
+  .step-form > .actions.end:not(:has(.step-other)) {
+    flex-wrap: nowrap;
+
+    & > .btn[type='submit'] {
+      flex: 0 1 auto;
+      min-width: 0;
+      padding-inline: 12px;
+      text-wrap: balance;
+    }
+  }
+}
+/* On a phone the second way out has its own line in every step, however long the last button is. */
+@media (max-width: 500px) {
+  .step-other {
+    order: -1;
+    flex: 1 0 100%;
+  }
+}

@@ -1,76 +1,61 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { canAdminister, type Organization, type OrgView } from '@crawlfoundry/contracts/organization'
-import { Button, Notice } from '@crawlfoundry/ui'
+import { Button, Select } from '@crawlfoundry/ui'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
-import { customerLabels, websites } from './customers-data.ts'
+import { AssignmentReview } from './customers-access.tsx'
+import { assignmentPaused, customerLabels, websites } from './customers-data.ts'
 import { useEditor } from './customers-dialog.tsx'
-import { ResultPanel } from './feature-state.tsx'
+import { LoadProblem, useCommand } from './evidence.tsx'
 import { openAssignment } from './new-site-steps.ts'
 import { orgApi } from './organization-api.ts'
-import { SettingRow, SettingsSection } from './site-settings-form.tsx'
+import type { OrganizationPage } from './organization-context.ts'
+import { DetailRow, OpenRow, Pencil, useRow } from './site-settings-rows.tsx'
 
 function Assignment({ view }: { view: OrgView }) {
-  const page = usePage()
-  const { t, site, feed, data } = page
+  const context = usePage()
+  const { t, site, feed, data } = context
   const { organization, customers } = view
   const rows = websites(view, [site])
   const website = rows[0]
-  const editor = useEditor(
-    {
-      ...page,
-      view,
-      async change(command) {
-        try {
-          const result = await orgApi(data.identity.session, organization).change(command)
-          openAssignment.clear(site.workspaceId)
-          return result
-        } catch (error) {
-          if (feed.getSnapshot().generation === page.generation) {
-            if (error instanceof RequestError && error.code === 'unauthorized') feed.fail(error)
-            else feed.refresh()
-          }
-          throw error
-        }
-      },
-    },
-    rows,
-    feed.refresh,
-  )
-  if (!editor.allowed || !website) return <Notice title={t('notAvailable')} />
-  const { customer } = website
+  const page: OrganizationPage = {
+    ...context,
+    view,
+    change: (command) => orgApi(data.identity.session, organization).change(command),
+  }
+  const editor = useEditor(page, rows, feed.refresh)
+  const row = useRow()
+  const command = useCommand()
+  const current = website?.customer?.id ?? ''
   // The website was added, assigning it did not work (new-site-steps.ts).
-  const missing = customer
-    ? undefined
-    : customers.find((c) => c.id === openAssignment.read(site.workspaceId))
-  return (
-    <>
-      {missing && (
-        <Notice
-          tone="amber"
-          icon="warning"
-          title={t('clOpen', { name: missing.name })}
-          description={t('clOpenHint')}
-          action={
-            <Button
-              variant="primary"
-              onClick={() => editor.open({ action: 'assign', website, targetId: missing.id })}
-            >
-              {t('cuAssign')}
-            </Button>
-          }
-        />
-      )}
-      <SettingsSection title={t('ssCustomer')} subtitle={t('ssCustomerHelp')}>
-        <SettingRow
-          label={t('ssCustomer')}
-          value={customer ? customerLabels(customers)(customer) : t('ssCustomerNone')}
+  const [missing, forget] = useState(() =>
+    website?.customer
+      ? undefined
+      : customers.find((c) => c.id === openAssignment.read(site.workspaceId)),
+  )
+  const [draft, write] = useState(missing?.id ?? current)
+  const label = t('ssCustomer')
+  if (!website) return null
+  const names = customerLabels(customers)
+  if (!row.open && !missing)
+    return (
+      <>
+        <DetailRow
+          back={row.back}
+          label={label}
+          tip={t('ssCustomerHelp')}
+          value={website.customer ? names(website.customer) : t('ssCustomerNone')}
           hint={customers.length ? undefined : t('cuNoCustomers')}
           action={
             customers.length ? (
-              <Button icon="edit" onClick={() => editor.open({ action: 'assign', website })}>
-                {t(customer ? 'cuChange' : 'cuAssign')}
-              </Button>
+              <Pencil
+                label={label}
+                begin={() => {
+                  write(current)
+                  row.begin()
+                }}
+              />
             ) : (
               <Button icon="plus" onClick={() => editor.open({ action: 'addCustomer' })}>
                 {t('cuAdd')}
@@ -78,14 +63,69 @@ function Assignment({ view }: { view: OrgView }) {
             )
           }
         />
-      </SettingsSection>
-      {editor.dialog}
-    </>
+        {editor.dialog}
+      </>
+    )
+  const changed = draft !== current
+  const close = () => {
+    openAssignment.clear(site.workspaceId)
+    forget(undefined)
+    row.close()
+  }
+  return (
+    <OpenRow
+      label={label}
+      tip={t('ssCustomerHelp')}
+      busy={command.busy}
+      blocked={!changed || assignmentPaused(site)}
+      error={command.error}
+      save={() =>
+        command.run(
+          async () => {
+            const result = await page.change({
+              action: 'assign',
+              workspaceId: site.workspaceId,
+              customerId: draft || null,
+            })
+            if (
+              result.organizationId !== organization.organizationId ||
+              result.workspaceId !== site.workspaceId
+            )
+              throw new RequestError('proxy')
+          },
+          () => {
+            close()
+            row.saved(t('ssSaved'))
+          },
+        )
+      }
+      close={close}
+      reload={() => {
+        command.dismiss()
+        close()
+        feed.refresh()
+      }}
+    >
+      {missing && <p role="status">{t('clOpen', { name: missing.name })}</p>}
+      <Select
+        label={label}
+        value={draft}
+        options={[
+          { value: '', label: t('ssCustomerNone') },
+          ...customers.map((c) => ({ value: c.id, label: names(c) })),
+        ]}
+        change={(value) => {
+          write(value)
+          command.dismiss()
+        }}
+      />
+      {changed && <AssignmentReview page={page} selected={website} next={draft || null} />}
+    </OpenRow>
   )
 }
 
-export function CustomerSettings({ org }: { org: Organization }) {
-  const { data, generation, site } = usePage()
+export function ClientRow({ org }: { org: Organization }) {
+  const { t, data, generation, site } = usePage()
   const query = useQuery({
     queryKey: [
       'site-customer',
@@ -107,12 +147,28 @@ export function CustomerSettings({ org }: { org: Organization }) {
         throw new RequestError('proxy')
       return view
     },
+    // Another change of the organization renews the list, the open line stays.
+    placeholderData: (before) =>
+      before?.organization.organizationId === org.organizationId ? before : undefined,
     retry: false,
     gcTime: 0,
   })
+  if (query.data) return <Assignment view={query.data} />
   return (
-    <ResultPanel query={query}>
-      {(view) => <Assignment view={view} key={view.organization.revision} />}
-    </ResultPanel>
+    <DetailRow
+      label={t('ssCustomer')}
+      value={
+        query.isError ? (
+          <LoadProblem
+            error={query.error}
+            retry={() => {
+              query.refetch().catch(() => undefined)
+            }}
+          />
+        ) : (
+          <span className="sub">{t('loading')}</span>
+        )
+      }
+    />
   )
 }

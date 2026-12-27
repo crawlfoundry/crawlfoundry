@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { Button, Icon } from './primitives.tsx'
 
 export type PagerText = {
@@ -25,6 +26,18 @@ function numbers(page: number, pages: number) {
   return list
 }
 
+// The table or list right before the page numbers.
+function listBefore(pager: Element) {
+  for (let at: Element | null = pager; at; at = at.previousElementSibling ?? at.parentElement) {
+    if (at.contains(pager)) continue
+    const list = at.matches('table, ul, ol')
+      ? at
+      : (at.querySelector('table') ?? at.querySelector('ul, ol'))
+    if (list) return list
+  }
+  return null
+}
+
 // Real pages for every long table: the shown range, page numbers and the page
 // size. The caller keeps page and size in the address and loads one page.
 export function Pager({
@@ -49,9 +62,17 @@ export function Pager({
   const pages = Math.max(1, Math.ceil(total / pageSize))
   const from = total ? (page - 1) * pageSize + 1 : 0
   const to = Math.min(total, page * pageSize)
-  const go = (n: number) => change({ page: Math.min(pages, Math.max(1, n)), pageSize })
+  const nav = useRef<HTMLElement>(null)
+  // Other rows start with their first one. A list whose start is in view stays where it is.
+  const turn: typeof change = (next) => {
+    const list = nav.current && listBefore(nav.current)
+    const edge = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0
+    if (list && list.getBoundingClientRect().top < edge) list.scrollIntoView({ block: 'start' })
+    change(next)
+  }
+  const go = (n: number) => turn({ page: Math.min(pages, Math.max(1, n)), pageSize })
   return (
-    <nav className="pager" aria-label={text.label}>
+    <nav ref={nav} className="pager" aria-label={text.label}>
       <span className="pager-range">{text.range(from, to, total)}</span>
       <span className="pager-pages">
         <Button
@@ -95,8 +116,8 @@ export function Pager({
           value={auto?.on ? 'auto' : pageSize}
           onChange={(e) => {
             const value = e.currentTarget.value
-            if (value === 'auto') change({ page: 1, pageSize, auto: true })
-            else change({ page: 1, pageSize: Number(value) })
+            if (value === 'auto') turn({ page: 1, pageSize, auto: true })
+            else turn({ page: 1, pageSize: Number(value) })
           }}
         >
           {auto && (

@@ -211,6 +211,17 @@ function connected(
   }
 }
 
+// The website a tool call names, also through a found tool. Everything else may show all of them.
+const Named = z.object({ site: z.string() })
+const Asked = z.object({
+  method: z.literal('tools/call'),
+  params: z.object({ arguments: z.union([Named, z.object({ input: Named })]) }),
+})
+function siteOf(raw: unknown) {
+  const asked = Asked.safeParse(raw).data?.params.arguments
+  return asked && ('site' in asked ? asked.site : asked.input.site)
+}
+
 // bound.db binds the sources that may leave the app, see createApp.
 export function mcp(
   services: Services,
@@ -246,7 +257,7 @@ export function mcp(
     close: () => handler.close(),
     async post(request: Request, raw: unknown) {
       const actor = await guard(await resolveMcpActor(services.db, request, origin))
-      const caller = await openCaller(bound, actor, origin)
+      const caller = await openCaller(bound, actor, origin, siteOf(raw))
       const accept = caller
         ? () => connected(offered, caller, request, raw)
         : await websiteKey(services, actor, request, raw)

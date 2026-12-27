@@ -1,33 +1,35 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { Organization } from '@crawlfoundry/contracts/organization'
-import {
-  SiteTransfers,
-  SiteTransferResult,
-  type SiteTransferChange,
-} from '@crawlfoundry/contracts/site-transfer'
+import { HandoverResult } from '@crawlfoundry/contracts/site-transfer'
 import type { Tx } from './connection.ts'
 
-export async function list(tx: Tx, org: Organization) {
-  const result = await tx.execute(
-    sql`SELECT app.site_transfers(${org.organizationId},${org.accessRevision}) AS value`,
-  )
-  return SiteTransfers.parse(result.rows[0]?.value)
-}
-
-const Outcome = z.union([
-  SiteTransfers.shape.ticket.unwrap().extend({ action: z.literal('issue') }),
-  SiteTransferResult,
-  z.strictObject({ error: z.enum(['not_found', 'conflict', 'limit_reached']) }),
+// Two answers differ from the public ones: the server makes the code itself, and the
+// address of the new owner is only for the message.
+const HandoverOutcome = z.union([
+  z.strictObject({ action: z.literal('create'), id: z.uuid(), expiresAt: z.int().positive() }),
+  z.strictObject({
+    action: z.literal('confirm'),
+    workspaceId: WorkspaceId,
+    notice: z.strictObject({
+      email: z.string(),
+      locale: z.enum(['de', 'en']),
+      team: z.string(),
+      site: z.string(),
+    }),
+  }),
+  HandoverResult,
+  z.strictObject({ error: z.enum(['not_found', 'conflict']) }),
 ])
 
-export async function change(
+export async function handover(
   tx: Tx,
   org: Organization,
-  command: Omit<SiteTransferChange, 'code'> & { code?: never },
+  command: { action: string; code?: never; email?: never },
   hash: string | null,
 ) {
-  const result = await tx.execute(sql`SELECT app.site_transfer_change(${org.organizationId},
+  const result = await tx.execute(sql`SELECT app.site_handover_change(${org.organizationId},
     ${org.accessRevision},${org.revision},${JSON.stringify(command)}::jsonb,${hash}) AS value`)
-  return Outcome.parse(result.rows[0]?.value)
+  return HandoverOutcome.parse(result.rows[0]?.value)
 }

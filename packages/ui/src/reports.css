@@ -553,6 +553,10 @@
   font-size: 0.82rem;
   white-space: nowrap;
 }
+.rs-source-state span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .rs-source-state i {
   width: 7px;
   height: 7px;

@@ -95,6 +95,29 @@ await test('competitor pool: one pool for the analysis and rankings', async () =
   const managed = page.getByRole('dialog', { name: 'Wettbewerber-Pool' }).locator('.cp-pool')
   const listed = managed.locator('tbody tr')
   await managed.getByRole('button', { name: 'Vorschläge 11' }).click()
+  await listed.nth(9).waitFor()
+  // The window says its title once and shows every row without a scroll bar.
+  const frame = page.getByRole('dialog', { name: 'Wettbewerber-Pool' })
+  assert.equal(await frame.getByRole('heading', { name: 'Wettbewerber-Pool' }).count(), 1)
+  const figure = frame.getByRole('columnheader', { name: 'Sichtbarkeit' })
+  for (const [width, height] of [
+    [1440, 900],
+    [1280, 720],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    await verifyLayout(page, 'pool window ' + width)
+    const hidden = await frame.evaluate((box) => [
+      box.scrollWidth - box.clientWidth,
+      box.scrollHeight - box.clientHeight,
+    ])
+    assert.ok(
+      hidden.every((size) => size <= 1),
+      'the pool window scrolls at ' + width + ': ' + hidden.join(', '),
+    )
+  }
+  await page.setViewportSize({ width: 1440, height: 940 })
+  await figure.waitFor()
   await managed.getByRole('button', { name: 'rival02.example ausblenden' }).click()
   await managed.getByRole('button', { name: 'Vorschläge 10' }).waitFor()
   await managed.getByRole('button', { name: 'Ausgeblendet 1' }).click()
@@ -109,7 +132,11 @@ await test('competitor pool: one pool for the analysis and rankings', async () =
   const overview = await nav.getByRole('link', { name: 'Übersicht', exact: true }).getAttribute('href')
   assert.ok(overview)
   await page.goto(site.origin + overview + '/rankings')
-  await page.getByRole('button', { name: 'Wettbewerber', exact: true }).click()
+  // Areas without room beside the actions wait behind "Mehr", which then names the open one.
+  const areas = page.locator('main .page-bar > .tabs')
+  await areas.getByRole('button', { name: 'Mehr' }).click()
+  await areas.getByRole('menuitem', { name: 'Wettbewerber' }).click()
+  await areas.getByRole('button', { name: 'Wettbewerber', expanded: false }).waitFor()
   const shared = page.locator('.cp-pool')
   await shared.getByRole('button', { name: 'Im Pool 1/10' }).waitFor()
   await shared.locator('tbody tr').filter({ hasText: 'rival01.example' }).waitFor()

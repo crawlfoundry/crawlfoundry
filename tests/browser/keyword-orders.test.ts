@@ -13,7 +13,7 @@ import {
 import { exampleRates, confirmation } from '../keyword-orders.ts'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, verifyLayout, windowEverywhere } from './checks.ts'
 
 async function products(site: Awaited<ReturnType<typeof product>>['site']) {
   const owner = await featureClient(site, 'owner')
@@ -83,25 +83,28 @@ await test('one explicitly confirmed quote covers grouped saved rows and survive
     .filter({ visible: true })
     .waitFor()
   await click('Daten abrufen')
-  await dialog.getByText('Testabruf', { exact: true }).waitFor()
-  await dialog.screenshot({ path: '.agent-work/staging/browser/keyword-orders-options.png' })
+  await dialog.getByText('3 Keywords · Deutschland · Deutsch', { exact: true }).waitFor()
+  await windowEverywhere(page, 'abruf-auswahl')
   assert.equal(keys.length, 0)
   const response = page.waitForResponse(base + 'quotes')
   await accept('Preis prüfen')
   const quote = KeywordQuote.parse(await (await response).json())
   assert.equal(quote.items.length, 3)
   assert.equal(quote.maximumCents, 3)
-  await dialog.getByText(/2 neue Abfragen/).waitFor()
-  await dialog.getByText(/Zahler ·/).waitFor()
+  // The second step names every item, the payer and the end of the price. Nothing is hidden.
+  const fact = (text: string | RegExp) => dialog.locator('.rk-add-facts > div', { hasText: text })
+  await fact(/^Neue Abfragen · 2\szu\s7,50\s€\sje\s1\.0000,015\s€$/).waitFor()
+  await fact(/^Grundpreis0,015\s€$/).waitFor()
+  await fact(/^Gleichwertig, nur einmal abgerufen · ein Keywordkostenlos$/).waitFor()
+  await fact(/^ZahlerGuthaben von /).waitFor()
+  await fact(/^Aktuell verfügbar10,00\s€$/).waitFor()
+  await fact(/^Preis gültig bis\d{2}:\d{2} Uhr$/).waitFor()
+  assert.match(await dialog.locator('.kd-order').innerText(), /0,03\s*€\s*höchstens/)
   await dialog.getByText(/kein echtes Guthaben/).waitFor()
-  await dialog.getByText('Grundpreis', { exact: true }).waitFor()
-  await dialog.getByText('0,015 €', { exact: true }).waitFor()
-  await dialog.getByText('2 × 0,0075 €', { exact: true }).waitFor()
-  await dialog.getByText(/0,03\s*€/).waitFor()
-  await dialog.getByText('Gültig bis', { exact: true }).waitFor()
   assert.equal(keys.length, 0)
   assert.equal((await db.query('SELECT FROM billing.keyword_journal')).rowCount, 0)
   await screens('keyword-orders-review')
+  await windowEverywhere(page, 'abruf-kosten')
   const buy = dialog.getByRole('button', { name: 'Testabruf bestätigen' })
   await buy.evaluate((element) => {
     if (element instanceof HTMLButtonElement) {
@@ -133,6 +136,47 @@ await test('one explicitly confirmed quote covers grouped saved rows and survive
   await dialog.waitFor({ state: 'hidden' })
   assert.equal(await history.evaluate((button) => button === document.activeElement), true)
   p.clean()
+})
+
+await test('a long selection keeps the window within every screen and survives going back', async () => {
+  await using p = await product({ keywordRates: exampleRates() })
+  const { site, page, dialog, click, accept, clean } = p
+  const { add, library } = await products(site)
+  await using resources = new AsyncDisposableStack()
+  await fund(site, resources)
+  const long = 'hochbeete aus lärchenholz für kleine balkone und dachterrassen günstig online kaufen '
+  for (let n = 1; n <= 6; n++)
+    await add(long + String(n), true, n > 3 ? { market: 'AT', device: 'desktop' } : {})
+  await page.goto(library)
+  const kind = dialog.getByRole('combobox').first()
+  const depth = dialog.getByRole('combobox').nth(1)
+  const rows = dialog.locator('.ko-selection li')
+  for (const [name, open, check, back] of [
+    ['', 'Daten abrufen', 'Preis prüfen', 'Zurück'],
+    ['-en', 'Get data', 'Check price', 'Back'],
+  ] as const) {
+    if (name) await click('Sprache wechseln · EN')
+    await page.getByRole('checkbox', { name: name ? 'Select page' : 'Seite auswählen' }).setChecked(true)
+    await click(open)
+    await kind.selectOption('serp')
+    await depth.selectOption('50')
+    assert.equal(await rows.count(), 4)
+    await dialog.getByRole('button', { name: name ? 'Next page' : 'Nächste Seite' }).click()
+    await windowEverywhere(page, 'abruf-lang-auswahl' + name)
+    assert.equal(await rows.count(), 2)
+    await accept(check)
+    await dialog.locator('.kd-order').waitFor()
+    await windowEverywhere(page, 'abruf-lang-kosten' + name)
+    await accept(back)
+    assert.deepEqual([await kind.inputValue(), await depth.inputValue()], ['serp', '50'])
+    // A click beside the window keeps what was chosen.
+    await page.mouse.click(5, 5)
+    assert.equal(await depth.inputValue(), '50')
+    await page.keyboard.press('Escape')
+    await click(name ? 'Discard' : 'Verwerfen')
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  clean()
 })
 
 await test('a price preview cannot survive a profile switch and lost acknowledgement needs no second submission', async () => {
@@ -175,7 +219,10 @@ await test('a price preview cannot survive a profile switch and lost acknowledge
   await page.goto(site.origin + '/#/keyword?site=' + site.fixture.a + '&term=' + id)
   await click('Daten abrufen')
   await accept('Preis prüfen')
-  await dialog.getByText('Deutschland · Deutsch · Mobil', { exact: true }).waitFor()
+  await dialog
+    .getByText('1 Keyword · Deutschland · Deutsch · Mobil', { exact: true })
+    .filter({ visible: true })
+    .waitFor()
   const paid = dialog.getByRole('button', { name: /Kostenpflichtig abrufen · max\. 0,\d{2}\s*€/ })
   await paid.waitFor()
   assert.equal(posts, 0)
@@ -282,6 +329,7 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   await dialog.getByText(/demselben Land/).waitFor()
   assert.ok(await dialog.getByRole('button', { name: 'Preis prüfen' }).isDisabled())
   await page.keyboard.press('Escape')
+  await click('Verwerfen')
   await click('Beet')
   await click('Daten abrufen')
   await dialog.getByText(/Ortszusatz/).waitFor()
@@ -294,17 +342,21 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   mode = 'cached'
   await accept('Preis prüfen')
   await dialog.getByText(/Alle ausgewählten Daten sind aktuell/).waitFor()
+  await windowEverywhere(page, 'abruf-aktuell')
   assert.equal(await dialog.getByRole('button', { name: 'Testabruf bestätigen' }).count(), 0)
   await accept('Zurück')
   await dialog.getByRole('checkbox', { name: /Alle neu abrufen/ }).check()
   mode = 'expire'
   await accept('Preis prüfen')
   await dialog.getByText(/Angebot ist abgelaufen/).waitFor()
+  await dialog.getByRole('button', { name: 'Preis neu berechnen' }).waitFor()
   assert.equal(requests.at(-1)?.fresh, true)
   assert.equal(await dialog.getByRole('button', { name: 'Testabruf bestätigen' }).count(), 0)
   await accept('Zurück')
   await kind.selectOption('tracking')
-  assert.equal(await dialog.getByRole('checkbox').count(), 0)
+  // A ranking check is always new, so there is nothing to choose.
+  const fresh = dialog.getByRole('checkbox', { name: /Alle neu abrufen/ })
+  assert.ok((await fresh.isChecked()) && (await fresh.isDisabled()))
   await dialog.getByRole('combobox', { name: 'Geprüfte Tiefe' }).selectOption('100')
   mode = 'normal'
   await accept('Preis prüfen')
@@ -314,6 +366,7 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
     .waitFor()
   await dialog.getByText('1 USD = 0,95 EUR').waitFor()
   await dialog.getByText('Reservierung im Tagesbudget').waitFor()
+  await windowEverywhere(page, 'abruf-eigener-zugang')
   assert.deepEqual(requests.at(-1), {
     kind: 'tracking',
     depth: 100,
@@ -322,6 +375,7 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   })
   await accessibility(page)
   await page.keyboard.press('Escape')
+  await click('Verwerfen')
   await click('Sprache wechseln · EN')
   await click('Dark theme')
   await click('Get data')
@@ -337,7 +391,8 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   await page.setViewportSize({ width: 375, height: 845 })
   await verifyLayout(page, 'Keyword order on mobile')
   await accessibility(page)
-  await dialog.screenshot({ path: '.agent-work/staging/browser/keyword-orders-selfhost.png' })
+  // The longest form: an own supplier account with its rate and reservation, in English.
+  await windowEverywhere(page, 'abruf-eigener-zugang-en')
   await page.setViewportSize({ width: 1440, height: 940 })
   await page.evaluate(() => {
     document.documentElement.style.zoom = '2'

@@ -109,10 +109,13 @@ export function Start({
   state,
   recheck,
   disabled = false,
+  icon,
 }: {
   state: ReturnType<typeof useStartState>
   recheck?: Recheck
   disabled?: boolean
+  // The label of a quiet icon button in the head of another area.
+  icon?: string | undefined
 }) {
   const { t, site, client } = usePage()
   const { key, setKey, busy } = state
@@ -140,7 +143,7 @@ export function Start({
     return publicAction ?? <Badge icon="shield">{t('faPublicOpen')}</Badge>
   const https = source === 'httpsSource'
   if (site.origin && !site.httpReady)
-    return (
+    return icon ? null : (
       <Notice
         icon="offline"
         tone="amber"
@@ -268,7 +271,8 @@ export function Start({
       <Button
         icon={current ? 'loading' : site.latest ? 'refresh' : 'play'}
         disabled={Boolean(current) || disabled || busy}
-        variant={key || publicOpen ? 'plain' : 'primary'}
+        variant={icon ? 'ghost' : key || publicOpen ? 'plain' : 'primary'}
+        {...(icon && { className: 'icon-only', title: icon, 'aria-label': icon })}
         onClick={() => {
           setLimit(
             Math.min(site.pageLimit ?? prefs.data?.pageLimit ?? defaultPageLimit, unverifiedPageLimit),
@@ -276,19 +280,20 @@ export function Start({
           setKey(crypto.randomUUID())
         }}
       >
-        {t(
-          current
-            ? 'running'
-            : packageId
-              ? 'recheck'
-              : publicAction
-                ? 'faPublicImport'
-                : site.latest
-                  ? 'again'
-                  : site.origin || site.offline
-                    ? 'auditSite'
-                    : 'startSample',
-        )}
+        {!icon &&
+          t(
+            current
+              ? 'running'
+              : packageId
+                ? 'recheck'
+                : publicAction
+                  ? 'faPublicImport'
+                  : site.latest
+                    ? 'again'
+                    : site.origin || site.offline
+                      ? 'auditSite'
+                      : 'startSample',
+          )}
       </Button>
     )
   }
@@ -296,7 +301,7 @@ export function Start({
   return (
     <>
       {startButton()}
-      {publicAction}
+      {!icon && publicAction}
       {confirmationDialog()}
     </>
   )

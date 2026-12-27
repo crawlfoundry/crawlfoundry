@@ -41,7 +41,7 @@ Report templates and checks of other domains belong to the organization. They ha
 
 ## What holds a deletion
 
-- A website that is being [transferred](site-transfer.md) can be neither archived nor deleted. Withdraw the transfer first.
+- Archiving or deleting a website prevents confirmation of a [transfer](site-transfer.md).
 - Purchases already sent to the supplier are completed and billed.
 - If the organization still has purchased balance, open refunds or unfinished invoices, the final deletion will wait for them. The operator of the installation decides about a remaining balance. Free balance expires with it.
 

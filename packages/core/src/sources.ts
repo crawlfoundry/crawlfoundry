@@ -62,10 +62,12 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
+import { LocalClicksLoaded } from '@crawlfoundry/contracts/documents'
 import { GoalCourse, type GoalChoice } from '@crawlfoundry/contracts/visitor-goals'
 import { ProviderError } from './fault.ts'
 import { Fault, workspaceCommand } from './access.ts'
 import type { ImpactRequest } from './impact-reading.ts'
+import type { TermReading, TermRequest } from './providers/search-console-terms.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
 export { ProviderError }
@@ -111,6 +113,11 @@ export type SourceRuntime = {
     request: ImpactRequest,
     authorize: () => Promise<boolean>,
   ) => Promise<impact.Reading>
+  termDays?: (
+    input: SourceRead,
+    request: TermRequest,
+    authorize: () => Promise<boolean>,
+  ) => Promise<TermReading>
   candidates: (login: Login, identity: SourceIdentity, token?: string) => Promise<Destination[]>
   read: (input: SourceRead, authorize?: () => Promise<boolean>) => Promise<ReportData>
   period?: (
@@ -469,6 +476,35 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     return saved()
   }
 
+  // Loads the daily clicks of the locally measured keywords. Free, bounded and never a purchase.
+  async function localClicks(actor: Principal, site: WorkspaceId) {
+    const feature = 'googleSearch'
+    const { ticket, identity } = await moduleCommand(feature, db, actor, site, async (tx, s) => {
+      const identity = await manage(tx, s)
+      return { identity, ticket: await sources.claimLocalClicks(tx, s) }
+    })
+    if (!ticket) throw new Fault('conflict')
+    const answer = (state: LocalClicksLoaded['state'], issue: SourceFailure | null = null) =>
+      LocalClicksLoaded.parse({ workspaceId: site, state, issue })
+    if (typeof ticket === 'string') return answer(ticket === 'cached' ? 'current' : 'busy')
+    const { id, terms, through } = ticket
+    const authorize = () =>
+      moduleCommand(feature, db, actor, site, (tx, s) => sources.continueLocalClicks(tx, s, ticket))
+    let received: TermReading | SourceFailure
+    try {
+      if (!runtime.termDays) throw new ProviderError('setup')
+      const record = await readSource(actor, identity, id, ticket, authorize)
+      received = await runtime.termDays(record, { through, terms }, authorize)
+    } catch (error) {
+      received = problem(error)
+    }
+    const published = await moduleCommand(feature, db, actor, site, (tx, s) =>
+      sources.publishLocalClicks(tx, s, ticket, received),
+    )
+    if (!published) throw new Fault('conflict')
+    return typeof received === 'string' ? answer('failed', received) : answer('loaded')
+  }
+
   async function measure(actor: Principal, site: WorkspaceId, request: Refresh | UpdateRequest) {
     const { feature } = request
     const { identity, ticket, current, stamp } = await moduleCommand(
@@ -824,6 +860,7 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     runDaily,
     runImpact,
     period,
+    localClicks,
     recordedVitals,
     pageVitals,
     live,

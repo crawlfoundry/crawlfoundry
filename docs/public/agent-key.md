@@ -4,9 +4,11 @@ A new installation runs without the agent service. The app reads the model key w
 
 ## Separate the key
 
-Under **Admin area** → **Providers** the OpenRouter entry needs a key, the permitted models, a monthly limit and a successful connection test. Test again after every change. The test does not prove that each model is available at the moment. Personal subscriptions do not belong here. For your own models or your own AI account use [your own computer or server](external-agent.md).
+Under **Settings** → **Operator** → **Providers** the OpenRouter entry needs a key, the permitted models, a monthly limit and a successful connection test. Test again after every change. The test does not prove that each model is available at the moment. Personal subscriptions do not belong here. For your own models or your own AI account use [your own computer or server](external-agent.md).
 
 Crawl Foundry reads the public model list of OpenRouter every day. A new model reaches your agents only after a short test with an invented website. Under **Models of the agents** on the same page choose **Test models**, check the models and the maximum amount and confirm. The test runs once, OpenRouter bills it directly, and all tests of a month cost at most 1 EUR. Models that pass replace older ones of the same series. Until the first test the built-in models apply.
+
+Below that, **Strategist**, **Watcher**, **Creation** and **Reviewer** are each set to **Always use the latest**. If you choose a model, all agents with this task use it unless they have one of their own. Crawl Foundry never picks a model that stores input by itself. This includes Claude Opus 5.6, whose input Anthropic keeps for 30 days.
 
 Back up the installation, pause imports and agents and let running jobs finish. Keep the API key at hand. Run the commands on the installation host from the matching source.
 
@@ -17,7 +19,7 @@ node dist/cf.mjs agent-isolate --home "$dir" --confirm
 node dist/cf.mjs start --home "$dir"
 ```
 
-Then enter the OpenRouter key again under **Admin area** → **Providers**. Saving without a key keeps the old encrypted value, which the app can no longer read. Look for `provider_setting.unreadable` in the app log before you continue. If you import the key from a file, set `CF_AGENT_KEY_MODE=isolated` for the import.
+Then enter the OpenRouter key again under **Settings** → **Operator** → **Providers**. Saving without a key keeps the old encrypted value, which the app can no longer read. Look for `provider_setting.unreadable` in the app log before you continue. If you import the key from a file, set `CF_AGENT_KEY_MODE=isolated` for the import.
 
 ## Create the database login
 

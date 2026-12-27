@@ -48,20 +48,20 @@ node dist/cf.mjs status
 
 Standardmäßig laufen Caddy, Anwendung, PostgreSQL, Worker, Mail-Worker, Abrufdienst, der Dienst für den Datenkauf und Valkey. Nur der lokale Anwendungsport wird veröffentlicht. Nach einem Neustart von Docker oder des Rechners laufen sie wieder an, sofern du sie nicht gestoppt hast. `status` liefert bei Handlungsbedarf Code 2. Das gilt auch für eine neue Installation ohne geprüfte Sicherung.
 
-In der App zeigt **Admin-Bereich → System** denselben Zustand. Öffnen kann ihn nur das Betreiberkonto. Ein Dienst gilt als bereit, wenn er sich in den letzten 45 Sekunden gemeldet hat.
+In der App zeigt **Einstellungen → Betreiber → System** denselben Zustand. Öffnen kann ihn nur das Betreiberkonto. Ein Dienst gilt als bereit, wenn er sich in den letzten 45 Sekunden gemeldet hat.
 
 ### Wenn eine Verbindung scheitert
 
-| Meldung oder Beobachtung                                                  | Was hilft                                                                                                                                                                                                                          |
-| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Docker wurde nicht gefunden                                               | Installiere Docker Desktop oder Docker Engine mit dem Compose-Plugin und öffne ein neues Terminal.                                                                                                                                 |
-| Docker antwortet nicht                                                    | Öffne Docker Desktop. Unter Linux startest du den Dienst `docker` und prüfst, ob dein Konto ihn verwenden darf.                                                                                                                    |
-| Port 3100 ist belegt                                                      | Beende das andere Programm oder installiere mit einem anderen Port.                                                                                                                                                                |
-| Docker hat keine freien Netzbereiche                                      | Entferne ungenutzte Docker-Netze oder gib Docker einen weiteren Adressbereich.                                                                                                                                                     |
-| Ein Image lässt sich nicht laden                                          | Prüfe die Internetverbindung und den Proxy von Docker und wiederhole denselben Befehl. Er macht dort weiter, wo er aufgehört hat.                                                                                                  |
-| Die Seite öffnet sich nach der Installation nicht                         | Starte `node dist/cf.mjs status`, behebe den Fehler beim genannten Dienst und wiederhole `start`.                                                                                                                                  |
-| Ein Crawl meldet, dass die Website nicht erreichbar ist                   | Öffne die Website vom Server aus. Der Dienst verbindet sich nur mit öffentlichen Adressen. Eine Website im eigenen Netz oder hinter einer Anmeldung kann er nicht crawlen. [Lade dann ihre HTML-Dateien hoch](getting-started.md). |
-| Ein Verbindungstest unter **Admin-Bereich → Anbieter** erreicht niemanden | Erlaube dem Server ausgehende HTTPS-Verbindungen auf Port 443. Ältere Installationen schalten den Zugang einmal ein, siehe [Konto für SEO-Daten](#optionales-dataforseo-konto).                                                    |
+| Meldung oder Beobachtung                                                              | Was hilft                                                                                                                                                                                                                          |
+| ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Docker wurde nicht gefunden                                                           | Installiere Docker Desktop oder Docker Engine mit dem Compose-Plugin und öffne ein neues Terminal.                                                                                                                                 |
+| Docker antwortet nicht                                                                | Öffne Docker Desktop. Unter Linux startest du den Dienst `docker` und prüfst, ob dein Konto ihn verwenden darf.                                                                                                                    |
+| Port 3100 ist belegt                                                                  | Beende das andere Programm oder installiere mit einem anderen Port.                                                                                                                                                                |
+| Docker hat keine freien Netzbereiche                                                  | Entferne ungenutzte Docker-Netze oder gib Docker einen weiteren Adressbereich.                                                                                                                                                     |
+| Ein Image lässt sich nicht laden                                                      | Prüfe die Internetverbindung und den Proxy von Docker und wiederhole denselben Befehl. Er macht dort weiter, wo er aufgehört hat.                                                                                                  |
+| Die Seite öffnet sich nach der Installation nicht                                     | Starte `node dist/cf.mjs status`, behebe den Fehler beim genannten Dienst und wiederhole `start`.                                                                                                                                  |
+| Ein Crawl meldet, dass die Website nicht erreichbar ist                               | Öffne die Website vom Server aus. Der Dienst verbindet sich nur mit öffentlichen Adressen. Eine Website im eigenen Netz oder hinter einer Anmeldung kann er nicht crawlen. [Lade dann ihre HTML-Dateien hoch](getting-started.md). |
+| Ein Verbindungstest unter **Einstellungen → Betreiber → Anbieter** erreicht niemanden | Erlaube dem Server ausgehende HTTPS-Verbindungen auf Port 443. Ältere Installationen schalten den Zugang einmal ein, siehe [Konto für SEO-Daten](#optionales-dataforseo-konto).                                                    |
 
 Ein Zusatzdienst, der seine Startprüfung nicht besteht, hält die App nicht auf. Sie startet ohne ihn. Behebe die Ursache und wiederhole `start`.
 
@@ -112,7 +112,7 @@ Verwende für Google einen eigenen, auf die Website und die Maps Static API besc
 
 ## Optionales DataForSEO-Konto
 
-Trage deinen DataForSEO-Login und das API-Passwort unter **Admin-Bereich → Anbieter** ein und starte danach den Verbindungstest. Ein Befehl auf dem Server ist nicht nötig. Der Dienst für den Datenkauf arbeitet bei einer neuen Installation wenige Sekunden nach dem Speichern. Das Speichern löst keinen Kauf aus. Der App-Container erreicht für den Verbindungstest das Internet. Datenbank, Worker und Browser erreichen es nicht.
+Trage deinen DataForSEO-Login und das API-Passwort unter **Einstellungen → Betreiber → Anbieter** ein und starte danach den Verbindungstest. Ein Befehl auf dem Server ist nicht nötig. Der Dienst für den Datenkauf arbeitet bei einer neuen Installation wenige Sekunden nach dem Speichern. Das Speichern löst keinen Kauf aus. Der App-Container erreicht für den Verbindungstest das Internet. Datenbank, Worker und Browser erreichen es nicht.
 
 Läuft der Dienst nicht, lehnt die App schon das Preisangebot ab. Führe dann auf dem Server `start` aus und prüfe `services.market` mit `status`.
 
@@ -126,7 +126,7 @@ Der Befehl ersetzt die gesamte Auswahl optionaler Quellen. Gib deshalb alle Quel
 
 ## E-Mail-Versand
 
-Der Versand bleibt ausgeschaltet, bis das Betreiberkonto unter **Admin-Bereich → Anbieter** einen SMTP-Server einrichtet. Trage einen öffentlichen SMTP-Host, Port, `STARTTLS` oder `TLS`, optionale Zugangsdaten und die Absenderadresse ein, speichere und nutze **Testmail senden**. Passwörter werden verschlüsselt und nie an den Browser zurückgegeben. Über **SMTP-Konfiguration entfernen** schaltest du den Versand wieder ab.
+Der Versand bleibt ausgeschaltet, bis das Betreiberkonto unter **Einstellungen → Betreiber → Anbieter** einen SMTP-Server einrichtet. Trage einen öffentlichen SMTP-Host, Port, `STARTTLS` oder `TLS`, optionale Zugangsdaten und die Absenderadresse ein, speichere und nutze **Testmail senden**. Passwörter werden verschlüsselt und nie an den Browser zurückgegeben. Über **SMTP-Konfiguration entfernen** schaltest du den Versand wieder ab.
 
 Für Resend trägst du `smtp.resend.com` ein, Port 465 mit `TLS` oder 587 mit `STARTTLS`, den Benutzernamen `resend`, einen API-Schlüssel als Passwort und einen Absender auf einer in Resend bestätigten Domain.
 
@@ -134,7 +134,7 @@ Für Resend trägst du `smtp.resend.com` ein, Port 465 mit `TLS` oder 587 mit `S
 
 ## Registrierung erlauben
 
-Neue Personen brauchen zuerst eine Einladung. Unter **Admin-Bereich → Registrierung** kannst du erlauben, dass jeder ein Konto anlegt.
+Neue Personen brauchen zuerst eine Einladung. Unter **Einstellungen → Betreiber → Registrierung** kannst du erlauben, dass jeder ein Konto anlegt.
 
 - Mit [Mailserver](#e-mail-versand) bestätigt eine neue Person ihre Adresse mit einem Code aus sechs Ziffern. Er gilt 15 Minuten und fünf Versuche.
 - Ohne Mailserver gibst du jedes Konto frei. Die Adresse ist dann nicht nachgewiesen, frag die Person also vorher.

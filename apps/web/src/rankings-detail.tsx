@@ -13,6 +13,7 @@ import { useHistory, type Rankings } from './rankings-data.ts'
 import { rangeName } from './period-range.ts'
 import { priceText, type Price } from './rankings-measure.tsx'
 import { cpcText } from './keyword-discovery-table.tsx'
+import { OriginFigure } from './supplier-value.tsx'
 
 const day = 86400000
 
@@ -66,8 +67,10 @@ export function RankingDetail({
   if (!row) return null
   const device = t(row.device === 'mobile' ? 'rkMobile' : 'rkDesktop')
   const data = history.data
+  const known = detail.data?.entry.metrics ?? undefined
+  const cpc = row.cpc ?? known?.value.cpc
   return (
-    <Dialog title={row.phrase} close={close} closeLabel={t('close')} dismissible>
+    <Dialog title={row.phrase} close={close} closeLabel={t('close')} dismissible settled>
       <div className="rk-detail">
         <div className="rk-detail-head">
           <div>
@@ -117,11 +120,27 @@ export function RankingDetail({
         <dl className="rk-facts">
           <div>
             <dt>{t('rkVolume')}</dt>
-            <dd>{row.volume === null ? '–' : row.volume.toLocaleString(locale)}</dd>
+            <dd>
+              {row.volume === null ? (
+                '–'
+              ) : (
+                <OriginFigure field="volume" source={row.volumeSource}>
+                  {row.volume.toLocaleString(locale)}
+                </OriginFigure>
+              )}
+            </dd>
           </div>
           <div>
             <dt>{t('rkCpc')}</dt>
-            <dd>{cpcText(row.cpc ?? detail.data?.entry.metrics?.value.cpc ?? null, locale)}</dd>
+            <dd>
+              {cpc ? (
+                <OriginFigure field="cpc" source={row.cpc ? row.cpcSource : known}>
+                  {cpcText(cpc, locale)}
+                </OriginFigure>
+              ) : (
+                '–'
+              )}
+            </dd>
           </div>
           <div>
             <dt>{t('rkPlace')}</dt>

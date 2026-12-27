@@ -41,7 +41,7 @@ Berichtsvorlagen und Prüfungen fremder Domains gehören der Organisation. Sie h
 
 ## Was eine Löschung aufhält
 
-- Eine Website, die gerade [übergeben](site-transfer.md) wird, lässt sich weder archivieren noch löschen. Ziehe die Übergabe vorher zurück.
+- Wenn du eine Website archivierst oder löschst, lässt sich die [Übergabe](site-transfer.md) nicht bestätigen.
 - Schon an den Anbieter gesendete Käufe laufen zu Ende und werden abgerechnet.
 - Hat die Organisation noch gekauftes Guthaben, offene Erstattungen oder unfertige Rechnungen, wartet eine endgültige Löschung darauf. Über restliches Guthaben entscheidet der Betreiber der Installation. Geschenktes Guthaben verfällt mit ihr.
 

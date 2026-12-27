@@ -219,6 +219,37 @@ export const AreaCenter = AreaPosition.extend({
 })
 export type AreaCenter = z.infer<typeof AreaCenter>
 
+export const AreaLocationQuery = z.strictObject({ q: z.string().trim().min(1).max(280) })
+export const AreaLocation = z.strictObject({
+  source: z.enum(['profile', 'measurement', 'coordinates', 'geonames']),
+  suggestion: z.boolean(),
+  name: z.string().min(1).max(280),
+  address: z.string().max(160).nullable(),
+  region: z.string().max(200).nullable(),
+  district: z.string().max(200).nullable(),
+  country: z.string().max(200).nullable(),
+  postalCode: z.string().max(12).nullable(),
+  center: AreaCenter,
+})
+export type AreaLocation = z.infer<typeof AreaLocation>
+export const placeAttribution = {
+  de: 'Orte: GeoNames, CC BY 4.0',
+  en: 'Places: GeoNames, CC BY 4.0',
+  url: 'https://www.geonames.org/',
+  license: 'https://creativecommons.org/licenses/by/4.0/',
+} as const
+export const AreaLocations = z.strictObject({
+  items: z.array(AreaLocation).max(20),
+  reason: z.enum(['nothing_found', 'unavailable']).nullable(),
+  attribution: z.strictObject({
+    de: z.literal(placeAttribution.de),
+    en: z.literal(placeAttribution.en),
+    url: z.literal(placeAttribution.url),
+    license: z.literal(placeAttribution.license),
+  }),
+})
+export type AreaLocations = z.infer<typeof AreaLocations>
+
 export const AreaDeviceList = z
   .array(Market.shape.device)
   .min(1)
@@ -392,6 +423,28 @@ export const AreaScheduleCommand = z.discriminatedUnion('action', [
   scheduleTarget.extend({ action: z.enum(['pause', 'end', 'delete']) }),
 ])
 export type AreaScheduleCommand = z.infer<typeof AreaScheduleCommand>
+
+// The browser must distinguish an explicit choice from a prefilled form.
+const confirmation = { centerConfirmed: z.literal(true).optional() }
+const selected = (value: { config: AreaConfig; centerConfirmed?: true | undefined }) =>
+  isBusinessSearch(value.config) || value.centerConfirmed === true
+
+function withoutConfirmation<T extends { centerConfirmed?: true | undefined }>(value: T) {
+  const { centerConfirmed, ...input } = value
+  void centerConfirmed
+  return input
+}
+
+export const AreaPreviewInput = AreaQuoteRequest.safeExtend(confirmation)
+  .refine((value) => !!value.resume || selected(value))
+  .transform(withoutConfirmation)
+export const AreaChangeInput = z.union([
+  SaveAreaSchedule.safeExtend(confirmation).refine(selected).transform(withoutConfirmation),
+  AreaScheduleCommand.refine((value) => value.action !== 'save'),
+])
+
+export type AreaPreviewInput = AreaQuoteRequest & { centerConfirmed?: true }
+export type AreaChangeInput = AreaScheduleCommand & { centerConfirmed?: true }
 
 export const AreaScheduleState = z.enum(['draft', 'active', 'paused', 'blocked', 'ended', 'complete'])
 export type AreaScheduleState = z.infer<typeof AreaScheduleState>

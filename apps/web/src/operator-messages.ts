@@ -58,7 +58,7 @@ export const operatorMessages = {
   mailPasswordKept: ['Gespeichert, leer lassen zum Beibehalten', 'Stored, leave empty to keep it'],
   mailSender: ['Absenderadresse', 'Sender address'],
   mailSend: ['Testmail senden', 'Send test email'],
-  mailRemove: ['SMTP-Konfiguration entfernen', 'Remove SMTP settings'],
+  mailRemove: ['Entfernen', 'Remove'],
   mailRemoveConfirm: [
     'SMTP-Konfiguration entfernen? Die Instanz versendet danach keine E-Mails mehr.',
     'Remove SMTP settings? This instance will stop sending email.',

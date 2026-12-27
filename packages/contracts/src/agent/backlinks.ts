@@ -3,9 +3,16 @@ import {
   AnchorKind,
   backlinkFilters,
   BacklinkOrigin,
+  BacklinkPackage,
+  BacklinkPackagePrice,
+  LinkAnchor,
+  MarketFailure,
+  ReferrerCoverage,
   backlinkSorts,
   LinkFlag,
+  LinkKind,
   LinkNote,
+  LinkPlace,
   LinkState,
   mergedFilters,
   mergedSorts,
@@ -70,6 +77,7 @@ const Totals = z.strictObject({
   ...linkTotals,
   day: Day,
   nofollow: count.nullable(),
+  nofollowDomains: count.nullable(),
   broken: count.nullable(),
   brokenPages: count.nullable(),
   spam: score.nullable(),
@@ -168,6 +176,37 @@ export const SecondLinks = z.strictObject({
   anchors: secondList(z.strictObject({ anchor: text.nullable(), links: count })),
   history: secondList(z.strictObject({ day: Day, new: count, lost: count })),
 })
+const packageShape = BacklinkPackagePrice.shape
+const PackageState = z.enum(['fresh', 'stale', 'never', 'not_shared'])
+export const LinkPackages = z.strictObject({
+  domain: text,
+  packages: z.array(
+    z.strictObject({
+      id: BacklinkPackage,
+      // The oldest of its saved lists.
+      day: Day.nullable(),
+      state: PackageState,
+      running: z.boolean(),
+      // Null: it cannot be bought, for the reason in unavailable.
+      maximumCents: count.nullable(),
+      unavailable: packageShape.unavailable,
+      parts: z.array(
+        z.strictObject({
+          domain: text,
+          rival: text.nullable(),
+          part: Part,
+          day: Day.nullable(),
+          state: PackageState,
+          running: z.boolean(),
+          // Its newest order failed and nothing newer was saved.
+          failure: z.strictObject({ reason: MarketFailure.nullable(), at: Instant }).nullable(),
+          rows: count.nullable(),
+          maximumCents: count.nullable(),
+        }),
+      ),
+    }),
+  ),
+})
 export const LinkHistoryInput = ProfileInput.extend({
   interval: Interval.optional().describe('day: up to 100 days. Fits the period if left out.'),
 })
@@ -182,6 +221,22 @@ export const LinkHistory = z.strictObject({
       lostDomains: count.nullable(),
       newLinks: count.nullable(),
       lostLinks: count.nullable(),
+    }),
+  ),
+  // The website and its confirmed competitors per month, for the domain of the website only.
+  rivals: z.array(
+    z.strictObject({
+      domain: text,
+      own: z.boolean(),
+      day: Day.nullable(),
+      points: z.array(
+        z.strictObject({
+          day: Day,
+          linkingDomains: count.nullable(),
+          links: count.nullable(),
+          authority: score.nullable(),
+        }),
+      ),
     }),
   ),
 })
@@ -261,6 +316,30 @@ export const TableInput = z.strictObject({
   flag,
   sort,
 })
+const linkFilters = {
+  authorityMax: z.int().min(0).max(100).optional().describe('0 to 100.'),
+  linkKind: LinkKind.optional().describe(
+    'Only this kind of link. Domains: with one saved link of this kind.',
+  ),
+  place: LinkPlace.optional().describe('Where the link stands on its page.'),
+}
+export const DomainsInput = TableInput.extend({
+  ...linkFilters,
+  origin: BacklinkOrigin.optional().describe(
+    'Own website: only domains this source knows. links: market data, search: Search Console import, visits: own visitors.',
+  ),
+  allSources: z
+    .boolean()
+    .optional()
+    .describe('Own website: also domains only Search Console or the visitors know.'),
+})
+// Rows each further filter leaves, with all others applied.
+const groups = {
+  // Authority in steps of ten, the last one up to 100.
+  authority: z.array(count),
+  linkKinds: z.record(text, count),
+  places: z.record(text, count),
+}
 const table = {
   domain: text,
   day: Day.nullable(),
@@ -273,6 +352,7 @@ const table = {
 }
 export const LinkingDomains = z.strictObject({
   ...table,
+  groups: z.strictObject({ ...groups, origins: z.record(text, count).nullable() }),
   items: z.array(
     z.strictObject({
       domain: text,
@@ -282,13 +362,37 @@ export const LinkingDomains = z.strictObject({
       nofollow: count.nullable(),
       spam: score.nullable(),
       first: Day.nullable(),
+      // Its saved single links. Null: none fetched yet, see backlinks_preview with referrer.
+      savedLinks: count.nullable(),
+      target: text.nullable(),
+      targets: count.nullable(),
+      // Only for the own website.
+      origins: z.array(BacklinkOrigin).nullable(),
+      visits: count.nullable(),
       flag: LinkFlag.nullable(),
       note: text.nullable(),
     }),
   ),
 })
+export const SingleLinksInput = TableInput.extend({
+  ...linkFilters,
+  referrer: WebsiteDomain.optional().describe(
+    'Only links from this referring domain and its subdomains.',
+  ),
+  anchor: LinkAnchor.optional().describe(
+    'Only links with exactly this text. An empty value: links without text.',
+  ),
+})
 export const Links = z.strictObject({
+  // With referrer: the links the supplier counts for that domain against the saved ones.
+  referrer: ReferrerCoverage.extend({ domain: text }).optional(),
   ...table,
+  groups: z.strictObject({
+    ...groups,
+    // The most linked pages and the most used texts.
+    targets: z.array(z.strictObject({ to: text, links: count })),
+    anchors: z.array(z.strictObject({ anchor: text.nullable(), links: count })),
+  }),
   items: z.array(
     z.strictObject({
       from: text,
@@ -302,6 +406,7 @@ export const Links = z.strictObject({
       seen: Day.nullable(),
       type: text.nullable(),
       place: text.nullable(),
+      country: text.nullable(),
       spam: score.nullable(),
     }),
   ),
@@ -315,6 +420,8 @@ export const Anchors = z.strictObject({
       links: count,
       domains: count.nullable(),
       nofollow: count.nullable(),
+      authority: score.nullable().optional(),
+      broken: count.nullable().optional(),
       first: Day.nullable(),
     }),
   ),
@@ -327,6 +434,8 @@ export const LinkedPages = z.strictObject({
       links: count,
       domains: count.nullable(),
       nofollow: count.nullable(),
+      authority: score.nullable().optional(),
+      broken: count.nullable().optional(),
       status,
       first: Day.nullable(),
     }),
@@ -618,7 +727,7 @@ export const linkFiles = [...tableNames, 'changes', 'sources', 'unlinked_pages',
 export const LinkExportInput = z.strictObject({
   type: z.enum(linkFiles),
   format: Format,
-  ...TableInput.omit({ sort: true }).shape,
+  ...DomainsInput.omit({ sort: true }).shape,
   of: LinkChangesInput.shape.of,
   ...betweenLists,
   state: LinkChangesInput.shape.state,

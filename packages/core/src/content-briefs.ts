@@ -135,6 +135,8 @@ async function companyFacts(tx: Tx, s: Scope, body: Body) {
   }
   const { facts, unreviewed } = read.value
   const subject = new Set(words(body.keyword).filter((word) => word.length > 2))
+  // Facts somebody entered for this keyword or one of its questions (content-plan.ts).
+  const asked = new Set([body.keyword, ...(body.questions?.items ?? [])].map(normalize))
   const profile: Body['facts'] = []
   const notes: { row: Body['facts'][number]; rank: number }[] = []
   for (const { id, title, updatedAt, body: value } of facts) {
@@ -151,7 +153,10 @@ async function companyFacts(tx: Tx, s: Scope, body: Body) {
       notes.push({
         row: { ...base, category, text: content.slice(0, chars), origin },
         // What names the keyword first, then the rules of the client.
-        rank: shared * 2 + Number(category === 'rule'),
+        rank:
+          shared * 2 +
+          Number(category === 'rule') +
+          (category === 'fact' && asked.has(normalize(title)) ? 1000 : 0),
       })
     }
   }

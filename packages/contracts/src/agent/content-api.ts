@@ -374,6 +374,33 @@ export const Brief = z.strictObject({
 })
 export type Brief = z.infer<typeof Brief>
 export const BriefPrepared = z.strictObject({ brief: Brief })
+export const WritingPlan = z.strictObject({
+  goal: text,
+  outline: z.array(
+    Brief.shape.outline.element.extend({
+      // How many of the compared pages write about it. Null: no comparison is stored, or the
+      // heading says nothing beyond the keyword.
+      covered: total.nullable(),
+    }),
+  ),
+  // own: the outline you sent. questions: what people also ask. Null: nothing stored speaks for
+  // an outline, so none is made up.
+  outlineFrom: z.enum(['own', 'questions']).nullable(),
+  // The first ten results without the own page, from a comparison already made.
+  pageOne: z
+    .strictObject({
+      at: Instant,
+      compared: total,
+      words: z.strictObject({ lowest: total, median: total, highest: total }).nullable(),
+      topics: z.array(z.strictObject({ word: text, pages: total })),
+    })
+    .nullable(),
+  facts: Brief.shape.facts,
+  linkTargets: Brief.shape.linkTargets,
+  // Questions no confirmed fact answers. The keyword itself if no questions are stored.
+  missingFacts: z.array(text).nullable(),
+  open,
+})
 export const BriefRow = z.strictObject({
   id: Id,
   keyword: text,

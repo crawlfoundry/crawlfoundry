@@ -38,44 +38,79 @@ dialog:has(.ko-sheet, .ko-history) {
 .ko-options .segment {
   width: fit-content;
 }
-.ko-options .check-control + p {
-  margin-left: 24px;
-  margin-top: 5px;
+.ko-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 12px;
 }
+/* Beside each other two half sentences are hard to read on a phone. */
+@media (max-width: 520px) {
+  .ko-choices ~ .check-control {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 8px;
+
+    & > .sub {
+      grid-column: 2;
+    }
+  }
+}
+/* What a price covers: two short lines per keyword, so the list keeps its height when the
+   price arrives. A longer selection turns its pages. */
 .ko-selection {
-  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.ko-selection > .rk-add-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ko-selection ul {
+  display: grid;
+  grid-auto-rows: 46px;
   margin: 0;
+  padding: 0;
   list-style: none;
-  border-block: 1px solid var(--line);
+}
+.ko-selection[data-paged='true'] ul {
+  grid-template-rows: repeat(4, 46px);
 }
 .ko-selection li {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  padding-block: 12px;
-  gap: 6px var(--gap);
+  gap: 12px;
+  padding: 0 12px;
 }
 .ko-selection li + li {
   border-top: 1px solid var(--line);
 }
-.ko-stand {
+.ko-selection li > div {
   display: grid;
+  min-width: 0;
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+.ko-selection li > div > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ko-selection li > .ko-stand {
   justify-items: end;
-  gap: 4px;
 }
-.ko-price {
-  background: var(--teal-bg);
-  padding: 14px;
-  border-radius: 10px;
-  display: grid;
-  gap: 10px;
-  font-variant-numeric: tabular-nums;
+.ko-stand > * {
+  max-width: 100%;
 }
-.ko-amount {
-  font-size: 1.55rem;
-  color: var(--teal);
-  letter-spacing: -0.03em;
+.ko-stand .good {
+  color: var(--viz-good-text);
+}
+.ko-stand .btn.link {
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
 }
 .ko-summary {
   display: grid;
@@ -93,13 +128,29 @@ dialog:has(.ko-sheet, .ko-history) {
 .ko-history > .ko-summary {
   margin-top: var(--pad);
 }
+/* On a phone the phrase has the first line, beside it only what a price covers. */
 @media (max-width: 520px) {
-  .ko-stand {
-    justify-items: start;
-  }
   .ko-selection li {
-    align-items: flex-start;
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr) fit-content(72%);
+    align-content: center;
+    gap: 0 12px;
+
+    & > div {
+      display: contents;
+    }
+    & strong {
+      grid-area: 1 / 1 / 2 / 3;
+    }
+    &:has(.ko-stand > :not(.sub)) strong {
+      grid-column-end: 2;
+    }
+    & .ko-stand > * {
+      grid-area: 1 / 2;
+      justify-self: end;
+    }
+    & .ko-stand > .sub {
+      grid-row: 2;
+    }
   }
 }
 

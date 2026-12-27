@@ -1,34 +1,17 @@
-import type { AuditSummary, WorkspaceOverview } from '@crawlfoundry/contracts/audit'
+import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
-import type { RunInfo } from '@crawlfoundry/contracts/reader'
-import { Badge, Button, Loading } from '@crawlfoundry/ui'
+import { Loading } from '@crawlfoundry/ui'
 import { useMemo } from 'react'
 import { RequestError } from './api.ts'
-import { formatDay, range } from './analytics-labels.ts'
-import { displayDate, usePage } from './context.ts'
+import { usePage } from './context.ts'
 import { LoadProblem, useExpired } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
-import { measuredWindow } from './monitor-report-data.ts'
-import { dayCoverage } from '@crawlfoundry/contracts/monitoring'
 import { useSearchWorkExpired } from './search-work.tsx'
 import { previousAccount, searchSnapshot } from './source-measurement.ts'
 import { useSourceWindow } from './window-report.tsx'
 import { comparableClicks, searchIndex } from '@crawlfoundry/contracts/content-signals'
 
-export function verifyRun(run: RunInfo, auditId: string, site: WorkspaceOverview) {
-  const { summary } = run
-  if (
-    summary.workspaceId !== site.workspaceId ||
-    summary.domain !== site.domain ||
-    summary.auditId !== auditId
-  )
-    throw new RequestError('not_found')
-  if (run.details === 'expired' || !run.expiresAt || run.expiresAt <= Date.now())
-    throw new RequestError('detail_expired')
-  return run.expiresAt
-}
-
-// Only the page finder, landing page reconciliation and comparisons need the full audit.
+// Only the audit's link suggestions and the backlinks need every page of the audit.
 // The API bounds a run to 100 pages and returns at most 20 projections at a time.
 export function useObservedPages(summary: AuditSummary | null) {
   const { client, site, t } = usePage()
@@ -72,8 +55,8 @@ export function useObservedPages(summary: AuditSummary | null) {
 // yet establish the selected audit (or its permission to use this source).
 export function useSearchData(summary: AuditSummary | null | undefined) {
   const { client, site, path } = usePage()
-  const enabled =
-    summary !== undefined && summary?.source !== 'sample' && !!site.modules?.includes('googleSearch')
+  const sample = summary?.source === 'sample'
+  const enabled = summary !== undefined && !sample && !!site.modules?.includes('googleSearch')
   const query = useSiteQuery(
     ['source', 'googleSearch'],
     async (signal) => {
@@ -104,6 +87,8 @@ export function useSearchData(summary: AuditSummary | null | undefined) {
   return {
     query,
     enabled,
+    // Why there are no queries when nothing was read.
+    unread: sample ? ('coNoSample' as const) : ('coNoConnected' as const),
     report,
     saved: window.saved,
     loading: window.loading,
@@ -121,75 +106,3 @@ export function useSearchData(summary: AuditSummary | null | undefined) {
 }
 
 export type SearchData = ReturnType<typeof useSearchData>
-
-export function Sources({ summary, data }: { summary: AuditSummary | null; data: SearchData }) {
-  const { t, site, openSite, locale } = usePage()
-  const { report, query, enabled, stale, fetchedAt } = data
-  const period = report && measuredWindow(report.current)
-  return (
-    <footer className="ct-sources">
-      {summary && (
-        <div className="feature-row">
-          <Badge>{t(`${summary.source}Source`)}</Badge>
-          <span>{displayDate(summary.checkedAt, locale)}</span>
-          {summary.coverage === 'partial' && <Badge tone="amber">{t('partial')}</Badge>}
-          <Button variant="link" onClick={() => openSite(site, '/audit', { report: summary.auditId })}>
-            {t('goAudit')}
-          </Button>
-          {site.latest?.auditId !== summary.auditId && (
-            <Button variant="link" onClick={() => openSite(site, '/content')}>
-              {t('ctLatest')}
-            </Button>
-          )}
-        </div>
-      )}
-      {enabled &&
-        (query.isError ? (
-          <LoadProblem query={query} />
-        ) : (
-          <div className="feature-row">
-            {query.isPending ? (
-              t('loading')
-            ) : report && period ? (
-              <>
-                <details className="ct-source-info">
-                  <summary>
-                    <span>
-                      {t('msSearch')} · {range(t, locale, period)}
-                    </span>
-                    {(report.partial || report.current.availableFrom) && <Badge>{t('partial')}</Badge>}
-                  </summary>
-                  <span>
-                    {t('ctSearchDates', {
-                      from: formatDay(period.from, locale),
-                      to: formatDay(period.to, locale),
-                    })}{' '}
-                    <bdi>{data.property}</bdi> · {t('doPacific')}{' '}
-                    {fetchedAt && t('ctFetched', { date: displayDate(fetchedAt, locale) })}
-                  </span>
-                  <span>
-                    {t('ctDailyCoverage', dayCoverage(report.current.period, report))}{' '}
-                    {report.partial && t('ctPartial')}{' '}
-                    {data.compare && report.previous
-                      ? t('msPrevious') + ' · ' + range(t, locale, report.previous.period)
-                      : t(report.previous ? 'msNoComparison' : 'msNoPrior')}
-                  </span>
-                </details>
-                {report.current.availableFrom && (
-                  <span>{t('gpAvailableFrom', { date: formatDay(period.from, locale) })}</span>
-                )}
-                {stale && <span>{t('ctStale')}</span>}
-                {data.historical && <span>{t('ctHistorical')}</span>}
-              </>
-            ) : data.alternate ? null : (
-              t(data.previous ? 'gcAwaitingReport' : 'ctNoClicks')
-            )}
-            <Button variant="link" onClick={() => openSite(site, '/uebersicht', { tab: 'google' })}>
-              {t(report ? 'msOpenSource' : 'msSearch')}
-            </Button>
-          </div>
-        ))}
-      {enabled && data.controls}
-    </footer>
-  )
-}

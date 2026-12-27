@@ -1,10 +1,10 @@
 # Connect data providers
 
-Rankings, market data and AI answers come from external providers. The operator of the installation connects them once under **Admin area** → **Providers**. The accounts then apply to every organization and website. You can also buy SEO data [from your balance at Crawl Foundry](connect.md) instead. With your own accounts you pay the providers directly. Crawl Foundry adds no charge, but every purchase shows its maximum before you approve it.
+Rankings, market data and AI answers come from external providers. The operator of the installation connects them once under **Settings** → **Operator** → **Providers**. The accounts then apply to every organization and website. You can also buy SEO data [from your balance at Crawl Foundry](connect.md) instead. With your own accounts you pay the providers directly. Crawl Foundry adds no charge, but every purchase shows its maximum before you approve it.
 
 ## Add an account
 
-1. Open **Admin area** → **Providers** and select **Set up** next to the provider.
+1. Open **Settings** → **Operator** → **Providers** and select **Set up** next to the provider.
 2. Enter the key and the limits. DataForSEO also needs the areas you want to use.
 3. Select **Test connection**. The test is free. It confirms the key, not every single model.
 
@@ -22,9 +22,9 @@ Changes apply immediately, to scheduled checks within 15 seconds. Only autocompl
 
 ## Connected programs
 
-Programs connected through [MCP](mcp.md) or the [REST API](rest-api.md) can only buy with your own DataForSEO account, and only read what it bought, after you confirm that your contract allows it. Open DataForSEO under **Admin area** → **Providers**, tick **Connected programs may read purchased data and buy more** and save. This works at any time, and you do not enter the access again. If the box is still empty when you connect a program that may buy, the page says so and opens the same window right there.
+Programs connected through [MCP](mcp.md) or the [REST API](rest-api.md) can only buy with your own DataForSEO account, and only read what it bought, after you confirm that your contract allows it. Open DataForSEO under **Settings** → **Operator** → **Providers**, tick **Connected programs may read purchased data and buy more** and save. This works at any time, and you do not enter the access again. If the box is still empty when you connect a program that may buy, the page says so and opens the same window right there.
 
-- Only the administrator of the installation can tick or clear it, signed in to the app. The events in the admin area name who did it and when.
+- Only the administrator of the installation can tick or clear it, signed in to the app. The events under **Settings** → **Operator** → **System** name who did it and when.
 - Ticked, programs also read what this account bought earlier. The rights of each connection still apply.
 - Cleared, programs read none of it and buy nothing, not even from a preview they already have. Their schedules pause at the next run, and only a person can resume them. Orders already sent are delivered and charged as usual.
 - It belongs to this account. A new login, removing the provider or restoring a backup clears it. A new password does not.
@@ -44,9 +44,9 @@ These two accesses cost nothing and therefore have no limit in euros. Without th
 
 ## Two suppliers of SEO data
 
-You can connect SE Ranking beside DataForSEO. With only one of them everything stays as it is.
+You can connect SE Ranking beside DataForSEO. With only one of them there is nothing to choose, and the hint of a value names its supplier and date.
 
-1. Open **Admin area** → **Providers**, select **Set up** next to SE Ranking and enter the API key. Under **Price and limit** enter what 1,000 credits cost in your contract and your limits per day and month.
+1. Open **Settings** → **Operator** → **Providers**, select **Set up** next to SE Ranking and enter the API key. Under **Price and limit** enter what 1,000 credits cost in your contract and your limits per day and month.
 2. Save. Crawl Foundry then checks the access for free.
 3. The table of both suppliers now shows who delivers first for each kind of data. The first one connected leads until you choose. You change it with one click. It costs nothing and applies from the next request.
 
@@ -100,7 +100,7 @@ Suggestions are off by default. Once a source is connected, they appear while yo
 - **Directly from Google** needs no account. The source may refuse requests or change its format.
 - **Through your own gateway** also supports suggestions for videos, shopping, news and images. The gateway accepts `query`, `locale`, `country` and `vertical` as JSON at `/v1/suggest` with a bearer token.
 
-Set the source up under **Admin area** → **Providers** or on the installation host.
+Set the source up under **Settings** → **Operator** → **Providers** or on the installation host.
 
 ```sh
 node dist/cf.mjs autocomplete --home DIR --direct google-web
@@ -137,4 +137,4 @@ Each call replaces the whole selection, so always include every source you want 
 | `marketSupplier` | [Market account in a file](market-supplier.md), needs `external`                                                                                                                               |
 | `marketLibrary`  | [Licensed market data](market-library.md)                                                                                                                                                      |
 
-An account saved under **Admin area** → **Providers** takes precedence over a file. Never pass keys as command arguments.
+An account saved under **Settings** → **Operator** → **Providers** takes precedence over a file. Never pass keys as command arguments.

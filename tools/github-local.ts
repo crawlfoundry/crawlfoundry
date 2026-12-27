@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { reportArgs, traceChild } from './node-reports.ts'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
@@ -39,7 +40,7 @@ function start(
   const { PATH, SystemRoot, TEMP, TMP } = process.env
   const child = spawn(
     process.execPath,
-    [fileURLToPath(new URL('./github-service.ts', import.meta.url))],
+    [...reportArgs(), fileURLToPath(new URL('./github-service.ts', import.meta.url))],
     {
       stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       env: {
@@ -57,6 +58,7 @@ function start(
       windowsHide: true,
     },
   )
+  traceChild(child, 'github')
   let stopping = false
   child.once('error', () => console.error('The local GitHub service did not start. GitHub stays off.'))
   child.once('exit', (code, signal) => {

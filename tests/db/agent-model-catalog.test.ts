@@ -263,3 +263,44 @@ await test('a run keeps the price it was ordered at', async () => {
     'auto',
   )
 })
+
+await test('model defaults remain optional and visibility accepts what a provider refuses', async () => {
+  await using t = await setup()
+  const column = await t.admin.query<{ type: string; required: boolean }>(
+    `SELECT atttypid::regtype::text AS type, attnotnull AS required
+     FROM pg_attribute WHERE attrelid='app.agent_model_rules'::regclass AND attname='by_role'`,
+  )
+  assert.deepEqual(column.rows, [{ type: 'jsonb', required: false }])
+  const bound = await t.admin.query<{ definition: string }>(
+    `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+     WHERE conrelid='data.visibility_run'::regclass AND conname='visibility_run_bound'`,
+  )
+  for (const reason of ['balance', 'access', 'provider_limit', 'busy'])
+    assert.ok(bound.rows[0]?.definition.includes("'" + reason + "'"))
+})
+
+await test('only the operator can pin a tested task default without storage', async () => {
+  await using t = await setup()
+  const { owner, other, org, foreignOrg } = t.fixture
+  const worker = await t.worker()
+  await using stack = new AsyncDisposableStack()
+  stack.defer(() => worker.close())
+  const mine = await actorOf(t, owner, org)
+  const theirs = await actorOf(t, other, foreignOrg)
+  const catalog = await stored(worker)
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  const rules = (await agentModelsControl(t.app, mine, hub)).rules
+  const byRole = { maker: free(catalog)[0]!.model }
+  const input = { ...rules, byRole }
+  await assert.rejects(setModelRules(t.app, theirs, hub, input), forbidden)
+  const storing = catalog.models.find((m) => m.storage.kind !== 'none')!
+  await assert.rejects(
+    setModelRules(t.app, mine, hub, { ...rules, byRole: { maker: storing.model } }),
+    conflict,
+  )
+  const saved = await setModelRules(t.app, mine, hub, input)
+  assert.deepEqual(saved.rules.byRole, byRole)
+  assert.ok((await catalogStore(worker).state()).used.includes(byRole.maker))
+  const latest = await setModelRules(t.app, mine, hub, { ...saved.rules, byRole: {} })
+  assert.equal(latest.rules.byRole, undefined)
+})

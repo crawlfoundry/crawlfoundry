@@ -1,11 +1,12 @@
 import './programs.css'
+import './program-access.css'
 import './program-consent.css'
 import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Cents } from '@crawlfoundry/contracts/access'
 import { programOf, type ConnectRequest, type Program } from '@crawlfoundry/contracts/agent/connections'
-import { Brand, Button, Dialog, Icon, Loading, Notice, Panel, State } from '@crawlfoundry/ui'
+import { Brand, Button, Dialog, Icon, Loading, Notice, Panel, Select, State } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import { Appearance } from './appearance.tsx'
 import { limitText } from './connect-parts.tsx'
@@ -16,22 +17,39 @@ import type { Translate } from './messages.ts'
 import { oauthConsentLink, OAuthConsentPage } from './oauth-consent.tsx'
 import { euro } from './order-money-data.ts'
 import { connectApi } from './program-api.ts'
-import {
-  agreed,
-  freshChoice,
-  groupsOf,
-  mayAsk,
-  moneyFits,
-  rightsOf,
-  type Choice,
-} from './program-choice.ts'
-import { customerName, makers, programNames, startedFrom } from './program-guide.ts'
+import { Changed, isChanged } from './program-command.tsx'
+import { agreed, freshChoice, mayAsk, rightsOf, type Choice } from './program-choice.ts'
+import { guideOf, makers, programNames } from './program-guide.ts'
+import { started } from './program-hint.ts'
 import { Wire } from './program-marks.tsx'
 import { useAllowing } from './program-allow.tsx'
 import { payerText } from './program-budget.tsx'
 import { readPayer, type PayerInfo } from './program-money-api.ts'
-import { agreement, areaList, longest, longestAgreement, type RightsProps } from './program-rights.tsx'
-import { FineRow, LevelTable, OpenRow, Sentence, siteText, Steady } from './program-sentence.tsx'
+import {
+  everywhere,
+  nowhere,
+  openSites,
+  reached,
+  selectionOf,
+  treeOf,
+  whereText,
+  type Client,
+  type Reach,
+} from './program-reach.ts'
+import { ReachDialog, ReachField } from './program-reach-picker.tsx'
+import {
+  agreement,
+  areaList,
+  FineRow,
+  lifetimeOf,
+  longest,
+  longestAgreement,
+  OpenRow,
+  RightsFields,
+  rightsFit,
+  Steady,
+  type RightsProps,
+} from './program-rights.tsx'
 
 type Props = {
   shell: Shell
@@ -42,7 +60,6 @@ type Props = {
   generation: number
   version: number
 }
-type Sites = ConnectRequest['organizations'][number]['customers'][number]['sites']
 
 function Frame({
   shell,
@@ -93,7 +110,16 @@ export function ConsentPage(props: Props) {
   const code = query.error instanceof RequestError ? query.error.code : undefined
   if (code === 'not_found') return <OAuthConsentPage {...props} />
   const request = query.data
-  if (request) return <Request {...props} request={request} />
+  if (request)
+    return (
+      <Request
+        {...props}
+        request={request}
+        renew={() => {
+          query.refetch().catch(props.feed.fail)
+        }}
+      />
+    )
   return (
     <Frame {...props}>
       <Panel className="login">
@@ -125,9 +151,9 @@ const Expired = ({ t }: { t: Translate }) => (
   <State icon="clock" title={t('vaExpired')} description={t('vaExpiredText')} />
 )
 
-type Answer = { kind: 'approved' | 'declined'; back: string; domain: string }
-function Request(props: Props & { request: ConnectRequest }) {
-  const { request, shell, token, session, feed, generation } = props
+type Answer = { kind: 'approved' | 'declined'; back: string; where: string }
+function Request(props: Props & { request: ConnectRequest; renew: () => void }) {
+  const { request, renew, shell, token, session, feed, generation } = props
   const { t } = shell
   const program = programOf(request.clientName, request.redirectUri)
   const name = program.place !== 'foreign' && program.id ? programNames[program.id] : request.clientName
@@ -154,19 +180,21 @@ function Request(props: Props & { request: ConnectRequest }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
   // The program waits at its address, so the person goes back right after the answer.
-  async function send(kind: Answer['kind'], domain: string, ask: () => Promise<{ redirectTo: string }>) {
+  async function send(kind: Answer['kind'], where: string, ask: () => Promise<{ redirectTo: string }>) {
     if (busy) return
     setBusy(true)
     setError(undefined)
     try {
       const { redirectTo } = await ask()
       oauthConsentLink.clear()
-      setAnswer({ kind, back: redirectTo, domain })
+      setAnswer({ kind, back: redirectTo, where })
       window.location.assign(redirectTo)
     } catch (failure) {
       if (failure instanceof RequestError && ['detail_expired', 'not_found'].includes(failure.code))
         setGone(true)
       else setError(failure)
+      // Clients, websites or the payer changed meanwhile. The page shows them as they are now.
+      if (isChanged(failure)) renew()
       setBusy(false)
     }
   }
@@ -184,7 +212,7 @@ function Request(props: Props & { request: ConnectRequest }) {
           <p>
             {t(answer.kind === 'approved' ? 'vaConfirmed' : 'vaDeclinedText', {
               program: name,
-              domain: answer.domain,
+              where: answer.where,
             })}
           </p>
           <Button
@@ -240,8 +268,8 @@ function Request(props: Props & { request: ConnectRequest }) {
         busy={busy}
         error={error}
         decline={decline}
-        approve={(input, domain) => {
-          send('approved', domain, () =>
+        approve={(input, where) => {
+          send('approved', where, () =>
             connectApi(session).approve({ ...input, request: token, confirmed: true }),
           ).catch(feed.fail)
         }}
@@ -278,8 +306,8 @@ function Missing({ request, name, t }: { request: ConnectRequest; name: string; 
 }
 
 type Approval = Omit<Parameters<ReturnType<typeof connectApi>['approve']>[0], 'request' | 'confirmed'>
-// One sentence says what is allowed and is changed in place. The table shows the levels,
-// the right side the whole agreement. Every part keeps its room, so nothing ever moves.
+// Left: where it works, what it may do and how much money. Right: the whole agreement in
+// plain words. Every part keeps its room, so nothing ever moves.
 function Decide({
   request,
   program,
@@ -299,112 +327,111 @@ function Decide({
   shell: Shell
   busy: boolean
   error: unknown
-  approve: (input: Approval, domain: string) => void
+  approve: (input: Approval, where: string) => void
   decline: () => void
   payers: ReadonlyMap<string, PayerInfo> | undefined
   session: string
   askAgain: () => void
 }) {
   const { t, locale } = shell
-  const all = request.organizations.flatMap((o) =>
-    o.customers.map((customer) => ({ ...customer, organization: o })),
-  )
+  const teams = request.organizations.map((team) => ({ team, tree: treeOf(team.customers, team) }))
+  const several = teams.length > 1
   const canBuy = !!payers
-  const [choice, set] = useState<Choice>(() => {
-    const sites: Sites = all.flatMap((c) => c.sites)
-    // The website the person started from, or the only one there is.
-    const hint = startedFrom.read()
-    const first = sites.find((s) => s.id === hint) ?? (sites.length === 1 ? sites[0] : undefined)
-    return freshChoice(canBuy ? 'buy' : 'work', first ? [first.id] : [])
+  const foreign = program.place === 'foreign'
+  // Nobody vouches for an unknown program, so nothing is chosen for it.
+  const known = !foreign && !!program.id
+  // The usual start. An address of one client chooses among its websites.
+  const usual = (tree: readonly Client[]): Reach =>
+    !known
+      ? nowhere
+      : request.customerId
+        ? { ...nowhere, sites: openSites(tree).map(({ id }) => id) }
+        : everywhere
+  // What the person chose in the window before, if that is the program that asks now.
+  const [hint] = useState(() => {
+    const found = started.read()
+    const fits = known && !request.customerId && found?.program === guideOf(program.id)
+    return fits && teams.some(({ team }) => team.organizationId === found?.organization)
+      ? found
+      : undefined
   })
+  const [chosen, choose] = useState<string | undefined>(
+    hint?.organization ?? (several ? undefined : teams[0]?.team.organizationId),
+  )
+  const { team, tree = [] } = teams.find((o) => o.team.organizationId === chosen) ?? {}
+  const [reach, aim] = useState<Reach>(() => hint?.reach ?? usual(tree))
+  const [choice, set] = useState<Choice>(() =>
+    hint && (canBuy || !hint.choice.budget)
+      ? hint.choice
+      : freshChoice(!known ? 'view' : canBuy ? 'buy' : 'work'),
+  )
   const [technical, showTechnical] = useState(false)
-  const customer = all.find((c) => c.sites.some((s) => s.id === choice.sites[0]))
-  const rights: RightsProps = {
-    choice,
-    set,
-    name,
-    sites: customer?.sites ?? [],
-    canBuy,
-    shell,
-  }
-  const team = customer?.organization ?? request.organizations[0]
+  const [aiming, openReach] = useState(false)
+  const rights: RightsProps = { choice, set, name, canBuy, shell }
   const payer = team && payers?.get(team.organizationId)
   // It is the same for every organization of this installation, only the known name differs.
-  const consent = payer?.consent ?? null
+  const consent = [...(payers?.values() ?? [])][0]?.consent ?? null
   const [missing] = useState(consent)
   const allowing = useAllowing(shell, session, askAgain)
-  const domains = customer?.sites.filter((s) => choice.sites.includes(s.id)).map((s) => s.domain) ?? []
-  const [domain = ''] = domains
-  const fits = moneyFits(choice.budget) && (!choice.budget || groupsOf(choice).length > 0)
-  const foreign = program.place === 'foreign'
+  const sites = reached(reach, tree).map(({ id }) => id)
+  const ready = reach.everywhere || reach.clients.length > 0 || sites.length > 0
   const amount = choice.budget?.perPeriodCents && limitText(choice.budget.perPeriodCents, locale)
-  const several = request.organizations.length > 1
-  // With several organizations the website decides who pays.
-  const settled = !!customer || !several
   const names = [
     ...request.organizations.map((o) => o.name),
     ...[...(payers?.values() ?? [])].map((p) => p.payerName),
   ]
-  const owner = (c: (typeof all)[number]) =>
-    [c.name && t('vaClientOf', { name: c.name }), (several || !c.name) && c.organization.name]
-      .filter(Boolean)
-      .join(' · ')
+  const where = whereText(reach, tree, shell)
   const page = (
     <form
       className="panel va-two"
       onSubmit={(event) => {
         event.preventDefault()
-        if (!customer || busy || !fits) return
-        const budget = agreed(choice, payer, locale)
+        if (!team || !ready || busy || !rightsFit(choice)) return
+        const budget = agreed(choice, payer, sites, locale)
         approve(
           {
-            organizationId: customer.organization.organizationId,
+            organizationId: team.organizationId,
             label: name.slice(0, 80),
-            customerId: customer.customerId,
-            sites: customer.sites.filter((s) => choice.sites.includes(s.id)).map((s) => s.id),
+            ...(request.customerId
+              ? { customerId: request.customerId, sites }
+              : selectionOf(reach, tree)),
             rights: rightsOf(choice),
-            lifetimeDays: choice.end === '' ? null : (Number(choice.end) as 30 | 90 | 365),
+            lifetimeDays: lifetimeOf(choice.end),
             ...(budget && { budget }),
           },
-          domain,
+          where,
         )
       }}
     >
       <div className="va-left">
-        <header className="va-origin" data-place={program.place} role={foreign ? 'alert' : undefined}>
-          <Icon name={foreign ? 'warning' : program.place === 'known' ? 'link' : 'monitor'} />
-          <div>
-            <h1>{foreign ? t('vaForeign') : t('vaAskTitle', { program: name })}</h1>
-            <p>
-              {foreign
-                ? t('vaForeignText', { program: name, host: program.host })
-                : t(program.place === 'known' ? 'vaAskKnown' : 'vaAskComputer', { host: program.host })}
-            </p>
+        <Origin program={program} name={name} t={t} />
+        {several && (
+          <div className="field">
+            <span>{t('vaTeamOf')}</span>
+            <Select
+              label={t('vaTeamOf')}
+              value={chosen ?? ''}
+              options={[
+                ...(chosen ? [] : [{ value: '', label: t('vaSitePlease') }]),
+                ...teams.map(({ team: o }) => ({ value: o.organizationId, label: o.name })),
+              ]}
+              change={(id) => {
+                choose(id)
+                aim(usual(teams.find((o) => o.team.organizationId === id)?.tree ?? []))
+              }}
+            />
           </div>
-        </header>
-        <div className="va-say-all">
-          <Sentence
-            {...rights}
-            site={{
-              text: siteText(t, domains),
-              value: choice.sites[0] ?? '',
-              options: all.flatMap((c) =>
-                c.sites.map((s) => ({
-                  value: s.id,
-                  label:
-                    all.length > 1
-                      ? `${s.domain} · ${several ? c.organization.name + ' · ' : ''}${customerName(c)}`
-                      : s.domain,
-                })),
-              ),
-              change: (id) => set({ ...choice, sites: [id] }),
-            }}
-          />
-          <p className="sub va-cut">{customer ? owner(customer) : t('vaSiteAskText')}</p>
-        </div>
-        <LevelTable {...rights} />
+        )}
+        <ReachField
+          tree={tree}
+          reach={reach}
+          shell={shell}
+          disabled={!team}
+          open={() => openReach(true)}
+        />
+        <RightsFields {...rights} />
         <div className="va-rows">
-          <FineRow {...rights} withEnd withBudget={canBuy} />
+          <FineRow {...rights} withEnd />
           <div className="va-row">
             <OpenRow
               title={t('vaTechnical')}
@@ -413,6 +440,12 @@ function Decide({
             />
           </div>
         </div>
+        {allowing.line(missing, consent, mayAsk(rightsOf(choice)))}
+        <p className="sub va-words">
+          <Steady spare={longestAgreement(rights, names)}>
+            {team ? agreement(rights, payer) : t('vaTeamFirst')}
+          </Steady>
+        </p>
       </div>
       <div className="va-right">
         <Wire t={t} id={foreign ? null : program.id} name={name} state="open" />
@@ -420,30 +453,37 @@ function Decide({
         <Allowed
           choice={choice}
           program={program}
-          domains={domains}
-          longDomain={longest(all.flatMap((c) => c.sites.map((s) => s.domain)))}
+          where={where}
+          longWhere={longest([
+            t('vaSumOn', {
+              place: `${longest(teams.flatMap((o) => o.tree.map((c) => c.name)))} (${t('vaSites', { count: 88 })})`,
+            }),
+            t('vaSumExcept', {
+              names: longest(teams.flatMap((o) => openSites(o.tree).map(({ domain }) => domain))),
+            }),
+          ])}
           shell={shell}
         />
-        <p className="sub va-words">
-          <Steady spare={longestAgreement(rights, names)}>
-            {settled ? agreement(rights, payer) : t('vaSiteAskText')}
-          </Steady>
-        </p>
-        <Sums choice={choice} payer={settled ? payer : null} names={names} shell={shell} />
-        {allowing.line(missing, consent, mayAsk(rightsOf(choice)))}
-        {error !== undefined && <Notice alert tone="red" title={t(errorLabel(error))} />}
+        <Sums choice={choice} payer={team ? payer : null} names={names} shell={shell} />
+        {isChanged(error) ? (
+          <Changed t={t} />
+        ) : (
+          error !== undefined && <Notice alert tone="red" title={t(errorLabel(error))} />
+        )}
         <div className="va-go">
           <Button
             type="submit"
             variant="primary"
             icon={busy ? 'loading' : undefined}
-            disabled={busy || !customer || !fits}
+            disabled={busy || !team || !ready || !rightsFit(choice)}
           >
-            {!customer
-              ? t('vaGoSite')
-              : amount
-                ? t('vaGoBudget', { amount })
-                : t(choice.budget ? 'vaGoAmount' : 'vaGo')}
+            {!team
+              ? t('vaGoTeam')
+              : !ready
+                ? t('vaGoSite')
+                : amount
+                  ? t('vaGoBudget', { amount })
+                  : t(choice.budget ? 'vaGoAmount' : 'vaGoAllow')}
           </Button>
           <Button disabled={busy} onClick={decline}>
             {t('cancel')}
@@ -456,8 +496,40 @@ function Decide({
   return (
     <>
       {page}
+      {aiming && (
+        <ReachDialog
+          title={t('vaWhere', { program: name })}
+          tree={tree}
+          reach={reach}
+          only={request.customerId ? tree[0] : undefined}
+          shell={shell}
+          take={(next) => {
+            aim(next)
+            openReach(false)
+          }}
+          close={() => openReach(false)}
+        />
+      )}
       {allowing.window}
     </>
+  )
+}
+// Which program asks and where it leads.
+function Origin({ program, name, t }: { program: Program; name: string; t: Translate }) {
+  const foreign = program.place === 'foreign'
+  const known = program.place === 'known'
+  return (
+    <header className="va-origin" data-place={program.place} role={foreign ? 'alert' : undefined}>
+      <Icon name={foreign ? 'warning' : known ? 'link' : 'monitor'} />
+      <div>
+        <h1>{foreign ? t('vaForeign') : t('vaAskTitle', { program: name })}</h1>
+        <p>
+          {foreign
+            ? t('vaForeignText', { program: name, host: program.host })
+            : t(known ? 'vaAskKnown' : 'vaAskComputer', { host: program.host })}
+        </p>
+      </div>
+    </header>
   )
 }
 // The raw values of the request, for people who want to compare them.
@@ -502,23 +574,17 @@ function Line({ no = false, children }: { no?: boolean; children: ReactNode }) {
 function Allowed({
   choice,
   program,
-  domains,
-  longDomain,
+  where,
+  longWhere,
   shell: { t, locale },
 }: {
   choice: Choice
   program: Program
-  domains: string[]
-  // The longest one somebody can choose here.
-  longDomain: string
+  where: string
+  // The longest place somebody can choose here.
+  longWhere: string
   shell: Shell
 }) {
-  const [domain] = domains
-  const sites = !domain
-    ? t('vaYourSite')
-    : domains.length > 1
-      ? t('vaSitesMany', { domain, count: domains.length - 1 })
-      : domain
   const areas = Object.entries(choice.areas) as [keyof Choice['areas'], string][]
   const off = areas.filter(([, right]) => right === 'off').map(([area]) => area)
   const maker =
@@ -530,16 +596,16 @@ function Allowed({
   return (
     <ul className="va-may">
       <Line>
-        <Steady spare={t('vaCanRead', { sites: longDomain })}>
+        <Steady spare={t('vaCanRead', { where: longWhere })}>
           {off.length
             ? t('vaCanReadExcept', {
-                sites,
+                where,
                 areas:
                   off.length > 2
                     ? t('vaSomeAreas', { count: off.length })
                     : new Intl.ListFormat(locale).format(areaList(t, off)),
               })
-            : t('vaCanRead', { sites })}
+            : t('vaCanRead', { where })}
         </Steady>
       </Line>
       <Line>

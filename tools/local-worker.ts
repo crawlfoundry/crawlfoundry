@@ -1,4 +1,5 @@
 import { fork } from 'node:child_process'
+import { reportArgs, traceChild } from './node-reports.ts'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
@@ -65,11 +66,12 @@ export async function startWorker(
 ) {
   const start = async () => {
     const child = fork(new URL('./sample-worker.ts', import.meta.url), [], {
-      execArgv: [],
+      execArgv: reportArgs(),
       stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       // The worker reaches the local site crawl service through this socket only.
       ...(fetchSocket && { env: { ...process.env, CF_FETCH_SOCKET: fetchSocket } }),
     })
+    traceChild(child, 'worker')
     const exited = once(child, 'exit')
     let stopping = false
     child.once('exit', (code, signal) => {

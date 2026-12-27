@@ -8,7 +8,7 @@ Status · Accepted for local verification · Zur lokalen Prüfung angenommen
 
 A self-hosted installation connects once and then buys SEO data and AI answers from the balance of an organization in the Cloud. The connection has no expiry date and belongs to the paying organization. Either side can end it at any time.
 
-Connect is a **source of the installation account**. It takes the place of the supplier account stored in the admin area. Quotes, approvals, limits, schedules, workers and receipts stay the same, so there is one way to buy. The installation applies its own limits first, the Cloud then reserves the confirmed maximum in the [EUR ledger](0004-eur-ledger.md) and settles the actual cost.
+Connect is a **source of the installation account**. It takes the place of the supplier account stored in the operator settings. Quotes, approvals, limits, schedules, workers and receipts stay the same, so there is one way to buy. The installation applies its own limits first, the Cloud then reserves the confirmed maximum in the [EUR ledger](0004-eur-ledger.md) and settles the actual cost.
 
 A separate process, the relay, answers installations. It holds the supplier account for Connect, has no session and no website. Installations always start the connection, so they need no public address. Both sides sign with Ed25519. The product pins the relay key.
 
@@ -32,7 +32,7 @@ Whether programs, reports, exports and other websites may use purchased data dep
 
 Eine selbst gehostete Installation verbindet sich einmal und kauft danach SEO-Daten und KI-Antworten aus dem Guthaben einer Organisation in der Cloud. Die Verbindung hat kein Ablaufdatum und gehört der zahlenden Organisation. Beide Seiten können sie jederzeit beenden.
 
-Connect ist eine **Quelle des Installationskontos**. Es tritt an die Stelle des Lieferantenkontos aus dem Admin-Bereich. Angebote, Freigaben, Limits, Zeitpläne, Worker und Belege bleiben dieselben, es gibt also nur einen Kaufweg. Zuerst gelten die Limits der Installation. Danach reserviert die Cloud den bestätigten Höchstbetrag im [EUR-Buch](0004-eur-ledger.md) und rechnet die tatsächlichen Kosten ab.
+Connect ist eine **Quelle des Installationskontos**. Es tritt an die Stelle des Lieferantenkontos aus den Betreiber-Einstellungen. Angebote, Freigaben, Limits, Zeitpläne, Worker und Belege bleiben dieselben, es gibt also nur einen Kaufweg. Zuerst gelten die Limits der Installation. Danach reserviert die Cloud den bestätigten Höchstbetrag im [EUR-Buch](0004-eur-ledger.md) und rechnet die tatsächlichen Kosten ab.
 
 Ein eigener Prozess, das Relay, beantwortet die Installationen. Er hält das Lieferantenkonto für Connect und kennt weder Sitzungen noch Websites. Die Verbindung geht immer von der Installation aus, sie braucht deshalb keine öffentliche Adresse. Beide Seiten signieren mit Ed25519. Der Schlüssel des Relays steht fest im Produkt.
 

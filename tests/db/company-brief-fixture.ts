@@ -65,7 +65,7 @@ export async function briefSystem({ app, worker, admin, owner }: System, automat
       return play.reply()
     },
   }
-  return { sent, play, briefs: companyBriefs(app, { ...options, automatic }), options }
+  return { sent, play, briefs: companyBriefs(app, { ...options, automatic }), options, key }
 }
 
 export const auto = { policy: 'auto' } as const

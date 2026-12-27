@@ -1,6 +1,7 @@
 // The lasting link between one installation and the paying organization in the
 // Cloud. The one-day pairings of connect.ts stay readable as history.
 import { z } from 'zod'
+import { CreditTariff } from './supplier-contract.ts'
 
 const id = z.uuid().toLowerCase()
 const hash = z.string().regex(/^[0-9a-f]{64}$/)
@@ -124,6 +125,7 @@ export const LinkCall = z.discriminatedUnion('action', [
   // Its own call, because neither side accepts a field it does not know. A relay
   // from before answers 400, an installation from before never asks.
   z.strictObject({ action: z.literal('uses') }),
+  z.strictObject({ action: z.literal('ranking') }),
   z.strictObject({ action: z.literal('rotate'), publicKey }),
   z.strictObject({ action: z.literal('leave') }),
   z.strictObject({ action: z.literal('price'), usd: z.array(usd).min(1).max(50) }),
@@ -131,7 +133,8 @@ export const LinkCall = z.discriminatedUnion('action', [
     action: z.literal('open'),
     operation,
     product,
-    supplier,
+    supplier: supplier.or(z.literal('seranking')),
+    credits: z.int().positive().max(5000000).optional(),
     usd,
     maximumCents: cents,
     priceVersion: z.int().positive(),
@@ -151,6 +154,7 @@ export const LinkCall = z.discriminatedUnion('action', [
 ])
 export type LinkCall = z.infer<typeof LinkCall>
 export const LinkStatus = z.strictObject({
+  ranking: CreditTariff.optional(),
   state: LinkState,
   // The relay's clock. The installation corrects its own time stamps with it.
   at: z.int().positive(),

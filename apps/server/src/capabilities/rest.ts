@@ -7,8 +7,8 @@ import { openApi } from './openapi.ts'
 import { bases, readsQuery, type Capability, type Registry } from './registry.ts'
 import { fromQuery, fromText, jsonSchema, type JsonSchema } from './schemas.ts'
 
-async function body(c: Context) {
-  if (new URL(c.req.url).search) throw new Fault('invalid_request')
+async function body(c: Context, query: URLSearchParams) {
+  if (query.size) throw new Fault('invalid_request')
   const text = await c.req.text()
   if (!text.trim()) return {}
   if (c.req.header('content-type')?.split(';')[0]?.trim() !== 'application/json')
@@ -22,8 +22,8 @@ async function body(c: Context) {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Fault('invalid_request')
   return raw as Record<string, unknown>
 }
-async function given(c: Context, capability: Capability, schema: JsonSchema) {
-  const raw = readsQuery(capability) ? fromQuery(schema, new URL(c.req.url).searchParams) : await body(c)
+async function given(c: Context, capability: Capability, schema: JsonSchema, query: URLSearchParams) {
+  const raw = readsQuery(capability) ? fromQuery(schema, query) : await body(c, query)
   const params: Record<string, unknown> = {}
   for (const name of capability.rest.params) {
     if (Object.hasOwn(raw, name)) throw wrong(name, 'duplicate')
@@ -58,14 +58,22 @@ export function capabilityRoutes(
         if (reach === 'site') throw new Fault('unauthorized')
         return next()
       }
-      const caller = await openCaller(bound, await services.actor(c.req.raw), origin)
+      const query = new URL(c.req.url).searchParams
+      let site: string | undefined = c.req.param('siteId')
+      const wanted = site ?? query.get('site') ?? undefined
+      const caller = await openCaller(bound, await services.actor(c.req.raw), origin, wanted)
       if (!caller) {
         if (reach === 'site') throw new Fault('forbidden')
         return next()
       }
-      const target = { site: c.req.param('siteId'), organization: c.req.param('organizationId') }
+      if (caller.connection.selection && reach !== 'site' && capability.id !== 'sites.list') {
+        if (query.getAll('site').length > 1) throw wrong('site', 'duplicate')
+        site = query.get('site') ?? undefined
+        query.delete('site')
+      }
+      const target = { site, organization: c.req.param('organizationId') }
       return c.json(
-        await execute(caller, capability, target, await given(c, capability, schema)),
+        await execute(caller, capability, target, await given(c, capability, schema, query)),
         rest.status,
       )
     })

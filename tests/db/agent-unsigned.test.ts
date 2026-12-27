@@ -27,6 +27,7 @@ const routines = `SELECT n.nspname||'.'||p.proname AS name,p.prosrc ~ '${program
 // Of the first kind these say "nothing" or "no" instead of refusing. All others refuse.
 const quiet = [
   ...['app.connection_websites', 'app.current_connection', 'app.identity', 'app.sites'],
+  'app.open_connection',
   ...[
     'app.grant_allows',
     'app.grant_opens_team',

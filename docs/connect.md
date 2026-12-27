@@ -116,7 +116,7 @@ A buying installation moves to a lasting link in four steps. The relay side need
 1. Finish or reconcile open orders, stop a running agent and revoke the pairing on both sides.
 2. Remove the profile with `node cf.mjs providers --home DIR --disable`.
 3. Run `node cf.mjs release-connect --home DIR --confirm`. The database becomes a normal self-host again and remaining expired pairings are closed. Repeat the command after an interruption.
-4. Connect under **Admin area → Providers → Connect** or enter an own supplier account.
+4. Connect under **Settings → Operator → Providers → Connect** or enter an own supplier account.
 
 There is no way back to the former profile. Receipts stay. Metrics bought with it need the live rights of the former pairing, so they are no longer shown, as after any disconnection of that profile. Schedules need a new confirmation because payer and price change.
 

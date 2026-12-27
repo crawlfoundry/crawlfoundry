@@ -97,6 +97,15 @@ export {
   deleteDocument,
 } from './documents.ts'
 export { countAnswers } from './visibility-evidence.ts'
+export { assistantDefaults, readMeasurements } from './visibility-measurements.ts'
+export {
+  exportMeasuredSources,
+  readMeasuredQuestions,
+  readMeasuredSource,
+  readMeasuredSources,
+  readMeasuredTopics,
+  stopMeasurement,
+} from './visibility-measured.ts'
 export { readVisibilitySummary } from './visibility-summary.ts'
 export { exportCitations, readCitationQuestions, readCitations } from './visibility-citations.ts'
 export { readAnswerExport } from './visibility-export.ts'
@@ -170,7 +179,7 @@ export {
   revokeReader,
   touchReader,
 } from './settings.ts'
-export { needsSetup, setupOwner, operatorStatus } from './installation.ts'
+export { needsSetup, setupOwner, operatorStatus, requireOperator } from './installation.ts'
 export { digest, Fault, policy, requireAccess } from './access.ts'
 export { cancelAudit } from './cancel-audit.ts'
 export { cancelOrder } from './cancellations.ts'
@@ -185,9 +194,12 @@ export {
   pageIds,
 } from './content.ts'
 export { linksForText, linkSuggestions } from './content-links.ts'
-export { careTasks, linkTasks } from './content-tasks.ts'
+export { careTasks, linkTasks, stepTask } from './content-tasks.ts'
+export { pageClicks } from './content-clicks.ts'
 export { checkAddress, checkText, type RulePort } from './content-check.ts'
 export { createBrief, listBriefs, prepareBrief, readBrief } from './content-briefs.ts'
+export { contentOpportunities, contentScore } from './content-opportunities.ts'
+export { addBriefFact, briefTask, writingPlan } from './content-plan.ts'
 export { briefMarkdown } from './content-brief-markdown.ts'
 export {
   changeNotes,
@@ -252,23 +264,27 @@ export * as reportLinks from './report-links.ts'
 export * as reportDelivery from './report-delivery.ts'
 export * as reportBrand from './report-brand.ts'
 
-export { organizationReader, organizationService } from './organizations.ts'
+export { connectionOverview, organizationReader, organizationService } from './organizations.ts'
 export { headerBalanceService } from './header-balance.ts'
 export { accessRequestService } from './access-requests.ts'
 export { spendingService } from './spending.ts'
 export { receivePayment, type SignedDelivery } from './checkout.ts'
 export { areaScheduleService } from './area-schedules.ts'
-export { areaNowService } from './area-now.ts'
+export { areaNowService, gridChoice } from './area-now.ts'
 export { changeWatching, guarded } from './ranking-watch.ts'
 export {
   compareLocal,
   listLocalMeasurements,
   readLocalCourse,
+  readLocalDays,
+  suggestLocalKeywords,
+  openLocalTask,
   readLocalMeasurement,
   readLocalRivals,
   readLocalSummary,
   withheldLocalMeasurements,
 } from './local-results.ts'
+export { readLocalOverview } from './local-overview.ts'
 export * as oauth from './oauth.ts'
 export * as agentConnections from './agent-connections.ts'
 export * as connectionBudgets from './purchases/budgets.ts'

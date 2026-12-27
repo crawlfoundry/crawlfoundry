@@ -31,6 +31,7 @@ export function pageSignals(titles: TextValues, descriptions: TextValues, headin
     description: fingerprint(descriptions),
     h1: fingerprint(headings),
     content: undefined as string | undefined,
+    profile: undefined as string | undefined,
     alternates: new Map<string, string>() as Map<string, string> | null,
     // A language alternate on another origin or outside the crawl scope.
     outside: false,

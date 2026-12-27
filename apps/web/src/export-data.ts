@@ -24,6 +24,8 @@ export type ExportArea<R> = {
   // The analysed website when it is not the one of the workspace.
   domain?: string
   columns: ExportColumn<R>[]
+  // Only those of them these rows have a value for, where a file leaves the others out.
+  used?: (rows: R[]) => ExportColumn<R>[]
   checks: (rows: R[]) => MarketExport[]
   sources: (rows: R[]) => Source[]
   content: (rows: R[], limit: number) => DocumentContent
@@ -33,12 +35,13 @@ export type ExportArea<R> = {
   json?: (rows: R[]) => unknown
 }
 
-export type PageRow = { id: string; cells: Record<string, Cell> }
+// course: values from old to new, drawn as a small line.
+export type PageRow = { id: string; cells: Record<string, Cell>; course?: number[] }
 export type PageColumn = {
   key: string
   label: string
   unit?: string
-  kind: 'text' | 'path' | 'number' | 'position' | 'change' | 'bar'
+  kind: 'text' | 'path' | 'number' | 'position' | 'change' | 'bar' | 'course'
   // Width in px of an A4 page at 96 dpi. The whole table has 682.
   width: number
 }

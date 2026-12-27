@@ -6,6 +6,12 @@ import {
   PurchaseApproval,
   PurchaseApprovals,
 } from '@crawlfoundry/contracts/agent/budgets'
+import {
+  BacklinkConsent,
+  BacklinkOffer,
+  type BacklinkPackageQuery,
+} from '@crawlfoundry/contracts/agent/market-data'
+import { ConfirmMarket } from '@crawlfoundry/contracts/market-orders'
 import { instant } from '@crawlfoundry/contracts/agent/common'
 import {
   ApprovalText,
@@ -21,6 +27,7 @@ import { agentPurchases as records, type Database, type Principal } from '@crawl
 import { requireBuyer, resolveScope, workspaceCommand, workspaceQuery } from '../access.ts'
 import { appUrl, organizationPath, sitePaths, workspacePath } from '../addresses.ts'
 import { eurOfUsd } from '../amount.ts'
+import { backlinkService } from '../backlinks.ts'
 import { digest } from '../digest.ts'
 import { Fault } from '../fault.ts'
 import { secondUnconfirmed, withCause } from './consent.ts'
@@ -85,6 +92,7 @@ function shown(source: PurchaseSource, offer: Offered<unknown>): Shown {
     maximumCents: offer.maximumCents,
     expectedCents: offer.expectedCents ?? Math.max(0, offer.maximumCents - heldBack(offer.items)),
     supplierUsd: offer.supplierUsd,
+    ...(offer.analysis && { analysis: offer.analysis }),
     ...(offer.newKeywords && { newKeywords: offer.newKeywords }),
     ...(offer.unsuited && { unsuited: offer.unsuited }),
     // An own account has a daily limit, but no balance to show.
@@ -194,7 +202,9 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
       link:
         state === 'insufficient_funds'
           ? appUrl(origin, await organizationPath(db, call.actor, call.site, '/funds'))
-          : null,
+          : offer.analysis && ['no_audit', 'no_pages'].includes(offer.analysis.status)
+            ? appUrl(origin, await workspacePath(db, call.actor, call.site, sitePaths.audit))
+            : null,
     })
   }
   async function result(actor: Principal, view: records.StoredPurchase): Promise<Purchase> {
@@ -241,6 +251,52 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
   }
 
   return {
+    backlinkPackages(actor: Principal, site: WorkspaceId, domain: string) {
+      return backlinkService(db, deps.marketSupplier).packageStates(actor, site, { domain })
+    },
+    async previewBacklinks(actor: Principal, site: WorkspaceId, input: BacklinkPackageQuery) {
+      if (actor.kind !== 'session') throw new Fault('forbidden')
+      requireBuyer(actor)
+      const wish = await backlinkService(db).packages(actor, site, input)
+      const source = sourceOf('backlinks.data')
+      const offer = await offered(source, { db, actor, site }, wish)
+      const state = stateOf(offer, null)
+      const orders = state === 'ready' ? z.array(ConfirmMarket).parse(offer.order) : []
+      return BacklinkOffer.strip().parse({
+        ...shown(source, offer),
+        budgetCents: offer.budgetCents ?? null,
+        state,
+        expiresAt: offer.expiresAt || null,
+        orders: orders.map(({ id, priceVersion, maximumCents, externalUsd }) => ({
+          id,
+          priceVersion,
+          maximumCents,
+          ...(offer.payer === 'supplier' && externalUsd && { externalUsd }),
+        })),
+      })
+    },
+    async buyBacklinks(
+      actor: Principal,
+      site: WorkspaceId,
+      input: z.input<typeof BacklinkConsent>,
+      quietCents?: number,
+    ) {
+      if (actor.kind !== 'session') throw new Fault('forbidden')
+      requireBuyer(actor)
+      const { orders, maximumCents } = BacklinkConsent.parse(input)
+      const first = orders[0]
+      if (!first) throw new Fault('invalid_request')
+      // Every order is checked alone later. What the person allowed is meant for all of them.
+      if (quietCents !== undefined && quietCents < maximumCents) throw new Fault('conflict')
+      await db.write(actor, (tx, queue) =>
+        sourceOf('backlinks.data').accept(
+          { db: joined(db, tx, queue), actor, site, quietCents },
+          orders.map((order) => ({ ...order, confirmed: true })),
+          first.id,
+        ),
+      )
+      return { orders: orders.map(({ id }) => id), maximumCents }
+    },
     // For the capability …preview of an area.
     async preview(call: Omit<PurchaseCall, 'db'>, kind: string, input: unknown) {
       const { actor, site } = call

@@ -203,10 +203,22 @@ export async function agentWorker(
         pass = undefined
       })
   }
+  // A delivery can still be active while its worker is gone.
+  let recovery: Promise<unknown> | undefined
+  const pauses = setInterval(() => {
+    recovery ??= db
+      .process(agents.recoverPauses)
+      .catch(logged('agents.pass_failed'))
+      .finally(() => {
+        recovery = undefined
+      })
+  }, 1000)
   const timer = setInterval(tick, options.every ?? 30_000)
   tick()
   return async () => {
     clearInterval(timer)
+    clearInterval(pauses)
+    await recovery
     shutdown.abort()
     await stopComputers()
     await db.queue.offWork(agentQueue)

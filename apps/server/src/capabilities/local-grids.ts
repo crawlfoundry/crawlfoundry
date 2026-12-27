@@ -5,6 +5,7 @@ import {
   ChangeGrid,
   Grid,
   GridOnly,
+  GridProgress,
   GridRows,
   GridRuns,
   GridsInput,
@@ -22,7 +23,7 @@ import {
   type LocalGrid,
 } from '@crawlfoundry/contracts/documents'
 import { normalize } from '@crawlfoundry/contracts/keywords'
-import { areaScheduleService, Fault } from '@crawlfoundry/core'
+import { areaNowService, areaScheduleService, Fault } from '@crawlfoundry/core'
 import { readBusinesses } from '@crawlfoundry/core/local-businesses'
 import { programInput } from '../transport.ts'
 import { wrong } from './execute.ts'
@@ -114,6 +115,46 @@ export const grid = capability({
     return { data, source: 'entered', link: linkOf(data.surface) }
   },
 })
+export const progress = capability({
+  id: 'local.progress',
+  right: 'read',
+  paged: true,
+  usual: 10,
+  title: { de: 'Laufende Messung', en: 'Measurement in progress' },
+  text: {
+    de: 'Zeigt gespeicherte Antworten je Punkt der laufenden Messung. Fragt nichts neu ab.',
+    en: 'Stored answers per point of the open run. Pending points are still waiting, gaps got no result.',
+  },
+  input: GridOnly,
+  output: GridProgress,
+  rest: { method: 'GET', path: '/local/grids/{gridId}/progress' },
+  untrusted: ['items.phrase'],
+  example: { gridId: sample.grid },
+  async run(call, { gridId }) {
+    const now = areaNowService(call.db, service(call))
+    const { run } = await now.read(call.actor, call.site.id, { grid: gridId })
+    if (run?.points === null) throw new Fault('not_shared')
+    const { items, ...rest } = slice(call.page, run?.points ?? [])
+    return {
+      ...rest,
+      data: {
+        open: run?.open ?? false,
+        done: run?.done ?? null,
+        checks: run?.units ?? null,
+        items: run
+          ? items.map((point) => ({
+              ...point,
+              phrase: run.keywords[point.keyword]!,
+              deviceName: run.devices[point.device]!,
+            }))
+          : [],
+      },
+      missing: run ? [] : [{ fields: ['done', 'checks'], reason: 'not_measured' }],
+      link: linkOf(),
+    }
+  },
+})
+
 export const runs = capability({
   id: 'local.runs',
   right: 'read',
@@ -169,24 +210,31 @@ async function store(
   if (!item) throw new Fault('conflict')
   return detail(await service(call).read(call.actor, call.site.id, item.id))
 }
-// What a caller names of a place, completed with the business, the website and the usual grid.
+// A preview may also refer to a saved grid, so it checks the centre here.
+type NewGrid = Omit<z.output<typeof AddGrid>, 'cadence' | 'maximumRuns'>
 export async function placed(
   call: Call,
-  { businessId, center, location, ...asked }: Omit<z.output<typeof AddGrid>, 'cadence' | 'maximumRuns'>,
+  {
+    businessId,
+    center,
+    location,
+    ...asked
+  }: Omit<NewGrid, 'center'> & {
+    center?: NewGrid['center'] | undefined
+  },
 ) {
   spoken(asked.keywords)
   const { items } = businessId ? await readBusinesses(call.db, call.actor, call.site.id) : { items: [] }
   const business = items.find(({ id }) => id === businessId)
   if (businessId && !business) throw new Fault('not_found')
-  const middle = center ?? business?.position
-  if (!middle) throw wrong('center', 'required')
+  if (!center) throw wrong('center', 'required')
   const name = location ?? business?.name
   if (!name) throw wrong('location', 'required')
   if (business && asked.depth && asked.depth !== mapsDepth) throw wrong('depth', 'invalid_value')
   const { cid, placeId } = business ?? {}
   return programInput(AreaGridConfig, {
     ...{ engine: 'google', grid: '5x5', radiusM: 5000, devices: ['mobile'], depth: mapsDepth },
-    ...{ ...(await homeOf(call)), ...asked, center: middle, location: name },
+    ...{ ...(await homeOf(call)), ...asked, center, location: name },
     ...(business && {
       ...{ surface: 'maps', business: { id: business.id, name: business.name, cid, placeId } },
     }),
@@ -233,6 +281,8 @@ export const changeGrid = capability({
     spoken(asked.keywords)
     const { item } = await service(call).read(call.actor, call.site.id, gridId)
     if (isBusinessSearch(item.config)) throw new Fault('not_found')
+    if (asked.location !== undefined && asked.location !== item.config.location && !asked.center)
+      throw wrong('center', 'required')
     if (item.config.surface === 'maps' && asked.depth && asked.depth !== mapsDepth)
       throw wrong('depth', 'invalid_value')
     const { firstAt, capPerRunCents, capTotalCents } = item

@@ -15,8 +15,15 @@ export const Feature = z.enum([
   'agents',
 ])
 export type Feature = z.infer<typeof Feature>
+const Effect = z.enum(['paused', 'continues', 'partial', 'none'])
+export const ModuleEffects = z.record(
+  Feature,
+  z.strictObject({ schedules: Effect, fetches: Effect, notifications: Effect, agents: Effect }),
+)
+export type ModuleEffects = z.infer<typeof ModuleEffects>
 export const Modules = z.strictObject({
   workspaceId: WorkspaceId,
+  effects: ModuleEffects.optional(),
   available: z.array(Feature).optional(),
   operator: z.boolean(),
   // The person may switch the modules of the organization: the owner and admins.

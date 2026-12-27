@@ -39,6 +39,10 @@ Der Reiter **Rückgänge** nennt jedes Keyword, das schlechter steht als zu Begi
 
 Darunter steht, was den Verlust erklären kann, wie stark es dafür spricht, was dagegen spricht und was offen ist. Bewiesen ist davon nichts. **Kostenlos vergleichen** öffnet die Seiten davor und zeigt, was sie anders machen. Du kannst eine Aufgabe anlegen oder das Keyword für höchstens den Betrag auf dem Knopf nachmessen.
 
+## In einem Zug hinzufügen und messen
+
+**Keywords hinzufügen** hat zwei Schritte. Unter **Keywords** tippst oder fügst du sie ein oder wählst Vorschläge und legst die Tiefe fest. **Messen** nennt, wer zahlt, die Posten mit Menge und Preis, was kostenlos wiederverwendet wird, den Höchstpreis und dein verfügbares Guthaben. Der Knopf mit dem Höchstpreis speichert die Keywords und startet die Messung, eine zweite Rückfrage gibt es nicht. Ist der Preis bis dahin gestiegen, wird nichts gekauft und du siehst zuerst den neuen. **Nur speichern** nimmt die Keywords ohne Messung auf.
+
 ## Vorschläge aufnehmen
 
 Öffne **Keywords hinzufügen** und wähle **Vorschläge**. Du siehst Keywords, für die deine Website schon rankt, aus der Domain-Übersicht, mit Position und geschätzten Klicks im Monat. Die 20 stärksten neuen sind vorausgewählt. Das Ansehen ist kostenlos.
@@ -51,7 +55,7 @@ Schalte im Zeitplan **Schwellenwert erreicht** ein und wähle verlorene Plätze 
 
 Eine fehlende Messung belegt keinen verlorenen Platz. `>10` heißt, dass deine Website auf den zehn geprüften Positionen nicht vorkam. **Nicht gefunden** braucht eine Prüfung von 100 Positionen oder das belegte Ende der Ergebnisliste.
 
-Recherchiertes Suchvolumen und recherchierte Klickpreise gelten für das ganze Land, auch bei Keywords mit Ort. Selbst eingetragene Werte erscheinen so, wie sie eingetragen wurden.
+Recherchiertes Suchvolumen und recherchierte Klickpreise gelten für das ganze Land, auch bei Keywords mit Ort. Selbst eingetragene Werte erscheinen so, wie sie eingetragen wurden. Zeige auf ein Suchvolumen oder einen Klickpreis, um zu sehen, wer den Wert wann gemessen hat. **Keyword-Recherche** heißt, dass eine Recherche dieser Website ihn gefunden hat. Ist die Herkunft nicht bekannt, erscheint kein Hinweis.
 
 Der Reiter **Suchergebnisse** zeigt, welche zusätzlichen Elemente Google angezeigt hat und ob sie deine Website nennen. Er umfasst AI Overviews, hervorgehobene Snippets und lokale Ergebnisse.
 

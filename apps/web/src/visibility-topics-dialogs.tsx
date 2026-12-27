@@ -11,17 +11,14 @@ import {
   SuggestField,
 } from '@crawlfoundry/ui'
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
-import { promptLimit, Topic, type Question } from '@crawlfoundry/contracts/visibility'
-import {
-  topicMoveLimit,
-  type TopicFigures,
-  type TopicUndo,
-} from '@crawlfoundry/contracts/visibility-export'
+import { promptLimit, Topic } from '@crawlfoundry/contracts/visibility'
+import type { MeasuredQuestion, MeasuredTopics } from '@crawlfoundry/contracts/visibility-measured'
+import { topicMoveLimit, type TopicUndo } from '@crawlfoundry/contracts/visibility-export'
 import { usePage } from './context.ts'
 import { Pages } from './documents.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { useCommand } from './feature-state.tsx'
-import { useVisibility } from './visibility-query.ts'
+import { useQuestions } from './visibility-measured.ts'
 import { sameTopic, useReload } from './visibility-topics-query.ts'
 import './closure.css'
 
@@ -150,7 +147,7 @@ export function AssignQuestions({
   close,
   done,
 }: {
-  names: TopicFigures['names']
+  names: MeasuredTopics['names']
   close: () => void
   done: (note: Note) => void
 }) {
@@ -161,36 +158,42 @@ export function AssignQuestions({
   const [text, find] = useState('')
   const [page, turn] = useState(1)
   const [name, write] = useState('')
-  const [picked, pick] = useState<ReadonlyMap<DocumentId, Question>>(new Map())
+  const [picked, pick] = useState<ReadonlyMap<DocumentId, MeasuredQuestion>>(new Map())
   const words = text.trim()
-  const list = useVisibility({
-    page,
-    ...(words && { text: words }),
-    ...(view === 'without' && { topic: null }),
-  })
-  const questions = list.data?.questions ?? []
+  const list = useQuestions(
+    {
+      page,
+      size: 10,
+      text: words,
+      sort: 'text',
+      descending: false,
+      ...(view === 'without' && { topic: null }),
+    },
+    'assign',
+  )
+  const questions = list.data?.rows ?? []
   const next = Topic.safeParse(name)
   const topic = next.success
     ? (names.find((row) => sameTopic(row.topic, next.data))?.topic ?? next.data)
     : undefined
-  const toggle = (rows: readonly Question[], on: boolean) => {
+  const toggle = (rows: readonly MeasuredQuestion[], on: boolean) => {
     const chosen = new Map(picked)
     for (const row of rows)
-      if (!on) chosen.delete(row.id)
-      else if (chosen.size < promptLimit) chosen.set(row.id, row)
+      if (!on) chosen.delete(row.prompt)
+      else if (chosen.size < promptLimit) chosen.set(row.prompt, row)
     pick(chosen)
   }
   const send = () => {
     if (!topic || !picked.size) return
     const rows = [...picked.values()]
     run(
-      () => client.assignTopic({ prompts: rows.map((row) => row.id), topic }),
+      () => client.assignTopic({ prompts: rows.map((row) => row.prompt), topic }),
       ({ done: moved }) => {
         // What each question had before goes back with one click.
         const former = new Map<string | null, DocumentId[]>()
         for (const row of rows)
-          if (moved.includes(row.id) && !sameTopic(row.topic ?? null, topic))
-            former.set(row.topic ?? null, [...(former.get(row.topic ?? null) ?? []), row.id])
+          if (moved.includes(row.prompt) && !sameTopic(row.topic, topic))
+            former.set(row.topic, [...(former.get(row.topic) ?? []), row.prompt])
         const lost = rows.length - moved.length
         reload()
         done({
@@ -205,7 +208,7 @@ export function AssignQuestions({
       },
     )
   }
-  const every = !!questions.length && questions.every((row) => picked.has(row.id))
+  const every = !!questions.length && questions.every((row) => picked.has(row.prompt))
   return (
     <Dialog
       title={t('ktAssignTitle')}
@@ -239,7 +242,7 @@ export function AssignQuestions({
                 detail: t('ktQuestions', { count: row.questions }),
               }))}
           />
-          <strong>{t('vtQuestions')}</strong>
+          <strong>{t('kvTabQuestions')}</strong>
           <div className="feature-row split">
             <Segments
               label={t('ktAssignShow')}
@@ -284,15 +287,15 @@ export function AssignQuestions({
               />
               {questions.map((row) => (
                 <Check
-                  key={row.id}
-                  label={row.body.text}
+                  key={row.prompt}
+                  label={row.question}
                   note={row.topic ?? t('ktWithout')}
-                  checked={picked.has(row.id)}
-                  disabled={pending || (!picked.has(row.id) && picked.size >= promptLimit)}
+                  checked={picked.has(row.prompt)}
+                  disabled={pending || (!picked.has(row.prompt) && picked.size >= promptLimit)}
                   change={(on) => toggle([row], on)}
                 />
               ))}
-              <Pages page={page} total={list.data.total} limit={promptLimit} change={turn} />
+              <Pages page={page} total={list.data.total} limit={10} change={turn} />
             </>
           )}
         </div>

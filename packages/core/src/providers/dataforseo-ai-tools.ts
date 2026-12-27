@@ -13,6 +13,7 @@ import { firstMention, verifiedJudgement } from '@crawlfoundry/contracts/ai-tool
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { locationCodes } from './dataforseo-products.ts'
+import { VISIBILITY_MODEL_DEFAULTS } from './visibility-models.ts'
 import { cleanPublicUrl } from './visibility-normalize.ts'
 
 type Place = Pick<Market, 'market' | 'language'>
@@ -201,7 +202,11 @@ export function readStoredAnswers(value: unknown): { report: StoredAnswers; part
 
 // ---- One question to one engine ----
 const scraper = { chatgpt: 'chat_gpt', gemini: 'gemini' } as const
-export const responseModels = { perplexity: 'sonar', claude: 'claude-sonnet-5-5' } as const
+// Claude follows the shared default. The supplier names the model of Perplexity differently.
+export const responseModels = {
+  perplexity: 'sonar',
+  claude: VISIBILITY_MODEL_DEFAULTS.anthropic.defaultModel,
+} as const
 const livePrice: Record<AiEngine, string> = {
   chatgpt: '0.004',
   gemini: '0.004',

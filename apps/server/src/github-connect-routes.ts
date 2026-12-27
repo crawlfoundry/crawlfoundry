@@ -15,6 +15,7 @@ import {
 } from '@crawlfoundry/contracts/repository'
 import { addresses, digest, Fault, reportLinks } from '@crawlfoundry/core'
 import * as accounts from '@crawlfoundry/core/github-accounts'
+import { logError } from '@crawlfoundry/core/log'
 import { repositoryScope } from '@crawlfoundry/core/repository'
 import { z } from 'zod'
 import {
@@ -34,6 +35,8 @@ const Address = z.strictObject({ url: z.url() })
 const page = '/actions/setup'
 const cookie = 'cf_github_guest'
 const guestPage = addresses.appPaths.githubInvite()
+const home = addresses.appPaths.dashboard()
+const lost = home + '?github=failed'
 
 export function githubConnectRoutes({ db, actor }: Services, connect: GithubConnect, origin: string) {
   const session = (req: Request) => repositorySession(actor, req)
@@ -47,28 +50,64 @@ export function githubConnectRoutes({ db, actor }: Services, connect: GithubConn
     return principal
   }
   const guest = (c: Context) => connect.guest.read(getCookie(c, cookie))
-  // Without a valid step nothing happened. The page offers a new start.
-  async function landing(c: Context, run: () => Promise<string>) {
+  type Person = Awaited<ReturnType<typeof returning>>
+  type Customer = NonNullable<ReturnType<typeof guest>>
+  // Every return ends where it started and says what happened: for a customer on the
+  // page of the link, for everybody else in the settings or at the website.
+  async function landing(
+    c: Context,
+    run: (args: URLSearchParams, person: Person) => Promise<string>,
+    kind?: 'install' | 'authorize',
+  ) {
+    const args = new URL(c.req.url).searchParams
+    const customer = guest(c)
+    const invited = kind && customer && connect.guest.expects(kind, args, customer)
+    let person: Person | undefined
     try {
-      return c.redirect(await run(), 303)
+      if (invited) return c.redirect(await shared(kind, args, customer), 303)
+      person = await returning(c)
+      return c.redirect(await run(args, person), 303)
     } catch (error) {
       if (c.req.header('sec-fetch-mode') !== 'navigate') throw error
-      // A customer has no account here and never sees the sign-in page.
-      const customer =
-        getCookie(c, cookie) !== undefined &&
-        (await returning(c).then(
-          () => false,
-          () => true,
-        ))
-      const back = customer ? guestPage : addresses.appPaths.dashboard() + '?github=failed'
-      return c.redirect(back, 303)
+      // The page only offers another try, so the reason stays in the log.
+      if ((invited || person) && !args.has('error')) logError('github.return_failed', error)
+      if (invited) {
+        connect.guest.finish(customer, 'failed', null)
+        return c.redirect(guestPage, 303)
+      }
+      if (person) {
+        const outcome = args.get('error') === 'access_denied' ? 'cancelled' : 'failed'
+        const place = connect.destination(args, person)
+        return c.redirect(await back(person, place, outcome).catch(() => lost), 303)
+      }
+      // A customer has no account here and never sees the sign-in page, not even after
+      // changing the shared projects at GitHub much later.
+      if (getCookie(c, cookie) !== undefined) return c.redirect(guestPage, 303)
+      const stranger = error instanceof Fault && error.code === 'unauthorized'
+      const saved = stranger && kind === 'install' && !args.has('state')
+      return c.redirect(saved ? guestPage + '?github=saved' : lost, 303)
     }
   }
-  function back(principal: Parameters<typeof repositoryScope>[1], place: Place, state: string) {
+  async function shared(kind: 'install' | 'authorize', args: URLSearchParams, customer: Customer) {
+    if (kind === 'install') {
+      const { url } = await connect.guest.installed(args, customer)
+      if (url) return url
+      connect.guest.finish(customer, 'empty', null)
+      return guestPage
+    }
+    const { account, share } = await connect.guest.redeem(args, customer)
+    const state = await accounts.acceptInvite(db, customer.digest, account, share)
+    connect.guest.finish(customer, state, account?.account ?? null)
+    return guestPage
+  }
+  // The dashboard only without a place or for a person who lost it meanwhile.
+  async function back(person: Person, place: Place | null, state: string) {
     const target = '?github=' + state
-    return place.from
-      ? addresses.organizationPath(db, principal, place.workspaceId, '/settings/github' + target)
-      : addresses.workspacePath(db, principal, place.workspaceId, page + target)
+    if (!place) return home + target
+    const path = place.from
+      ? await addresses.organizationPath(db, person, place.workspaceId, '/settings/github' + target)
+      : await addresses.workspacePath(db, person, place.workspaceId, page + target)
+    return path === home ? lost : path
   }
   return (
     new Hono()
@@ -78,21 +117,20 @@ export function githubConnectRoutes({ db, actor }: Services, connect: GithubConn
         async (c) => {
           const principal = await session(c.req.raw)
           if (!(await isOperator(db, principal))) throw new Fault('forbidden')
-          const { account, workspaceId, from } = c.req.valid('json')
+          const { account, workspaceId, from, customer } = c.req.valid('json')
           const place = workspaceId
             ? { ...(await repositoryScope(db, principal, workspaceId)), from }
             : null
-          return respond(c, GithubManifest, await connect.register(principal, account, place), 200)
+          const manifest = await connect.register(principal, account, place, customer)
+          return respond(c, GithubManifest, manifest, 200)
         },
       )
       .get(registered, (c) =>
-        landing(c, async () => {
-          const principal = await returning(c)
-          if (!(await isOperator(db, principal))) throw new Fault('forbidden')
-          const place = await connect.registered(new URL(c.req.url).searchParams, principal)
-          return place
-            ? back(principal, place, 'ready')
-            : addresses.appPaths.dashboard() + '?github=ready'
+        landing(c, async (args, person) => {
+          if (!(await isOperator(db, person))) throw new Fault('forbidden')
+          const { place, customer } = await connect.registered(args, person)
+          if (!place) return back(person, null, 'ready')
+          return customer ? back(person, place, 'invite') : connect.install(person, place)
         }),
       )
       .post(
@@ -107,32 +145,28 @@ export function githubConnectRoutes({ db, actor }: Services, connect: GithubConn
         },
       )
       .get(installed, (c) =>
-        landing(c, async () => {
-          const args = new URL(c.req.url).searchParams
-          const customer = guest(c)
-          if (customer && connect.guest.expects('install', args, customer))
-            return (await connect.guest.installed(args, customer)) ?? guestPage
-          const url = await connect.installed(args, await returning(c))
-          return url ?? addresses.appPaths.dashboard()
-        }),
+        landing(
+          c,
+          async (args, person) => {
+            const { url, state } = await connect.installed(args, person)
+            return url ?? back(person, connect.destination(args, person), state)
+          },
+          'install',
+        ),
       )
       .get(callback, (c) =>
-        landing(c, async () => {
-          const args = new URL(c.req.url).searchParams
-          const customer = guest(c)
-          if (customer && connect.guest.expects('authorize', args, customer)) {
-            const { account, share } = await connect.guest.redeem(args, customer)
-            const state = await accounts.acceptInvite(db, customer.digest, account, share)
-            connect.guest.finish(customer, state, account?.account ?? null)
-            return guestPage
-          }
-          const principal = await returning(c)
-          const step = await connect.redeem(args, principal)
-          const { place, share, next } = step
-          const accepted = await accounts.confirmAccounts(db, principal, place, step.accounts, share)
-          if (next) return next()
-          return back(principal, place, step.taken(accepted) ? 'taken' : 'choose')
-        }),
+        landing(
+          c,
+          async (args, person) => {
+            const step = await connect.redeem(args, person)
+            const { place, share } = step
+            if (step.missing) return back(person, place, 'empty')
+            const accepted = await accounts.confirmAccounts(db, person, place, step.accounts, share)
+            const url = await step.next()
+            return url ?? back(person, place, step.taken(accepted) ? 'taken' : 'choose')
+          },
+          'authorize',
+        ),
       )
       .post(
         '/api/v1/organizations/:organizationId/github/:installationId/remove',

@@ -79,7 +79,16 @@ export const period = 30 * 86400000
 // One short confirmation. It outlives the page, because closing a website changes the
 // access of the session and the pages around it load again.
 export type Announcement =
-  | { text: string; org?: string; place?: 'archive' | 'trash'; undo?: Target }
+  | {
+      text: string
+      org?: string
+      place?: 'archive' | 'trash'
+      undo?: Target
+      site?: string
+      // The one step that follows, for example the way back. The note stays until a promise is
+      // kept, and whoever offers it announces what came of it.
+      act?: { text: string; run: () => unknown }
+    }
   // Something inside a website or organization went into its trash (trash-undo.tsx).
   | { bin: Binning }
 let current: Announcement | undefined

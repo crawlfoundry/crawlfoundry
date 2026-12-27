@@ -65,7 +65,8 @@ export function visibilityMaximumUsd(
   // Basic web search only. Dynamic filtering can run extra code. Include
   // a complete input context for each continuation and automatic 5m writes.
   // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
-  if (!['claude-sonnet-5-5', 'claude-opus-5-5'].includes(model)) return null
+  const known = ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-sonnet-5-5', 'claude-opus-5-5']
+  if (!known.includes(model)) return null
   const uses = options.maxSearchUses ?? searchLimit
   if (
     webSearch &&

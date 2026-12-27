@@ -16,6 +16,7 @@ import { ResultPanel } from './feature-state.tsx'
 import { orgApi } from './organization-api.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { OrganizationSettings, OrganizationSettingsFrame } from './organization-settings.tsx'
+import { organizationLabel } from './organization-places.ts'
 import { organizationPage } from './organization-views.ts'
 import { localZone } from './funds-data.ts'
 import type { OrganizationFunds as Funds } from './funds.tsx'
@@ -182,13 +183,13 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
   const client = path === '/org/kunden' && canWork(o)
   const selected = settings || client ? path : tabs.find((item) => item.id === requested)?.id
   const team = selected === '/org/team'
-  // The head every tab shows, so it stands while the tab loads. The balance
-  // names itself by its wallet once that arrived.
+  // The head of a page on its own. Beside each other they share one title and their
+  // tabs (PageTabs), which stand while a tab loads.
   const headTitles: Record<OrgRoute, string> = {
     '/org': o.name,
     '/org/kunden': t('ssCustomer'),
     '/org/aktivitaet': t('orgActivity'),
-    '/org/team': t('tmTitle'),
+    '/org/team': t('orgTeam'),
     '/org/guthaben': t('orgFunds'),
     '/org/rechnungen': t('ciTitle'),
     '/org/berichte': t('rpSharedTitle'),
@@ -202,6 +203,16 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
     queryKey: ['directory', generation, org, o.accessRevision, team ? 'team' : 'view'],
     queryFn: ({ signal }) => (team ? orgApi(session, o).team(signal) : orgApi(session, o).view(signal)),
     enabled: !!selected,
+    // A changed module or team renews the access of everybody. The page stays as it is until it
+    // has read the same again, unless the own role changed.
+    placeholderData: (before, previous) =>
+      previous?.queryKey[2] === org &&
+      previous.queryKey[4] === (team ? 'team' : 'view') &&
+      before?.organization.role === o.role &&
+      before.organization.level === o.level &&
+      before.organization.scope === o.scope
+        ? before
+        : undefined,
     gcTime: 0,
     refetchInterval: 15000,
     networkMode: 'always',
@@ -293,6 +304,7 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
   return (
     <div className="stack org-area">
       <PageTabs
+        title={organizationLabel(o, t)}
         tabs={
           tabs.length > 1
             ? {

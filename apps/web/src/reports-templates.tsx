@@ -52,20 +52,25 @@ export function TemplateChoice({
   const save = (input: Pick<SaveTemplate, 'id' | 'version' | 'name'>) =>
     run(() => api.save({ ...input, settings, ...words }), refresh)
   const valid = TemplateName.safeParse(name)
+  const add = () => {
+    if (valid.success && !pending)
+      save({ id: TemplateId.parse(crypto.randomUUID()), version: null, name: valid.data })
+  }
   if (name !== undefined)
     return (
       <div className="stack">
-        <div className="rs-template">
+        <div
+          className="rs-template"
+          // Enter saves the name instead of leaving the step of the window.
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) return
+            event.preventDefault()
+            add()
+          }}
+        >
           <Field label={t('rtName')} type="text" value={name} maxLength={120} change={setName} />
           <Button onClick={() => setName(undefined)}>{t('cancel')}</Button>
-          <Button
-            variant="primary"
-            disabled={!valid.success || pending}
-            onClick={() =>
-              valid.success &&
-              save({ id: TemplateId.parse(crypto.randomUUID()), version: null, name: valid.data })
-            }
-          >
+          <Button variant="primary" disabled={!valid.success || pending} onClick={add}>
             {t('rtSave')}
           </Button>
         </div>

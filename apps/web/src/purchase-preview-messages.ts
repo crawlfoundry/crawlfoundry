@@ -11,6 +11,14 @@ export const purchasePreviewMessages = {
     '{label} · bis {count, number}\u00a0×\u00a0{price}',
     '{label} · up to {count, number}\u00a0×\u00a0{price}',
   ],
+  ppLineThousand: [
+    '{label} · {count, number} zu\u00a0{price} je\u00a01.000',
+    '{label} · {count, number} at\u00a0{price} per\u00a01,000',
+  ],
+  ppLineThousandUpTo: [
+    '{label} · bis {count, number} zu\u00a0{price} je\u00a01.000',
+    '{label} · up to {count, number} at\u00a0{price} per\u00a01,000',
+  ],
   ppLineCount: ['{label} · {count, number}', '{label} · {count, number}'],
   ppLineCountUpTo: ['{label} · bis {count, number}', '{label} · up to {count, number}'],
   ppUpTo: ['bis\u00a0{price}', 'up to\u00a0{price}'],

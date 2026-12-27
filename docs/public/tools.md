@@ -21,7 +21,7 @@ A result that is still current opens for free: links and live answers for 7 days
 
 ## Evaluate your own AI answers for free
 
-Below the **Brand check** you find **From your AI answers**. Choose a website and a brand. You see how often each AI model mentions the brand in the saved answers and can open the evidence. This costs nothing and asks no new question. The section appears once you may see the AI visibility of a website.
+Below the **Brand check** you find **From your AI answers**. Choose a website and a brand. You see how often each AI model mentions the brand in the saved answers and can open the evidence. This costs nothing and asks no new question. Below the **AI checker** the same answers show how often they link to the domain of the website or to another one. Both sections appear once you may see the AI visibility of a website.
 
 ## Find and take over results
 

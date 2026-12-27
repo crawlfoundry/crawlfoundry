@@ -28,15 +28,16 @@ export function periodPicker(page: Page) {
     async selected() {
       await group.waitFor()
       if (await select.isVisible()) return Number(await select.inputValue())
-      const title = await group.locator('[aria-pressed="true"]').getAttribute('title')
-      return Number(Object.entries(titles).find(([, name]) => name === title)?.[0])
+      const chosen = await group.locator('[aria-pressed="true"] .sr').textContent()
+      return Number(Object.entries(titles).find(([, name]) => name === chosen)?.[0])
     },
     async options(): Promise<string[]> {
       await group.waitFor()
-      const titles = (items: Element[]) => items.map((item) => item.getAttribute('title') ?? '')
       return (await select.isVisible())
-        ? select.locator('option').evaluateAll(titles)
-        : group.getByRole('button').evaluateAll(titles)
+        ? select
+            .locator('option')
+            .evaluateAll((items) => items.map((item) => item.getAttribute('title') ?? ''))
+        : group.locator('.segment .sr').allTextContents()
     },
   }
 }

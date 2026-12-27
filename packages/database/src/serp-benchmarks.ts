@@ -82,13 +82,19 @@ export async function list(
   }
 }
 // The newest comparison of an own page with the results of a phrase in one place, of a looked-up
-// page or of the saved keyword.
-export async function newest(tx: Tx, s: Scope, { normalized, place }: Subject, keyword: string | null) {
+// page or of the saved keyword. With any also one that has no own page.
+export async function newest(
+  tx: Tx,
+  s: Scope,
+  { normalized, place }: Subject,
+  keyword: string | null,
+  any = false,
+) {
   const { rows } =
     await tx.execute(sql`SELECT b.id FROM data.serp_benchmark b WHERE b.workspace_id=${s.site}
     AND (b.keyword_id=${keyword}::uuid OR b.lookup_id IN (SELECT l.id FROM data.serp_lookup l
       WHERE l.workspace_id=${s.site} AND l.normalized=${normalized} AND ${samePlace(place, 'l')}))
-    AND b.own_url IS NOT NULL ORDER BY b.created_at DESC,b.id LIMIT 1`)
+    AND (${any} OR b.own_url IS NOT NULL) ORDER BY b.created_at DESC,b.id LIMIT 1`)
   return z.object({ id: z.uuid() }).optional().parse(rows[0])?.id
 }
 const Page = z.object({

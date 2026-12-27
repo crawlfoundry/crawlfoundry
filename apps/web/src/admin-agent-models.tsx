@@ -3,20 +3,24 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
 import type { AgentApi } from '@crawlfoundry/server/agents'
 import {
+  AgentModelsControl,
   AgentModelTests,
   modelTestMonthCents,
+  orderable,
   type AgentModelTest,
   type ModelTestResult,
 } from '@crawlfoundry/contracts/agent-model-catalog'
 import type { ProviderSetting } from '@crawlfoundry/contracts/provider-settings'
-import { Button, Dialog, Notice, Panel } from '@crawlfoundry/ui'
+import { AgentRole } from '@crawlfoundry/contracts/agents'
+import { Button, Dialog, Notice, Panel, Select } from '@crawlfoundry/ui'
 import { Fold, Row } from './admin-parts.tsx'
 import { errorLabel, read } from './api.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import type { Label, Translate } from './messages.ts'
 import { euro } from './order-money.tsx'
 
-const route = hc<AgentApi>('/').api.v1.operator['agent-models'].tests
+const models = hc<AgentApi>('/').api.v1.operator['agent-models']
+const route = models.tests
 const results = {
   passed: 'atPassed',
   open: 'atOpen',
@@ -184,6 +188,85 @@ function lastLine(t: Translate, locale: 'de' | 'en', test: AgentModelTest) {
   ].join(' · ')
 }
 
+const tasks = {
+  strategist: 'agStrategist',
+  watcher: 'agWatcher',
+  maker: 'amMaker',
+  reviewer: 'agReviewer',
+} as const
+
+function TaskModels({ checked }: { checked: number }) {
+  const { t, data } = useSessionPage()
+  const session = data.identity.session
+  const headers = { 'X-Crawl-Session': session }
+  const cache = useQueryClient()
+  const queryKey = ['operator-models', session, checked]
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => read(models.$get({}, { init: { signal }, headers }), AgentModelsControl),
+    retry: false,
+  })
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<unknown>()
+  const control = query.data
+  if (query.isError) return <li>{t('adUnread')}</li>
+  if (!control?.selfhost) return null
+  const { options, rules } = control
+  const choices = options
+    .filter((o) => o.state === 'offered' && o.storage.kind === 'none')
+    .map((o) => ({ value: o.model, label: o.name }))
+  // Before the first test there is nothing to choose from.
+  if (!choices.length && !Object.keys(rules.byRole ?? {}).length) return null
+  function change(role: AgentRole, value: string) {
+    const byRole = { ...rules.byRole }
+    if (value) byRole[role] = value
+    else delete byRole[role]
+    setSaving(true)
+    setError(undefined)
+    read(models.$put({ json: { ...rules, byRole } }, { headers }), AgentModelsControl)
+      .then((next) => cache.setQueryData(queryKey, next))
+      .catch((cause: unknown) => {
+        setError(cause)
+        return query.refetch().catch(setError)
+      })
+      .finally(() => setSaving(false))
+  }
+  return (
+    <>
+      {AgentRole.options.map((role) => {
+        const value = rules.byRole?.[role] ?? ''
+        const kept = value && !choices.some((o) => o.value === value)
+        const saved = options.find((o) => o.model === value)
+        const model = saved?.name ?? value
+        const state = saved?.state ?? 'withdrawn'
+        // The agents of this task wait until somebody chooses again.
+        const stopped =
+          kept && !orderable(state) && t(state === 'withdrawn' ? 'amMissing' : 'amPaused', { model })
+        return (
+          <Row key={role} top={t(tasks[role])} sub={stopped || null}>
+            <Select
+              label={t(tasks[role])}
+              disabled={saving || query.isFetching}
+              value={value}
+              options={[
+                { value: '', label: t('amLatest') },
+                ...(kept ? [{ value, label: model }] : []),
+                ...choices,
+              ]}
+              change={(next) => change(role, next)}
+            />
+          </Row>
+        )
+      })}
+      {error !== undefined && (
+        <li>
+          <Notice tone="amber" alert title={t(errorLabel(error))} />
+        </li>
+      )}
+    </>
+  )
+}
+
 // New models of the public list reach the agents only after this short test.
 export function AgentModelsPanel({
   account,
@@ -244,6 +327,7 @@ export function AgentModelsPanel({
             )
           )}
         </Row>
+        {tests && !running && <TaskModels checked={tests.offered} />}
         {tests?.last && !running && (
           <Fold top={t('atResult')} sub={lastLine(t, locale, tests.last)}>
             <dl className="ad-prices">

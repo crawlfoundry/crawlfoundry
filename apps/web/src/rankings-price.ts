@@ -8,6 +8,8 @@ import type {
   MeasureQuotes,
   RankingRow,
 } from '@crawlfoundry/contracts/rankings'
+import type { Label, Locale } from './messages.ts'
+import { cost, usdCeiling } from './order-money-data.ts'
 
 export type Depth = MeasurePrice['depth']
 export const depths = rankDepths
@@ -99,8 +101,14 @@ export function offerLines(quotes: KeywordQuote[]): OfferLine[] {
   ]
 }
 
+const usdUnits = (usd: string) => {
+  const [whole = '', fraction = ''] = sumUsd([usd]).split('.')
+  return BigInt(whole + fraction.padEnd(18, '0'))
+}
 // A matching preview allows the existing personal threshold to apply. A
 // missing or changed preview still permits review of the binding offer.
+// atMost: a person agreed to the shown amounts as a maximum. Then an offer may contain less,
+// such as keywords already being measured, and never more.
 export function matchesPrice(
   preview: Preview | undefined,
   key: readonly unknown[],
@@ -108,25 +116,66 @@ export function matchesPrice(
   billable: number,
   rateValidUntil: number | undefined,
   now: number,
+  atMost = false,
 ) {
   if (!preview || hashKey(preview.key) !== hashKey(key)) return false
   const { data } = preview
   const { quotes, operatorCost } = offer
+  const agrees = <T extends number | bigint>(shown: T, offered: T) =>
+    atMost ? offered <= shown : offered === shown
   return (
     data.validUntil > now &&
     (rateValidUntil === undefined || rateValidUntil === data.validUntil) &&
     data.workspaceId === offer.workspaceId &&
-    data.keywords === billable &&
-    data.orders === quotes.length &&
-    data.maximumCents === offer.maximumCents &&
-    (data.rechecks ?? 0) === quotes.reduce((sum, q) => sum + (q.recheck?.quantity ?? 0), 0) &&
+    agrees(data.keywords, billable) &&
+    agrees(data.orders, quotes.length) &&
+    agrees(data.maximumCents, offer.maximumCents) &&
+    agrees(
+      data.rechecks ?? 0,
+      quotes.reduce((sum, q) => sum + (q.recheck?.quantity ?? 0), 0),
+    ) &&
     quotes.every(
       (q) => q.depth === data.depth && q.channel === data.channel && q.simulated === data.simulated,
     ) &&
     (operatorCost === null
       ? data.operatorCost === null
       : data.operatorCost !== null &&
-        data.operatorCost.cents === operatorCost.cents &&
-        sumUsd([data.operatorCost.usd]) === sumUsd([operatorCost.usd]))
+        operatorCost.cents !== null &&
+        agrees(data.operatorCost.cents, operatorCost.cents) &&
+        agrees(usdUnits(data.operatorCost.usd), usdUnits(operatorCost.usd)))
   )
+}
+
+// A shown price. about: provider cost of the own access, an estimate in euro.
+export type Price = { cents: number; about: boolean }
+export function priceText(
+  price: Price,
+  locale: Locale,
+  t: (key: Label, values?: Record<string, string | number>) => string,
+) {
+  const text = cost(price.cents, locale)
+  return price.about && price.cents ? t('rkAbout', { price: text }) : text
+}
+
+// The price of an offer: the provider cost in euro (an estimate) with the own
+// access, in dollars when no rate is known, otherwise the balance charge.
+export function offerPrice(
+  offer: Pick<MeasureQuotes, 'operatorCost' | 'maximumCents'>,
+  linked: boolean,
+  locale: Locale,
+  t: (key: Label, values?: Record<string, string | number>) => string,
+) {
+  if (!offer.operatorCost) return cost(offer.maximumCents, locale)
+  if (offer.operatorCost.cents === null && linked) return '–'
+  if (offer.operatorCost.cents === null)
+    return t('rkAbout', { price: usdCeiling(offer.operatorCost.usd, locale) })
+  // Bought at Crawl Foundry the reservation is the binding maximum, not an estimate.
+  return priceText({ cents: offer.operatorCost.cents, about: !linked }, locale, t)
+}
+
+// The reservation of the whole offer at the operator's exchange rate.
+export function offerBudget({ quotes, operatorCost }: Pick<MeasureQuotes, 'operatorCost' | 'quotes'>) {
+  const eurPerUsd = quotes[0]?.availability?.budget?.eurPerUsd
+  if (!eurPerUsd || !operatorCost || operatorCost.cents === null) return undefined
+  return { eurPerUsd, maximumCents: operatorCost.cents }
 }

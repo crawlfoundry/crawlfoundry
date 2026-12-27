@@ -88,7 +88,8 @@ async function measure(page: Page): Promise<Frame> {
         const r = e.getBoundingClientRect()
         return (r.top + r.bottom) / 2 - box.top
       }
-      const action = state.querySelector('.es-action .btn, .es-ask .btn')
+      // A card to type into is no button, its own ones stand where it ends.
+      const action = state.querySelector('.es-action:not(:has(form)) .btn, .es-ask .btn')
       return {
         gap: box.top - (main.querySelector('.page-head')?.getBoundingClientRect().bottom ?? 0),
         narrower: (main.querySelector('.page-head')?.getBoundingClientRect().width ?? 0) - box.width,

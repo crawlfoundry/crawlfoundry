@@ -1,7 +1,7 @@
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { Window } from '@crawlfoundry/contracts/analytics'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
-import type { SearchGapRow } from '@crawlfoundry/contracts/link-gaps'
+import type { LinkGapAnswer } from '@crawlfoundry/contracts/competitor-insights'
 import {
   dashboardStart,
   type DashboardSpan,
@@ -9,6 +9,7 @@ import {
   type SearchResult,
 } from '@crawlfoundry/contracts/monitoring'
 import type { PeriodRequest, PeriodResult, SourceState } from '@crawlfoundry/contracts/sources'
+import type { z } from 'zod'
 import type { Translate } from './messages.ts'
 import { measuredWindow } from './monitor-report-data.ts'
 import { searchSnapshot } from './source-measurement.ts'
@@ -96,25 +97,28 @@ export function resolveSearchPeriod({
   return { status: 'ready', ...resolved }
 }
 
-export function gapCsvRows(
-  rows: readonly SearchGapRow[],
-  period: Window | undefined,
-  t: Translate,
-): (string | number | null)[][] {
-  return [
-    [
-      t('msPageOne'),
-      t('msClicks'),
-      t('msImpressions'),
-      t('blDomains'),
-      ...(period ? [t('gpFrom'), t('gpTo')] : []),
-    ],
-    ...rows.map((row) => [
-      row.page,
-      row.clicks,
-      row.impressions,
-      row.referringDomains,
-      ...(period ? [period.from, period.to] : []),
-    ]),
-  ]
+// An own page that wastes links or has clicks without any.
+export type SitePage = {
+  url: string
+  broken: boolean
+  links: number
+  domains: number | null
+  status: number | null
+  clicks: number | null
+  position: number | null
 }
+type GapRow = z.output<typeof LinkGapAnswer>['rows'][number]
+export const gapRows = (rows: readonly GapRow[], t: Translate): (string | number | null)[][] => [
+  [t('b2Domain'), t('b2Authority'), t('lnLinked'), t('b2Links'), t('lnSpam'), t('b2FirstSeen')],
+  ...rows.map((row) => [
+    ...[row.domain, row.authority, row.rivals.join(', '), row.links, row.spam, row.first],
+  ]),
+]
+export const sitePageRows = (rows: readonly SitePage[], t: Translate): (string | number | null)[][] => [
+  [t('lnPage'), t('lnReason'), t('b2Links'), t('blDomains'), t('lnClicks'), t('lnPosition')],
+  ...rows.map((row) => [
+    row.url,
+    t(row.broken ? 'lnReasonBroken' : 'lnReasonUnlinked'),
+    ...[row.links, row.domains, row.clicks, row.position],
+  ]),
+]

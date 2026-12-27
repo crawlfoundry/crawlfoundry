@@ -69,6 +69,7 @@ async function open(tx: Tx, s: Scope, query: ResultQuery) {
   )
   const selection = {
     prompts: questions.map(({ id }) => id),
+    zone: reader.zone,
     since: reader.since,
     until: reader.until,
     origin: query.origin,
@@ -174,7 +175,7 @@ export function readAnswerDetail(
     if (!question) return undefined
     const own = ownNames(question.body.brand, await visibilityBrand.spelling(tx, s))
     const { mentioned, cited } = evidence(body, own, s.domain)
-    const { origin, provider, localRun, counted, brands } = source
+    const { origin, provider, localRun, counted, brands, rank } = source
     return {
       workspaceId: s.site,
       record: { ...record, kind: 'answer' as const, body },
@@ -183,6 +184,7 @@ export function readAnswerDetail(
       ...(localRun && { localRun }),
       mentioned,
       cited,
+      rank: (mentioned && (body.mentionRank ?? rank)) || null,
       brands: counted ? brands : null,
     }
   })
@@ -197,9 +199,12 @@ export function readAnswerHistory(
 ) {
   const { prompts, model, day, page, ...filter } = AnswerHistoryQuery.parse(input)
   return moduleQuery('visibility', db, actor, workspace, AnswerHistory, async (tx, s) => {
-    const { days, waiting } = await results.days(tx, s, { prompts, model })
-    const [last] = (await results.days(tx, s, { prompts })).days
-    const lines = last ? await results.trends(tx, s, { prompts }, last) : []
+    const { zone } = await visibilitySummary.reader(tx, s, { days: 1 })
+    const stored = { prompts, zone }
+    const asked = { ...stored, model }
+    const { days, waiting } = await results.days(tx, s, asked)
+    const [last] = (await results.days(tx, s, stored)).days
+    const lines = last ? await results.trends(tx, s, stored, last) : []
     const from = days[0] ? Date.parse(days[0]) - (historyDayLimit - 1) * 86_400_000 : 0
     const points = lines
       .filter((line) => !model || nameOf(line.model) === nameOf(model))
@@ -207,8 +212,8 @@ export function readAnswerHistory(
       .filter((point) => Date.parse(point.day) >= from)
     const sum = (rows: typeof points, key: 'answers' | 'mentioned' | 'cited') =>
       rows.reduce((all, row) => all + row[key], 0)
-    const newest = (await results.cells(tx, s, { prompts, model }, day, null)).rows
-    const { total, rows } = await results.cells(tx, s, { prompts, model }, day, historyPageSize, {
+    const newest = (await results.cells(tx, s, asked, day, null)).rows
+    const { total, rows } = await results.cells(tx, s, asked, day, historyPageSize, {
       ...filter,
       every: !day && !filter.domain,
       offset: (page - 1) * historyPageSize,
@@ -364,7 +369,11 @@ export function readVoiceCourse(
 
 type Asked = Awaited<ReturnType<typeof voicesOf>>['reader']['questions'][number]
 // The searches for each topic from the keyword database, where it may be read. Buys nothing.
-async function demandOf(tx: Tx, s: Scope, questions: readonly (Asked & { topic: string | null })[]) {
+export async function demandOf(
+  tx: Tx,
+  s: Scope,
+  questions: readonly (Asked & { topic: string | null })[],
+) {
   const read = await optional(tx, s, 'keywords', async (part) => ({
     rows: await results.demand(part, s, questions),
     withheld: (await agentContext.withheldKeywordData(part, s)).includes('metrics'),
@@ -451,7 +460,8 @@ export function readBrandReport(
   const { brand } = BrandReportQuery.parse(input)
   return moduleQuery('visibility', db, actor, workspace, BrandReport, async (tx, s) => {
     const questions = await results.brandQuestions(tx, s, brand)
-    const selection = { prompts: questions.map(({ id }) => id) }
+    const { zone } = await visibilitySummary.reader(tx, s, { days: 1 })
+    const selection = { prompts: questions.map(({ id }) => id), zone }
     const { waiting } = await results.days(tx, s, selection)
     // Each question once for every assistant, never more than there are answers.
     const { rows } = await results.cells(tx, s, selection, undefined, null)

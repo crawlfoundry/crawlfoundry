@@ -416,7 +416,7 @@ export const visibilityRuns = data
           and length(${t.model}) between 1 and 100 and ${t.authority} ~ '^[0-9a-f]{64}$' and ${t.profile} ~ '^[0-9a-f]{64}$'
           and ${t.maximumCents} between 0 and 1000000 and (${t.chargedCents} is null or ${t.chargedCents} between 0 and ${t.maximumCents})
           and (${t.priceVersion} is null or ${t.priceVersion}>0)
-          and (${t.failure} is null or (${t.finishedAt} is not null and ${t.failure} in ('unavailable','invalid','interrupted','revoked','unresolved','empty')))`,
+          and (${t.failure} is null or (${t.finishedAt} is not null and ${t.failure} in ('unavailable','invalid','interrupted','revoked','unresolved','empty','balance','access','provider_limit','busy')))`,
       ),
     ],
   )

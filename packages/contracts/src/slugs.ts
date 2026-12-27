@@ -1,5 +1,11 @@
 import { z } from 'zod'
 
+export const SlugWindow = z.strictObject({
+  nextChangeAt: z.int().positive(),
+  correctionUntil: z.int().positive().nullable(),
+})
+export type SlugWindow = z.infer<typeof SlugWindow>
+
 // Readable address parts (ADR 0010). A slug only selects. It never grants access.
 // The migration address_slugs.sql keeps the same list in app.reserved_slug.
 export const reservedSlugs = [

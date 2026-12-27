@@ -98,6 +98,8 @@ export function createRelay({
     switch (call.action) {
       case 'status':
         return status(caller, call.confirmedEpoch === true)
+      case 'ranking':
+        return (await store.seen(caller, false)) === 'active' ? shop.ranking() : null
       case 'uses':
         return uses(caller)
       case 'rotate':

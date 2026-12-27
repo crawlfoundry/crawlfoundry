@@ -559,6 +559,7 @@ export function FullList<T>({
       title={title + ' · ' + page.total.toLocaleString(locale)}
       closeLabel={t('close')}
       dismissible
+      settled
       close={() =>
         go(path, {
           ...search,

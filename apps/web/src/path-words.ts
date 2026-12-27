@@ -1,6 +1,12 @@
 // The words of the address module: which area and which query name stands for which internal
-// value. Only paths.ts reads and builds addresses with them.
+// value. Only paths.ts and path-settings.ts use them.
 import type { Route } from './context.ts'
+
+// What a readable identifier in an address looks like.
+export const digits = /^[1-9]\d{0,9}$/
+export const word = /^[a-z][a-z0-9-]{0,39}$/
+export type Bag = Record<string, unknown>
+export type NumberKind = 'run' | 'document' | 'package'
 
 export type Personal =
   | '/'
@@ -103,6 +109,34 @@ export const actionViews = words({
   agenten: 'agents',
   einrichtung: 'setup',
 })
+export const knowledgeViews = words({ note: 'notes', sources: 'sources', usage: 'usage' })
+// The tabs of the backlinks and the lists of their opportunities.
+export const backlinkTabs = {
+  to(rest: Record<string, unknown>) {
+    const { blView, blWin, ansicht, blTable } = rest
+    delete rest.blView
+    delete rest.blWin
+    // Pages without links had an address of their own.
+    if (ansicht === 'seiten') {
+      delete rest.ansicht
+      return ['opportunities', 'pages']
+    }
+    if (blView === 'chances')
+      return ['opportunities', ...(blWin === 'lost' || blWin === 'pages' ? [blWin] : [])]
+    // A list belongs to the tab of the links.
+    return blView === 'links' || blTable ? ['links'] : []
+  },
+  from(tab: string | undefined, list: string | undefined, search: Record<string, unknown>) {
+    if (tab === undefined) return true
+    if (tab === 'links') search.blView = tab
+    else if (tab === 'opportunities') search.blView = 'chances'
+    else return false
+    if (list === undefined) return true
+    if (tab === 'links' || (list !== 'lost' && list !== 'pages')) return false
+    search.blWin = list
+    return true
+  },
+}
 // Query names in English. Values keep their internal form.
 export const queryNames = words({
   zeit: 'period',
@@ -162,6 +196,7 @@ export const queryNames = words({
   dcSpam: 'spam',
   dcSort: 'ordering',
   dcLayout: 'display',
+  arPlace: 'spot',
   lpBusiness: 'business',
   lpAgainst: 'beside',
   lpShow: 'reviews',
@@ -220,6 +255,11 @@ export const queryNames = words({
   blText: 'find',
   blSize: 'limit',
   blAt: 'asof',
+  blBand: 'strength',
+  blKind: 'linktype',
+  blPlace: 'placement',
+  blOrigin: 'known',
+  blOpen: 'open',
   ztOrigin: 'channel',
   ztSource: 'assistant',
   ztKind: 'links',
@@ -227,6 +267,11 @@ export const queryNames = words({
   ztText: 'address',
   ztSort: 'sorted',
   ztSize: 'lines',
+  ztItem: 'linked',
+  kfShow: 'result',
+  kfText: 'question',
+  kfSort: 'questionsort',
+  kfSize: 'questions',
   glChannel: 'via',
   glFrom: 'start',
   glTo: 'end',
@@ -256,5 +301,36 @@ export const queryNames = words({
   cpMetric: 'metric',
   cpScale: 'scale',
   cpGroup: 'grouping',
+  coLook: 'look',
+  coWhy: 'why',
+  coAll: 'every',
+  coSort: 'sortkey',
+  coSize: 'rowcount',
+  coPart: 'part',
   binWho: 'who',
 })
+
+// Pages of the website settings that went away, with the page that took their place.
+const formerSections = new Map([
+  ['agents', 'access'],
+  ['notifications', 'crawler'],
+])
+export const websiteSection = (section: string) => formerSections.get(section) ?? section
+
+// Internal search keys that carry an object of a workspace. In the query the object
+// appears by its number. A number that cannot be found keeps the identifier, so the
+// view still answers "not available".
+export function objectKind(route: Route, key: string): NumberKind | undefined {
+  if (key === 'task') return 'package'
+  if (key === 'marketDoc' || key === 'areaDoc' || key === 'linkDoc' || key === 'reportDoc')
+    return 'document'
+  if (key === 'report' || key === 'entry') {
+    if (route === '/audit') return 'run'
+    if (
+      key === 'entry' &&
+      ['/backlinks', '/domain', '/domains', '/wissen', '/berichte', '/ki/prompts'].includes(route)
+    )
+      return 'document'
+  }
+  return undefined
+}

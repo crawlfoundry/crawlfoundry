@@ -6,6 +6,8 @@ import { Client } from 'pg'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { ProviderResult } from '@crawlfoundry/contracts/provider-settings'
 import { VisibilityState } from '@crawlfoundry/contracts/visibility'
+import { QuestionBatchResult } from '@crawlfoundry/contracts/visibility-export'
+import { countAnswers } from '@crawlfoundry/core'
 import { featureClient, ok } from '../features.ts'
 import { visibilityModel } from '../visibility-model.ts'
 import { product } from './product.ts'
@@ -64,26 +66,37 @@ await test('operator-paid requests show the direct maximum once and in the share
   assert.ok(ProviderResult.parse(await response.json()).ok)
   await page.goto(site.origin + '/#/ki/explorer?site=' + site.fixture.a)
   await click('Prompt hinzufügen')
-  await dialog.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Wer verkauft Rosen?')
+  await dialog.getByRole('textbox', { name: 'Deine Fragen' }).fill('Wer verkauft Rosen?')
   await dialog.getByLabel('Markenname').fill('Florist')
-  await dialog.getByLabel('Für die Auswertung vormerken').check()
-  await accept('Prompt speichern')
+  await accept('Weiter')
   // The same account also offers Claude and Perplexity.
-  await page.getByRole('combobox', { name: 'Anbieter', exact: true }).selectOption('openrouter')
-  await click('Modell abfragen')
-  await dialog.getByText('Betreiber zahlt direkt').waitFor()
-  await dialog.getByRole('button', { name: 'Verbindlich abfragen · max. 0,74 €' }).waitFor()
-  assert.equal(await dialog.getByText('Verfügbares Guthaben').count(), 0)
-  await dialog.getByText('Gültig bis').waitFor()
-  await saleClosed(p, 'run', /^Verbindlich abfragen/u)
+  await dialog.getByRole('checkbox', { name: /^OpenRouter/u }).check()
+  for (const name of [/^Claude/u, /^Perplexity/u]) await dialog.getByRole('checkbox', { name }).uncheck()
+  // The price stands on the button, who pays and what it is made of above it.
+  const measure = dialog.getByRole('button', { name: /^Messen.*0,74\s€$/u, disabled: false })
+  await measure.waitFor()
+  await dialog.getByText(/Eigener Zugang beim Anbieter\./u).waitFor()
+  await dialog.getByText('Eine Antwort, etwa', { exact: false }).waitFor()
+  assert.equal(await dialog.getByText(/Guthaben/u).count(), 0)
+  await saleClosed(p, dialog.getByRole('button', { name: /^Messen/u }), true)
   assert.equal(sent.length, 0)
-  await click('Modell abfragen')
-  await accept('Verbindlich abfragen · max. 0,74 €')
-  await page.getByText(/^Letzte Abfragen/u).click()
-  await page.getByText(/Einmalige Modellabfrage · 0,04 USD/u).waitFor()
+  await measure.click()
+  // The one click stored the question and bought its answer.
+  const detail = page.locator('.kv-detail')
+  await detail.locator('.kv-text').getByText('Florist verkauft Rosen.').waitFor()
   assert.deepEqual(sent, ['openrouter'])
-  await click('Abfragen planen')
+  await click('Messungen und Zeitplan')
+  await dialog.getByRole('row').filter({ hasText: 'Von Hand' }).getByText('1 von 1').waitFor()
+  await dialog.locator('.kv-run').getByRole('button').click()
+  await dialog.getByRole('row').filter({ hasText: 'OpenRouter' }).getByText('1 von 1').waitFor()
+  await accept('Zurück')
+  await accept('Zeitplan')
+  await accept('Zeitplan einrichten')
+  await dialog.getByRole('button', { name: 'Auswählen', exact: true }).click()
   await dialog.getByRole('checkbox', { name: 'Wer verkauft Rosen?', checked: true }).waitFor()
+  await accept('Weiter')
+  await dialog.getByRole('checkbox', { name: /^OpenRouter/u, checked: true }).waitFor()
+  await accept('Weiter')
   await dialog.getByText('Eigener Zugang beim Anbieter').waitFor()
   await dialog.getByLabel(/^Insgesamt höchstens bis /u).waitFor()
   // The suggested limit of 1 € covers the dearest single answer of 0,74 €. A month has up to five weeks.
@@ -95,24 +108,28 @@ await test('operator-paid requests show the direct maximum once and in the share
 await test('from the explorer through explicit local consent to a dated answer, source and the shared schedule', async () => {
   await using model = await visibilityModel()
   await using p = await product(model.providers)
-  const { site, page, dialog, click, visible, accept, screens } = p
+  const { site, page, dialog, click, accept, screens } = p
   await page.goto(site.origin + '/#/ki/explorer?site=' + site.fixture.a)
   await click('Prompt hinzufügen')
-  await dialog
-    .getByRole('textbox', { name: 'Prompt', exact: true })
-    .fill('Welches Werkzeug vergleicht Seiten?')
+  await dialog.getByRole('textbox', { name: 'Deine Fragen' }).fill('Welches Werkzeug vergleicht Seiten?')
   await dialog.getByLabel('Markenname').fill('Foundry')
-  await dialog.getByLabel('Für die Auswertung vormerken').check()
-  const saved = page.waitForResponse((response) => response.url().endsWith('/documents/save'))
-  await accept('Prompt speichern')
-  await visible('Modell abfragen')
+  await accept('Weiter')
+  await dialog.getByRole('button', { name: 'Nur speichern', exact: true }).click()
+  const saved = page.waitForResponse((response) => response.url().endsWith('/visibility-questions'))
+  await accept('Speichern')
+  const [prompt] = QuestionBatchResult.parse(await (await saved).json()).done
+  assert.ok(prompt)
+  const detail = page.locator('.kv-detail')
+  await detail.getByText('Noch nicht gemessen').waitFor()
   assert.equal(model.calls.length, 0)
-  const { id: prompt, kind, version, workspaceId } = Stored.parse(await (await saved).json())
+  const owner = await featureClient(site, 'owner')
+  const { kind, version, workspaceId } = Stored.parse(
+    await ok(await owner.call('documents/prompt/' + prompt)),
+  )
   assert.equal(kind, 'prompt')
   assert.equal(workspaceId, site.fixture.a)
   assert.match(new URL(page.url()).pathname, /\/ai\/prompts\/\d+$/)
   assert.ok(!page.url().includes(prompt))
-  const owner = await featureClient(site, 'owner')
   const yesterday = Date.now() - 86400000
   await ok(
     await owner.call('documents/save', {
@@ -132,28 +149,33 @@ await test('from the explorer through explicit local consent to a dated answer, 
       },
     }),
   )
+  await countAnswers(site.db, new AbortController().signal)
   await page.goto(page.url())
-  await click('Modell abfragen')
-  await dialog.getByText(/512 Ausgabetokens/u).waitFor()
+  await detail.getByText('Eine andere Empfehlung.').waitFor()
+  await detail.getByText(/Manuell erfasst/u).waitFor()
   assert.equal(model.calls.length, 0)
-  await accept('Einmal abfragen · 0,00 €')
-  await page.getByText(/1 von 200 Prompts im Tracking/u).waitFor()
-  await visible('Erwähnungen je Tag')
+  // A free model says so on its button. One click, and the answer appears beside the list.
+  const measure = detail.getByRole('button', { name: /^Messen\s*kostenlos$/u })
+  await measure.click()
+  await detail.locator('.kv-text').getByText(model.state.answer).waitFor()
+  assert.equal(model.calls.length, 1)
   await screens('ai-local-results')
-  const days = page.getByRole('combobox', { name: 'Antworten nach Messtag (UTC)' })
-  await days.selectOption(new Date(yesterday).toISOString().slice(0, 10))
-  await click(model.state.model)
-  await dialog.getByText('Eine andere Empfehlung.').waitFor()
-  await dialog.getByText('Manuell erfasst').waitFor()
-  await page.keyboard.press('Escape')
-  await days.selectOption('')
-  await click(model.state.model)
-  await dialog.getByText(model.state.answer).waitFor()
-  await dialog.getByText(model.state.citation, { exact: true }).waitFor()
-  await dialog.getByText(model.state.research, { exact: true }).waitFor()
-  await dialog.getByText('Einmalige Modellabfrage').waitFor()
-  assert.equal(await dialog.getByText('https://unverified.example/', { exact: true }).count(), 0)
-  await page.keyboard.press('Escape')
+  await detail.getByRole('region', { name: 'Verlauf dieser Frage' }).getByRole('row').nth(2).waitFor()
+  await detail.getByRole('button', { name: /^Quellen/u }).click()
+  const links = (title: string) => detail.locator('.kv-links > div').filter({ hasText: title })
+  await links('Verlinkt')
+    .getByRole('link', { name: /guide\.example/u })
+    .waitFor()
+  await links('Nur gelesen')
+    .getByRole('link', { name: /reference\.example/u })
+    .waitFor()
+  assert.equal(
+    await detail
+      .locator('.kv-links')
+      .getByText(/unverified\.example/u)
+      .count(),
+    0,
+  )
 
   // A single plan from before stays visible. It can be ended or replaced by the shared schedule.
   const status = async () =>
@@ -178,14 +200,20 @@ await test('from the explorer through explicit local consent to a dated answer, 
     }),
   )
   await page.goto(page.url())
-  await visible('Einzelnen Zeitplan beenden')
-  await click('Abfragen planen')
+  // The icon of the schedule says on every tab that something waits for a decision.
+  await click('Der Zeitplan braucht dich')
+  await dialog.getByText('Einzelnen Zeitplan übernehmen').waitFor()
+  await accept('Zeitplan einrichten')
+  await accept('Weiter')
+  await accept('Weiter')
   const merging = dialog.getByText(
     'Mit deiner Zustimmung enden alle einzelnen Zeitpläne dieser Website.',
   )
   await merging.waitFor()
   // A change elsewhere, like an answer that was just counted, loads the page again behind the window.
-  const reloaded = page.waitForResponse((response) => response.url().endsWith('/documents/visibility'))
+  const reloaded = page.waitForResponse((response) =>
+    response.url().endsWith('/documents/visibility-schedule'),
+  )
   await ok(
     await owner.call('documents/save', {
       id: randomUUID(),
@@ -198,44 +226,68 @@ await test('from the explorer through explicit local consent to a dated answer, 
   await (await reloaded).finished()
   await merging.waitFor()
   await page.keyboard.press('Escape')
-  await click('Einzelnen Zeitplan beenden')
-  await page.getByText('Einzelnen Zeitplan beenden').waitFor({ state: 'detached' })
+  await dialog
+    .getByRole('button', {
+      name: 'Zeitplan beenden: Welches Werkzeug vergleicht Seiten? bei Ollama',
+      exact: true,
+    })
+    .click()
+  await dialog.getByText('Alle Fragen regelmäßig messen').waitFor()
   assert.equal((await status()).plans[0]?.remaining, 0)
 
-  // Without a schedule the window starts with this question. A free model needs no end and no balance.
-  await click('Abfragen planen')
+  // A free model needs no limits, no end and no balance.
+  await accept('Zeitplan einrichten')
+  await dialog.getByRole('button', { name: 'Auswählen', exact: true }).click()
   const chosen = dialog.getByRole('checkbox', {
     name: 'Welches Werkzeug vergleicht Seiten?',
     checked: true,
   })
   await chosen.waitFor()
-  await dialog.getByRole('button', { name: 'Täglich', exact: true }).click()
+  await accept('Weiter')
+  await accept('Weiter')
+  const rhythm = dialog.getByLabel('Rhythmus')
+  await rhythm.selectOption('daily')
+  assert.equal(await dialog.getByLabel('Wochentag').isDisabled(), true)
   await screens('ai-local-consent')
   await accept('Zeitplan einrichten')
-  await dialog.waitFor({ state: 'hidden' })
+  await dialog.getByText(/^Läuft, nächste Messung am /u).waitFor()
   await page.reload()
 
-  // With a schedule the same button opens it for changes.
-  await click('Abfragen planen')
-  await dialog.getByText('Zeitplan ändern', { exact: true }).waitFor()
+  // With a schedule the same window shows it and opens it for changes.
+  await click('Messungen und Zeitplan')
+  await accept('Zeitplan')
+  await accept('Ändern')
   await chosen.waitFor()
-  await dialog.getByRole('button', { name: 'Täglich', exact: true, pressed: true }).waitFor()
-  await dialog.getByRole('button', { name: 'Wöchentlich', exact: true }).click()
+  await accept('Weiter')
+  await accept('Weiter')
+  assert.equal(await rhythm.inputValue(), 'daily')
+  await rhythm.selectOption('weekly')
   await accept('Änderungen speichern')
+  await dialog.getByText(/^Läuft, nächste Messung am /u).waitFor()
+  await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
   assert.equal(model.calls.length, 1)
+  // An answer that was cut off is none. The figures before it stay.
   model.state.finish = 'length'
-  await click('Modell abfragen')
-  await accept('Einmal abfragen · 0,00 €')
-  await page.getByText(/Letzte Abfragen.*Keine verwertbare Antwort/u).waitFor()
-  await visible('100 %')
+  await measure.click()
+  await click('Messungen und Zeitplan')
+  await dialog.getByText('0 von 1', { exact: true }).waitFor()
+  await dialog.locator('.kv-run').getByRole('button').first().click()
+  await dialog.getByText('Der Anbieter hat keine verwertbare Antwort geliefert.').waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await detail.locator('.kv-text').getByText(model.state.answer).waitFor()
+  // Nothing was charged for it, so the question was asked three times.
+  assert.equal(model.calls.length, 4)
   await click('Sprache wechseln · EN')
-  await visible('Ask the model')
-  await click('Schedule requests')
-  await dialog.getByText('Change schedule', { exact: true }).waitFor()
-  await dialog.getByRole('button', { name: 'Weekly', exact: true, pressed: true }).waitFor()
+  await detail.getByRole('button', { name: /^Measure/u }).waitFor()
+  await click('Measurements and schedule')
+  await accept('Schedule')
+  await accept('Change')
+  await accept('Next')
+  await accept('Next')
+  assert.equal(await dialog.getByLabel('Frequency').inputValue(), 'weekly')
   await screens('ai-local-schedule-en')
   await page.keyboard.press('Escape')
-  assert.equal(model.calls.length, 2)
   p.clean()
 })

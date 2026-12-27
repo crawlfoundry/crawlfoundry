@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { MarketExport } from '@crawlfoundry/contracts/domain-profile'
 import { Filter, KeywordRow, Library, MutationResult } from '@crawlfoundry/contracts/keywords'
 import { featureClient, ok } from '../features.ts'
+import { pictures } from './browser.ts'
 import { inspect, shoot, shots } from './export-pages.ts'
 import { product } from './product.ts'
 
@@ -77,6 +78,23 @@ function rows(count: number) {
   })
 }
 
+// Bought figures alone: no website stands in these results.
+const bought = (count: number) =>
+  rows(count).map((row, i) => ({
+    ...row,
+    position: null,
+    metrics: row.metrics && {
+      ...row.metrics,
+      value: {
+        ...row.metrics.value,
+        trend: Array.from({ length: 13 }, (_, month) => ({
+          month: new Date(Date.UTC(2025, 10 + month, 1)).toISOString().slice(0, 10),
+          volume: Math.round(900 + 600 * Math.sin((month + i) / 2)),
+        })),
+      },
+    },
+  }))
+
 await test('the export dialog checks rights once per output and prints customer documents', async () => {
   await using p = await product()
   const { page, context, site, dialog } = p
@@ -130,7 +148,7 @@ await test('the export dialog checks rights once per output and prints customer 
   assert.ok(release)
 
   // 2. A longer database with market values and positions.
-  const all = rows(620)
+  let all = rows(620)
   let allowed = true
   let hold: Promise<void> | undefined
   await context.route('**/api/v1/workspaces/*/keywords/search', async (route) => {
@@ -270,21 +288,53 @@ await test('the export dialog checks rights once per output and prints customer 
   }
 
   // 4. Without a choice the document is a presentation. A saved style prints from then on.
+  // Without a single position the columns of the market take the place of position and page.
+  all = bought(60)
   const library = page.url()
   for (const [name, look] of [
+    ['Präsentation', 2],
     ['Bericht', 3],
     ['Arbeitsliste', 1],
   ] as const) {
-    await page.goto(site.origin + '/o/studio-nord/settings/exports')
-    await page.getByRole('radio', { name: new RegExp('^' + name) }).check({ force: true })
-    await page.getByRole('button', { name: 'Speichern', exact: true }).click()
-    await page.getByText('Änderungen gespeichert.').waitFor()
+    if (look !== 2) {
+      await page.goto(site.origin + '/o/studio-nord/settings/exports')
+      await page.getByRole('radio', { name: new RegExp('^' + name) }).check({ force: true })
+      await page.getByRole('button', { name: 'Speichern', exact: true }).click()
+      await page.getByText('Änderungen gespeichert.').waitFor()
+    }
+    await page.goto('about:blank')
     await page.goto(library)
     await main.getByRole('button', { name: 'Exportieren', exact: true }).click()
     await choice('Kunden-PDF').click()
     await button('PDF erstellen').click()
     await page.locator('html[data-printed]').waitFor()
     assert.equal(await page.locator('body > .ex-doc.ex-style-' + look).count(), 1, name)
+    await page.emulateMedia({ media: 'print' })
+    if (pictures) await page.screenshot({ path: shots + 'markt-' + look + '.png', fullPage: true })
+    // The report keeps the heads of later groups for screen readers alone, and explanations are
+    // sentences. The columns of the first table stand for all others.
+    const sheets = await inspect(page)
+    assert.deepEqual(
+      sheets.filter((s) => s.height !== 1122 || s.over),
+      [],
+      name,
+    )
+    const heads = await page.locator('body > .ex-doc .ex-table').nth(1).locator('th').allInnerTexts()
+    for (const sheet of look === 3 ? [] : sheets)
+      assert.deepEqual([sheet.cut, sheet.broken.filter((text) => !text?.endsWith('.'))], [[], []], name)
+    assert.ok(!heads.some((head) => /Position|Seite/.test(head)), name)
+    for (const head of ['Suchvolumen', 'Schwierigkeit', 'Zum Vormonat', 'Verlauf'])
+      assert.ok(
+        heads.some((shown) => shown.startsWith(head)),
+        name + ' ' + head,
+      )
+    assert.ok((await page.locator('body > .ex-doc td .chart-line').count()) > 50)
+    if (pictures)
+      await writeFile(
+        shots + 'keywords-markt-' + look + '.pdf',
+        await page.pdf({ preferCSSPageSize: true, printBackground: true }),
+      )
+    await page.emulateMedia({ media: null })
     await page.evaluate(() => {
       delete document.documentElement.dataset.printed
       window.dispatchEvent(new Event('afterprint'))

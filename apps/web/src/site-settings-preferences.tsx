@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Preferences, type Settings } from '@crawlfoundry/contracts/settings'
-import { Button, Field, LockedField, Select, TextArea } from '@crawlfoundry/ui'
+import { Button, Select, TextArea } from '@crawlfoundry/ui'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { LoadProblem, useCommand } from './evidence.tsx'
@@ -9,61 +9,6 @@ import { auditPageLimit } from '@crawlfoundry/contracts/audit'
 import { CrawlDefaults, depthLimit, excludeLimit } from '@crawlfoundry/contracts/fetch'
 import { pageLimitOptions, paths } from './audit-scope.tsx'
 import { useSiteQuery } from './feature-state.tsx'
-
-function DefaultFields({
-  value,
-  patch,
-}: {
-  value: Preferences
-  patch: (update: Partial<Preferences>) => void
-}) {
-  const { t, site, locale } = usePage()
-  const names = new Intl.DisplayNames(locale, { type: 'region' })
-  return (
-    <>
-      <Field
-        label={t('websiteName')}
-        type="text"
-        value={value.name ?? site.domain}
-        change={(name) => patch({ name: name === site.domain ? null : name })}
-        maxLength={Math.max(100, site.domain.length)}
-      />
-      <div className="site-setting-field">
-        <LockedField label={t('siteDomain')} value={site.domain} />
-        <p>{t('ssDomainHelp')}</p>
-      </div>
-      <div className="site-setting-field">
-        <div className="settings-pair">
-          <div className="field">
-            <span>{t('market')}</span>
-            <Select
-              label={t('market')}
-              value={value.market}
-              options={Preferences.shape.market.options.map((market) => ({
-                value: market,
-                label: names.of(market) ?? market,
-              }))}
-              change={(market) => patch({ market })}
-            />
-          </div>
-          <div className="field">
-            <span>{t('contentLanguage')}</span>
-            <Select
-              label={t('contentLanguage')}
-              value={value.language}
-              options={[
-                { value: 'de', label: 'Deutsch' },
-                { value: 'en', label: 'English' },
-              ]}
-              change={(language) => patch({ language })}
-            />
-          </div>
-        </div>
-        <p>{t('ssMarketHelp')}</p>
-      </div>
-    </>
-  )
-}
 
 type Setting = 'pageLimit' | keyof CrawlDefaults
 const settingLabel = {
@@ -307,61 +252,6 @@ export function CrawlerPanel({ current, reload }: PanelProps) {
           }}
         >
           {(value, patch) => <CrawlField setting={open} value={value} patch={patch} />}
-        </PreferencesDialog>
-      )}
-    </SettingsSection>
-  )
-}
-
-export function PreferencesPanel({ current, reload }: PanelProps) {
-  const { t, site, locale } = usePage()
-  const [open, setOpen] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const names = new Intl.DisplayNames(locale, { type: 'region' })
-  const languages = new Intl.DisplayNames(locale, { type: 'language' })
-  const editable = current.canManage && site.canStart
-  return (
-    <SettingsSection
-      title={t('site')}
-      subtitle={t('ssSiteHelp')}
-      tools={
-        editable && (
-          <Button
-            icon="edit"
-            onClick={() => {
-              setSaved(false)
-              setOpen(true)
-            }}
-          >
-            {t('ssEditSite')}
-          </Button>
-        )
-      }
-    >
-      <SettingRow label={t('websiteName')} value={current.name ?? site.domain} />
-      <SettingRow label={t('siteDomain')} value={site.domain} hint={t('ssDomainHelp')} />
-      <SettingRow
-        label={t('ssMarketLanguage')}
-        value={
-          (names.of(current.market) ?? current.market) +
-          ' · ' +
-          (languages.of(current.language) ?? current.language)
-        }
-        hint={t('ssMarketHelp')}
-      />
-      <SavedFoot current={current} saved={saved} />
-      {open && editable && (
-        <PreferencesDialog
-          current={current}
-          title={t('ssEditSite')}
-          invalid={t('ssInvalidName')}
-          reload={reload}
-          close={(done) => {
-            setOpen(false)
-            setSaved(done)
-          }}
-        >
-          {(value, patch) => <DefaultFields value={value} patch={patch} />}
         </PreferencesDialog>
       )}
     </SettingsSection>

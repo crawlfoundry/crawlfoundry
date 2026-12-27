@@ -39,6 +39,10 @@ The tab **Losses** lists every keyword that is worse than at the beginning of th
 
 Below you read what may explain the loss, how strongly it points there, what speaks against it and what is open. None of it is proven. **Compare for free** opens the pages ahead and shows what they do differently. You can create a task or measure the keyword again for at most the amount on the button.
 
+## Add and measure in one step
+
+**Add keywords** has two steps. In **Keywords** you type or paste them or pick suggestions, and choose the depth. **Measure** lists who pays, the items with quantity and price, what is reused for free, the maximum and your available balance. The button with the maximum saves the keywords and starts the measurement, there is no second question. If the price is higher by then, nothing is bought and you see the new one first. **Save only** adds the keywords without measuring them.
+
 ## Add suggestions
 
 Open **Add keywords** and choose **Suggestions**. You see keywords your website already ranks for, taken from the domain overview, with position and estimated clicks per month. The 20 strongest new ones are preselected. Looking at them is free.
@@ -51,7 +55,7 @@ Switch on **Threshold reached** in the schedule and choose lost positions or los
 
 A missing measurement does not prove a lost ranking. `>10` means that your website did not appear within the ten positions that were checked. **Not found** needs a check of 100 positions or the proven end of the result list.
 
-Researched search volume and cost per click apply to the whole country, also for keywords with a place. Figures you entered yourself appear as you entered them.
+Researched search volume and cost per click apply to the whole country, also for keywords with a place. Figures you entered yourself appear as you entered them. Hover over a search volume or click price to see who measured it and when. **Keyword research** means that a research of this website found it. If the source is not known, no hint appears.
 
 The tab **Search results** shows which extra elements Google displayed and whether they name your website. It covers AI Overviews, featured snippets and local results.
 

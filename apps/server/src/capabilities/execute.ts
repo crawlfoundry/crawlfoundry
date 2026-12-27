@@ -55,13 +55,15 @@ export const wrong = (path: string, issue: string, allowed?: readonly string[]) 
   new Fault('invalid_request', { fields: [issueOf(path, issue, allowed)] })
 
 // Undefined for a session and for a key of one website. Those keep their own ways.
+// wanted: the website this call names, so that no other one has to be looked up.
 export async function openCaller(
   { db, purchases }: Pick<Caller, 'db' | 'purchases'>,
   actor: Awaited<ReturnType<Services['actor']>>,
   origin: string,
+  wanted?: string,
 ): Promise<Caller | undefined> {
   if (actor.kind === 'session') return undefined
-  const open = await agentConnections.openConnection(db, actor)
+  const open = await agentConnections.openConnection(db, actor, wanted)
   return open && { ...open, db, purchases, actor, channel: actor.kind, origin }
 }
 export const holds = ({ connection }: Pick<Caller, 'connection'>, area: Place, right: AgentRight) =>
@@ -70,18 +72,20 @@ export const holds = ({ connection }: Pick<Caller, 'connection'>, area: Place, r
     : (connection.rights[area]?.includes(right) ?? false)
 
 // REST names a website by its ID, a tool also by its domain or, with a single one, not at all.
-function chooseSite({ sites }: Caller, wanted: unknown): CallSite {
+export function chooseSite({ sites, channel }: Caller, wanted: unknown): CallSite {
   if (wanted === undefined) {
     const [only, ...others] = sites
     if (!only || others.length) {
-      const names = sites.map(({ domain }) => domain)
-      throw wrong('site', 'required', names)
+      const names = sites.map(({ domain }) => domain).filter((name) => name.length <= 120)
+      throw new Fault('invalid_request', {
+        fields: [issueOf('site', 'required', names)],
+        callWith: channel === 'mcp' ? 'sites_list' : 'GET /api/v1/sites',
+      })
     }
     return only
   }
   if (typeof wanted !== 'string') throw wrong('site', 'invalid_type')
-  const name = wanted.trim().toLowerCase()
-  const [found, ...others] = sites.filter((site) => site.id === name || site.domain === name)
+  const found = agentConnections.resolveSite(sites, wanted)
   // The same for a website of somebody else and for one that does not exist.
   if (!found)
     throw new Fault('not_found', {
@@ -89,12 +93,22 @@ function chooseSite({ sites }: Caller, wanted: unknown): CallSite {
         issueOf(
           'site',
           'unknown',
-          sites.map(({ domain }) => domain),
+          sites.map(({ domain }) => domain).filter((name) => name.length <= 120),
         ),
       ],
     })
-  if (others.length) throw wrong('site', 'ambiguous')
+  if (found === 'ambiguous') throw wrong('site', 'ambiguous')
   return found
+}
+
+// A connection for several customers works on a website with the grant of its customer.
+export async function enterSite(caller: Caller, site: WorkspaceId): Promise<Caller> {
+  const customer = caller.connection.sites.find(({ id }) => id === site)?.customerId
+  if (!customer) throw new Fault('not_found')
+  const actor = { ...caller.actor, targetSite: site, targetCustomer: customer }
+  const scoped = await agentConnections.openConnection(caller.db, actor)
+  if (!scoped) throw new Fault('not_found')
+  return { ...caller, ...scoped, actor }
 }
 
 // A cursor only continues the question it came from. It carries no rights, every
@@ -253,19 +267,36 @@ async function end(capability: Capability, call: Call<Reach>, query: Record<stri
   const measured = query.from || query.to ? undefined : await capability.through?.(call, query)
   return measured || (await capability.today?.(call)) || call.today
 }
+type Reached = (place: { site?: WorkspaceId; area?: AgentArea; actor?: Actor }) => void
+
+async function resolveCaller(initial: Caller, capability: Capability, target: Target, reached: Reached) {
+  let caller = initial
+  if (target.organization !== undefined && target.organization !== caller.connection.organizationId)
+    throw new Fault('not_found')
+  const grouped = caller.connection.selection && capability.id !== 'sites.list'
+  const selected = grouped || capability.reach === 'site' ? chooseSite(caller, target.site) : undefined
+  if (selected) reached({ site: selected.id })
+  if (grouped && selected) {
+    caller = await enterSite(caller, selected.id)
+    reached({ actor: caller.actor })
+    // /me names the credential. Work and its records belong to the child.
+    if (capability.id === 'sites.connection') caller.connection.id = initial.connection.id
+  }
+  return { caller, selected }
+}
+
 async function perform(
-  caller: Caller,
+  initial: Caller,
   capability: Capability,
   target: Target,
   raw: unknown,
-  reached: (place: { site?: WorkspaceId; area?: AgentArea }) => void,
+  reached: Reached,
 ) {
-  const { connection, channel, origin, db, purchases } = caller
   const { area, right, reach } = capability
-  if (target.organization !== undefined && target.organization !== connection.organizationId)
-    throw new Fault('not_found')
-  const site = reach === 'site' ? chooseSite(caller, target.site) : undefined
-  if (site) reached({ site: site.id })
+  const { caller, selected } = await resolveCaller(initial, capability, target, reached)
+  const { channel, origin, db, purchases, connection } = caller
+  const site = reach === 'site' ? caller.sites.find((entry) => entry.id === selected?.id) : undefined
+  if (reach === 'site' && !site) throw new Fault('not_found')
   if (!holds(caller, area, right)) throw new Fault('forbidden')
   const value = programInput(capability.input[channel], raw)
   const broken = textIssue(value)
@@ -282,7 +313,7 @@ async function perform(
       throw new Fault('invalid_request', { fields: none.map((name) => issueOf(name, 'required')) })
     for (const name of left) query[name] = home[name]
   }
-  const mark = fingerprint(capability, site?.id, query)
+  const mark = fingerprint(capability, selected?.id, query)
   const position = cursor === undefined ? undefined : unseal(mark, cursor)
   const as = (area: AgentArea, right: AgentRight): Actor | undefined =>
     holds(caller, area, right) ? { ...caller.actor, area, right } : undefined
@@ -366,9 +397,10 @@ export async function execute(
   let site: WorkspaceId | null = null
   // A shared place names its area once it is known what the call touches.
   let area: AgentArea = isShared(capability.area) ? 'sites' : capability.area
+  let actor = caller.actor
   const note = (outcome: string) =>
     agentConnections
-      .noteCall(caller.db, caller.actor, {
+      .noteCall(caller.db, actor, {
         site,
         area,
         right: capability.right,
@@ -381,6 +413,7 @@ export async function execute(
       .catch(logged('connection.note_failed'))
   try {
     const result = await perform(caller, capability, target, raw, (place) => {
+      actor = place.actor ?? actor
       site = place.site ?? site
       area = place.area ?? area
     })
@@ -388,6 +421,6 @@ export async function execute(
     return result
   } catch (error) {
     await note(codeFor(error))
-    throw await withCause(caller.db, caller.actor, error)
+    throw await withCause(caller.db, actor, error)
   }
 }

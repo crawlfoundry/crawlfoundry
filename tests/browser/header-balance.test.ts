@@ -107,8 +107,8 @@ await test('the header shows the balance, hides it on request and never invents 
         }
         return route.fulfill({ json: { organizationId: org, balance } })
       }
-      // The bell beside it asks for its own notices.
-      if (!/\/(notifications|notices)$/.test(path)) errors.push(path)
+      // The bell beside it asks for its own notices, the settings for the state of the installation.
+      if (!/\/(notifications|notices)$|^\/api\/v1\/operator(\/|$)/.test(path)) errors.push(path)
       await route.abort()
     })
     await page.goto('http://127.0.0.1/')
@@ -263,7 +263,7 @@ await test('the header shows the balance, hides it on request and never invents 
         )
         assert.ok(Math.max(...lines) - Math.min(...lines) <= 3, lines.join(' '))
         assert.ok(((await top.boundingBox())?.height ?? 99) <= 60)
-        for (const entry of ['Dashboard', 'Admin-Bereich', 'Werkzeuge', 'Konto']) {
+        for (const entry of ['Dashboard', 'Betreiber', 'Werkzeuge', 'Konto']) {
           const link = top.getByRole('link', { name: entry, exact: true })
           assert.ok(((await link.boundingBox())?.width ?? 0) >= 24, entry)
         }

@@ -6,7 +6,9 @@ Status · Accepted · Angenommen
 
 ### Decision
 
-**A connection acts for one person, for one client.** It reaches one or more websites of that client. Two clients never share a connection, so a program cannot carry data from one to the other. Only an owner creates, changes or ends one, and only with a session in the browser. No program can grant, widen or renew rights.
+**A connection acts for one person in one organization.** A key or OAuth sign-in at `/mcp` may cover selected websites across clients, all current websites as a snapshot, or all current and future websites. Only the explicit last choice includes new clients and websites with the same rights, also a website that another organization hands over. Existing connections and `/mcp/<client>` stay restricted to one client. An external program can combine separate replies, so keep separate connections when clients require isolation. Only an owner creates, changes or ends one, and only with a session in the browser. No program can grant, widen or renew rights.
+
+**SQL selects the client for each call.** One credential authenticates the parent. Each child grant belongs to the same organization and creator and names one client. Only `sites_list` spans clients. Every other call on a new connection selects a website, implicitly only when exactly one is available. SQL resolves its current child grant and rechecks access in every transaction. A client move preserves membership in both “all” modes. Selected websites drop out on a move. A domain change or transfer out removes the website in every mode. Removing a client also excludes its future websites. Ending the parent or losing ownership ends all grants.
 
 **Report templates are the one thing of the whole organization.** Every connection with the area reads them, because a template holds a structure and no data of a client. A connection changes, deletes and brings back only what it created itself, and the template remembers which one that was. As soon as a person changes it, it belongs to the people. Otherwise a program for one client could rewrite what reaches all others.
 
@@ -36,6 +38,10 @@ Status · Accepted · Angenommen
 
 **A program confirms a preview, never a price.** Every purchase starts with a stored preview in `jobs.agent_offer`. It holds items, unit prices, free reuse, payer and the binding maximum, and belongs to one connection, one website and one version of the prices for five minutes. `purchases_confirm` takes only its ID. Confirming twice orders once.
 
+**One budget covers every child grant.** Each preview, purchase and call stays with its client. Open previews and questions count per connection. What the budget has left is shown to owners only, because it says something about the other clients. Admission and dispatch lock the parent mandate and use the same purchase, 30-day and lifetime limits across clients. Both check the website IDs stored at confirmation. That list only shrinks: a website that leaves the organization or changes its domain drops out for good. A new website or different payer requires approval. The owner sends the websites and the payer they saw. If either changed meanwhile, SQL refuses the mandate with `conflict`, so it never covers a website nobody looked at.
+
+**Scope can change without replacing credentials.** The parent records whole clients and individual exclusions. The child records whether its client is off and remembers the former subset for a fixed selection. Future access follows the current client after moves and restores. Admins may move websites, but only owners widen a connection. A website leaving a client that is off therefore becomes an individual exclusion. A website handed over to another organization becomes one too. Its archived copy stays off for every connection until an owner switches it on, even after a restore. Exceptions for something in the trash stay hidden and survive a replacement of the rules. An owner replaces the rules in one transaction. Other readers see only connections reaching their visible websites.
+
 **There is no second ledger.** The mandate is one more limit in `billing.applies`, next to those of organization, client, website and person. Reservation, settlement and release stay where they were. A purchase by a program holds the same rows as one by a person and leaves the same receipt.
 
 **Periods last 30 days from the consent.** With calendar months, 90 days could touch four of them.
@@ -56,6 +62,10 @@ Status · Accepted · Angenommen
 
 **The payer belongs to the consent.** It is the balance, the connected organization or the own supplier account. On an installation that only has example data the balance pays. If another one pays later, the mandate rests until an owner confirms it again.
 
+### Website knowledge
+
+Confirmed statements use the current profile fields and notes. Proposals hold their own words only until acceptance. Each group has a lease and a durable send marker under one reserved order. The fetch worker and model adapter exchange page text through authenticated encrypted notifications. Losing a notification before dispatch can require another page read. Losing a receipt after dispatch blocks a repeat charge. The prompt describes the format of the reply, because the model catalog only guarantees tools. Every statement is checked on its own, so one bad item or a cut reply loses nothing else that was paid for. Programs can propose and order through the existing mandate, while confirmation requires a human session.
+
 ### Consequences
 
 - An area package adds a contract, a file of capabilities, rows in `app.grant_opening` and prepared rows for its examples. It does not touch the server, the protocol or the rights.
@@ -66,7 +76,7 @@ Status · Accepted · Angenommen
 
 ### Rejected
 
-- **A connection for the whole organization.** One misled program would reach every client.
+- **A single grant for the entire organization.** It would remove the client boundary from each query. The shared credential instead resolves to a client grant for each call.
 - **Opening the existing access functions for all keys.** Every new area would be open by accident.
 - **One tool per endpoint.** Hundreds of descriptions cost the program its attention.
 - **One tool for everything.** The client could no longer ask before a change.
@@ -78,7 +88,9 @@ Status · Accepted · Angenommen
 
 ### Entscheidung
 
-**Eine Verbindung handelt für eine Person und für einen Kunden.** Sie erreicht eine oder mehrere Websites dieses Kunden. Zwei Kunden teilen sich nie eine Verbindung, damit kein Programm Daten vom einen zum anderen trägt. Nur Inhaber legen eine an, ändern oder beenden sie, und nur mit einer Sitzung im Browser. Kein Programm kann Rechte vergeben, erweitern oder verlängern.
+**Eine Verbindung handelt für eine Person in einer Organisation.** Jeder fachliche Aufruf bleibt bei einem Kunden. Nur Inhaber legen eine Verbindung an, ändern oder beenden sie, und nur mit einer Sitzung im Browser. Kein Programm kann Rechte vergeben, erweitern oder verlängern.
+
+**Die Reichweite kann sich bei gleicher Anmeldung ändern.** Die Verbindung merkt sich ganze Kunden und einzeln ausgeschlossene Websites. Der Kundenzugang speichert, ob er ausgeschaltet ist, und bei fester Auswahl die bisherige Teilmenge. Bei Freigaben für künftige Websites zählt nach einem Wechsel oder einer Wiederherstellung der aktuelle Kunde. Admins dürfen Websites verschieben, aber nur Inhaber weiten eine Verbindung aus. Verlässt eine Website einen ausgeschalteten Kunden, wird sie deshalb zur einzelnen Ausnahme. Das gilt auch für eine Website, die an eine andere Organisation übergeben wird. Ihre archivierte Fassung bleibt für jede Verbindung aus, bis ein Inhaber sie einschaltet, auch nach dem Wiederherstellen. Ausnahmen für etwas im Papierkorb bleiben verborgen und überstehen neue Regeln. Ein Inhaber ersetzt die Regeln in einer Transaktion. Andere Leser sehen nur Zugänge zu den für sie sichtbaren Websites.
 
 **Berichtsvorlagen gehören als Einziges der ganzen Organisation.** Jede Verbindung mit dem Bereich liest sie, denn eine Vorlage enthält einen Aufbau und keine Daten eines Kunden. Ändern, löschen und zurückholen kann eine Verbindung nur, was sie selbst angelegt hat, und die Vorlage merkt sich, welche das war. Sobald ein Mensch sie ändert, gehört sie den Menschen. Sonst könnte ein Programm für einen Kunden umschreiben, was alle anderen erreicht.
 
@@ -104,6 +116,8 @@ Status · Accepted · Angenommen
 
 ### Ausgaben
 
+**Das Budget bleibt an die bestätigten Websites gebunden.** Alle Kundenzugänge teilen die Grenzen je Kauf, je 30 Tage und insgesamt. Nur Inhaber sehen das gemeinsame Restbudget. Annahme und Versand prüfen die bei der Bestätigung gespeicherten Websites. Diese Liste wird nur kürzer: Eine Website, die die Organisation verlässt oder ihre Domain ändert, fällt dauerhaft heraus. Weitere Websites brauchen eine Freigabe. Der Inhaber sendet die Websites und den Zahler mit, die er gesehen hat. Hat sich beides inzwischen geändert, lehnt SQL das Budget mit `conflict` ab. So gilt es nie für eine Website, die niemand angesehen hat.
+
 **Ein Inhaber stimmt einmal zu, innerhalb von Grenzen.** Das Budget in `app.grant_mandate` nennt die Verbindung, ihre Websites, Warengruppen, Zahler, den Höchstbetrag je Kauf, je 30 Tage und insgesamt sowie das Ende, üblich nach 90 Tagen. Der bestätigte Satz ist mit gespeichert. Innerhalb des Budgets gilt das als ausdrückliche Zustimmung zu einem Kauf. Nur ein Inhaber mit einer Sitzung im Browser kann es setzen, erhöhen oder verlängern. Eine Erhöhung beendet das alte Budget und beginnt ein neues. Senken, Pausieren und Beenden gelten sofort. Kein Programm kann etwas davon.
 
 **Ein Programm bestätigt eine Vorschau, nie einen Preis.** Jeder Kauf beginnt mit einer gespeicherten Vorschau in `jobs.agent_offer`. Sie enthält Posten, Einzelpreise, kostenlos Vorhandenes, Zahler und den verbindlichen Höchstbetrag und gehört fünf Minuten lang zu einer Verbindung, einer Website und einer Fassung der Preise. `purchases_confirm` nimmt nur ihre ID. Zweimal bestätigt ist einmal bestellt.
@@ -128,6 +142,10 @@ Status · Accepted · Angenommen
 
 **Der Zahler gehört zur Zustimmung.** Das ist das Guthaben, die verbundene Organisation oder das eigene Konto beim Lieferanten. Eine Installation, die nur Beispieldaten hat, zahlt vom Guthaben. Zahlt später jemand anderes, ruht das Budget, bis ein Inhaber es neu bestätigt.
 
+### Wissen aus der Website
+
+Bestätigte Aussagen verwenden die aktuellen Profilfelder und Notizen. Vorschläge speichern ihren eigenen Wortlaut nur bis zur Annahme. Der Auftrag reserviert den Gesamtbetrag und hält für jede Gruppe fest, wer sie gerade bearbeitet und ob die Anfrage gesendet wurde. Geschützte Seitenabrufe und Modellzugang tauschen den Text über verschlüsselte, authentifizierte Nachrichten aus. Geht eine Nachricht vor dem Versand verloren, kann ein weiterer Seitenabruf nötig sein. Fehlt danach der Kostenbeleg, bleibt ein zweiter Aufruf gesperrt. Das Format der Antwort steht in der Anweisung, weil der Modellkatalog nur Werkzeuge garantiert. Jede Aussage wird einzeln geprüft, damit ein Fehler oder eine abgeschnittene Antwort nichts anderes Bezahltes kostet. Programme dürfen vorschlagen und im Rahmen ihres Mandats bestellen. Bestätigen kann nur eine angemeldete Person.
+
 ### Folgen
 
 - Ein Bereichspaket ergänzt einen Vertrag, eine Datei mit Fähigkeiten, Zeilen in `app.grant_opening` und vorbereitete Zeilen für seine Beispiele. Server, Protokoll und Rechte fasst es nicht an.
@@ -138,7 +156,7 @@ Status · Accepted · Angenommen
 
 ### Verworfen
 
-- **Eine Verbindung für die ganze Organisation.** Ein fehlgeleitetes Programm käme an jeden Kunden.
+- **Ein gemeinsamer Kundenzugang für die ganze Organisation.** Er würde die Trennung je Aufruf aufheben.
 - **Die vorhandenen Zugangsfunktionen für alle Schlüssel öffnen.** Jeder neue Bereich stünde aus Versehen offen.
 - **Ein Werkzeug je Endpunkt.** Hunderte Beschreibungen kosten das Programm seine Aufmerksamkeit.
 - **Ein Werkzeug für alles.** Der Client könnte vor einer Änderung nicht mehr nachfragen.

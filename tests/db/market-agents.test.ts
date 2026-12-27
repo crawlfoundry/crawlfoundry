@@ -123,10 +123,10 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
     // Words that only the bought lists contain.
     const secrets =
       /gartenbank|rasen s|sonnenschirm|hochbeet|zeitung\.example|alt\.example|verzeichnis\.example|gartentipps/
-    const closed = async () => {
+    const closed = async (answering = server) => {
       const refused: string[] = []
       for (const use of reads) {
-        const { status, body, text } = await ask(t, server, program, use)
+        const { status, body, text } = await ask(t, answering, program, use)
         assert.doesNotMatch(text, secrets, use.id)
         if (status !== 200) {
           // A list that is kept back is as unknown as its ID.
@@ -189,7 +189,9 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
           assert.equal(stable(body), released.get(use.id), use.id)
         }
         await revoke()
-        await closed()
+        // Another server counts the requests of this minute from the start.
+        await using next = await agentServer(t)
+        await closed(next)
       },
     )
   })
@@ -332,7 +334,7 @@ await test('what a program changes stays in its website and can be sent twice', 
       [JSON.stringify(rows.map(({ service }) => service))],
     )
     assert.deepEqual([body.error, body.retry], ['not_configured', 'no'], text)
-    assert.match(text, /crawler, see the admin area under System/)
+    assert.match(text, /crawler, see the settings under Operator, System/)
   })
   await suite.test('a running link check is not started twice', async () => {
     const first = await data('backlinks_verify', { strongest: 2 })

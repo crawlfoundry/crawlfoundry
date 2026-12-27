@@ -1,42 +1,67 @@
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Client } from 'pg'
-import { BacklinkChecks, BacklinkMerged, SearchLinkReceipt } from '@crawlfoundry/contracts/backlinks'
-import { verifyLayout } from './checks.ts'
+import {
+  BacklinkChecks,
+  BacklinkMerged,
+  BacklinkPrices,
+  SearchLinkReceipt,
+} from '@crawlfoundry/contracts/backlinks'
+import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { backlinkWorkspace, seedBacklinks } from './backlinks-seed.ts'
 
-const shots = '.agent-work/staging/backlinks-default-build/shots/'
 const today = new Date().toISOString().slice(0, 10)
+const euro = (cents: number) => (cents / 100).toFixed(2).replace('.', ',')
 
-await test('backlink entry: empty start, earlier checks, merged sources, Search Console import, purchase and the way back', async () => {
+await test('backlinks: empty start, own sources, Search Console import, earlier checks and missing parts', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
   const { site, page, dialog, visible } = p
-  await mkdir(shots, { recursive: true })
   const { ws, own, headers, confirmRivals } = await backlinkWorkspace(p)
+  const start = site.origin + '/#/backlinks?site=' + ws
   const api = (path: string, body: unknown, workspace = ws) =>
     page.request.post(site.origin + '/api/v1/workspaces/' + workspace + '/backlinks/' + path, {
       headers,
       data: body,
     })
-  const pageDark = async (name: string) => {
-    await page.emulateMedia({ colorScheme: 'dark' })
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
-    await page.screenshot({ path: shots + name, fullPage: true })
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
-    await page.emulateMedia({ colorScheme: 'light' })
-  }
+  const answer = () =>
+    page
+      .waitForResponse((r) => r.url().endsWith('/backlinks/prices') && r.ok())
+      .then(async (r) => BacklinkPrices.parse(await r.json()))
+  const pack = (name: string) => dialog.locator('.ln-pack').filter({ hasText: name })
 
-  // Empty: the price of a first fetch and the own sources without data.
-  await page.goto(site.origin + '/#/backlinks?site=' + ws)
-  await visible('Noch keine Prüfung')
-  await visible('Aus deinen Quellen')
-  const check = page.getByRole('button', { name: /^Prüfen · / }).first()
-  await check.waitFor()
-  assert.match((await check.textContent()) ?? '', /\d,\d\d\s€/)
-  await verifyLayout(page, 'backlink entry empty')
-  await page.screenshot({ path: shots + 'leer-hell.png', fullPage: true })
+  // Empty: one question and one button. The page above offers no second one.
+  const first = answer()
+  // An earlier failure speaks for itself.
+  first.catch(() => undefined)
+  await page.goto(start)
+  await visible('Wer verlinkt ' + own.domain + '?')
+  const fetch = page.getByRole('button', { name: 'Daten holen' })
+  // It comes with the prices.
+  await fetch.first().waitFor()
+  assert.equal(await fetch.count(), 1)
+  await verifyLayout(page, 'backlinks empty')
+  await accessibility(page)
+  const { packages = [] } = await first
+  await fetch.click()
+  await dialog.locator('.ln-pack').first().waitFor()
+  // Every price in the window is the one the server names.
+  const titles = { overview: 'Linkstärke', links: 'Zielseiten', competition: 'Wettbewerb' }
+  for (const { id, maximumCents, unavailable, selected } of packages) {
+    const row = pack(titles[id])
+    assert.equal(await row.getByRole('checkbox').isChecked(), selected, id)
+    if (unavailable) assert.ok(await row.getByRole('checkbox').isDisabled())
+    else assert.ok((await row.innerText()).includes(euro(maximumCents ?? 0)), id)
+  }
+  // Nobody to compare with yet.
+  await pack('Wettbewerb').getByText('Erst Wettbewerber anlegen').waitFor()
+  const sum = packages.reduce((n, item) => n + (item.selected ? (item.maximumCents ?? 0) : 0), 0)
+  assert.ok(sum > 0)
+  assert.ok((await dialog.locator('.ln-sum').innerText()).includes(euro(sum)))
+  await verifyLayout(page, 'choice of packages')
+  await accessibility(page, 'dialog[open]')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
 
   const rivals = ['gartenwelt.example', 'rosenhof.example']
   await confirmRivals(rivals)
@@ -74,19 +99,21 @@ await test('backlink entry: empty start, earlier checks, merged sources, Search 
   })
   assert.equal(foreign.status(), 400)
 
-  await page.goto(page.url())
-  await visible('Frühere Prüfungen')
-  await visible('Zusammengeführte Domains')
-  await page.getByRole('button', { name: /^Search-Console-Datei importieren/ }).click()
+  await page.goto(start)
+  const sources = page.getByRole('region', { name: 'Aus deinen Quellen' })
+  await sources.getByText('Noch keine Datei').waitFor()
+  await page
+    .locator('.page-actions')
+    .getByRole('button', { name: 'Datei aus der Search Console importieren' })
+    .click()
   await dialog.getByText('Top verweisende Websites').waitFor()
   // One file per slot, each recognised by its columns.
-  const files = [
-    ['-Top-verweisende-Websites-', sites, 'Website · Verweisende Seiten'],
-    ['-Neueste-Links-', latest, 'Verweisende Seite · Zuletzt'],
-    ['-Top-verlinkte-Seiten-', pagesFile, 'Zielseite · Eingehende'],
-  ] as const
-  for (const [part, text] of files) {
-    const before = await dialog.locator('.bl3-file').count()
+  for (const [part, text] of [
+    ['-Top-verweisende-Websites-', sites],
+    ['-Neueste-Links-', latest],
+    ['-Top-verlinkte-Seiten-', pagesFile],
+  ] as const) {
+    const count = await dialog.locator('.bl3-file').count()
     await dialog
       .locator('.bl3-drop input')
       .first()
@@ -95,14 +122,19 @@ await test('backlink entry: empty start, earlier checks, merged sources, Search 
         mimeType: 'text/csv',
         buffer: Buffer.from(text),
       })
-    await dialog.locator('.bl3-file').nth(before).waitFor()
+    await dialog.locator('.bl3-file').nth(count).waitFor()
   }
   await dialog.getByText('passt').waitFor()
   await dialog.getByText(/\+\d+ neue Domains/).waitFor()
   await dialog.getByText('Neue Domain').first().waitFor()
-  await page.screenshot({ path: shots + 'import-hell.png' })
   await dialog.getByRole('button', { name: 'Importieren · gratis' }).click()
   await dialog.waitFor({ state: 'detached' })
+  // The card and the line below the page follow at once.
+  await sources.getByText('Datei vom').waitFor()
+  await page
+    .locator('.page-stand')
+    .getByText(/Search Console vom/)
+    .waitFor()
 
   const after = BacklinkMerged.parse(await (await api('merged', { size: 100, filter: 'multi' })).json())
   assert.equal(after.sources.search.date, today)
@@ -126,82 +158,84 @@ await test('backlink entry: empty start, earlier checks, merged sources, Search 
   )
   assert.equal(again.added, 0)
 
-  // Entry with data: list filters live in the address, light and dark.
-  await page.goto(page.url())
-  await visible('Nur Search Console')
-  const mergedList = page.locator('.bl3-merged')
-  await mergedList.getByRole('button', { name: /^Mehrere Quellen/ }).click()
-  await page.waitForURL(/filter=multi/)
-  await mergedList.getByRole('button', { name: /^Alle/ }).first().click()
+  // The list knows the source of every domain. The bar of a source filters it.
+  await page.getByRole('navigation', { name: 'Backlinks' }).getByText('Links', { exact: true }).click()
+  await page.waitForURL(/\/backlinks\/links/)
+  const strip = page.getByRole('region', { name: 'Was die Liste ausmacht' })
+  await strip.getByRole('button', { name: /^Search Console/ }).click()
+  await page.waitForURL(/known=search/)
+  await page.getByRole('searchbox', { name: 'Suchen' }).fill('neu-')
+  await page.waitForURL(/find=neu-/)
+  const rows = page.locator('.ln-panel .ln-table tbody tr')
+  await rows.filter({ hasText: 'neu-zwei.example' }).getByText('nur aus der Search Console').waitFor()
+  // Nothing to buy for a domain the supplier does not know.
+  assert.equal(await rows.getByRole('button', { name: /Links holen/ }).count(), 0)
+  await rows.filter({ hasText: 'neu-zwei.example' }).click()
+  const side = page.locator('.ln-side')
+  await side.getByText(/Google zählt \d+ Links?\./).waitFor()
+  await side.getByRole('link', { name: 'Website öffnen' }).first().waitFor()
+  await page.keyboard.press('Escape')
+  await side.waitFor({ state: 'detached' })
   for (const width of [1440, 1024, 375]) {
     await page.setViewportSize({ width, height: 900 })
-    await verifyLayout(page, 'backlink entry ' + width)
+    await verifyLayout(page, 'own sources in the list ' + width)
   }
   await page.setViewportSize({ width: 1440, height: 940 })
-  await page.screenshot({ path: shots + 'einstieg-hell.png', fullPage: true })
-  await pageDark('einstieg-dunkel.png')
 
-  // The own situation stays below the merged list, also when the address names the domain.
-  await visible('Linkkarte')
-  await visible('Ankertexte')
-  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + own.domain)
-  await visible('Domains nach dem Zusammenführen')
-  await visible('Linkkarte')
-  assert.equal(await page.getByText('Quellen für den Abruf').count(), 0)
-  await page.screenshot({ path: shots + 'eigene-website-hell.png', fullPage: true })
-  await pageDark('eigene-website-dunkel.png')
+  // An earlier check of another domain opens from the window for other domains, with the way back.
+  await seedBacklinks(site.urls.migrate, ws, rivals[0]!, [], {
+    only: (title) => title === 'Verweisende Domains' || title === 'Linkprofil',
+  })
+  await page.goto(start)
+  const other = page.getByRole('button', { name: 'Andere Domain ansehen' })
+  await other.click()
+  const earlier = dialog.getByRole('region', { name: 'Schon geprüft' })
+  await earlier.getByRole('button', { name: rivals[0]!, exact: true }).first().click()
+  await dialog.waitFor({ state: 'detached' })
+  await page.waitForURL(/[?&]of=gartenwelt\.example/)
+  const back = page.getByRole('button', { name: rivals[0]!, exact: true })
+  await back.waitFor()
+  // Its own chances belong to the own website, and its lists are one click away.
+  await page.getByRole('navigation', { name: 'Backlinks' }).getByText('Chancen', { exact: true }).click()
+  await visible('Chancen gibt es für die eigene Website')
+  await page.getByRole('navigation', { name: 'Backlinks' }).getByText('Links', { exact: true }).click()
+  await rows.first().waitFor()
+  await back.click()
+  await page.waitForURL((url) => !/[?&]of=/.test(url.search))
+  await sources.waitFor()
 
-  // Competitors are only fetched when ticked, and their tile names the domains.
-  const rivalTile = page.locator('.bl3-tile').filter({ hasText: 'Wettbewerber' })
-  assert.equal(await rivalTile.getByRole('checkbox').isChecked(), false)
-  await rivalTile.getByText(/gartenwelt\.example|rosenhof\.example/).waitFor()
-
-  // A purchase from 0,10 € shows one line per part first.
-  await page
-    .getByRole('button', { name: /^Prüfen · / })
-    .first()
-    .click()
-  await dialog.getByRole('columnheader', { name: 'Baustein' }).waitFor()
-  assert.equal(await dialog.getByText('Wettbewerber').count(), 0)
-  await page.screenshot({ path: shots + 'kauf-hell.png' })
-  await page.keyboard.press('Escape')
-
-  // An earlier check of another domain opens its situation with the way back.
-  await page.locator('.bl3-check.btn').filter({ hasText: rivals[0]! }).first().click()
-  await page.waitForURL(/[?&]of=/)
-  await page.getByRole('button', { name: 'Backlinks' }).first().waitFor()
-  await page.goto(
-    site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + own.domain + '&blTable=domains',
-  )
-  await page.locator('.bl3-origins').first().waitFor()
-  // Back from a list leads to the entry with the own situation.
-  await page.getByRole('button', { name: 'Backlinks' }).first().click()
-  await visible('Domains nach dem Zusammenführen')
-
-  // A partial fetch: the daily trend is missing. The trend and the next steps name it with a price.
+  // A partial fetch: the daily trend is missing. The chart names it, the window names its price.
   const db = new Client({ connectionString: site.urls.migrate })
   await db.connect()
   await db.query(
     `DELETE FROM data.document WHERE workspace_id=$1 AND body->>'domain'=$2
-       AND body#>>'{report,type}' IN ('linkDays','linkChanges')`,
+       AND body#>>'{report,type}' IN ('linkDays','linkChanges','linkHistory')`,
     [ws, own.domain],
   )
   await db.end()
-  await page.goto(page.url())
-  await visible('Nur Monatswerte · Tagesverlauf und Neu/Verloren fehlen')
-  await page.getByRole('button', { name: /^Tagesverlauf abrufen · \d/ }).waitFor()
-  await visible('Fehlende Bausteine nachholen')
-  await page.locator('.bl2-fill').scrollIntoViewIfNeeded()
-  await page.screenshot({ path: shots + 'teilabruf-hell.png', fullPage: true })
+  const partial = answer()
+  await page.goto(start)
+  await page.reload()
+  const course = page.locator('.bl2-course')
+  await course.getByText('Der Verlauf fehlt noch').waitFor()
+  const missing = (await partial).packages?.find(({ id }) => id === 'overview')
+  assert.ok(missing?.maximumCents && missing.selected)
+  await course.getByRole('button', { name: 'Daten holen' }).click()
+  await dialog.locator('.ln-pack').first().waitFor()
+  assert.ok(await pack('Linkstärke').getByRole('checkbox').isChecked())
+  assert.equal(await pack('Zielseiten').getByRole('checkbox').isChecked(), false)
+  assert.ok((await dialog.locator('.ln-sum').innerText()).includes(euro(missing.maximumCents)))
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
 
-  // Deleting a fetch asks first and moves its documents to the trash.
-  const count = checks.checks.length
-  await page
+  // Deleting a check moves its documents to the trash.
+  const count = BacklinkChecks.parse(await (await api('checks', {})).json()).checks.length
+  await other.click()
+  await earlier
     .getByRole('button', { name: /^Prüfung von .* löschen$/ })
     .last()
     .click()
-  await dialog.getByRole('button', { name: 'In den Papierkorb' }).click()
-  await dialog.waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: 'Rückgängig' }).waitFor()
   const left = BacklinkChecks.parse(await (await api('checks', {})).json())
   assert.equal(left.checks.length, count - 1)
   p.clean()

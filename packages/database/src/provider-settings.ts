@@ -124,7 +124,7 @@ export function accounts(db: Database) {
       .parse(
         (
           await tx.execute(
-            sql`SELECT app.provider_runtime() AS rows,coalesce(jsonb_path_query_array(app.provider_former(),'$'),'[]') AS resting`,
+            sql`SELECT app.provider_runtime() || app.ranking_runtime() AS rows,coalesce(jsonb_path_query_array(app.provider_former(),'$'),'[]') AS resting`,
           )
         ).rows[0],
       ),

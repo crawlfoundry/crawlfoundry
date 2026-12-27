@@ -24,9 +24,14 @@ export function ExportAnswers({ prompts }: { prompts: DocumentId[] }) {
   const [open, set] = useState(false)
   return (
     <>
-      <Button icon="download" onClick={() => set(true)}>
-        {t('klExport')}
-      </Button>
+      <Button
+        variant="ghost"
+        icon="download"
+        className="icon-only"
+        aria-label={t('klExport')}
+        title={t('klExport')}
+        onClick={() => set(true)}
+      />
       {open && <AnswerFile prompts={prompts} close={() => set(false)} />}
     </>
   )

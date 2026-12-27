@@ -229,14 +229,15 @@ await test('one source, a comparison bought once and the choice between both', a
   const compare = main.getByRole('button', { name: 'Zum Vergleich weitere Werte holen' })
   const choose = (name: string) => main.getByRole('button', { name, exact: true }).first().click()
 
-  await suite.test('with one supplier the pages name nobody', async () => {
+  await suite.test('with one supplier only the tip of a value names it', async () => {
     for (const address of [domainPage, linkPage]) {
       await page.goto(address)
       await main
-        .getByText(/Leistung|Linkkarte/)
+        .getByText(/Leistung|Linkstärke/)
         .first()
         .waitFor()
-      assert.equal(await page.locator('.src-v').count(), 0)
+      await main.locator('[aria-description*="DataForSEO, "]').first().waitFor()
+      assert.equal(await main.locator('.src-v.marked').count(), 0)
       assert.equal(await compare.count(), 0)
       assert.equal(await main.getByText(/SE Ranking|DataForSEO/).count(), 0)
     }
@@ -416,7 +417,7 @@ await test('one source, a comparison bought once and the choice between both', a
     assert.deepEqual(await tip.locator('dt').allTextContents(), ['DataForSEO', 'SE Ranking'])
     await page.keyboard.press('Escape')
     // What only the first supplier has says so.
-    await main.getByRole('heading', { name: 'Linkkarte' }).locator('.src-v').hover()
+    await main.getByRole('heading', { name: 'Neu und verloren' }).locator('.src-v').hover()
     assert.deepEqual(await tip.locator('dt').allTextContents(), ['DataForSEO'])
     await page.mouse.move(0, 0)
     assert.deepEqual(await place(), before)

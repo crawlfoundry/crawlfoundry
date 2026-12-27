@@ -62,7 +62,7 @@ await test('Public HTTPS stays opt-in alongside HTML and shows its original sour
   await click('Sprache wechseln · EN')
   await click('Audit site over HTTPS')
   assert.ok(!(await dialog.getByRole('checkbox', { name: /I own this site/ }).isChecked()))
-  await accept('Revoke HTTPS approval')
+  await accept('Revoke approval')
   const withdrawn = page.waitForResponse(api + 'revoke')
   await accept('Revoke')
   assert.equal((await withdrawn).status(), 200)

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
 import { units } from '../amount.ts'
 import { apiOrigin, locationCodes } from './dataforseo-products.ts'
-import { coversLiveSearch } from './dataforseo-client.ts'
+import { liveSearchRefusal } from './dataforseo-client.ts'
 import { isLinkLogin } from '../connect-relay/account.ts'
 import { listedAmountMatches, listedStatus } from './dataforseo-lookup.ts'
 import { externalId, providerReceipt, usdText } from './receipt.ts'
@@ -81,6 +81,13 @@ const ApiResponse = z.object({
   tasks_count: z.literal(1).optional(),
   tasks_error: z.int().optional(),
   tasks: z.tuple([TaskSchema]).optional(),
+})
+
+// A whole call that was refused comes without a task and without a charge.
+const Refused = z.object({
+  status_code: z.int(),
+  cost: z.literal([0, '0']).optional(),
+  tasks: z.array(z.unknown()).max(0).nullish(),
 })
 
 function consistentCharge(envelope: z.infer<typeof ApiResponse>, task: z.infer<typeof TaskSchema>) {
@@ -360,6 +367,13 @@ function matchesOrder(task: z.infer<typeof TaskSchema>, sent: SentOptions) {
   return !sentUnchecked(sent) || named === undefined || named === false
 }
 
+// An empty account, and the cost limit that its owner has set there.
+// https://docs.dataforseo.com/v3/appendix/errors/
+const refusals: Partial<Record<number, 'balance' | 'provider_limit'>> = {
+  40200: 'balance',
+  40203: 'provider_limit',
+  40210: 'balance',
+}
 function parseSerpTask(
   kind: 'google_ai_overview' | 'google_ai_mode',
   model: string,
@@ -390,7 +404,10 @@ function parseSerpTask(
     const prebill = task.status_code >= 40000 && task.status_code < 50000 && task.status_code !== 40102
     return {
       kind: 'failed',
-      issue: task.status_code === 40102 ? 'invalid' : 'unavailable',
+      issue:
+        task.status_code === 40102
+          ? 'invalid'
+          : (prebill && refusals[task.status_code]) || 'unavailable',
       confirmedUnbilled: prebill && free,
       receipt,
     }
@@ -468,12 +485,10 @@ export async function askDataForSeoVisibility(
   }
   const authorization = basicHeader(config)
   // Crawl Foundry checks its own account at the supplier.
-  if (
-    !isLinkLogin(config.login) &&
-    !(await coversLiveSearch(config.login, authorization, spec.maximumUsd, authorize, send))
-  ) {
-    return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
-  }
+  const refusal = isLinkLogin(config.login)
+    ? null
+    : await liveSearchRefusal(config.login, authorization, spec.maximumUsd, authorize, send)
+  if (refusal) return { kind: 'failed', issue: refusal, confirmedUnbilled: true }
   const endpoint =
     kind === 'google_ai_overview'
       ? `${origin}/v3/serp/google/organic/live/advanced`
@@ -512,6 +527,13 @@ export async function askDataForSeoVisibility(
   const sent = ordered(kind) || undefined
   if (!res.ok) return { kind: 'failed', ...res, ...(sent && { receipt: { ...res.receipt, ...sent } }) }
 
+  const refused = Refused.safeParse(res.json).data?.status_code ?? 0
+  const issue = refusals[refused]
+  if (issue)
+    return {
+      ...{ kind: 'failed', issue, confirmedUnbilled: true },
+      receipt: { provider: kind, requestId, statusCode: refused, ...sent },
+    }
   const parsed = ApiResponse.safeParse(res.json)
   const task = parsed.success ? parsed.data.tasks?.[0] : undefined
   if (

@@ -3,13 +3,14 @@ import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import { normalize, RankDoubt } from '@crawlfoundry/contracts/keywords'
 import { RankDepth } from '@crawlfoundry/contracts/keyword-orders'
-import type {
-  KeywordTableQuery,
-  Period,
-  RankBand,
-  RankInterval,
-  RankingFilter,
-  RankingSort,
+import {
+  FigureSource,
+  type KeywordTableQuery,
+  type Period,
+  type RankBand,
+  type RankInterval,
+  type RankingFilter,
+  type RankingSort,
 } from '@crawlfoundry/contracts/rankings'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
@@ -591,20 +592,23 @@ function marketSql(s: Scope, ids: string[] | null) {
     WHERE r.workspace_id=${s.site} AND r.kind='metrics' AND r.source<>'provider'
       ${ids ? sql`AND r.keyword_id=ANY(${only})` : sql``})`
   const first = sql`SELECT coalesce(m.keyword_id,d.keyword_id) AS keyword_id,
-    CASE WHEN d.volume IS NULL OR (m.volume IS NOT NULL AND m.observed_at>=d.measured_at)
-      THEN m.volume ELSE d.volume END AS volume,
+    CASE WHEN own_volume THEN m.volume ELSE d.volume END AS volume,
+    CASE WHEN own_volume THEN m.source ELSE 'research' END AS volume_source,
+    CASE WHEN own_volume THEN m.observed_at ELSE d.measured_at END AS volume_at,
     CASE WHEN use_metric THEN m.minor ELSE d.cpc_minor END AS cpc_minor,
-    CASE WHEN use_metric THEN m.currency ELSE d.cpc_currency END AS cpc_currency
+    CASE WHEN use_metric THEN m.currency ELSE d.cpc_currency END AS cpc_currency,
+    CASE WHEN use_metric THEN m.source ELSE 'research' END AS cpc_source,
+    CASE WHEN use_metric THEN m.observed_at ELSE d.measured_at END AS cpc_at
   FROM (
-    SELECT keyword_id,observed_at,
+    SELECT keyword_id,observed_at,source,
       CASE WHEN jsonb_typeof(value->'volume')='number' THEN (value->>'volume')::bigint END AS volume,
       CASE WHEN jsonb_typeof(value#>'{cpc,minor}')='number' THEN (value#>>'{cpc,minor}')::integer END AS minor,
       value#>>'{cpc,currency}' AS currency
     FROM (
-      SELECT keyword_id,observed_at,value FROM data.keyword_metrics(${s.site},${only})
+      SELECT keyword_id,observed_at,source,value FROM data.keyword_metrics(${s.site},${only})
       WHERE keyword_id<>ALL(${local})
       UNION ALL
-      (SELECT DISTINCT ON (keyword_id) keyword_id,observed_at,value
+      (SELECT DISTINCT ON (keyword_id) keyword_id,observed_at,source,value
         FROM data.keyword_metrics(${s.site},${local},true) WHERE source='provider'
         ORDER BY keyword_id,observed_at DESC)
     ) national
@@ -614,13 +618,20 @@ function marketSql(s: Scope, ids: string[] | null) {
       AND d.market=k.market AND d.language=k.language AND d.key=data.rank_fold(k.normalized)
     WHERE k.workspace_id=${s.site} ${ids ? sql`AND k.id=ANY(${only})` : sql``}
   ) d USING(keyword_id)
-  CROSS JOIN LATERAL (SELECT d.cpc_minor IS NULL OR d.cpc_currency IS NULL
-    OR (m.minor IS NOT NULL AND m.observed_at>=d.measured_at) AS use_metric) choice`
+  CROSS JOIN LATERAL (SELECT d.volume IS NULL OR (m.volume IS NOT NULL AND m.observed_at>=d.measured_at)
+      AS own_volume,
+    d.cpc_minor IS NULL OR d.cpc_currency IS NULL
+      OR (m.minor IS NOT NULL AND m.observed_at>=d.measured_at) AS use_metric) choice`
   return withSecondVolume(s, only, first)
 }
+const origin = FigureSource.shape.source.nullable()
+const second = FigureSource.shape.supplier.unwrap().nullable()
+// With the source and the day of each figure (FigureSource).
 export async function marketMetrics(tx: Tx, s: Scope, ids: string[]) {
   const volumes = new Map<string, number>()
+  const volumeSources = new Map<string, FigureSource>()
   const prices = new Map<string, { minor: number; currency: string }>()
+  const priceSources = new Map<string, FigureSource>()
   if (ids.length) {
     const result = await tx.execute(marketSql(s, ids))
     const rows = z
@@ -630,16 +641,25 @@ export async function marketMetrics(tx: Tx, s: Scope, ids: string[]) {
           volume: n.nullable(),
           cpc_minor: n.nullable(),
           cpc_currency: z.string().length(3).nullable(),
+          ...{ volume_source: origin, volume_at: n.nullable(), volume_supplier: second },
+          ...{ cpc_source: origin, cpc_at: n.nullable() },
         }),
       )
       .parse(result.rows)
-    for (const row of rows) {
-      if (row.volume !== null) volumes.set(row.keyword_id, row.volume)
-      if (row.cpc_minor !== null && row.cpc_currency !== null)
-        prices.set(row.keyword_id, { minor: row.cpc_minor, currency: row.cpc_currency })
+    for (const { keyword_id: id, ...row } of rows) {
+      if (row.volume !== null) volumes.set(id, row.volume)
+      if (row.volume !== null && row.volume_source && row.volume_at !== null)
+        volumeSources.set(id, {
+          ...{ source: row.volume_source, observedAt: row.volume_at },
+          ...(row.volume_supplier && { supplier: row.volume_supplier }),
+        })
+      if (row.cpc_minor === null || row.cpc_currency === null) continue
+      prices.set(id, { minor: row.cpc_minor, currency: row.cpc_currency })
+      if (row.cpc_source && row.cpc_at !== null)
+        priceSources.set(id, { source: row.cpc_source, observedAt: row.cpc_at })
     }
   }
-  return { volumes, prices }
+  return { volumes, volumeSources, prices, priceSources }
 }
 
 export async function searchConsole(tx: Tx, s: Scope, phrases: string[]) {

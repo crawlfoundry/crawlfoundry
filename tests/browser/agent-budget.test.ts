@@ -4,13 +4,12 @@ import { test } from 'node:test'
 import { CreatedConnection } from '@crawlfoundry/contracts/agent/connections'
 import { Purchase, PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { MutationResult } from '@crawlfoundry/contracts/keywords'
-import { Client } from 'pg'
 import { rateScope } from '../../packages/core/src/keyword-quote.ts'
 import { recordAgreement } from '../../packages/database/src/purchase-channel.ts'
 import { fingerprint } from '../cloud-metrics.ts'
 import { featureClient, ok } from '../features.ts'
 import { exampleRates } from '../keyword-orders.ts'
-import { looks, still } from './agents.ts'
+import { fits, looks, manySites, still } from './agents.ts'
 import { product } from './product.ts'
 
 const agents = '/o/studio-nord/settings/agents'
@@ -21,24 +20,33 @@ await test('an owner allows a budget, pauses it and answers what the program ask
   await using p = await product({ keywordRates }, undefined, undefined, { open: false })
   const { site, page, context, dialog, visible } = p
   await using resources = new AsyncDisposableStack()
+  const many = resources.use(await manySites(p))
   const owner = await featureClient(site, 'owner')
-  // The level with purchases starts with a budget. Its sentence stands above the button.
-  await page.goto(site.origin + agents)
-  await page.getByRole('link', { name: 'Eigenen Code verbinden' }).click()
-  const pane = page.locator('.va-pane:not([inert])')
-  await pane.getByLabel('Name', { exact: true }).fill('Wochenbericht')
-  assert.equal(await pane.getByRole('combobox', { name: 'Stufe' }).inputValue(), 'buy')
-  await pane.getByRole('combobox', { name: 'Budget in 30 Tagen' }).selectOption('1000')
-  await pane
+  // An amount is an agreement. Its sentence stands above the button.
+  await page.goto(site.origin + agents + '/connect/own')
+  await dialog.getByRole('button', { name: 'Weiter' }).click()
+  await dialog.getByLabel('Name', { exact: true }).fill('Wochenbericht')
+  await dialog
+    .getByRole('group', { name: 'Was darf Wochenbericht?' })
+    .getByRole('button', { name: 'Lesen und schreiben' })
+    .click()
+  await dialog
+    .getByRole('group', { name: 'Budget in 30 Tagen' })
+    .getByRole('button', { name: /^10\s€$/ })
+    .click()
+  await dialog
     .getByText(/höchstens 2,00\s€ je Kauf, 10,00\s€ in 30 Tagen und 30,00\s€ insgesamt/)
     .waitFor()
-  await pane.getByText(/Die Rechnung kommt direkt vom Lieferanten in US-Dollar\./).waitFor()
-  await looks(page, 'budget-key')
+  await dialog.getByText(/Die Rechnung kommt direkt vom Lieferanten in US-Dollar\./).waitFor()
+  await fits(page, 'a key with a budget')
+  await looks(page, 'budget-key', 'dialog[open]')
   const created = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith('/connections'),
   )
-  await pane.getByRole('button', { name: /^Erstellen und bis 10\s€ in 30 Tagen erlauben$/ }).click()
+  await dialog.getByRole('button', { name: /^Anlegen, bis 10\s€ in 30 Tagen$/ }).click()
   const { connection, token } = CreatedConnection.parse(await (await created).json())
+  await dialog.getByRole('button', { name: 'Kopieren' }).first().click()
+  await dialog.getByRole('button', { name: 'Fertig' }).click()
   // Only an own account of this website has a price in euros. Nothing leaves this test:
   // it has neither credentials nor a worker, so every order stays in the queue.
   Object.assign(keywordRates, {
@@ -46,14 +54,12 @@ await test('an owner allows a budget, pauses it and answers what the program ask
     direct: {
       organizationId: site.fixture.org,
       workspaceId: site.fixture.a,
-      customerId: connection.customerId,
+      customerId: many.customers.garden,
       grantId: randomUUID(),
     },
   })
   // The terms of the supplier allow this installation to hand the data to programs.
-  const admin = new Client({ connectionString: site.urls.migrate })
-  await admin.connect()
-  resources.defer(() => admin.end())
+  const admin = many.db
   const { rows } = await admin.query<{ epoch: string }>('SELECT epoch FROM app.installation')
   await recordAgreement(
     admin,
@@ -112,18 +118,23 @@ await test('an owner allows a budget, pauses it and answers what the program ask
   const left = (purchase: Purchase) => purchase.budget?.totalLeftCents ?? assert.fail()
   assert.equal(left(first), 3000 - first.maximumCents)
 
-  await page.goto(site.origin + agents)
-  const row = page.getByRole('row', { name: /Wochenbericht/ })
-  await row.getByText('Mitarbeiten und einkaufen', { exact: true }).waitFor()
-  await row
-    .getByText(/^0,\d\d\s€ von 10\s€$/)
-    .last()
-    .waitFor()
-  await row.getByRole('link', { name: /Wochenbericht/ }).click()
-  await page.getByRole('heading', { level: 1, name: /^Wochenbericht für / }).waitFor()
+  const list = site.origin + agents + '/keys'
+  await page.goto(list)
+  const rights = page.getByRole('button', { name: 'Rechte und Budget von Wochenbericht' })
+  await rights.getByText('Lesen und schreiben', { exact: true }).waitFor()
+  await rights.getByText(/^0,\d\d\s€ von 10\s€$/).waitFor()
+  const open = async () => {
+    await page.getByRole('button', { name: 'Aktionen für Wochenbericht' }).click()
+    await page.getByRole('menuitem', { name: 'Aktivität und Käufe' }).click()
+    await page.getByRole('heading', { level: 1, name: 'Wochenbericht', exact: true }).waitFor()
+  }
+  await open()
   await page.getByText(/^von 10\s€ in 30 Tagen$/).waitFor()
-  await page.locator('.va-buys summary').filter({ hasText: 'Keyword-Daten' }).click()
-  await page.locator('.va-buys').getByText('Wird geliefert').waitFor()
+  await page
+    .locator('.va-buy')
+    .filter({ hasText: 'Keyword-Daten' })
+    .getByText('garten.example · Wird geliefert · erlaubt durch Budget')
+    .waitFor()
   await looks(page, 'budget')
 
   // Paused: the next purchase is a question with a link.
@@ -134,11 +145,14 @@ await test('an owner allows a budget, pauses it and answers what the program ask
   assert.equal(asked.reason, 'paused')
   assert.ok(asked.approval)
   assert.equal(left(asked), left(first))
-  await page.goto(site.origin + agents)
-  await row.getByText('1 Kauf wartet auf dich').last().waitFor()
-  await row.getByText('Pausiert', { exact: true }).last().waitFor()
+  await page.goto(list)
+  const row = page
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('switch', { name: 'Wochenbericht' }) })
+  await row.getByText('1 Kauf wartet auf dich').waitFor()
+  await rights.getByText('Pausiert', { exact: true }).waitFor()
   await looks(page, 'budget-list')
-  await row.getByRole('link', { name: /Wochenbericht/ }).click()
+  await open()
   await visible('Ein Kauf wartet auf dich')
   await looks(page, 'budget-waits')
   await page.getByRole('button', { name: 'Kauf ansehen' }).first().click()
@@ -211,27 +225,33 @@ await test('an owner allows a budget, pauses it and answers what the program ask
   await page.goto(`${site.origin}${agents}/${connection.number}`)
   await page.getByRole('button', { name: 'Einkaufen fortsetzen' }).click()
   await page.getByRole('button', { name: 'Einkaufen pausieren' }).waitFor()
-  await page.getByRole('button', { name: 'Budget ändern' }).click()
+  const edit = page.getByRole('button', { name: 'Budget ändern' })
+  await edit.click()
   const change = dialog.getByRole('button', { name: /^(Speichern|Bis .* erlauben)$/ })
-  // No level, amount or exception moves the window.
+  const may = dialog.getByRole('group', { name: 'Was darf Wochenbericht?' })
+  const amounts = dialog.getByRole('group', { name: 'Budget in 30 Tagen' })
+  const own = dialog.getByRole('textbox', { name: 'Euro in 30 Tagen' })
+  await fits(page, 'rights and budget')
+  // No amount, right or exception moves the window.
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
-    const room = await still(page, ['dialog[open]', '.va-levels', '.va-budget', '.va-rows', '.va-foot'])
+    const room = await still(page, [
+      ...['dialog[open]', '.va-rights .va-pick', '.va-budget', '.va-rights .va-rows'],
+      ...['.va-rights .va-words', '.va-short', '.va-rights .actions'],
+    ])
     await dialog.getByText(/^Je Kauf höchstens 2\s€\. Insgesamt 0,\d\d\s€ von 30\s€ bis /).waitFor()
-    for (const name of [/^Ansehen/, /^Mitarbeiten(?! und)/, /^Mitarbeiten und einkaufen/]) {
-      await dialog.getByRole('radio', { name }).check()
-      await room.check(`${name.source} at ${width}`)
-    }
-    for (const amount of ['0', '50', '10']) {
-      await dialog.getByRole('button', { name: new RegExp(`^${amount}\\s€$`) }).click()
-      await room.check(`${amount} at ${width}`)
+    for (const name of ['Nur lesen', 'Lesen und schreiben']) {
+      await may.getByRole('button', { name }).click()
+      await room.check(`${name} at ${String(width)}`)
     }
     assert.equal(
-      await dialog.evaluate((element) => element.scrollWidth - element.clientWidth),
-      0,
-      'nothing sticks out at ' + width,
+      await amounts.getByRole('button', { name: 'Fragen' }).getAttribute('aria-pressed'),
+      'true',
     )
-    const own = dialog.getByRole('textbox', { name: 'Euro in 30 Tagen' })
+    for (const amount of [/^Fragen$/, /^50\s€$/, /^10\s€$/]) {
+      await amounts.getByRole('button', { name: amount }).click()
+      await room.check(`${amount.source} at ${String(width)}`)
+    }
     for (const [text, words] of [
       ['1250', /1\.250,00\s€ in 30 Tagen/],
       ['', 'Gib einen Betrag in Euro ein.'],
@@ -241,36 +261,73 @@ await test('an owner allows a budget, pauses it and answers what the program ask
       await dialog.getByText(words).first().waitFor()
       // The last one is what counts already.
       assert.equal(await change.isEnabled(), text === '1250')
-      await room.check(`own amount ${text} at ${width}`)
+      await room.check(`own amount ${text} at ${String(width)}`)
     }
     await dialog.getByRole('button', { name: /^Genauer einstellen/ }).click()
     const fine = page.getByRole('dialog', { name: 'Genauer einstellen' })
-    if (width > 500) await fine.getByRole('button', { name: /^Bereiche/ }).click()
+    if (width > 500) await fine.getByRole('button', { name: 'Arbeiten', exact: true }).click()
+    else await fine.getByRole('combobox', { name: 'Genauer einstellen' }).selectOption('work')
     await fine.getByRole('group', { name: 'Berichte' }).getByRole('button', { name: 'Ansehen' }).click()
     await fine.getByRole('button', { name: 'Übernehmen' }).click()
     await dialog.getByText('Eine Änderung').waitFor()
-    await room.check('fine-tuned at ' + width)
+    await room.check('fine-tuned at ' + String(width))
     await dialog.getByRole('button', { name: 'Zurücksetzen' }).click()
-    await room.check('reset at ' + width)
-    await dialog.getByRole('button', { name: 'Abbrechen' }).click()
-    await page.getByRole('button', { name: 'Budget ändern' }).click()
+    await room.check('reset at ' + String(width))
+    await dialog.getByRole('button', { name: 'Schließen' }).click()
+    await edit.click()
   }
   await page.setViewportSize({ width: 1440, height: 940 })
-  await dialog.getByRole('button', { name: /^20\s€$/ }).click()
-  assert.match(await change.innerText(), /^Bis 20\s€ in 30 Tagen erlauben$/)
+  await amounts.getByRole('button', { name: /^20\s€$/ }).click()
+  assert.match(await change.innerText(), /^Bis 20\s€ erlauben$/)
   await dialog.getByText(/höchstens 2,00\s€ je Kauf, 20,00\s€ in 30 Tagen/).waitFor()
   await looks(page, 'budget-more', 'dialog[open]')
   await change.click()
   await dialog.waitFor({ state: 'hidden' })
   await page.getByText(/^von 20\s€ in 30 Tagen$/).waitFor()
-  await page.getByRole('button', { name: 'Budget ändern' }).click()
-  await dialog.getByRole('button', { name: /^10\s€$/ }).click()
+
+  // A website that joins later is not part of the agreement until the owner says so. The page
+  // hears nothing of the server from here on, otherwise it would show the newest one by itself.
+  await page.route('**/api/v1/events', () => undefined)
+  await many.add(many.customers.cafe, 'eisdiele.example')
+  await page.goto(list)
+  await row.getByText('Budget gilt nicht überall').waitFor()
+  await rights.click()
+  await dialog.getByText(/^Das Budget gilt für 9 von 10 Websites\. Auf den anderen fragt /).waitFor()
+  assert.ok(await change.isDisabled())
+  await dialog.getByRole('button', { name: 'Auf alle ausweiten' }).click()
+  await dialog.getByText('Das Budget gilt mit deiner Zustimmung für alle 10 Websites.').waitFor()
+  await fits(page, 'a wider budget')
+  await looks(page, 'budget-wider', 'dialog[open]')
+  // One more came while the page stood there. Nobody saw it, so nothing is agreed.
+  await many.add(many.customers.cafe, 'backstube.example')
+  await change.click()
+  await dialog.getByText('Inzwischen hat sich etwas geändert').waitFor()
+  await dialog.getByText('Das Budget gilt mit deiner Zustimmung für alle 11 Websites.').waitFor()
+  await fits(page, 'a changed selection')
+  await looks(page, 'budget-changed', 'dialog[open]')
+  const covered = async () =>
+    (
+      await admin.query<{ sites: string[] }>(
+        'SELECT sites FROM app.grant_mandate WHERE grant_id=$1 AND ended_at IS NULL',
+        [connection.id],
+      )
+    ).rows.map(({ sites }) => sites.length)
+  assert.deepEqual(await covered(), [9])
+  await change.click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(await covered(), [11])
+  await row.getByText('Budget gilt nicht überall').waitFor({ state: 'detached' })
+  await page.unroute('**/api/v1/events')
+
+  await open()
+  await edit.click()
+  await amounts.getByRole('button', { name: /^10\s€$/ }).click()
   assert.equal(await change.innerText(), 'Speichern')
   await change.click()
   await dialog.waitFor({ state: 'hidden' })
   await page.getByText(/^von 10\s€ in 30 Tagen$/).waitFor()
-  await page.getByRole('button', { name: 'Stufe ändern' }).click()
-  await dialog.getByRole('radio', { name: /^Mitarbeiten(?! und)/ }).check()
+  await page.getByRole('button', { name: 'Rechte und Budget' }).click()
+  await amounts.getByRole('button', { name: 'Fragen' }).click()
   await change.click()
   await dialog.waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: 'Budget festlegen' }).waitFor()

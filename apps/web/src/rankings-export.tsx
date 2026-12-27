@@ -12,8 +12,8 @@ import { ExportDialog } from './export-dialog.tsx'
 import { rankingArea } from './export-rankings.ts'
 import { tableQuery, type Rankings } from './rankings-data.ts'
 
-// Button of the page head, dialog and ticked rows of the export. The overview
-// exports every tracked keyword, the table what it shows.
+// Button of the page head, dialog and ticked rows of the export. The table exports what
+// it shows, every other tab all tracked keywords, so the button stands on each of them.
 export function useRankingExport(
   r: Rankings,
   {
@@ -21,21 +21,19 @@ export function useRankingExport(
     filtered,
     total,
     table,
-    offered,
     blocked,
   }: {
     query: KeywordTableQuery
     filtered: boolean
     total: number
     table: RankingTable | undefined
-    offered: boolean
     blocked: boolean
   },
 ) {
   const { t } = usePage()
   const [selection, select] = useState<Set<string>>(new Set())
   const [open, setOpen] = useState<'head' | 'picked'>()
-  const ready = offered && !blocked && (table ? table.total : total) > 0
+  const some = (table ? table.total : total) > 0
   // A row was on the screen when it was ticked, so its keyword is known here.
   const seen = useRef(new Map<string, RankingRow>())
   for (const row of table?.items ?? []) seen.current.set(row.id, row)
@@ -44,12 +42,17 @@ export function useRankingExport(
       ...{ selection, select, export: () => setOpen('picked') },
       rows: () => [...selection].flatMap((id) => seen.current.get(id) ?? []),
     },
-    button: ready && (
-      <Button icon="download" title={t('klExport')} onClick={() => setOpen('head')}>
-        <span className="rk-head-label">{t('klExport')}</span>
-      </Button>
+    button: !blocked && total > 0 && (
+      <Button
+        icon="download"
+        className="icon-only"
+        disabled={!some}
+        aria-label={t('klExport')}
+        title={t('klExport')}
+        onClick={() => setOpen('head')}
+      />
     ),
-    dialog: ready && open && (
+    dialog: !blocked && some && open && (
       <ExportRankings
         r={r}
         query={table ? query : tableQuery(r, {})}

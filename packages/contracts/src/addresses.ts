@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AuditId, OperationId, OrganizationId, PackageId, WorkspaceId } from './access.ts'
 import { DocumentId } from './documents.ts'
-import { AddressNumber, OrgSlug, WorkspaceSlug } from './slugs.ts'
+import { AddressNumber, OrgSlug, SlugWindow, WorkspaceSlug } from './slugs.ts'
 
 export { AddressNumber, OrgSlug, WorkspaceSlug, reservedSlugs } from './slugs.ts'
 
@@ -34,5 +34,13 @@ export type Resolved = z.infer<typeof Resolved>
 
 export const RenameSlug = z.strictObject({ slug: z.string().min(1).max(100) })
 export type RenameSlug = z.infer<typeof RenameSlug>
-export const RenamedOrganization = z.strictObject({ organizationId: OrganizationId, slug: OrgSlug })
-export const RenamedWorkspace = z.strictObject({ workspaceId: WorkspaceId, slug: WorkspaceSlug })
+export const RenamedOrganization = z.strictObject({
+  organizationId: OrganizationId,
+  slug: OrgSlug,
+  slugWindow: SlugWindow.optional(),
+})
+export const RenamedWorkspace = z.strictObject({
+  workspaceId: WorkspaceId,
+  slug: WorkspaceSlug,
+  slugWindow: SlugWindow.optional(),
+})

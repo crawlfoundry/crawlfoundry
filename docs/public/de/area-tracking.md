@@ -2,39 +2,48 @@
 
 Lokale Rankings zeigt, wo deine Website bei Google an mehreren Punkten eines Gebiets steht, zum Beispiel in einer ganzen Stadt. Der Reiter **Organisch** zeigt normale Suchergebnisse, der Reiter **Google Maps** die Plätze deines Unternehmens in Google Maps. [Karten als Hintergrund](installation.md#karten-für-lokale-rankings) sind optional.
 
-## Eine Messung planen
+## Einen Standort anlegen
 
-1. Öffne **Lokale Rankings** und wähle **Messung planen**. Wähle Ort, Keywords, Geräte, Raster und Termine.
-2. Prüfe den Preis je Lauf und insgesamt. Jeder Punkt zählt einmal je Keyword und Gerät. Ein Keyword auf einem Gerät im kleinsten Raster sind neun Abrufe. Auch Punkte und Suchen ohne Treffer werden berechnet.
-3. Bestätige. **Standort speichern** allein legt einen Entwurf an und kauft nichts.
+1. Wähle **Standort anlegen** und such nach einem Ort, einer Adresse, Koordinaten oder einer Postleitzahl in Deutschland, Österreich oder der Schweiz, zum Beispiel `40822 Mettmann`. Deine gespeicherten Unternehmen stehen sofort zur Wahl. Die Suche ist kostenlos und funktioniert auf dem Server ohne Internet. Bei einem Tippfehler schlägt sie ähnliche Namen vor, eingesetzt wird keiner von selbst. Die Karte zeigt alle Messpunkte. Zieh die Mitte, um das Raster zu verschieben. Punkte, Umkreis, Gerät, Suchtiefe, Land und Sprache stehen hinter **Ändern**.
+2. Füge bis zu 20 Suchbegriffe hinzu, ohne Ortsnamen. Kostenlose Vorschläge kommen aus deinen Rankings, deinen Listen der Keyword-Datenbank und der Domain-Übersicht.
+3. Wähle **Einmal**, **Wöchentlich** oder **Monatlich**. Du siehst die Zahl der Abfragen, den Höchstpreis je Messung und bei einem Zeitplan den Höchstpreis aller Messungen zusammen. **Jetzt messen** kauft genau das mit einem Klick.
 
-Setze für eine einzelne Messung **Max. Termine** auf 1 und lass **Später starten** aus. Ein Preis gilt höchstens fünf Minuten. Ändert sich später der Tarif oder das Konto, hält der Zeitplan mit **Tarif nicht verfügbar** an. Prüfe den Preis dann unter **Standorte & Zeitpläne** erneut und bestätige ihn. Bricht eine Lieferung ab, bleibt der Höchstbetrag reserviert, bis der ursprüngliche Beleg gefunden ist. Nichts wird doppelt bestellt.
+Jeder Punkt zählt einmal je Suchbegriff und Gerät. Ein Suchbegriff auf einem Gerät mit neun Punkten sind neun Abfragen. Auch Punkte und Suchen ohne Treffer werden berechnet, Punkte ohne Ergebnis nicht. Ein Preis gilt höchstens fünf Minuten. Ohne Preis oder Guthaben kannst du den Standort speichern und später messen.
+
+[Orte: GeoNames, CC BY 4.0](https://www.geonames.org/) · [Lizenz](https://creativecommons.org/licenses/by/4.0/). Der Server nutzt eine gefilterte und zusammengeführte Kopie der Orts- und Postleitzahllisten.
 
 ## Neu messen
 
-Die Leiste unter der Karte misst ein gespeichertes Raster neu, unabhängig vom Zeitplan. Wähle Keywords und Gerät. Neben dem Knopf stehen Menge, Einzelpreis, Zahler, verfügbares Guthaben und wie lange der Preis gilt. **Für höchstens … messen** kauft genau das, ohne weitere Rückfrage. Der Zeitplan bleibt, wie er ist.
+**Alle messen** über der Liste misst alle Suchbegriffe des Standorts neu, unabhängig vom Zeitplan. Hake einzelne an, um nur sie zu messen. Der Höchstpreis steht am Knopf und gilt für deine Auswahl. Ein Klick auf den Preis zeigt Menge, Einzelpreis, Zahler, verfügbares Guthaben und wie lange er gilt. Der Zeitplan bleibt, wie er ist.
 
-Während der Messung zeigt die Leiste den Fortschritt. Du kannst die Seite verlassen. Nicht gemessene Punkte werden nicht berechnet. Von einem Raster läuft immer nur eine Messung.
+Während der Messung zeigen Liste und Karte jeden Punkt, sobald sein Ergebnis da ist. Du kannst die Seite verlassen. Von einem Standort läuft immer nur eine Messung. Bricht eine Lieferung ab, bleibt der Höchstbetrag reserviert, bis der ursprüngliche Beleg gefunden ist. Nichts wird doppelt bestellt.
 
-## Die Karte lesen
+Einen Zeitplan pausierst, änderst oder entfernst du am Standort. Pausen holt er nicht nach. Ändert sich später der Tarif oder das Konto, hält er an. Zum Fortsetzen bestätigst du den neuen Preis.
 
-Eine Markierung wie `>5` heißt, dass deine Website bis Position 5 nicht vorkam. Eine gestrichelte Markierung steht für eine unvollständige oder fehlende Messung, ein Strich für gar keine. Wähle einen Punkt, um die ursprünglichen Treffer der Reihe nach zu sehen.
+## Die Liste und den Verlauf lesen
 
-Ein Anteil wie 3/8 zählt nur Punkte, die tief genug geprüft wurden. Der Verlauf vergleicht nur dieselben Koordinaten mit gleichem Gebiet, gleicher Quelle und gleicher Tiefe. Ein fehlender Punkt zählt nie als Verlust.
+Jede Zeile ist ein Suchbegriff mit seinem Raster als Punkte. Grün heißt Platz 1 bis 3, Blau Platz 4 bis 10, Rot nicht dabei, Grau ohne Ergebnis. **Ø Position** zählt nur Punkte, an denen deine Website gefunden wurde. Deshalb steht daneben, an wie vielen Punkten sie auf Seite 1 ist. **Meist vorn** nennt, wer an den meisten Punkten zuerst steht.
+
+Der Verlauf darüber zeigt den Durchschnitt aller Suchbegriffe, für einen Standort oder alle, getrennt nach Websuche und Google Maps. Jeder Tag zählt den neuesten Stand der letzten 35 Tage. So springt die Linie nicht, wenn Orte an verschiedenen Tagen gemessen werden, und ein großes Raster zählt nicht mehr als ein kleines. Eine Markierung zeigt, wann sich Suchbegriffe oder Raster geändert haben.
+
+Die Klicks daneben kommen aus der Search Console. Google zählt sie für die ganze Website, nie für einen Ort. Das Land steht nur dabei, wenn alle Impressionen nachweislich von dort kamen. Verwaltest du die Website, lädt die Seite fehlende Tage beim Öffnen kostenlos nach, für bis zu 100 Suchbegriffe und ein Jahr zurück. Für Google Maps gibt es keine Klickzahlen.
+
+## Einen Suchbegriff auf der Karte ansehen
+
+Wähle einen Suchbegriff. Die Karte zeigt deinen Platz an jedem Punkt, daneben steht die Liste der Messpunkte. Ein Punkt öffnet dort die Treffer, die Google an dieser Stelle gezeigt hat, mit deinem hervorgehoben.
+
+- **Veränderung** vergleicht mit einer früheren Messung derselben Punkte. Ein Punkt ohne Ergebnis zählt nie als Verlust.
+- **Wettbewerber** zeigt, wer an wie vielen Punkten steht. Wähle einen, um euch beide auf der Karte zu sehen. Bekannte Verzeichnisse und Plattformen lassen sich als Portale ausblenden. Das kostet nichts.
+- **Nächster Schritt** sagt, was am meisten bringt. Fehlst du an Punkten oder hast du noch keine Seite zum Begriff, kannst du daraus eine Aufgabe im Action Center anlegen.
+- Unter der Karte stehen alle Messungen. Unter **Mehr** lädst du sie als CSV herunter oder löschst eine.
 
 ## Google Maps messen
 
-1. Öffne den Reiter **Google Maps** und wähle **Messung planen**.
-2. Wähle dein Unternehmen. Füge dafür die lange Adresse aus Google Maps ein, das ist kostenlos. Du kannst auch einen Eintrag aus einer vorhandenen Messung übernehmen oder kostenpflichtig nach Namen und Ort suchen.
-3. Prüfe Raster und Keywords, danach Preis und Höchstbetrag, und bestätige.
+1. Öffne den Reiter **Google Maps** und wähle **Unternehmen wählen**.
+2. Füge den Link zu deinem Unternehmen aus Google Maps ein, auch einen kurzen. Das ist kostenlos. Du kannst auch einen Eintrag aus einer vorhandenen Messung oder ein gespeichertes Unternehmen nehmen. Ein gespeichertes Unternehmen, das nichts mehr misst, entfernst du dort mit dem Papierkorb. Die Suche nach Namen und Ort kostet einen Abruf, der Höchstpreis steht am Knopf.
+3. Wähle Suchbegriffe und Wiederholung wie bei einem Standort und starte.
 
-Das Raster liegt um dein Unternehmen herum. Koordinaten, Markt, Gerät und Höchstbeträge findest du unter **Weitere Einstellungen**. Je Punkt werden bis zu 20 Einträge geprüft.
-
-`>20` heißt, dass dein Unternehmen nicht unter den 20 gelieferten Einträgen war. Solche Punkte zählen nicht als Treffer und nicht im Durchschnitt. Deshalb steht daneben, an wie vielen Punkten es gefunden wurde. Ein Strich steht für einen Punkt ohne Ergebnis und zählt nirgends mit.
-
-Wähle einen Punkt, um die Einträge dort zu sehen. Unter **Vergleich mit anderen Unternehmen** stehen die Unternehmen, die in derselben Messung vorne lagen. Dafür fallen keine weiteren Kosten an.
-
-**Letzter Lauf** unter **Standorte & Zeitpläne** zeigt, ob eine Messung geklappt hat, warum nicht und was sie gekostet hat.
+Das Raster liegt um dein Unternehmen herum. Je Punkt werden bis zu 20 Einträge geprüft. „Nicht dabei“ heißt, dass dein Unternehmen nicht darunter war. Solche Punkte zählen nicht im Durchschnitt.
 
 ## Profile vergleichen und Rezensionen beantworten
 
@@ -49,7 +58,7 @@ Der Reiter **Profile** stellt dein Profil auf Google Maps neben bis zu vier ande
 
 ## Eine Messung importieren
 
-Mit **Import** fügst du ein Keyword auf einem Gerät zu einem Zeitpunkt hinzu. Der Import kauft nichts und ruft keine der Adressen auf. Behalte jeden geplanten Punkt in der Datei.
+Mit **Messung importieren** unter **Mehr** fügst du einen Suchbegriff auf einem Gerät zu einem Zeitpunkt hinzu. Der Import kauft nichts und ruft keine der Adressen auf. Behalte jeden geplanten Punkt in der Datei.
 
 ```json
 {

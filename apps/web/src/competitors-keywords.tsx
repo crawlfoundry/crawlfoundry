@@ -8,6 +8,7 @@ import { PosChip } from './rankings-heatmap.tsx'
 import { KeywordSearch, RankPager } from './rankings-table.tsx'
 import { DomainName, type Shared } from './competitors-parts.tsx'
 import { Mark, Meter } from './competitors-chart.tsx'
+import { OriginFigure } from './supplier-value.tsx'
 
 // Lücke, Überschneidung, schwächer and stärker of the own website against the pool.
 const relations = {
@@ -297,7 +298,15 @@ export function KeywordView({ shared, title }: { shared: Shared; title?: string 
                   <th scope="row">
                     <bdi>{row.phrase}</bdi>
                   </th>
-                  <td className="number">{row.volume === null ? '–' : n(row.volume)}</td>
+                  <td className="number">
+                    {row.volume === null ? (
+                      '–'
+                    ) : (
+                      <OriginFigure field="volume" source={row.volumeSource}>
+                        {n(row.volume)}
+                      </OriginFigure>
+                    )}
+                  </td>
                   <td className="ca-pos own">
                     <Pos cell={row.own} host={sides[0]!.host} />
                   </td>

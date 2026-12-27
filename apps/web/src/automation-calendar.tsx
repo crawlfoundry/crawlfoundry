@@ -124,7 +124,14 @@ function RowNote({ note }: { note: { failed: boolean; text: string } | null | un
 const bulkCodes = ['not_found', 'forbidden', 'conflict', 'limit_reached', 'invalid_request'] as const
 
 // The page header owns "New schedule", as in the design. It keeps its own dialog state.
-export function AutomationCreateButton({ organizationId }: { organizationId?: OrganizationId }) {
+export function AutomationCreateButton({
+  organizationId,
+  quiet = false,
+}: {
+  organizationId?: OrganizationId
+  // Another button of the page leads, as while there is no job at all.
+  quiet?: boolean
+}) {
   const { data, site, t } = usePage()
   const [creating, setCreating] = useState<Creating | null>(null)
   const sites = data.sites.filter(
@@ -135,7 +142,7 @@ export function AutomationCreateButton({ organizationId }: { organizationId?: Or
   return (
     <>
       <Button
-        variant="primary"
+        variant={quiet ? 'plain' : 'primary'}
         icon="plus"
         onClick={() =>
           setCreating({ workspaceId: chosen.workspaceId, domain: chosen.domain, toolKind: 'audit' })

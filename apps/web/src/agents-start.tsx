@@ -20,7 +20,6 @@ export function PlanHint({ empty, start }: { empty: boolean; start: (packageId: 
   const { block, checking } = useBlock()
   const reads = company && !company.profile && !block && site.latest
   const first = !checking && !!(company?.proposal || reads)
-  // Always in place, so its open dialog can still say that the profile is confirmed.
   return (
     <>
       <CompanyHint hidden={!first} start={start} />

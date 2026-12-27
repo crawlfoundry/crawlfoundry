@@ -23,7 +23,6 @@ function Adding({ asked, global = false, children }: View & { global?: boolean }
       {open && (
         <AddPrompt
           global={global}
-          tracked
           text={question}
           preset={{ market, language, ...(brand && { brand }) }}
           close={() => setOpen(false)}

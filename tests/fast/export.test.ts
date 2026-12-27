@@ -267,6 +267,55 @@ await test('a keyword document only claims what the stored values support', () =
   assert.equal(bare.groups.items.length, 1)
 })
 
+await test('a column without any value makes room for the ones that have some', () => {
+  const area = keywordArea({ t: translator('de'), locale: 'de', domain: 'garten.example' })
+  const trend = Array.from({ length: 14 }, (_, i) => ({
+    month: new Date(Date.UTC(2025, 9 + i, 1)).toISOString().slice(0, 10),
+    volume: 1000 + 100 * i,
+  }))
+  const bought = (volume: number) => {
+    const figures = metrics(volume, 40)
+    return { metrics: { ...figures, value: { ...figures.value, trend } } }
+  }
+  const keys = (rows: ReturnType<typeof keyword>[]) => {
+    const { list, groups } = area.content(rows, 100)
+    for (const { columns } of [list, groups])
+      assert.ok(columns.reduce((sum, column) => sum + column.width, 0) <= 682)
+    return [list, groups].map(({ columns }) => columns.map((column) => column.key))
+  }
+  const market = [keyword('hochbeet', bought(2300)), keyword('laube')]
+  assert.deepEqual(keys(market), [
+    ['phrase', 'volume', 'difficulty', 'change', 'course'],
+    ['phrase', 'volume', 'difficulty', 'change', 'course'],
+  ])
+  const content = area.content(market, 100)
+  assert.equal(content.list.rows[0]?.cells.change, 5)
+  assert.deepEqual(
+    content.list.rows.map((row) => row.course),
+    [trend.slice(2).map((p) => p.volume), undefined],
+  )
+  assert.deepEqual(
+    content.explain.map((item) => item.title),
+    ['Suchvolumen', 'Schwierigkeit', 'Verlauf'],
+  )
+  // Positions and pages come back as soon as one keyword has them.
+  assert.deepEqual(keys([...market, keyword('carport', { topic: 'Haus', position: position(4) })]), [
+    ['phrase', 'volume', 'difficulty', 'change', 'position', 'page'],
+    ['phrase', 'volume', 'change', 'position', 'page'],
+  ])
+  assert.deepEqual(keys([keyword('nur text')]), [['phrase'], ['phrase']])
+
+  // The files as well, with one column per month.
+  const [head, first, second] = csvTable(area.used!(market), market)
+  assert.equal(head?.includes('position') || head?.includes('url') || head?.includes('topic'), false)
+  assert.deepEqual(
+    head?.slice(-12).filter((_, i) => i === 0 || i === 11),
+    ['volume_2025_12', 'volume_2026_11'],
+  )
+  assert.deepEqual([first?.at(-1), first?.at(-12), second?.at(-1)], [2300, 1200, null])
+  assert.ok(clipboardTable(area.used!(market), market, 'de').includes('Suchen Nov. 2026'))
+})
+
 await test('files keep every column and check exactly the exported keywords', () => {
   const area = keywordArea({ t: translator('de'), locale: 'de', domain: 'garten.example' })
   const rows = [
@@ -290,6 +339,7 @@ await test('files keep every column and check exactly the exported keywords', ()
     'device',
     'location',
     'volume',
+    'volume_change',
     'difficulty',
     'competition',
     'intent',

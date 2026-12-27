@@ -115,6 +115,7 @@ export function MailDialog({ close }: { close: () => void }) {
     <Dialog
       title={t('mailTitle')}
       closeLabel={t('close')}
+      settled={!draft}
       close={() => {
         if (!busy) close()
       }}

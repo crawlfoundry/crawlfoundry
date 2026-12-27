@@ -1,27 +1,28 @@
 import './closure.css'
 import './programs.css'
+import './program-access.css'
 import './program-page.css'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type {
-  Connection,
-  ConnectionActivity,
-  ConnectionTargets,
-} from '@crawlfoundry/contracts/agent/connections'
+import type { Connection, ConnectionActivity } from '@crawlfoundry/contracts/agent/connections'
 import type { ConnectionPurchase } from '@crawlfoundry/contracts/agent/budgets'
 import type { Organization } from '@crawlfoundry/contracts/organization'
-import { Button, Dialog, Icon, Notice, PageHeader, Panel, State } from '@crawlfoundry/ui'
-import { announce } from './closure-api.ts'
+import { Button, Icon, Notice, PageHeader, Panel, State } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
+import { announce } from './closure-api.ts'
 import { useSessionPage } from './context.ts'
 import { ResultPanel } from './feature-state.tsx'
 import { BudgetPanel, kindText, liveBudget, PauseButton, PurchaseList } from './program-budget.tsx'
-import { ChangeDialog } from './program-change.tsx'
+import { RightsDialog } from './program-change.tsx'
 import { mayAsk } from './program-choice.ts'
-import { useConnections, useProgramCommand, usePrograms, useTargets } from './program-api.ts'
+import { useConnections, usePrograms, useTargets } from './program-api.ts'
+import { CutDialog } from './program-cut.tsx'
 import { programBehind } from './program-guide.ts'
-import { clientOf, isUnfinished, useConnectionTexts } from './program-list.tsx'
+import { isUnfinished, useConnectionTexts } from './program-list.tsx'
 import { useBudget, usePurchases } from './program-money-api.ts'
+import { isBound, reachText, treeOf, type Client, type Reach } from './program-reach.ts'
+import { ReachDialog } from './program-reach-picker.tsx'
+import { useReachChange } from './program-switch.ts'
 import { euro } from './order-money-data.ts'
 
 // One connected program: what it may do, what it did, and how to stop it.
@@ -43,18 +44,22 @@ export function ProgramPage({ organization, number }: { organization: Organizati
     </>
   )
   return (
-    <div className="stack">
+    <div className="stack va-program">
       <ResultPanel query={targets} head={<PageHeader title={t('vaConnection')} lead={back} />}>
         {(places) => (
           <ResultPanel query={list} head={<PageHeader title={t('vaConnection')} lead={back} />}>
-            {({ connections }) => {
+            {({ connections, customers, canChange }) => {
               const connection = connections.find((c) => c.number === number)
               return connection ? (
                 <Loaded
                   key={connection.id}
                   organization={organization}
                   connection={connection}
-                  targets={places}
+                  tree={treeOf(
+                    customers,
+                    places.organizations.find((o) => o.organizationId === organization.organizationId),
+                  )}
+                  canChange={canChange}
                   back={back}
                   leave={() => go('/org/einstellungen', search)}
                 />
@@ -86,19 +91,28 @@ export function ProgramPage({ organization, number }: { organization: Organizati
 function Loaded({
   organization,
   connection,
-  targets,
+  tree,
+  canChange,
   back,
   leave,
 }: {
   organization: Organization
   connection: Connection
-  targets: ConnectionTargets
+  tree: readonly Client[]
+  canChange: boolean
   back: React.ReactNode
   leave: () => void
 }) {
   const { t, locale, go, data } = useSessionPage()
-  const [open, setOpen] = useState<'change' | 'cut'>()
-  const client = clientOf(connection, targets)
+  const [open, setOpen] = useState<'change' | 'reach' | 'cut' | 'last'>()
+  const reaching = useReachChange(
+    organization,
+    tree,
+    // Only websites of its own client stand here, so nothing asks for another address.
+    (_, why) => why === 'end' && setOpen('last'),
+  )
+  const reach = reaching.reach(connection)
+  const close = () => setOpen(undefined)
   const { id, label: program } = connection
   const budget = useBudget(organization, id)
   const purchases = usePurchases(organization, id)
@@ -109,23 +123,32 @@ function Loaded({
     if (data.sites.some((s) => s.workspaceId === site.id))
       go('/freigaben', { site: site.id, entry: String(approval) })
   }
-  const change = () => setOpen('change')
+  // The message of the last change goes, or it would cover the buttons of the window on a phone.
+  const show = (next: 'change' | 'cut') => {
+    announce()
+    setOpen(next)
+  }
+  const change = () => show('change')
   return (
     <>
       <PageHeader
-        title={t('vaNameFor', { program, client })}
+        title={program}
         lead={back}
         actions={
           <>
-            {live && live.state !== 'resting' && (
+            {canChange && live && live.state !== 'resting' && (
               <PauseButton organization={organization} connection={id} budget={live} />
             )}
-            <Button icon="sliders" disabled={budget.isPending} onClick={change}>
-              {t('vaChange')}
-            </Button>
-            <Button icon="close" className="closure-danger" onClick={() => setOpen('cut')}>
-              {t('vaCut')}
-            </Button>
+            {canChange && (
+              <>
+                <Button icon="sliders" onClick={change}>
+                  {t('vaRightsBudget')}
+                </Button>
+                <Button icon="offline" className="closure-danger" onClick={() => show('cut')}>
+                  {t(connection.client ? 'vaCut' : 'vaRevoke')}
+                </Button>
+              </>
+            )}
           </>
         }
       />
@@ -174,7 +197,7 @@ function Loaded({
         </Panel>
         <Panel>
           <h2>{t('vaConnection')}</h2>
-          <Facts connection={connection} client={client} buys={!!live} />
+          <Facts connection={connection} tree={tree} reach={reach} />
         </Panel>
       </div>
       <div className="va-cols">
@@ -189,21 +212,37 @@ function Loaded({
           </ResultPanel>
         </Panel>
       </div>
-      {open === 'change' && (
-        <ChangeDialog
+      {(open === 'change' || open === 'reach') && (
+        <RightsDialog
           organization={organization}
           connection={connection}
-          targets={targets}
-          money={budget.data}
-          close={() => setOpen(undefined)}
+          tree={tree}
+          reach={reach}
+          openReach={() => setOpen('reach')}
+          cut={() => setOpen('cut')}
+          close={close}
         />
       )}
-      {open === 'cut' && (
-        <Cut
+      {open === 'reach' && (
+        <ReachDialog
+          title={t('vaWhere', { program })}
+          tree={tree}
+          reach={reach}
+          only={isBound(connection) ? tree.find((c) => c.id === connection.customerId) : undefined}
+          shell={{ t, locale }}
+          pending={reaching.pending}
+          problem={reaching.problem}
+          take={(next) => reaching.change(connection, next, () => setOpen('change'))}
+          cut={() => setOpen('last')}
+          close={() => setOpen('change')}
+        />
+      )}
+      {(open === 'cut' || open === 'last') && (
+        <CutDialog
           organization={organization}
           connection={connection}
-          client={client}
-          close={() => setOpen(undefined)}
+          last={open === 'last'}
+          close={close}
           leave={leave}
         />
       )}
@@ -211,19 +250,23 @@ function Loaded({
   )
 }
 
-function Facts({ connection, client, buys }: { connection: Connection; client: string; buys: boolean }) {
+function Facts({
+  connection,
+  tree,
+  reach,
+}: {
+  connection: Connection
+  tree: readonly Client[]
+  reach: Reach
+}) {
   const { t, locale } = useSessionPage()
   const text = useConnectionTexts()
   const program = programBehind(connection)
   const day = (time: number) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(time)
   const since = day(connection.createdAt)
   const rows: [string, React.ReactNode][] = [
-    [t('vaClient'), client],
-    [
-      t('vaWebsites', { count: connection.sites.length }),
-      connection.sites.map(({ id, domain }) => <span key={id}>{domain}</span>),
-    ],
-    [t('vaMayColumn'), text.level(connection, buys)],
+    [t('vaReach'), reachText(reach, tree, { t, locale }).map((line) => <span key={line}>{line}</span>)],
+    [t('vaMayColumn'), text.may(connection)],
     [t('vaLastUsed'), text.used(connection)],
     [
       t('vaSince'),
@@ -323,62 +366,5 @@ function Days({ value, connection }: { value: ConnectionActivity; connection: Co
         <Button onClick={() => setAll(!all)}>{t(all ? 'vaFewer' : 'vaOlder')}</Button>
       )}
     </div>
-  )
-}
-
-function Cut({
-  organization,
-  connection,
-  client,
-  close,
-  leave,
-}: {
-  organization: Organization
-  connection: Connection
-  client: string
-  close: () => void
-  leave: () => void
-}) {
-  const { t } = useSessionPage()
-  const { api } = usePrograms(organization)
-  const command = useProgramCommand('program-cut')
-  const program = connection.label
-  return (
-    <Dialog title={t('vaCutTitle', { program })} close={close} closeLabel={t('close')} dismissible>
-      <div className="va-dialog">
-        <p>{t('vaCutText', { program, client })}</p>
-        <ul className="va-may">
-          {(['vaCutKeeps', 'vaCutRunning', 'vaCutWaiting'] as const).map((key) => (
-            <li key={key}>
-              <Icon name="check" />
-              <span>{t(key, { program })}</span>
-            </li>
-          ))}
-        </ul>
-        {command.problem}
-        <div className="va-foot">
-          <Button disabled={command.pending} onClick={close}>
-            {t('cancel')}
-          </Button>
-          <Button
-            className="closure-danger"
-            variant="primary"
-            icon={command.pending ? 'loading' : undefined}
-            disabled={command.pending}
-            onClick={() =>
-              command.run(
-                () => api.end(connection.id),
-                () => {
-                  announce({ text: t('vaCutDone', { program }) })
-                  leave()
-                },
-              )
-            }
-          >
-            {t('vaCut')}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
   )
 }

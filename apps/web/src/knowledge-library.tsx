@@ -1,19 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { documentPage, type Browse, type DocumentInfo } from '@crawlfoundry/contracts/documents'
-import {
-  Button,
-  Dialog,
-  EmptyState,
-  Field,
-  GhostTable,
-  PageHeader,
-  Notice,
-  Panel,
-  Segments,
-  Select,
-} from '@crawlfoundry/ui'
-import type { Company } from './company-profile-api.ts'
-import { CompanyProposal } from './company-profile.tsx'
+import { Button, EmptyState, Field, GhostTable, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
 import { useLocked } from './empty-state-owner.tsx'
 import { usePage } from './context.ts'
 import { Pages } from './documents.tsx'
@@ -33,12 +20,11 @@ import {
 } from './knowledge-index.ts'
 import { KnowledgeUsage } from './knowledge-usage.tsx'
 
-const views = ['all', 'profile', 'note', 'sources', 'usage'] as const
-type View = (typeof views)[number]
+export const libraryViews = ['note', 'sources', 'usage'] as const
+type View = (typeof libraryViews)[number]
 type Props = {
-  manage: boolean
+  head: ReactNode
   edit: (target: Editing) => void
-  review: (company: Company) => void
   profile: DocumentInfo | undefined
 }
 
@@ -91,17 +77,16 @@ function FiltersBar({
   )
 }
 
-export function KnowledgeLibrary({ manage, edit, review, profile }: Props) {
+export function KnowledgeLibrary({ head, edit, profile }: Props) {
   const { t, site, search, go, filterText, setFilterText, client } = usePage()
   const day = useToday()
-  const [choosing, choose] = useState(false)
   const [meta, setMeta] = useState('')
   const filters = readFilters(search.filter)
   const key = filterKey(filters)
   const [filtering, setFiltering] = useState(Boolean(key))
   const { view, bySource, activeFilters, page, text } = libraryView()
   function libraryView() {
-    const view = views.find((v) => v === search.status) ?? 'all'
+    const view = libraryViews.find((v) => v === search.status) ?? 'note'
     const bySource = view === 'sources'
     const activeFilters = [
       filters.type,
@@ -109,7 +94,7 @@ export function KnowledgeLibrary({ manage, edit, review, profile }: Props) {
       filters.state,
       bySource ? filterText : meta,
     ].filter(Boolean).length
-    const page = view === 'profile' ? 1 : Math.min(5000, search.page ?? 1)
+    const page = Math.min(5000, search.page ?? 1)
     const text = filterText.trim()
     return { view, bySource, activeFilters, page, text } as const
   }
@@ -132,11 +117,10 @@ export function KnowledgeLibrary({ manage, edit, review, profile }: Props) {
     (signal) => collectNotes(site.workspaceId, () => client.browse(query, signal), page, false),
   )
   const byTitle = (item: DocumentInfo) => item.title.toLowerCase().includes(text.toLowerCase())
-  const pinned = profile && byTitle(profile) ? [profile] : []
-  const total = docs.data ? (docs.data.noteTotal ?? docs.data.total) + pinned.length : undefined
-  const empty = docs.isSuccess && total === 0 && !text && !key && !meta && view === 'all' && page === 1
-  const canProfile = manage && !profile
-  const alone = !site.modules?.includes('agents')
+  // A brief can start with the company profile. Everywhere else it has the company page.
+  const pinned = view === 'usage' && profile && byTitle(profile) ? [profile] : []
+  const total = docs.data && (docs.data.noteTotal ?? docs.data.total)
+  const empty = docs.isSuccess && total === 0 && !text && !key && !meta && view === 'note' && page === 1
   function navigate(status: View, next = 1, entry?: string, replace = false, criteria = filters) {
     go(
       '/wissen',
@@ -144,7 +128,7 @@ export function KnowledgeLibrary({ manage, edit, review, profile }: Props) {
         site: site.workspaceId,
         entry,
         page: next === 1 ? undefined : next,
-        status: status === 'all' ? undefined : status,
+        status,
         filter: filterKey(criteria),
       },
       replace,
@@ -158,49 +142,20 @@ export function KnowledgeLibrary({ manage, edit, review, profile }: Props) {
   function clear() {
     setMeta('')
     setFilterText('')
-    navigate('all', 1, undefined, false, readFilters())
+    navigate(view, 1, undefined, false, readFilters())
   }
-  const add = site.canStart && (
-    <Button
-      variant="primary"
-      icon="plus"
-      onClick={() => (canProfile ? choose(true) : edit({ kind: 'note' }))}
-    >
-      {t('knAdd')}
-    </Button>
-  )
   const open = (id: string) => navigate(view, page, id)
-  const chooser = choosing && site.canStart && (
-    <Dialog title={t('knAdd')} closeLabel={t('close')} close={() => choose(false)}>
-      <div className="stack compact">
-        {canProfile && (
-          <Button variant="row" icon="book" onClick={() => edit({ kind: 'profile' })}>
-            {t('knNewProfile')}
-          </Button>
-        )}
-        <Button variant="row" icon="pages" onClick={() => edit({ kind: 'note' })}>
-          {t('knNewNote')}
-        </Button>
-      </div>
-    </Dialog>
-  )
   // Without an entry there is nothing to filter: the state replaces the library.
   if (empty)
     return (
       <div className="stack">
-        <PageHeader title={t('knTitle')} />
-        {alone && <CompanyProposal open={review} />}
-        <KnowledgeEmpty
-          action={add || undefined}
-          note={t(canProfile ? 'knEmptyHint' : 'knEmptyEditor')}
-        />
-        {chooser}
+        {head}
+        <KnowledgeEmpty add={site.canStart ? () => edit({}) : undefined} />
       </div>
     )
   return (
     <div className="stack">
-      <PageHeader title={t('knTitle')} actions={add} />
-      {alone && <CompanyProposal open={review} />}
+      {head}
       <Panel className="kn-library">
         <div className="feature-toolbar">
           <Segments<View>
@@ -208,11 +163,9 @@ export function KnowledgeLibrary({ manage, edit, review, profile }: Props) {
             value={view}
             options={[
               {
-                value: 'all',
+                value: 'note',
                 label: total === undefined ? t('knEverything') : t('knAll', { count: total }),
               },
-              { value: 'profile', label: t('knProfile') },
-              { value: 'note', label: t('knDocuments') },
               { value: 'sources', label: t('knSources') },
               { value: 'usage', label: t('knUsage') },
             ]}
@@ -250,12 +203,10 @@ export function KnowledgeLibrary({ manage, edit, review, profile }: Props) {
         <ResultPanel query={docs}>
           {(data) => {
             const rows = [
-              ...(view !== 'note' && page === 1
-                ? pinned.filter((row) => matches(row, filters, meta, day))
-                : []),
-              ...(view === 'profile' ? [] : data.items),
+              ...(page === 1 ? pinned.filter((row) => matches(row, filters, meta, day)) : []),
+              ...data.items,
             ]
-            const count = view === 'profile' ? rows.length : data.total
+            const count = data.total
             const shown = data.sources ?? []
             const noMatch = bySource ? !shown.length : !rows.length
             const displayed = bySource ? shown.reduce((n, group) => n + group.total, 0) : rows.length
@@ -309,29 +260,34 @@ export function KnowledgeLibrary({ manage, edit, review, profile }: Props) {
         </ResultPanel>
       </Panel>
       {!site.canStart && <p className="sub">{t('readOnly')}</p>}
-      {chooser}
     </div>
   )
 }
 
 // No entry yet: the library table as shape, adding the first entry in place.
-function KnowledgeEmpty({ action, note }: { action: ReactNode; note: string }) {
+function KnowledgeEmpty({ add }: { add: (() => void) | undefined }) {
   const { t } = usePage()
-  const lock = useLocked(!action)
+  const lock = useLocked(!add)
   return (
     <EmptyState
-      state={action ? 'empty' : 'locked'}
+      state={add ? 'empty' : 'locked'}
       backdrop={
         <GhostTable
-          label={t('knTitle')}
+          label={t('kxNotes')}
           columns={[t('knEntry'), t('knKind'), t('source'), t('knChanged')]}
           rows={8}
         />
       }
       title={t('knEmpty')}
-      note={action ? note : undefined}
+      note={add ? t('knEmptyEditor') : undefined}
       ask={lock.ask}
-      action={action}
+      action={
+        add && (
+          <Button variant="primary" icon="plus" onClick={add}>
+            {t('knNewNote')}
+          </Button>
+        )
+      }
     />
   )
 }

@@ -57,6 +57,7 @@ export async function marketReceipt(
      jsonb_build_object('scope',$5::text,'simulated',$6::boolean,'rows',100,'refresh',false,'selection',
        jsonb_build_object('kind',k.label,'domain',d.body->'domain','market',d.body->'market','from',d.body->'date','to',d.body->'date'))
        || CASE WHEN d.body ? 'report' THEN jsonb_build_object('report',(d.body->'report')-'rows') ELSE '{}'::jsonb END
+       || jsonb_strip_nulls(jsonb_build_object('lost',d.body->'lostOnly','linkScope',d.body->'linkScope'))
        || CASE WHEN $6 THEN '{}'::jsonb ELSE '{"pricing":{}}'::jsonb END,
      k.label,'complete',1,1,d.created_at,d.created_at+60000,d.created_at,d.created_at,d.created_at,1,d.id,
      jsonb_build_object('id',$3::uuid,'taskId',gen_random_uuid(),'externalUsd','0.01','chargedCents',1)

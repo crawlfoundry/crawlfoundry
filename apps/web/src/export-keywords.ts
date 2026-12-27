@@ -4,6 +4,7 @@ import {
   nationalAtPlace,
   originLabel,
   readingLabel,
+  recentDemand,
   undecided,
   type Entry,
 } from './keyword-library-data.ts'
@@ -12,6 +13,7 @@ import {
   type ExportArea,
   type ExportColumn,
   type Figure,
+  type PageColumn,
   type PageRow,
   type RowGroup,
   type Source,
@@ -21,6 +23,7 @@ import {
   bandItems,
   cut,
   dayRange,
+  filledColumns,
   groupBy,
   isoTime,
   marketScope,
@@ -133,6 +136,7 @@ function columnsOf(t: Translate, town?: string, compare = false): ExportColumn<E
       saved((s) => s.location),
     ),
     column('volume', t('exkcVolume'), 'number', 24, (row) => row.metrics?.volume ?? null),
+    column('volume_change', t('exkcMonthChange'), 'number', 28, (row) => row.change),
     column('difficulty', t('kwDifficulty'), 'number', 15, (row) => row.metrics?.difficulty ?? null),
     column('competition', t('kwCompetition'), 'number', 21, (row) => row.metrics?.competition ?? null),
     column(
@@ -286,6 +290,22 @@ function columnsOf(t: Translate, town?: string, compare = false): ExportColumn<E
 const named = (reading: Parameters<typeof supplierOf>[0] | null | undefined) => {
   const supplier = reading && supplierOf(reading)
   return supplier ? supplierNames[supplier] : null
+}
+// One column for each of the last twelve months any of the rows was searched in.
+function monthColumns(rows: Entry[], t: Translate, locale: Locale): ExportColumn<Entry>[] {
+  const known = rows.map(
+    (row) => new Map(recentDemand(row.metrics?.trend ?? []).map((p) => [p.date, p.value])),
+  )
+  const byRow = new Map(rows.map((row, i) => [row.id, known[i]]))
+  const months = [...new Set(known.flatMap((course) => [...course.keys()]))].sort().slice(-12)
+  const name = new Intl.DateTimeFormat(locale, { month: 'short', year: 'numeric', timeZone: 'UTC' })
+  return months.map((month) => ({
+    key: 'volume_' + month.slice(0, 7).replace('-', '_'),
+    label: t('exkcMonth', { month: name.format(new Date(month)) }),
+    kind: 'number',
+    width: 19,
+    value: (row) => byRow.get(row.id)?.get(month) ?? null,
+  }))
 }
 const volumeOf = (row: Entry) => row.metrics?.volume ?? null
 const difficultyOf = (row: Entry) => row.metrics?.difficulty ?? null
@@ -460,17 +480,27 @@ export function keywordArea({
       ...(rows.some(none) ? [group(t('exkNoTopic'), rows.filter(none), all.filter(none))] : []),
     ]
   }
-  const pageRow = (row: Entry): PageRow => ({
-    id: row.id,
-    cells: {
-      phrase: row.phrase,
-      topic: topicOf(row),
-      volume: volumeOf(row),
-      difficulty: difficultyOf(row),
-      position: row.position,
-      page: pagePath(row.saved?.targetPage ?? row.url, domain),
-    },
-  })
+  function pageRow(row: Entry): PageRow {
+    const course = recentDemand(row.metrics?.trend ?? []).flatMap((p) => p.value ?? [])
+    return {
+      id: row.id,
+      cells: {
+        phrase: row.phrase,
+        topic: topicOf(row),
+        volume: volumeOf(row),
+        difficulty: difficultyOf(row),
+        change: row.change,
+        position: row.position,
+        page: pagePath(row.saved?.targetPage ?? row.url, domain),
+      },
+      ...(course.length > 1 && { course }),
+    }
+  }
+  const market = (width: number): PageColumn[] => [
+    numberColumn('difficulty', t('kwDifficulty'), width, t('exkScale')),
+    { key: 'change', label: t('exkMonthChange'), unit: '%', kind: 'change', width: width + 4 },
+    { key: 'course', label: t('exkCourse'), unit: t('exkCourseMonths'), kind: 'course', width: 74 },
+  ]
 
   function sources(rows: Entry[]): Source[] {
     const reading = (
@@ -495,10 +525,15 @@ export function keywordArea({
     ]
   }
 
+  const columns = columnsOf(t, town, !!suppliers)
   return {
     title: t('keywordLibrary'),
     file: 'keywords',
-    columns: columnsOf(t, town, !!suppliers),
+    columns,
+    used: (rows) => [
+      ...columns.filter((column) => rows.some((row) => (column.value(row) ?? '') !== '')),
+      ...monthColumns(rows, t, locale),
+    ],
     checks: (rows) => keywordChecks(rows.map((row) => row.id)),
     sources,
     content(rows, limit) {
@@ -509,6 +544,8 @@ export function keywordArea({
       const cutOff = listed.length < sorted.length
       const shown = { shown: n(listed.length), count: n(sorted.length) }
       const leads = near.length ? near : sorted.filter((row) => volumeOf(row))
+      const pages = sorted.map(pageRow)
+      const has = (key: string) => pages.some((row) => row.cells[key] != null)
       return {
         title: t('exkTitle'),
         scope: marketScope(
@@ -526,29 +563,50 @@ export function keywordArea({
           title: t('exkList'),
           note: cutOff ? t('exkListNote', shown) : n(sorted.length),
           rows: listed.map(pageRow),
-          columns: [
-            { key: 'phrase', label: t('exkKeyword'), kind: 'text', width: 168 },
-            { key: 'topic', label: t('klTopic'), kind: 'text', width: 80 },
-            numberColumn('volume', t('exkVolume'), 86, t('exkPerMonth')),
-            numberColumn('difficulty', t('kwDifficulty'), 78, t('exkScale')),
-            { key: 'position', label: t('kwPosition'), kind: 'position', width: 58 },
-            { key: 'page', label: t('exkPage'), kind: 'path', width: 128 },
-          ],
+          columns: filledColumns(
+            [
+              { key: 'phrase', label: t('exkKeyword'), kind: 'text', width: 168 },
+              { key: 'topic', label: t('klTopic'), kind: 'text', width: 80 },
+              numberColumn('volume', t('exkVolume'), 86, t('exkPerMonth')),
+              ...market(86),
+              { key: 'position', label: t('kwPosition'), kind: 'position', width: 58 },
+              { key: 'page', label: t('exkPage'), kind: 'path', width: 128 },
+            ],
+            pages,
+            {
+              order: [
+                ...['phrase', 'volume', 'difficulty', 'position', 'page'],
+                ...['change', 'course', 'topic'],
+              ],
+              ...{ most: 6, width: 598 },
+            },
+          ),
         },
         groups: {
           items: groups(listed, sorted),
-          columns: [
-            { key: 'phrase', label: t('exkKeyword'), kind: 'text', width: 270 },
-            { ...numberColumn('volume', t('exkVolume'), 160, t('exkPerMonth')), kind: 'bar' },
-            { key: 'position', label: t('kwPosition'), kind: 'position', width: 90 },
-            { key: 'page', label: t('exkPage'), kind: 'path', width: 162 },
-          ],
+          columns: filledColumns(
+            [
+              { key: 'phrase', label: t('exkKeyword'), kind: 'text', width: 220 },
+              { ...numberColumn('volume', t('exkVolume'), 150, t('exkPerMonth')), kind: 'bar' },
+              ...market(94),
+              { key: 'position', label: t('kwPosition'), kind: 'position', width: 70 },
+              { key: 'page', label: t('exkPage'), kind: 'path', width: 150 },
+            ],
+            pages,
+            {
+              order: ['phrase', 'volume', 'position', 'page', 'change', 'difficulty', 'course'],
+              ...{ most: 5, width: 682 },
+            },
+          ),
         },
         more: cutOff ? t('exkMore', shown) : null,
         explain: [
-          { title: t('exkVolume'), text: t('exkVolumeText') },
-          { title: t('kwDifficulty'), text: t('exkDifficultyText') },
-          { title: t('kwPosition'), text: t('exkPositionText') },
+          ...(has('volume') ? [{ title: t('exkVolume'), text: t('exkVolumeText') }] : []),
+          ...(has('difficulty') ? [{ title: t('kwDifficulty'), text: t('exkDifficultyText') }] : []),
+          ...(has('position') ? [{ title: t('kwPosition'), text: t('exkPositionText') }] : []),
+          ...(!has('position') && has('change')
+            ? [{ title: t('exkCourse'), text: t('exkCourseText') }]
+            : []),
         ],
         sources: sources(sorted),
       }

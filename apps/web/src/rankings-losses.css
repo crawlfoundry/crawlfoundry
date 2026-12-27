@@ -107,6 +107,11 @@
   position: absolute;
   inset: 0;
 }
+/* Its tip needs the pointer. A click on it opens the keyword all the same. */
+.rl-volume {
+  position: relative;
+  z-index: 1;
+}
 .rl-phrase:focus-visible {
   outline: none;
 }

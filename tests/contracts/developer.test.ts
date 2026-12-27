@@ -95,12 +95,22 @@ await test('the local developer installation keeps its owner and browser session
       const key = randomUUID()
       const name =
         'cf_checkpoint_' + key.replaceAll('-', '') + '_' + (schemaLevel - 1) + '_' + schemaLevel
+      const previous = [2, 4, 3, 5].map((age) => {
+        const event = randomUUID()
+        return {
+          event,
+          age,
+          copy:
+            'cf_checkpoint_' + event.replaceAll('-', '') + '_' + (schemaLevel - age) + '_' + schemaLevel,
+        }
+      })
       {
         await using updater = await developerPostgres(home, 'update')
         await assert.rejects(developer(home, port), /already in use/)
         assert.ok(updater.checkpoint)
         await assert.rejects(updater.checkpoint('cf_development'), /Unexpected/)
         await updater.checkpoint(name)
+        for (const { copy } of previous) await updater.checkpoint(copy)
       }
       assert.equal(
         (
@@ -115,7 +125,14 @@ await test('the local developer installation keeps its owner and browser session
       )
       await query('UPDATE app.installation SET paused=true')
       await assert.rejects(upgradeDeveloper(home), /another operation/)
+      for (const { event, age } of previous)
+        await query(
+          `INSERT INTO app.system_event(id,at,event,target)
+           VALUES($1,floor(extract(epoch FROM clock_timestamp())*1000)-$2::bigint,'update_started',$3)`,
+          [event, String(age * 1000), age === 5 ? randomUUID() : detached.epoch],
+        )
       await assert.rejects(developer(home, port), /Installation paused/)
+      assert.equal((await copies()).rowCount, 5)
       await query(
         `INSERT INTO app.system_event(id,at,event,target)
         VALUES($1,floor(extract(epoch FROM clock_timestamp())*1000),'update_started',$2)`,
@@ -123,10 +140,17 @@ await test('the local developer installation keeps its owner and browser session
       )
       assert.equal(await upgradeDeveloper(home), name)
       assert.equal(await upgradeDeveloper(home), undefined)
-      assert.equal((await copies()).rowCount, 1)
+      assert.equal((await copies()).rowCount, 5)
       await using again = await developer(home, port)
       assert.equal(again.epoch, detached.epoch)
       assert.equal((await get('dashboard', cookie)).status, 200)
+      const remaining = await query(
+        "SELECT datname FROM pg_database WHERE starts_with(datname,'cf_checkpoint_')",
+      )
+      assert.deepEqual(
+        new Set(remaining.rows.map((row: { datname: string }) => row.datname)),
+        new Set([name, ...previous.filter(({ age }) => age !== 4).map(({ copy }) => copy)]),
+      )
     }
   } finally {
     const actual = await realpath(home)

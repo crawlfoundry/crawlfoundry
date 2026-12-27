@@ -25,6 +25,7 @@ import {
 import { useCompetitorHeatmap, useOverlap } from './rankings-depth.ts'
 import { Bar, Dumbbell, PosChip } from './rankings-heatmap.tsx'
 import { filterText, KeywordSearch, RankPager } from './rankings-table.tsx'
+import { OriginFigure } from './supplier-value.tsx'
 
 type Overlap = CompetitorOverlap['items'][number]
 type Matrix = CompetitorHeatmap['rows'][number]
@@ -410,7 +411,13 @@ function RivalMatrix({
                       <bdi>{row.phrase}</bdi>
                     </th>
                     <td className="number">
-                      {row.volume === null ? <span className="rk-nil">–</span> : n(row.volume)}
+                      {row.volume === null ? (
+                        <span className="rk-nil">–</span>
+                      ) : (
+                        <OriginFigure field="volume" source={row.volumeSource}>
+                          {n(row.volume)}
+                        </OriginFigure>
+                      )}
                     </td>
                     <td className="rk-vs-pos own">
                       <PosChip

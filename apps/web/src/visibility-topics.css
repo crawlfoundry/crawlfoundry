@@ -1,154 +1,4 @@
-/* Topics of the AI tracking. Every brand keeps one colour in the chart and in the list: the own
-   one first, then the competitors in their fixed order. */
-.kt-cards {
-  display: grid;
-  grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr);
-  gap: var(--space);
-}
-.kt-card.panel {
-  display: flex;
-  flex-direction: column;
-  height: 372px;
-  min-width: 0;
-  overflow: hidden;
-  & > .panel-title {
-    flex: none;
-    height: 56px;
-    padding-block: 0;
-    flex-wrap: nowrap;
-  }
-  & > .es-card {
-    flex: 1;
-  }
-}
-.kt-pickers {
-  display: flex;
-  gap: 10px;
-  min-width: 0;
-  /* The length of a name never moves the choice. */
-  & > .select {
-    min-width: 0;
-    width: 168px;
-  }
-}
-.kt-chosen {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.kt-course {
-  min-width: 0;
-}
-.kt-tone-0 {
-  --kt: var(--viz-self);
-}
-.kt-tone-1,
-.kt-course .monitor-chart .other-1 {
-  --kt: var(--viz-domain-10);
-}
-.kt-tone-2,
-.kt-course .monitor-chart .other-2 {
-  --kt: var(--viz-domain-1);
-}
-.kt-tone-3,
-.kt-course .monitor-chart .other-3 {
-  --kt: var(--viz-domain-5);
-}
-.kt-tone-4,
-.kt-course .monitor-chart .other-4 {
-  --kt: var(--viz-domain-3);
-}
-.kt-tone-5,
-.kt-course .monitor-chart .other-5 {
-  --kt: var(--viz-domain-7);
-}
-.kt-tone-6,
-.kt-course .monitor-chart .other-6 {
-  --kt: var(--viz-domain-2);
-}
-.kt-tone-7,
-.kt-course .monitor-chart .other-7 {
-  --kt: var(--viz-domain-4);
-}
-.kt-tone-8,
-.kt-course .monitor-chart .other-8 {
-  --kt: var(--viz-domain-9);
-}
-.kt-tone-9,
-.kt-course .monitor-chart .other-9 {
-  --kt: var(--viz-domain-8);
-}
-.kt-tone-10,
-.kt-course .monitor-chart .other-10 {
-  --kt: var(--viz-domain-6);
-}
-.kt-course .monitor-chart .other {
-  color: var(--kt);
-}
-.kt-course .monitor-chart path.other {
-  stroke-dasharray: none;
-}
-.kt-now {
-  flex: 1;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  & > li {
-    flex: 1 0 56px;
-    max-height: 72px;
-    display: grid;
-    grid-template-columns: 11px minmax(0, 1fr) auto 62px;
-    align-items: center;
-    align-content: center;
-    gap: 6px 10px;
-    padding: 8px var(--pad);
-  }
-  & > li + li {
-    border-top: 1px solid var(--line);
-  }
-  & > li > i {
-    width: 11px;
-    height: 11px;
-    border-radius: 3px;
-    background: var(--kt);
-  }
-  & .kt-brand {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  & .own .kt-brand {
-    font-weight: 600;
-  }
-  & strong {
-    font-variant-numeric: tabular-nums;
-  }
-  /* A missing name takes the place of the number and its change. */
-  & > li > .btn.link,
-  & > li > .sub {
-    grid-column: 3 / -1;
-    justify-self: end;
-    min-height: 0;
-  }
-  & .rp-bar-track {
-    grid-column: 2 / -1;
-    height: 5px;
-  }
-  & .rp-bar-track > span {
-    background: var(--kt);
-  }
-}
-.kt-move {
-  display: inline-flex;
-  justify-content: flex-end;
-  min-width: 62px;
-}
-
+/* Topics of AI visibility */
 .kt-tools {
   display: flex;
   align-items: center;
@@ -159,15 +9,6 @@
     flex: 0 1 220px;
   }
   & > .btn {
-    flex: none;
-  }
-}
-.kt-counting {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  & svg {
-    width: 15px;
     flex: none;
   }
 }
@@ -207,29 +48,23 @@
   & table th.col-topic {
     width: auto;
   }
-  & table th.col-weight {
-    width: 118px;
-  }
   & table th.col-searches {
     width: 96px;
   }
   & table th.col-questions {
     width: 88px;
   }
-  & table th.col-answers {
-    width: 94px;
-  }
-  & table th.col-mentioned {
-    width: 96px;
-  }
-  & table th.col-cited {
-    width: 88px;
-  }
   & table th.col-share {
     width: 150px;
   }
+  & table th.col-change {
+    width: 104px;
+  }
   & table th.col-course {
     width: 112px;
+  }
+  & table th.col-leader {
+    width: 168px;
   }
   & td {
     height: 57px;
@@ -255,17 +90,15 @@
     height: 26px;
     color: var(--viz-self);
   }
-  /* The field for a name also takes the room of the weight beside it. */
-  & .kt-rename {
-    width: calc(100% + 118px);
+  & .src-v {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
   }
-  & tr:has(.kt-rename) .kt-weight {
-    visibility: hidden;
-  }
-  & .mv-bar-track {
+  & .kv-bar {
     flex: 0 0 48px;
   }
-  & .mv-bar > :last-child {
+  & .src-v > strong {
     min-width: 2.7rem;
     text-align: end;
   }
@@ -305,7 +138,7 @@
     color: var(--sub);
     opacity: 0;
   }
-  & :is(.kt-note, .kt-star) {
+  & .kt-star {
     display: none;
   }
 }
@@ -343,7 +176,6 @@ span.kt-star {
   justify-content: flex-end;
   gap: 6px;
 }
-.kt-weak,
 .kt-worth {
   color: var(--viz-down-text);
 }
@@ -398,40 +230,22 @@ span.kt-star {
   border-radius: var(--control);
   box-shadow: 0 6px 26px #15243b2b;
 }
-.kt-legend {
+.kt-leader {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-  gap: 14px 28px;
-  margin: 0;
-  padding: 16px var(--pad);
-  border-top: 1px solid var(--line);
-  & > div {
-    align-self: start;
+  grid-template-columns: 9px minmax(0, auto) auto;
+  align-items: center;
+  justify-content: start;
+  gap: 8px;
+  & > i {
+    height: 9px;
+    border-radius: 3px;
+    background: var(--kv);
   }
-  & dt {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 20px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--fg);
+  & > bdi {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  & dt.kt-weak {
-    color: var(--viz-down-text);
-  }
-  & dt svg {
-    width: 15px;
-  }
-  & dd {
-    margin: 3px 0 0;
-    font-size: 13px;
-    line-height: 1.45;
-    color: var(--sub);
-  }
-}
-.kt-stand {
-  margin: 0;
 }
 
 .closure-toast.kt-raised {
@@ -575,16 +389,8 @@ dialog:has(.kt-dialog) > .dialog-heading {
     display: none;
   }
 }
-@container (max-width: 1032px) {
-  .kt-table .col-cited {
-    display: none;
-  }
-  .kt-legend {
-    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-  }
-}
-@container (max-width: 942px) {
-  .kt-table .col-answers {
+@container (max-width: 1000px) {
+  .kt-table .col-leader {
     display: none;
   }
 }
@@ -592,37 +398,8 @@ dialog:has(.kt-dialog) > .dialog-heading {
   .kt-table .col-course {
     display: none;
   }
-  /* The last column ends where the head of the panel does. */
-  .kt-table table .col-share {
-    padding-right: var(--pad);
-  }
 }
 @container (max-width: 49.3rem) {
-  .kt-cards {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .kt-card.panel {
-    height: auto;
-  }
-  .kt-cards > .kt-card.panel:first-child {
-    height: 412px;
-    & > .panel-title {
-      height: 104px;
-      flex-wrap: wrap;
-      align-content: center;
-      gap: 8px;
-    }
-    & .kt-pickers {
-      width: 100%;
-      & > .select {
-        flex: 1;
-        width: auto;
-      }
-    }
-  }
-  .kt-now-card.panel {
-    height: 372px;
-  }
   .kt-table {
     & table th.col-pick {
       width: 44px;
@@ -676,14 +453,6 @@ dialog:has(.kt-dialog) > .dialog-heading {
       min-height: 0;
       height: 28px;
       margin-block: -5px;
-    }
-    & .kt-note {
-      display: block;
-      font-size: 13px;
-      line-height: 1.4;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
     }
     & .kt-name.btn {
       min-height: 22px;

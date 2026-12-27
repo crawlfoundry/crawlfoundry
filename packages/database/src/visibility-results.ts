@@ -16,20 +16,24 @@ import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
 import { knownMetrics } from './supplied-metrics.ts'
 import { supported as localRuns } from './visibility-runs.ts'
+import { ordered, ownPlace, places } from './visibility-measurements.ts'
 import { picked, type Reader } from './visibility-summary.ts'
 
 // Single answers and their course for the view of questions against assistants. Built on the counted
 // rows of visibility_evidence.sql like visibility-summary.ts, but with every assistant under its model
-// name and with days in UTC, because the view shows single answers and not the measurements of a plan.
+// name and by days, because the view shows single answers and not the measurements of a plan.
 
 const n = z.coerce.number().int().nonnegative()
 const who = sql`lower(btrim(a.model))`
-const dayOf = sql`(to_timestamp(a.measured_at/1000.0) AT TIME ZONE 'UTC')::date`
+// In the time zone of the organization, like every other figure of the visibility.
+const dayOf = (q: Selection) =>
+  sql`(to_timestamp(a.measured_at/1000.0) AT TIME ZONE ${q.zone}::text)::date`
 const ids = (list: readonly string[]) =>
   sql`(SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(list)}::jsonb))`
 
 export type Selection = {
   prompts: readonly DocumentId[]
+  zone: string
   since?: number
   until?: number
   origin?: AnswerOrigin | undefined
@@ -76,15 +80,16 @@ export async function cells(
   filter: Pick<AnswerHistoryQuery, 'domain' | 'result'> & { every?: boolean; offset?: number } = {},
 ) {
   if (!q.prompts.length) return { total: 0, rows: [] }
-  const { rows } =
-    await tx.execute(sql`SELECT x.*,count(*) OVER () AS total,(d.body->>'mentionRank')::integer AS "mentionRank",
+  const known = await ordered(tx, s)
+  const { rows } = await tx.execute(sql`SELECT x.*,count(*) OVER () AS total,
+      coalesce((d.body->>'mentionRank')::integer,${ownPlace(s, known, sql`x.id`)}) AS "mentionRank",
       ${localRuns ? sql`data.visibility_origin(${s.site},x.id)` : sql`NULL`} AS "localRun",
       (SELECT count(*) FROM data.visibility_citation c WHERE c.workspace_id=${s.site} AND c.answer=x.id AND c.kind='cited') AS citations,
       (SELECT count(*) FROM data.visibility_citation c WHERE c.workspace_id=${s.site} AND c.answer=x.id AND c.kind='read') AS sources
     FROM (SELECT ${filter.every ? sql`` : sql`DISTINCT ON (a.prompt,${who})`} a.answer AS id,a.prompt,a.provider,a.model,a.origin,a.measured_at AS "observedAt",
         a.mentioned,a.cited
       FROM data.visibility_answer a WHERE ${chosen(s, q)} AND a.mentioned IS NOT NULL
-        ${day ? sql`AND ${dayOf}=${day}::date` : sql``}
+        ${day ? sql`AND ${dayOf(q)}=${day}::date` : sql``}
       ORDER BY a.prompt,${who},a.measured_at DESC,a.answer) x
     JOIN data.document d ON d.workspace_id=${s.site} AND d.id=x.id
     WHERE ${filter.result ? hits[filter.result] : sql`true`} ${
@@ -130,7 +135,7 @@ export async function named(tx: Tx, s: Scope, answers: readonly DocumentId[]) {
 export async function days(tx: Tx, s: Scope, q: Selection) {
   if (!q.prompts.length) return { days: [], waiting: 0 }
   const { rows } = await tx.execute(sql`SELECT
-      ARRAY(SELECT DISTINCT ${dayOf}::text FROM data.visibility_answer a WHERE ${chosen(s, q)} AND a.mentioned IS NOT NULL
+      ARRAY(SELECT DISTINCT ${dayOf(q)}::text FROM data.visibility_answer a WHERE ${chosen(s, q)} AND a.mentioned IS NOT NULL
         ORDER BY 1 DESC) AS days,
       (SELECT count(*) FROM data.visibility_answer a LEFT JOIN data.visibility_recount c ON c.workspace_id=a.workspace_id
         WHERE ${chosen(s, q)} AND (a.counted_at IS NULL
@@ -140,9 +145,10 @@ export async function days(tx: Tx, s: Scope, q: Selection) {
 
 // One answer for each question, assistant and day.
 const daily = (s: Scope, q: Selection, through: string) => sql`
-  SELECT DISTINCT ON (${dayOf},a.prompt,${who}) ${dayOf} AS day,a.prompt,${who} AS who,a.model,a.answer,a.measured_at,a.mentioned,a.cited
-  FROM data.visibility_answer a WHERE ${chosen(s, q)} AND a.mentioned IS NOT NULL AND ${dayOf}<=${through}::date
-  ORDER BY ${dayOf},a.prompt,${who},a.measured_at DESC,a.answer`
+  SELECT DISTINCT ON (x.day,x.prompt,x.who) x.* FROM (
+    SELECT ${dayOf(q)} AS day,a.prompt,${who} AS who,a.model,a.answer,a.measured_at,a.mentioned,a.cited
+    FROM data.visibility_answer a WHERE ${chosen(s, q)} AND a.mentioned IS NOT NULL) x
+  WHERE x.day<=${through}::date ORDER BY x.day,x.prompt,x.who,x.measured_at DESC,x.answer`
 
 const Trend = z.object({
   model: Answer.shape.model,
@@ -182,13 +188,22 @@ const Source = z.object({
   ...ResultCell.pick({ origin: true, provider: true }).shape,
   localRun: z.enum(['once', 'scheduled']).nullable(),
   counted: z.boolean(),
-  brands: z.array(z.strictObject({ domain: z.string(), named: z.boolean(), cited: z.boolean() })),
+  rank: z.int().positive().nullable(),
+  brands: z.array(
+    z.strictObject({
+      domain: z.string(),
+      named: z.boolean(),
+      cited: z.boolean(),
+      rank: z.int().positive().nullable(),
+    }),
+  ),
 })
 export async function source(tx: Tx, s: Scope, answer: DocumentId) {
+  const known = await ordered(tx, s)
   const { rows } = await tx.execute(sql`SELECT a.origin,a.provider,a.counted_at IS NOT NULL AS counted,
       ${localRuns ? sql`data.visibility_origin(${s.site},a.answer)` : sql`NULL`} AS "localRun",
-      (SELECT coalesce(jsonb_agg(jsonb_build_object('domain',m.domain,'named',m.named,'cited',m.cited) ORDER BY m.own DESC,m.domain),'[]')
-        FROM data.visibility_mention m WHERE m.workspace_id=a.workspace_id AND m.answer=a.answer) AS brands
+      (SELECT coalesce(jsonb_agg(jsonb_build_object('domain',m.domain,'named',m.named,'cited',m.cited,'rank',m.place) ORDER BY m.own DESC,m.domain),'[]')
+        FROM (${places(s, known)} AND m.answer=${answer}) m) AS brands,${ownPlace(s, known, sql`a.answer`)} AS rank
     FROM data.visibility_answer a WHERE a.workspace_id=${s.site} AND a.answer=${answer}`)
   return Source.optional().parse(rows[0])
 }

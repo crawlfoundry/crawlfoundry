@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Locator } from 'playwright'
-import { verifyLayout } from './checks.ts'
+import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { backlinkWorkspace, seedBacklinks } from './backlinks-seed.ts'
 
 // What keeps a person from reading an element: nothing painted, text outside the screen or
-// behind a clipping frame, or a word broken in the middle. An empty answer reads well.
+// behind a clipping frame, or a word broken in the middle. The start page is a lone slash.
+// An empty answer reads well.
 async function unreadable(locator: Locator, clipped = false) {
   if (!(await locator.count())) return 'missing'
   return locator.first().evaluate((element, clipped) => {
     const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
     let words = 0
     for (let node = texts.nextNode(); node; node = texts.nextNode())
-      for (const word of (node.textContent ?? '').matchAll(/[^\s./-]+/g)) {
+      for (const word of (node.textContent ?? '').matchAll(/[^\s./-]+|^\/$/g)) {
         const range = document.createRange()
         range.setStart(node, word.index)
         range.setEnd(node, word.index + word[0].length)
@@ -48,13 +49,13 @@ const tooLong = (control: Locator) =>
     return texts.filter((text) => !text || pen.measureText(text).width > room)
   })
 
-await test('backlinks on a phone: every list, the earlier checks and the purchase review stay readable', async () => {
+await test('backlinks on a phone: every list, the opened row and the purchase stay readable', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
   const { site, page, dialog, visible } = p
   const { ws, own, confirmRivals } = await backlinkWorkspace(p)
   const rivals = ['gartenwelt.example', 'rosenhof.example']
   await confirmRivals(rivals)
-  await seedBacklinks(site.urls.migrate, ws, own.domain, rivals)
+  await seedBacklinks(site.urls.migrate, ws, own.domain, rivals, { gaps: true })
   await page.setViewportSize({ width: 375, height: 900 })
   const start = site.origin + '/#/backlinks?site=' + ws
   // All places are measured before the test fails, so one run names every unreadable one.
@@ -63,6 +64,22 @@ await test('backlinks on a phone: every list, the earlier checks and the purchas
     const problem = await unreadable(locator, clipped)
     if (problem) problems.push(name + ': ' + problem)
   }
+  // Every domain of a list, up to 22 characters, and every price below one.
+  const whole = async (width: number, list: string, names: Locator) => {
+    await page.setViewportSize({ width, height: 900 })
+    let seen = 0
+    for (const item of await names.all()) {
+      const text = (await item.textContent()) ?? ''
+      if (text.length > 22) continue
+      seen++
+      const problem = await unreadable(item)
+      if (problem) problems.push([list, width, text, problem].join(' '))
+    }
+    assert.ok(seen, list + ' has domains')
+    await page.setViewportSize({ width: 375, height: 900 })
+  }
+  const rows = page.locator('.ln-panel .ln-table tbody tr')
+  const side = page.locator('.ln-side')
 
   // The four lists: the name, the number they are sorted by and the way to all other values.
   const lists = [
@@ -72,62 +89,91 @@ await test('backlinks on a phone: every list, the earlier checks and the purchas
     ['pages', 'url', 'links'],
   ] as const
   for (const [table, name, main] of lists) {
-    await page.goto(start + '&blTable=' + table)
+    await page.goto(start + '&blView=links&blTable=' + table)
     // The previous list leaves the page only once this one has arrived.
-    const row = page.locator('.bl2-table tbody tr:has(.col-' + name + ')').first()
+    const row = page.locator('.ln-panel .ln-table tbody tr:has(.col-' + name + ')').first()
     await row.waitFor()
-    // A linking page keeps its long title on one line. Its detail shows it whole.
-    await read(table + ' name', row.locator('.col-' + name), table === 'links')
+    // A title or an address keeps its one line, the opened row shows it whole. Domains are whole.
+    const names = page.locator('.ln-panel .ln-table .col-' + name + ' .ln-open bdi')
+    if (table !== 'domains') await read(table + ' name', names, true)
+    else for (const width of [375, 390]) await whole(width, table, names)
     await read(table + ' number', row.locator('.col-' + main))
-    if (table === 'anchors' || table === 'pages')
-      await read(table + ' values', row.locator('.bl2-phone'))
     await verifyLayout(page, 'backlinks phone ' + table)
+    for (const text of await tooLong(page.getByRole('searchbox', { name: 'Suchen' })))
+      problems.push('too long: ' + text)
+
+    // The opened row is a step of its own: the list, its search and its filters make room.
+    await row.click()
+    await side.waitFor()
+    assert.equal(await page.locator('.ln-duo-list').isVisible(), false, table)
+    assert.equal(await page.locator('.ln-list-head').isVisible(), false, table)
+    const back = side.getByRole('button', { name: 'Zurück zur Liste' })
+    assert.ok(await back.evaluate((button) => button === document.activeElement), table)
+    await side.locator('.ln-cards li, .ln-facts').first().waitFor()
+    await read(table + ' facts', side.locator('.ln-line'))
+    await verifyLayout(page, 'backlinks phone opened ' + table)
+    await back.click()
+    await side.waitFor({ state: 'detached' })
+    await row.waitFor()
   }
+  await accessibility(page)
+
+  // The row far down keeps its place on the way back. A row with a price is as high as one
+  // without, a name in two lines makes room for its second one only.
+  await page.goto(start + '&blView=links')
+  await rows.first().waitFor()
+  const heights = await rows.evaluateAll((list) =>
+    list.map((row) => {
+      const name = row.querySelector('.ln-open')!.getBoundingClientRect().height
+      return row.getBoundingClientRect().height - name
+    }),
+  )
+  assert.ok(Math.max(...heights) - Math.min(...heights) <= 1, 'row heights: ' + heights.join(', '))
+  const prices = page.locator('.ln-panel .ln-table .col-domain small .btn.link')
+  await prices
+    .filter({ hasText: /^Links holen · \d+,\d\d\s€$/ })
+    .first()
+    .waitFor()
+  for (const width of [375, 390]) await whole(width, 'price', prices)
+  const low = rows.nth(8)
+  // The trial scrolls the row to where the click will find it.
+  await low.click({ trial: true })
+  const place = await page.evaluate(() => window.scrollY)
+  await low.click()
+  await side.waitFor()
+  await side.getByRole('button', { name: 'Zurück zur Liste' }).click()
+  await low.waitFor()
+  const now = await page.evaluate(() => window.scrollY)
+  assert.ok(Math.abs(now - place) <= 2, `the list keeps its place: ${place}, then ${now}`)
+
+  // Filters stand in a window of their own, with the count of what they leave.
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Linkart' }).click()
+  await verifyLayout(page, 'filters on a phone')
+  await dialog.getByRole('button', { name: /^Nofollow/ }).click()
+  await page.waitForURL(/linktype=nofollow/)
+  await dialog.getByRole('button', { name: /^\d[\d.]* Zeilen? zeigen$/ }).click()
+  await dialog.waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: /^1 Filter/ }).click()
 
   // The lists of one folder read the same way.
   for (const [table, name, main] of lists) {
-    await page.goto(start + '&blTable=' + table + '&tgScope=folder&tgPath=/magazin')
-    const row = page.locator('.bl2-table tbody tr:has(.col-' + name + ')').first()
+    await page.goto(start + '&blView=links&blTable=' + table + '&tgScope=folder&tgPath=/magazin')
+    const row = page.locator('.ln-panel .ln-table tbody tr:has(.col-' + name + ')').first()
     await row.waitFor()
-    await read('folder ' + table + ' name', row.locator('.col-' + name), table === 'links')
+    await read('folder ' + table + ' name', row.locator('.col-' + name + ' .ln-open'), true)
     await read('folder ' + table + ' number', row.locator('.col-' + main))
     await verifyLayout(page, 'backlinks phone folder ' + table)
   }
 
-  // The entry: the merged domains with every value and the earlier checks with their button.
+  // The overview: figures, next steps and the own sources.
   await page.goto(start)
-  await visible('Frühere Prüfungen')
-  const merged = page.locator('.bl3-merged tbody tr').first()
-  await merged.waitFor({ state: 'attached' })
-  await read('merged name', merged.locator('.col-domain'))
-  await read('merged number', merged.locator('.col-links'))
-  await read('merged values', merged.locator('.bl2-phone'))
-  const check = page.locator('.bl3-checks tbody tr').first()
-  await read('check domain', check.locator('.bl3-two'))
-  await read('check number', check.locator('td:nth-child(3)'))
-  await read('check values', check.locator('.bl2-phone'))
-  const card = await page.locator('.bl3-checks').boundingBox()
-  const remove = await check.getByRole('button', { name: /^Prüfung von .* löschen$/ }).boundingBox()
-  assert.ok(card && remove)
-  if (remove.x + remove.width > card.x + card.width) problems.push('check button: outside its card')
-  for (const control of ['.bl3-depth select', '.bl3-merged .bl2-search input'])
-    for (const text of await tooLong(page.locator(control))) problems.push('too long: ' + text)
-  // What the daily comparison adds and costs is known before it is chosen.
-  const tile = page.locator('.bl3-tile').filter({ has: page.locator('.bl3-depth') })
-  const note = tile.locator('.bl3-depth-note')
-  await read('daily note', note)
-  if (await note.count()) {
-    const named = (await note.innerText()).match(/\d+,\d\d\s€/)?.[0]
-    await tile.locator('select').selectOption({ label: 'Täglich' })
-    assert.equal(named, await tile.locator('.bl3-price').innerText())
-    await tile.locator('select').selectOption({ label: 'Monatlich' })
-  }
-
-  // The link map keeps its title whole and its months apart.
-  const map = page.locator('.bl2-map')
-  await map.locator('svg circle').first().waitFor()
-  await read('map title', map.getByRole('heading'))
-  const months = await map.locator('svg text').evaluateAll((texts) => {
+  await visible('Nächste Schritte')
+  for (const cell of await page.locator('.bl2-cells > *').all()) await read('figure', cell)
+  await read('next step', page.locator('.ln-next'))
+  for (const row of await page.locator('.ln-rows > li').all()) await read('row', row, true)
+  // The months below the chart stay apart.
+  const months = await page.locator('.bl2-chart .daily-marks span').evaluateAll((texts) => {
     const boxes = texts.map((text) => text.getBoundingClientRect())
     const low = Math.max(...boxes.map((box) => box.top))
     return boxes
@@ -135,49 +181,82 @@ await test('backlinks on a phone: every list, the earlier checks and the purchas
       .map(({ left, right }) => ({ left, right }))
       .toSorted((a, b) => a.left - b.left)
   })
-  assert.ok(months.length > 2)
+  assert.ok(months.length > 1, months.length + ' dates below the chart')
   if (months.some((box, i) => i > 0 && box.left < months[i - 1]!.right + 2))
-    problems.push('map months: on top of each other')
-  await verifyLayout(page, 'backlinks phone entry')
+    problems.push('chart dates: on top of each other')
+  await verifyLayout(page, 'backlinks phone overview')
 
-  // The purchase review names every part, its requests, its domain and its price.
+  // The chances, closed and opened.
+  await page.goto(start + '&blView=chances')
+  await rows.first().waitFor()
+  const names = page.locator('.ln-panel .ln-table .col-domain bdi')
+  for (const width of [375, 390]) {
+    await whole(width, 'missing domain', names)
+    await whole(width, 'competitor', page.locator('.ln-rival bdi'))
+  }
+  await read('missing authority', rows.first().locator('.col-authority'))
+  await verifyLayout(page, 'backlinks phone chances')
+  await page.goto(start + '&blView=chances&blWin=lost')
+  await names.first().waitFor()
+  for (const width of [375, 390]) await whole(width, 'lost domain', names)
+  await page.goto(start + '&blView=chances')
+  await rows.first().waitFor()
+  await rows.first().click()
+  await side.getByRole('button', { name: 'Aufgabe anlegen' }).waitFor()
+  await read('linked competitors', side.locator('.ln-linked'))
+  await verifyLayout(page, 'backlinks phone opened chance')
+
+  // The purchase names every package, its stand and its price, then the lines of the offer.
   await page.goto(start + '&blDomain=blumenhaus.example')
-  const hints = page.locator('.bl2-source-hint')
-  await hints.first().waitFor()
-  for (const hint of await hints.all()) await read('source hint', hint)
-  await page
-    .getByRole('button', { name: /^Abrufen · / })
-    .first()
-    .click()
-  await dialog.getByRole('columnheader', { name: 'Baustein' }).waitFor()
-  const parts = dialog.locator('.bl2-review-grid tbody tr')
-  assert.equal(await parts.count(), 4)
-  for (const [i, part] of (await parts.all()).entries()) {
-    assert.match(await part.innerText(), /blumenhaus\.example/)
-    assert.match(await part.innerText(), /\d,\d\d\s€/)
-    await read('review part ' + (i + 1), part)
+  await visible('Wer verlinkt blumenhaus.example?')
+  await page.getByRole('button', { name: 'Daten holen' }).click()
+  const packs = dialog.locator('.ln-pack')
+  await packs.first().waitFor()
+  assert.equal(await packs.count(), 3)
+  for (const [i, pack] of (await packs.all()).entries()) await read('package ' + (i + 1), pack)
+  await verifyLayout(page, 'packages on a phone')
+  await dialog.getByRole('button', { name: 'Weiter', exact: true }).click()
+  await dialog.getByRole('button', { name: /^Holen · \d+,\d\d\s€$/ }).waitFor()
+  await read('costs', dialog.locator('.ln-cost'))
+  // A price below one cent reads per 1,000, any other one per unit.
+  const costs = await dialog.locator('.ln-cost').innerText()
+  assert.match(costs, /1\s×\s0,09\s€/)
+  assert.match(costs, /1\.000 zu\s0,\d\d\s€ je\s1\.000/)
+  assert.doesNotMatch(costs, /0,00\d/)
+  await verifyLayout(page, 'costs on a phone')
+  // The button that pays is in sight without scrolling, on a small notebook as well.
+  for (const size of [
+    { width: 375, height: 844 },
+    { width: 1280, height: 720 },
+  ]) {
+    await page.setViewportSize(size)
+    const { all, shown } = await dialog.evaluate(({ scrollHeight, clientHeight }) => ({
+      all: scrollHeight,
+      shown: clientHeight,
+    }))
+    assert.ok(all <= shown + 1, 'the costs scroll at ' + size.width + ': ' + all + ' in ' + shown)
   }
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
   assert.deepEqual(problems, [])
 
-  // A large screen keeps its columns and repeats nothing below the name.
+  // A large screen keeps its columns, and every kind of anchor has the same size.
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto(start + '&blTable=anchors')
-  const wide = page.locator('.bl2-table tbody tr').first()
-  await wide.locator('.col-domains').waitFor()
-  assert.equal(await wide.locator('.bl2-phone').isVisible(), false)
-  // Every kind of anchor has the same size. The brand is no logo.
+  await page.goto(start + '&blView=links&blTable=anchors')
+  await rows.first().locator('.col-nofollow').waitFor()
   const sizes = await page
-    .locator('.bl2-table td.col-kind span')
+    .locator('.ln-table td.col-kind')
     .evaluateAll((kinds) => kinds.map((kind) => getComputedStyle(kind).fontSize))
   assert.ok(sizes.length > 1)
   assert.equal(new Set(sizes).size, 1, 'anchor kinds: ' + sizes.join(', '))
   // The own sources and the earlier checks name their whole date.
   await page.goto(start)
-  await page.locator('.bl3-source').first().waitFor()
-  for (const place of ['.bl3-source .bl3-two', '.bl3-checks .bl3-two'])
-    for (const text of await page.locator(place).all()) await read(place, text)
+  await page.locator('.ln-own-row').first().waitFor()
+  for (const text of await page.locator('.ln-own-row .ln-row-text').all()) await read('own source', text)
+  await page.getByRole('button', { name: 'Andere Domain ansehen' }).click()
+  const checks = dialog.getByRole('region', { name: 'Schon geprüft' })
+  await checks.getByRole('listitem').first().waitFor()
+  for (const text of await checks.getByRole('listitem').all()) await read('earlier check', text)
   assert.deepEqual(problems, [])
   p.clean()
 })

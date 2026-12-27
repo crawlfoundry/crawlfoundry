@@ -6,6 +6,7 @@ import { usePage } from './context.ts'
 import { downloadBlob } from './delimited.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { reportApi } from './reports-api.ts'
+import { RowPages } from './reports-preview.tsx'
 import { SendDialog } from './reports-send.tsx'
 import { TemplateFromReport, useTemplates } from './reports-templates.tsx'
 import { useSiteOptions } from './site-options.ts'
@@ -144,8 +145,8 @@ export function NewRecipients() {
         <Dialog title={t('rwTitle')} closeLabel={t('close')} close={() => setOpen(false)}>
           <div className="stack">
             <p>{t('rwText')}</p>
-            <ul className="rs-rows" aria-label={t('rwTitle')}>
-              {waiting.map(({ address, connection }) => (
+            <RowPages label={t('rwTitle')} items={waiting} size={5}>
+              {({ address, connection }) => (
                 <li key={address}>
                   <span>
                     <strong>
@@ -169,8 +170,8 @@ export function NewRecipients() {
                     {t('rwAllow')}
                   </Button>
                 </li>
-              ))}
-            </ul>
+              )}
+            </RowPages>
             {problem}
           </div>
         </Dialog>

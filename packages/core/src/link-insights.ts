@@ -36,7 +36,7 @@ import {
 } from '@crawlfoundry/database'
 import { Fault } from './fault.ts'
 import { backlinkService } from './backlinks.ts'
-import { authorityOf, newest, shift, sort, today } from './backlinks-analysis.ts'
+import { authorityOf, newest, shift, singleLinks, sort, today } from './backlinks-analysis.ts'
 import { listPair } from './list-pairs.ts'
 import { across } from './market-access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
@@ -51,9 +51,12 @@ type Entry = z.output<typeof LinkChanges>['rows'][number]
 type Stand = { day: string; whole: boolean; entries: Map<string, Omit<Entry, 'state'>> }
 type SavedLink = ReturnType<typeof sort>['links'][number]['links'][number]
 
-const links = async (tx: Tx, s: Reading, domain: string, to: string) =>
+const links = async (tx: Tx, s: Reading, domain: string, to: string, selections = false) =>
   sort(
-    await release(tx, s, await backlinks.linkDocuments(tx, s, [domain], to, 1, { depth: readPages })),
+    await release(tx, s, [
+      ...(await backlinks.linkDocuments(tx, s, [domain], to, 1, { depth: readPages })),
+      ...(selections ? await backlinks.linkSelections(tx, s, domain, to) : []),
+    ]),
     domain,
   )
 // The strongest saved link of each of these domains, also of one that is gone.
@@ -66,8 +69,7 @@ async function examples(
 ) {
   const found = new Map<string, SavedLink>()
   for (const day of days) {
-    const list = newest((await links(tx, s, domain, day)).links, day)
-    const rows = [...(list?.links ?? []), ...(list?.gone ?? [])]
+    const rows = singleLinks(await links(tx, s, domain, day, true), day).links.map(({ link }) => link)
     for (const link of sortBy(rows, (row) => row.domainRank ?? null, true)) {
       const host = domainKey(link.from)
       if (host && hosts.has(host) && !found.has(host)) found.set(host, link)

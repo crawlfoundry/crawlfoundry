@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import './new-site.css'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { useQuery } from '@tanstack/react-query'
-import { canAdminister, type Organization, type OrgView } from '@crawlfoundry/contracts/organization'
-import { Button, Dialog, Notice, Select } from '@crawlfoundry/ui'
-import { errorLabel, RequestError } from './api.ts'
+import { canAdminister, type Organization } from '@crawlfoundry/contracts/organization'
+import { Button, Dialog, Loading, Notice, Segments, Select } from '@crawlfoundry/ui'
+import { errorLabel } from './api.ts'
 import { ClientPick, isChosen, type ClientChoice } from './client-pick.tsx'
 import { ClosedHint } from './closure-card.tsx'
 import { DomainField } from './domain-field.tsx'
@@ -11,12 +11,21 @@ import { bareDomain, foundDomain } from './domain-input.ts'
 import { revealAddedSite } from './first-audit.tsx'
 import { usePage, type Page } from './context.ts'
 import { addWebsite, ClosedDomain, openAssignment, type SiteOutcome } from './new-site-steps.ts'
+import { useSiteView } from './new-site-view.ts'
 import { orgApi } from './organization-api.ts'
 import { currentAddress } from './paths.ts'
+import { screenModule } from './screen-module.tsx'
+import type { TakeFrame, TakeProps } from './site-handover-take.tsx'
+
+const TakeSite = screenModule<TakeProps>(() =>
+  import('./site-handover-take.tsx').then((m) => m.TakeSite),
+)
 
 type SitePage = Pick<Page, 't' | 'data' | 'feed' | 'generation' | 'openSite' | 'archived'>
 export const administered = ({ data }: Pick<Page, 'data'>) =>
   (data.directory?.organizations ?? []).filter((o) => canAdminister(o) && !o.archived)
+// Only an owner may take over a website from another organization.
+export const takers = (page: Pick<Page, 'data'>) => administered(page).filter((o) => o.role === 'owner')
 
 // `quiet` while an empty state on the same page carries the first step.
 export function NewSite({ quiet = false }: { quiet?: boolean }) {
@@ -40,7 +49,7 @@ export function NewSite({ quiet = false }: { quiet?: boolean }) {
 }
 
 // The organization that pays for the website and its first runs.
-function Payer({
+export function Payer({
   t,
   org,
   options,
@@ -103,10 +112,80 @@ function Known({
   )
 }
 
+type SiteProps = {
+  page: SitePage
+  organizationId?: string | undefined
+  fixed?: boolean
+  client?: string
+  // The code of a handover from an opened link. Empty when the link carries no valid one.
+  code?: string
+  // A domain from another page of the product, for example a check.
+  domain?: string
+  // Runs once the website exists, before it opens. Its failure never undoes the website.
+  added?: (workspaceId: WorkspaceId) => Promise<void>
+  close: () => void
+}
+
+// A website is new, or another organization hands it over with a code. `fixed` keeps the
+// organization of the page, `client` the client whose page opened the dialog.
+export function SiteDialog(props: SiteProps) {
+  const { page, organizationId, fixed = false, client, code, domain, added, close } = props
+  const { t } = page
+  const [way, turn] = useState<'new' | 'take'>(code === undefined ? 'new' : 'take')
+  const [busy, setBusy] = useState(false)
+  const [frame, setFrame] = useState<TakeFrame>()
+  const owners = takers(page).filter((o) => !fixed || o.organizationId === organizationId)
+  const choice = owners.length > 0 && !domain && !added && (
+    <Segments
+      label={t('addSite')}
+      value={way}
+      options={[
+        { value: 'new', label: t('hoNew') },
+        { value: 'take', label: t('hoTake') },
+      ]}
+      change={(next) => {
+        if (busy) return
+        setFrame(undefined)
+        turn(next)
+      }}
+    />
+  )
+  const taking = way === 'take'
+  const working = taking ? frame?.busy : busy
+  return (
+    <Dialog
+      title={(taking && frame?.title) || t('addSite')}
+      close={() => {
+        if (!working) close()
+      }}
+      closeLabel={t('close')}
+      settled={!!taking && !!frame?.settled}
+    >
+      <div className="stack site-ways">
+        {!(taking && frame?.title) && choice}
+        {taking ? (
+          <Suspense fallback={<Loading label={t('loading')} />}>
+            <TakeSite
+              t={t}
+              owners={owners}
+              organizationId={organizationId}
+              client={client}
+              code={code}
+              frame={setFrame}
+              close={close}
+            />
+          </Suspense>
+        ) : (
+          <NewSiteForm {...props} busy={busy} setBusy={setBusy} />
+        )}
+      </div>
+    </Dialog>
+  )
+}
+
 // One field first. The rest appears once the address names a website. Whoever
-// works with clients sees that field at once. `fixed` keeps the organization of
-// the page, `client` the client whose page opened the dialog.
-export function SiteDialog({
+// works with clients sees that field at once.
+function NewSiteForm({
   page,
   organizationId,
   fixed = false,
@@ -114,23 +193,14 @@ export function SiteDialog({
   domain: known,
   added,
   close,
-}: {
-  page: SitePage
-  organizationId?: string | undefined
-  fixed?: boolean
-  client?: string
-  // A domain from another page of the product, for example a check.
-  domain?: string
-  // Runs once the website exists, before it opens. Its failure never undoes the website.
-  added?: (workspaceId: WorkspaceId) => Promise<void>
-  close: () => void
-}) {
-  const { t, data, feed, generation } = page
+  busy,
+  setBusy,
+}: SiteProps & { busy: boolean; setBusy: (busy: boolean) => void }) {
+  const { t, data, feed } = page
   const { session } = data.identity
   const [text, setText] = useState(() => known ?? '')
   const [choice, choose] = useState(organizationId)
   const [picked, pick] = useState<ClientChoice | undefined>(client)
-  const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<Extract<SiteOutcome, { error: unknown }>>()
   const shown = useRef(false)
   useEffect(() => {
@@ -141,19 +211,7 @@ export function SiteDialog({
   }, [])
   const all = administered(page)
   const org = all.find((o) => o.organizationId === choice) ?? all[0]
-  const query = useQuery<OrgView>({
-    queryKey: ['site-dialog', generation, org?.organizationId, org?.accessRevision, org?.revision],
-    queryFn: ({ signal }) => {
-      if (!org) throw new RequestError('not_found')
-      return orgApi(session, org).view(signal)
-    },
-    // The client stays on screen while a change of the organization loads.
-    placeholderData: (before) =>
-      before?.organization.organizationId === org?.organizationId ? before : undefined,
-    enabled: !!org,
-    retry: false,
-    gcTime: 0,
-  })
+  const query = useSiteView(org)
   const view = failed?.view ?? query.data
   const clients = view?.customers ?? []
   const domain = foundDomain(text)
@@ -230,81 +288,79 @@ export function SiteDialog({
     )
   }
   return (
-    <Dialog title={t('addSite')} close={dismiss} closeLabel={t('close')}>
-      <form
-        className="stack site-dialog"
-        // The dialog puts the cursor where it finds this attribute.
-        ref={(form) => {
-          form?.querySelector('input')?.toggleAttribute('autofocus', true)
-        }}
-        onSubmit={(event) => {
-          event.preventDefault()
-          submit()
+    <form
+      className="stack site-dialog"
+      // The dialog puts the cursor where it finds this attribute.
+      ref={(form) => {
+        form?.querySelector('input')?.toggleAttribute('autofocus', true)
+      }}
+      onSubmit={(event) => {
+        event.preventDefault()
+        submit()
+      }}
+    >
+      <DomainField
+        t={t}
+        value={text}
+        disabled={busy}
+        change={(next) => {
+          setText(next)
+          setFailed(undefined)
         }}
       >
-        <DomainField
-          t={t}
-          value={text}
-          disabled={busy}
-          change={(next) => {
-            setText(next)
-            setFailed(undefined)
-          }}
-        >
-          {twin && (
-            <Known
-              page={page}
-              org={org}
-              domain={twin.domain}
-              open={visible}
-              closed={!!archived}
-              close={close}
-            />
-          )}
-        </DomainField>
-        {!twin && (clients.length > 0 || (typeof picked === 'object' && !!domain)) && (
-          <ClientPick t={t} clients={clients} value={picked} change={change} disabled={busy} />
-        )}
-        {domain && !twin && view && !clients.length && typeof picked !== 'object' && (
-          <Button
-            variant="link"
-            className="client-ask"
-            disabled={busy}
-            onClick={() => change({ name: '' })}
-          >
-            {t('clFor')}
-          </Button>
-        )}
-        {domain && !twin && org && (
-          <Payer
-            t={t}
+        {twin && (
+          <Known
+            page={page}
             org={org}
-            options={fixed ? [org] : all}
-            disabled={busy}
-            change={(next) => {
-              choose(next)
-              change(undefined)
-            }}
+            domain={twin.domain}
+            open={visible}
+            closed={!!archived}
+            close={close}
           />
         )}
-        {problem()}
-        {query.isError && !view && <Notice alert tone="red" title={t(errorLabel(query.error))} />}
-        {!twin && (
-          <div className="actions end">
-            <Button className="site-cancel" disabled={busy} onClick={dismiss}>
-              {t('cancel')}
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              icon={busy ? 'loading' : 'plus'}
-              disabled={busy || !ready}
-            >
-              {t('addSite')}
-            </Button>
-          </div>
-        )}
-      </form>
-    </Dialog>
+      </DomainField>
+      {!twin && (clients.length > 0 || (typeof picked === 'object' && !!domain)) && (
+        <ClientPick t={t} clients={clients} value={picked} change={change} disabled={busy} />
+      )}
+      {domain && !twin && view && !clients.length && typeof picked !== 'object' && (
+        <Button
+          variant="link"
+          className="client-ask"
+          disabled={busy}
+          onClick={() => change({ name: '' })}
+        >
+          {t('clFor')}
+        </Button>
+      )}
+      {domain && !twin && org && (
+        <Payer
+          t={t}
+          org={org}
+          options={fixed ? [org] : all}
+          disabled={busy}
+          change={(next) => {
+            choose(next)
+            change(undefined)
+          }}
+        />
+      )}
+      {problem()}
+      {query.isError && !view && <Notice alert tone="red" title={t(errorLabel(query.error))} />}
+      {!twin && (
+        <div className="actions end">
+          <Button className="site-cancel" disabled={busy} onClick={dismiss}>
+            {t('cancel')}
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            icon={busy ? 'loading' : 'plus'}
+            disabled={busy || !ready}
+          >
+            {t('addSite')}
+          </Button>
+        </div>
+      )}
+    </form>
   )
 }

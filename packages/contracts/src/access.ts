@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { OrgSlug, WorkspaceSlug } from './slugs.ts'
+import { OrgSlug, SlugWindow, WorkspaceSlug } from './slugs.ts'
 
 export const WorkspaceId = z.uuid().toLowerCase().brand<'Workspace'>()
 export type WorkspaceId = z.infer<typeof WorkspaceId>
@@ -29,6 +29,7 @@ export const Site = Version.extend({
   canStart: z.boolean(),
   // Readable address parts (ADR 0010), present in the session payload.
   slug: WorkspaceSlug.optional(),
+  slugWindow: SlugWindow.optional(),
   orgSlug: OrgSlug.optional(),
 })
 export type Site = z.infer<typeof Site>

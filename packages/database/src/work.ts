@@ -355,6 +355,7 @@ export async function publish(
   device?: DeviceSummary,
   // Rule set 10. Every external address with its status. See data.store_external.
   external?: ExternalTargets,
+  profiles?: (string | null)[],
 ) {
   if (!job.dispatch) throw new Error('Missing capture time')
   if (interrupted && !details) throw new Error('Missing interim report')
@@ -394,6 +395,9 @@ export async function publish(
         })
         .catch(() => undefined)
   }
+  await tx.execute(
+    sql`SELECT data.store_content_scores(${lease.id},${lease.generation},${JSON.stringify(profiles ?? [])}::jsonb)`,
+  )
   // The log is secondary. A rejected log never blocks the report it describes.
   if (details && crawl && !interrupted)
     await tx

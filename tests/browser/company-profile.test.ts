@@ -12,7 +12,7 @@ import { withComponent } from './component-page.ts'
 const [workspaceId, organizationId, analysis, profileId, goalId] = Array.from({ length: 5 }, () =>
   randomUUID(),
 ) as [string, string, string, string, string]
-// The real hint, dialog, query hooks and HTTP client. Only the server is played.
+// The real hint, pane, query hooks and HTTP client. Only the server is played.
 const component = `
   import {createRoot} from 'react-dom/client'
   import {QueryClient,QueryClientProvider,useQueryClient} from '@tanstack/react-query'
@@ -20,7 +20,8 @@ const component = `
   import {translator} from './messages.ts'
   import {workspaceApi} from './api.ts'
   import {useState} from 'react'
-  import {CompanyDialog,CompanyHint,CompanyProposal} from './company-profile.tsx'
+  import {CompanyHint} from './company-profile.tsx'
+  import {ProposalSide} from './knowledge-profile.tsx'
   import {useCompany} from './company-profile-api.ts'
   const place={workspaceId:'${workspaceId}',organizationId:'${organizationId}',accessRevision:'one',revision:1}
   const snapshot={generation:1}
@@ -29,19 +30,22 @@ const component = `
     const company=useCompany().data?.company
     return <CompanyHint hidden={held&&!company?.proposal} start={id=>{window.started=id}}/>
   }
-  // Like the knowledge page, which holds the dialog.
-  function Alone() {
-    const [company,review]=useState()
-    return <><CompanyProposal open={review}/>
-      {company&&<CompanyDialog company={company} close={()=>review()} start={()=>{}}/>}</>
+  // Like the company page, which holds the pane and says what was decided.
+  function Pane() {
+    const company=useCompany().data?.company
+    const [result,end]=useState()
+    if (result) return <p>{result}</p>
+    return company?.proposal&&<div className="kx stack" data-side=""><div className="kx-body"><div className="kx-grid"/>
+      <ProposalSide company={company} close={()=>end('closed')} decided={yes=>end(yes?'accepted':'rejected')}/>
+    </div></div>
   }
-  function Page({locale,held,alone}) {
-    const site={...place,modules:alone?['knowledge']:['knowledge','agents']}
+  function Page({locale,held,pane}) {
+    const site={...place,modules:['knowledge','agents']}
     const cache=useQueryClient()
     const feed={getSnapshot:()=>snapshot,refresh:()=>void cache.invalidateQueries(),restart:()=>{window.restarted=true}}
     return <PageContext.Provider value={{data:{identity:{session:'test'}},site,generation:1,locale,path:'/action',search:{},
-      t:translator(locale),feed,client:workspaceApi('test',site)}}>
-      <main id="main" className="stack"><h1>{alone?'Wissen':'Action Center'}</h1>{alone?<Alone/>:<Hint held={held}/>}</main>
+      t:translator(locale),feed,client:workspaceApi('test',site),go:(path,search)=>{window.went=[path,search]}}}>
+      <main id="main" className="stack"><h1>{pane?'Wissen':'Action Center'}</h1>{pane?<Pane/>:<Hint held={held}/>}</main>
     </PageContext.Provider>
   }
   let key=0
@@ -49,7 +53,7 @@ const component = `
   window.addEventListener('show',({detail})=>{
     document.documentElement.dataset.theme=detail.theme
     document.documentElement.lang=detail.locale
-    window.started=window.restarted=undefined
+    window.started=window.restarted=window.went=undefined
     root.render(<QueryClientProvider client={new QueryClient()} key={++key}><Page {...detail}/></QueryClientProvider>)
   })
 `
@@ -80,11 +84,13 @@ const saved: Profile = {
   tone: null,
 }
 
-await test('a person sees why the plan waits, confirms their own text or learns what follows', async () => {
+await test('a person sees why the plan waits, confirms their own text or refuses a proposal', async () => {
   const css = await build({
-    entryPoints: ['packages/ui/src/theme.css', 'apps/web/src/company-profile.css'].map((p) =>
-      resolve(p),
-    ),
+    entryPoints: [
+      'packages/ui/src/theme.css',
+      'apps/web/src/company-profile.css',
+      'apps/web/src/knowledge-brief.css',
+    ].map((p) => resolve(p)),
     bundle: true,
     write: false,
     outdir: 'out',
@@ -220,17 +226,17 @@ await test('a person sees why the plan waits, confirms their own text or learns 
     await mount()
 
     const main = page.getByRole('main')
-    const dialog = page.getByRole('dialog')
+    const pane = page.getByRole('region', { name: /^(Vorschlag der Agenten|Proposal from the agents)$/ })
     const hint = main.locator('.fp-hint')
     const button = (name: string) => page.getByRole('button', { name, exact: true })
-    const answer = (name: string) => dialog.getByRole('button', { name, exact: true })
+    const answer = (name: string) => pane.getByRole('button', { name, exact: true })
     const says = (text: string) => page.getByText(text, { exact: true }).waitFor()
     const show = async (
       next: Partial<typeof fresh> = {},
       locale = 'de',
       theme = 'light',
       held = false,
-      alone = false,
+      pane = false,
     ) => {
       state = { ...fresh, ...next }
       sent = []
@@ -239,7 +245,7 @@ await test('a person sees why the plan waits, confirms their own text or learns 
         locale,
         theme,
         held,
-        alone,
+        pane,
       })
       await page.waitForLoadState('networkidle')
     }
@@ -285,34 +291,57 @@ await test('a person sees why the plan waits, confirms their own text or learns 
     await says('Dein Stratege liest gerade deine Website')
     assert.equal(await hint.getByRole('button').count(), 0)
 
+    // The hint leads to the proposal, held back by its page only while nothing waits.
+    const led = () =>
+      page.waitForFunction(
+        (site) => 'went' in window && JSON.stringify(window.went) === site,
+        JSON.stringify(['/wissen', { site: workspaceId, entry: 'proposal' }]),
+      )
+    await show({}, 'de', 'light', true)
+    assert.equal(await hint.count(), 0)
+    await show({ proposal }, 'de', 'light', true)
+    await says('Dein Stratege wartet auf dich')
+    await screens('waiting')
+    await button('Firmenprofil prüfen').click()
+    await led()
+    await show({ proposal, canManage: false })
+    await button('Vorschlag ansehen').click()
+    await led()
+    await show({ rejectedAt: 5 })
+    await says('Es gibt noch kein bestätigtes Firmenprofil')
+    await screens('refused')
+    await button('Neu analysieren').click()
+    await page.waitForFunction((id) => 'started' in window && window.started === id, analysis)
+    await show({ profile: { version: 3 }, proposal: { ...proposal, changedSince: true } }, 'en', 'dark')
+    await says('Your strategist wants to change the company profile')
+    await screens('english-dark')
+
     // The person answers what is missing. Their own goal wins over the proposal.
+    const review = (next: Partial<typeof fresh>, locale = 'de', theme = 'light') =>
+      show(next, locale, theme, false, true)
     const goals = {
       field: 'goals',
       text: 'Mehr Verkäufe',
       sources: [{ source: 'site_pages', ref: page1, quote: 'Jetzt kaufen' }],
     }
-    await show({
+    await review({
       proposal: { ...proposal, body: { ...first, statements: [...first.statements, goals] } },
       goal: 'Mehr Anfragen für die Werkstatt',
     })
-    await says('Dein Stratege wartet auf dich')
-    await screens('waiting')
-    await button('Firmenprofil prüfen').click()
-    await dialog.getByText('Ziele: Mehr Anfragen für die Werkstatt', { exact: true }).waitFor()
-    assert.equal(await dialog.getByText('Mehr Verkäufe').count(), 0)
-    await dialog.getByRole('heading', { name: 'Firmenprofil', exact: true }).waitFor()
-    await screens('review')
-    await answer('Bestätigen').click()
-    assert.equal(sent.length, 0, 'the audience is required')
-    await dialog.getByLabel('Zielgruppe').fill('Pendler und Familien')
-    await dialog.getByText('Angaben ändern und Fundstellen ansehen').click()
-    await dialog.getByText('1 Fundstelle').nth(1).click()
+    const goal = pane.getByLabel('Ziele (optional)')
+    assert.equal(await goal.inputValue(), 'Mehr Anfragen für die Werkstatt')
+    assert.equal(await pane.getByText('Mehr Verkäufe').count(), 0)
+    assert.equal(await pane.getByText('„Jetzt kaufen“').count(), 0)
+    assert.ok(await answer('Übernehmen').isDisabled(), 'the audience is required')
+    const audience = pane.getByLabel('Zielgruppe')
+    assert.equal(await audience.getAttribute('placeholder'), 'Wer kauft am häufigsten bei dir?')
+    await audience.fill('Pendler und Familien')
     // Text of the website stays text.
-    await dialog.getByText('„E-Bikes <b>kaufen</b>“', { exact: true }).waitFor()
-    await dialog.getByLabel('Angebot').fill('E-Bikes und Werkstatt')
-    await screens('review-open')
-    await answer('Bestätigen').click()
-    await says('Das Firmenprofil ist bestätigt')
+    await pane.getByText('E-Bikes <b>kaufen</b>', { exact: true }).waitFor()
+    await pane.getByLabel('Angebot').fill('E-Bikes und Werkstatt')
+    await screens('review')
+    await answer('Übernehmen').click()
+    await says('accepted')
     assert.equal(sent.length, 1)
     assert.deepEqual(
       { ...sent[0], documentId: undefined },
@@ -332,29 +361,13 @@ await test('a person sees why the plan waits, confirms their own text or learns 
         goal: null,
       },
     )
-    await screens('confirmed')
-    await answer('Fertig').click()
-    assert.equal(await dialog.count(), 0)
-    assert.equal(await hint.count(), 0)
-
-    // Held back by its page, the hint is gone. The answer to a decision stays.
-    await show({}, 'de', 'light', true)
-    assert.equal(await hint.count(), 0)
-    await show({ proposal }, 'de', 'light', true)
-    await button('Firmenprofil prüfen').click()
-    await dialog.getByLabel('Zielgruppe').fill('Pendler')
-    await answer('Bestätigen').click()
-    await says('Das Firmenprofil ist bestätigt')
-    assert.equal(await hint.count(), 0)
 
     // Changing the goal keeps the note it belongs to.
-    await show({ proposal, goal: 'Mehr Anfragen' })
-    await button('Firmenprofil prüfen').click()
-    await dialog.getByLabel('Zielgruppe').fill('Pendler')
-    await dialog.getByText('Angaben ändern und Fundstellen ansehen').click()
-    await dialog.getByLabel('Ziele (optional)').fill('Mehr Buchungen')
-    await answer('Bestätigen').click()
-    await says('Das Firmenprofil ist bestätigt')
+    await review({ proposal, goal: 'Mehr Anfragen' })
+    await audience.fill('Pendler')
+    await goal.fill('Mehr Buchungen')
+    await answer('Übernehmen').click()
+    await says('accepted')
     assert.deepEqual(sent[0]?.goal, {
       documentId: goalId,
       version: 2,
@@ -362,38 +375,31 @@ await test('a person sees why the plan waits, confirms their own text or learns 
       content: 'Mehr Buchungen',
     })
 
-    // A refusal says what follows, in the dialog and later above the plan.
-    await show({ proposal })
-    await button('Firmenprofil prüfen').click()
+    // A refusal says what follows and needs no reason.
+    await review({ proposal })
     await answer('Ablehnen').click()
-    await dialog.getByLabel('Was stimmt nicht? (optional)').fill('Wir verkaufen nicht online')
+    await pane.getByLabel('Was stimmt nicht? (optional)').fill('Wir verkaufen nicht online')
+    await pane.getByText(/plant er keine neuen Aufgaben/).waitFor()
     await screens('reject')
     await answer('Ablehnen').click()
-    await says('Der Vorschlag ist abgelehnt')
+    await says('rejected')
     assert.deepEqual(sent, [
       { decision: 'reject', proposalId: proposal.id, note: 'Wir verkaufen nicht online' },
     ])
-    await screens('rejected')
     assert.equal(analyses, 0, 'a refusal starts nothing')
-    await answer('Neu analysieren').click()
-    await page.waitForFunction((id) => 'started' in window && window.started === id, analysis)
-    assert.equal(await dialog.count(), 0)
-    await says('Es gibt noch kein bestätigtes Firmenprofil')
-    await screens('refused')
 
     // A newer state saves nothing and never throws the typed text away unasked.
-    await show({ proposal, refuse: 409 })
-    await button('Firmenprofil prüfen').click()
-    await dialog.getByLabel('Zielgruppe').fill('Pendler')
-    await answer('Bestätigen').click()
+    await review({ proposal, refuse: 409 })
+    await audience.fill('Pendler')
+    await answer('Übernehmen').click()
     await says('Inzwischen gibt es einen neueren Stand. Es wurde nichts gespeichert.')
-    assert.equal(await dialog.getByLabel('Zielgruppe').inputValue(), 'Pendler')
+    assert.equal(await audience.inputValue(), 'Pendler')
     await screens('conflict')
     const newer = { ...first, questions: [{ field: 'audience', text: 'Wen berätst du?' }] }
     state.proposal = { ...proposal, id: randomUUID(), body: newer }
     state.refuse = 0
     await answer('Neuen Stand laden').click()
-    await dialog.getByPlaceholder('Wen berätst du?').waitFor()
+    await pane.getByPlaceholder('Wen berätst du?').waitFor()
 
     // A change shows the old text. The confirmed profile stays valid either way.
     const change = {
@@ -401,14 +407,13 @@ await test('a person sees why the plan waits, confirms their own text or learns 
       changedSince: true,
       body: { statements: [first.statements[1]], questions: [] },
     }
-    await show({ profile: { version: 3 }, proposal: change })
-    await says('Dein Stratege möchte das Firmenprofil ändern')
-    await button('Firmenprofil prüfen').click()
-    await dialog.getByText('Bisher: Fahrräder', { exact: true }).waitFor()
-    assert.equal(await dialog.getByLabel('Zielgruppe').isVisible(), false)
+    await review({ profile: { version: 3 }, proposal: change })
+    await pane.getByText('Bisher: Fahrräder', { exact: true }).waitFor()
+    await pane.getByText(/Prüfe die Angaben besonders genau/).waitFor()
+    assert.equal(await audience.inputValue(), 'Pendler')
     await screens('change')
-    await answer('Bestätigen').click()
-    await says('Das Firmenprofil ist bestätigt')
+    await answer('Übernehmen').click()
+    await says('accepted')
     assert.deepEqual(sent[0], {
       decision: 'accept',
       proposalId: proposal.id,
@@ -418,53 +423,24 @@ await test('a person sees why the plan waits, confirms their own text or learns 
       profile: { ...saved, offer: 'Fahrräder und E-Bikes' },
       goal: null,
     })
-    await show({ profile: { version: 3 }, proposal: change })
-    await button('Firmenprofil prüfen').click()
+    await review({ profile: { version: 3 }, proposal: change })
+    await answer('Ablehnen').click()
+    await pane.getByText(/Das bestätigte Profil bleibt gültig/).waitFor()
+    await answer('Zurück').click()
+    await pane.getByText('Bisher: Fahrräder', { exact: true }).waitFor()
     await answer('Ablehnen').click()
     await answer('Ablehnen').click()
-    await says('Das bisherige Firmenprofil bleibt gültig. Deine Agenten arbeiten damit weiter.')
-    assert.equal(await answer('Neu analysieren').count(), 0)
+    await says('rejected')
+    assert.deepEqual(sent, [{ decision: 'reject', proposalId: proposal.id, note: null }])
 
     // Without the right to confirm the proposal can only be read.
-    await show({ proposal, canManage: false })
-    await button('Vorschlag ansehen').click()
+    await review({ proposal, canManage: false })
     await says('Bestätigen kann, wer diese Website verwaltet.')
-    assert.equal(await dialog.getByRole('textbox').count(), 0)
-    assert.equal(await answer('Bestätigen').count(), 0)
+    assert.equal(await pane.getByRole('textbox').count(), 0)
+    assert.equal(await answer('Übernehmen').count(), 0)
     await screens('read')
-
-    await show({ proposal }, 'en', 'dark')
-    await button('Review company profile').click()
-    await says('This is how your agents understand your company. Is it right?')
-    await screens('english-dark')
-
-    // Without the area Agents an agent connected from outside still sends a proposal.
-    const outside = (next: Partial<typeof fresh>, locale = 'de', theme = 'light') =>
-      show(next, locale, theme, false, true)
-    await outside({})
-    assert.equal(await hint.count(), 0)
-    await outside({ profile: { version: 3 }, proposal: change })
-    await says('Vorschlag für das Firmenprofil')
-    await screens('outside')
-    await button('Firmenprofil prüfen').click()
-    await says('Ein Agent hat etwas Neues gefunden. Soll das Profil so angepasst werden?')
-    await answer('Bestätigen').click()
-    await says('Das Firmenprofil ist bestätigt')
-    await screens('outside-confirmed')
-    await answer('Fertig').click()
-    assert.equal(await hint.count(), 0)
-    // A first profile nobody accepts: there is no strategist who could try again.
-    await outside({ proposal })
-    await button('Firmenprofil prüfen').click()
-    await answer('Ablehnen').click()
-    await answer('Ablehnen').click()
-    await says('Der Vorschlag ist abgelehnt')
-    assert.equal(await answer('Neu analysieren').count(), 0)
-    assert.equal(analyses, 0)
-    await outside({ proposal, canManage: false }, 'en', 'dark')
-    await says('Proposal for the company profile')
-    await button('View proposal').click()
-    assert.equal(await dialog.getByRole('textbox').count(), 0)
-    await screens('outside-read')
+    await review({ proposal }, 'en', 'dark')
+    await pane.getByLabel('Audience').waitFor()
+    await screens('pane-english-dark')
   })
 })

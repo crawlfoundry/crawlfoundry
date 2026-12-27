@@ -1,6 +1,6 @@
 import { randomUUID, randomBytes, createHash, createCipheriv, createDecipheriv } from 'node:crypto'
 import { z } from 'zod'
-import { CrawlData } from '@crawlfoundry/contracts/evidence'
+import { AuditProfiles, CrawlData } from '@crawlfoundry/contracts/evidence'
 import {
   HttpsBinding,
   HttpsOrigin,
@@ -83,6 +83,7 @@ export type Cache = {
 const Cached = z.strictObject({
   ok: z.literal(true),
   details: CrawlData,
+  profiles: AuditProfiles,
   coverage: z.enum(['complete', 'partial']),
 })
 // A disposable per-worker key keeps cached excerpts private and prevents
@@ -116,6 +117,11 @@ function twinName(origin: string) {
   const twin = 'https://' + (host.startsWith('www.') ? host.slice(4) : 'www.' + host)
   return PublicHttpsOrigin.safeParse(twin).success ? twin : undefined
 }
+
+function isPublicHtml(input: AuditJobInput, own: boolean) {
+  return own && !input.render && !input.packageId
+}
+
 // Enforce the public-run constraints before constructing any request.
 function invalidSelection(input: AuditJobInput, approved: boolean) {
   return (
@@ -271,7 +277,7 @@ async function exampleReport(
     const result = await collect('https://' + target.domain, effectId, input.pageLimit, sample, signal)
     if (!result.ok) throw new Error('Local sample unavailable')
     // Only the report is cached. The crawl log is not part of a sample.
-    report = { ok: true, details: result.details, coverage: result.coverage }
+    report = { ok: true, details: result.details, profiles: result.profiles, coverage: result.coverage }
     await cache?.put(key, JSON.stringify(report)).catch(() => undefined)
   }
   return report
@@ -296,13 +302,14 @@ export function samples(
           charge: 0,
           metrics: summarize(report.details, report.coverage),
           details: report.details,
+          profiles: report.profiles,
         }
       }
 
       const access = httpRequests(target, input, authorize, fetch)
       if (!access) return { id, effectId, failure: 'denied' }
       const { origin, approved, own, subdomains, includes, permitted, linkFetch, canFetch } = access
-      const publicHtml = own && !input.render && !input.packageId
+      const publicHtml = isPublicHtml(input, own)
       // The last live state of the page crawl. The external link phase repeats it
       // with its own progress, so the live view shows the finished crawl and the phase.
       let lastPulse: CrawlPulse | undefined
@@ -498,6 +505,7 @@ export function samples(
         charge: 0,
         metrics: summarize(details, result.coverage),
         details,
+        ...('profiles' in result && { profiles: result.profiles }),
         ...('crawl' in result && result.crawl && { crawl: result.crawl }),
         ...(render && { render }),
         ...(device && { device }),

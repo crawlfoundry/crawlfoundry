@@ -126,7 +126,25 @@ export function claimRun(tx: Tx, run: AgentRunId, at: number) {
   return value(tx, z.int().positive().nullable(), sql`jobs.claim_agent_run(${run},${at}::bigint)`)
 }
 export type Lease = { runId: AgentRunId; generation: number }
+export function pauseDeadline(tx: Tx, lease: Lease) {
+  return value(
+    tx,
+    z.coerce.number().int().nonnegative().nullable(),
+    sql`jobs.agent_pause_deadline(${lease.runId},${lease.generation}::integer)`,
+  )
+}
+export function authorizeClose(tx: Tx, lease: Lease, ref: string) {
+  return value(
+    tx,
+    z.boolean(),
+    sql`jobs.authorize_agent_close(${lease.runId},${lease.generation}::integer,${ref})`,
+  )
+}
+export function recoverPauses(tx: Tx) {
+  return value(tx, z.int().nonnegative(), sql`jobs.recover_agent_pauses()`)
+}
 export type AgentCall = {
+  closing?: boolean
   lease: Lease
   ref: string
   round: number
@@ -142,7 +160,7 @@ export function reserveCall(tx: Tx, call: AgentCall) {
   return value(
     tx,
     z.enum(['ok', 'limit', 'conflict', 'not_configured', 'stopped']),
-    sql`jobs.reserve_agent_call(${runId},${generation}::integer,${call.ref},${call.round}::integer,
+    sql`${call.closing ? sql`jobs.reserve_agent_close` : sql`jobs.reserve_agent_call`}(${runId},${generation}::integer,${call.ref},${call.round}::integer,
       ${call.model},${call.channel},${call.eurPerUsd},${call.priorCents}::integer,${call.maximumCents}::integer,${call.operatorMaximum}::integer)`,
   )
 }
@@ -242,6 +260,20 @@ export function writeStep(
       ${step.result ?? null}::text,${step.toActor ?? null}::text,${step.costCents ?? null}::integer,${at}::bigint)`,
   )
 }
+// The one step a paused run may still write. It belongs to the run's own task.
+export function writeClosingStep(
+  tx: Tx,
+  lease: Lease,
+  step: Parameters<typeof writeStep>[3],
+  at: number,
+) {
+  return value(
+    tx,
+    z.int().positive().nullable(),
+    sql`data.agent_closing_step(${lease.runId},${lease.generation}::integer,${StepKind.parse(step.kind)},${step.summary},
+      ${step.result ?? null}::text,${step.toActor ?? null}::text,${step.costCents ?? null}::integer,${at}::bigint)`,
+  )
+}
 export function wakeAgent(
   tx: Tx,
   lease: Lease,
@@ -298,7 +330,7 @@ export function settleRun(
     )
   return value(
     tx,
-    z.enum(['settled', 'same', 'conflict', 'invalid', 'not_found']),
+    z.enum(['settled', 'same', 'conflict', 'invalid', 'not_found', 'cancelled']),
     sql`jobs.settle_agent_run(${lease.runId},${lease.generation}::integer,${outcome.state},${outcome.chargedCents}::integer,
       ${outcome.tokensIn ?? null}::integer,${outcome.tokensOut ?? null}::integer,${outcome.failure ?? null}::text,${at}::bigint)`,
   )

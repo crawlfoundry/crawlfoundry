@@ -188,7 +188,8 @@ type ActionProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'plain' | 'ghost' | 'link' | 'row'
   active?: boolean
   // A destination makes it a real link with the same look: middle click, a modified
-  // click and "open in new tab" use the address, a plain click runs onClick.
+  // click and "open in new tab" use the address, a plain click runs onClick. Without onClick
+  // it leaves for the address like any link.
   href?: string | undefined
 }
 export function Button({
@@ -210,10 +211,11 @@ export function Button({
         aria-current={active ? 'page' : undefined}
         {...(rest as AnchorHTMLAttributes<HTMLAnchorElement>)}
         onClick={(event) => {
+          if (!follow) return
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
             return
           event.preventDefault()
-          follow?.(event)
+          follow(event)
         }}
       >
         {icon && <Icon name={icon} />}

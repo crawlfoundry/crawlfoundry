@@ -203,3 +203,42 @@ await test('an authenticated customer sees only a reviewed report and loses it w
   assert.deepEqual(errors, [])
   p.clean()
 })
+
+// The server answers here for real: a command without a body has to reach it.
+await test('a public link is created once and revoked with one click', async () => {
+  await using p = await product()
+  const { site, page, dialog, click, visible } = p
+  const { a } = site.fixture
+  const id = crypto.randomUUID()
+  await ok(
+    await (
+      await featureClient(site, 'owner')
+    ).call('documents/save', {
+      ...{ id, title: 'Ergebnisse der Gartensaison', maximumCents: 0, version: null },
+      body: {
+        ...{ kind: 'report', language: 'de', layout: 'ledger', intro: 'Die Saison hat begonnen.' },
+        period: { from: '2026-03-01', to: '2026-03-31' },
+        sections: [
+          { heading: 'Sichtbarkeit', text: 'Mehr Seiten.', date: '2026-03-31', source: 'Intern' },
+        ],
+      },
+    }),
+  )
+  await page.goto(site.origin + '/#/berichte?site=' + a + '&entry=' + id)
+  await click('Öffentliche Links')
+  await click('Link erzeugen')
+  await visible('Kopiere den Link jetzt. Er wird nur einmal angezeigt.')
+  const link = (await dialog.locator('code').innerText()).trim()
+  await dialog.getByText('Aktiv', { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: 'Widerrufen', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Widerrufen', exact: true }).waitFor({ state: 'detached' })
+  await dialog.getByText('Widerrufen', { exact: true }).waitFor()
+  assert.equal(await dialog.getByRole('alert').count(), 0)
+  // Nobody opens it any more.
+  const path = new URL(link)
+  const opened = await page.request.post(
+    site.origin + '/api/v1/public-reports/' + path.pathname.split('/').at(-1),
+    { headers: { origin: site.origin }, data: { secret: path.hash.slice(1) } },
+  )
+  assert.equal(opened.ok(), false)
+})

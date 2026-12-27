@@ -19,6 +19,7 @@ const scopeShape = z.strictObject({
   revision: Site.shape.revision,
   // Readable address parts. Only the session payload carries them (ADR 0010).
   slug: Site.shape.slug,
+  slugWindow: Site.shape.slugWindow,
   orgSlug: Site.shape.orgSlug,
 })
 export type Scope = z.infer<typeof scopeShape>
@@ -33,6 +34,7 @@ export function site(scope: Scope): Site {
     accessRevision: scope.stamp,
     canStart: scope.writable,
     ...(scope.slug && { slug: scope.slug }),
+    ...(scope.slugWindow && { slugWindow: scope.slugWindow }),
     ...(scope.orgSlug && { orgSlug: scope.orgSlug }),
   }
 }
@@ -74,6 +76,7 @@ export async function sessionScope(tx: Tx, purpose: 'directory' | 'revisions' = 
         return {
           ...o,
           ...(slug && { slug }),
+          slugWindow: names.organizationWindows[o.organizationId],
           ...(archived.organizations.includes(o.organizationId) && { archived: true as const }),
         }
       }),
@@ -81,7 +84,12 @@ export async function sessionScope(tx: Tx, purpose: 'directory' | 'revisions' = 
     scopes: scopes.map((s) => {
       const slug = names.sites[s.site]
       const orgSlug = names.organizations[s.org]
-      return { ...s, ...(slug && { slug }), ...(orgSlug && { orgSlug }) }
+      return {
+        ...s,
+        ...(slug && { slug }),
+        ...(orgSlug && { orgSlug }),
+        slugWindow: names.siteWindows[s.site],
+      }
     }),
     appearance,
     balanceHidden,

@@ -41,6 +41,7 @@ import { checkLinkSchedule, type MarketLookup } from './automation-links.ts'
 import { checkEven, computeNextRunAt, monthWindowMs, scheduleEndsAt } from './automation-schedule.ts'
 import { agreeVisibility, type VisibilityLookup } from './automation-visibility.ts'
 import { automationViews, organizationScopes } from './automation-views.ts'
+import { requireOperator } from './installation.ts'
 import { moduleCommand } from './modules.ts'
 import type { VisibilityService } from './visibility-runs.ts'
 import {
@@ -707,7 +708,7 @@ export function automationService(
   }
 
   async function savePolicy(actor: Principal, raw: unknown): Promise<AutomationPolicy> {
-    if (actor.kind !== 'session') throw new Fault('forbidden')
+    await requireOperator(db, actor)
     const { issue, policy: current } = await automation.savePolicy(
       db,
       actor,

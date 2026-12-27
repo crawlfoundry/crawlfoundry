@@ -3,47 +3,48 @@ import type { z } from 'zod'
 import type { DocumentApi } from '@crawlfoundry/server/documents'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
-  CitationDetail,
-  CitationDetailQuery,
-  CitationExport,
-  CitationExportQuery,
-  CitationQuery,
-  VisibilityCitations,
-} from '@crawlfoundry/contracts/visibility-citations'
-import {
-  AnswerChanges,
   AnswerDetail,
   AnswerExport,
-  AnswerHistory,
-  AnswerHistoryQuery,
-  AnswerResults,
   BrandReport,
   NamedRival,
   NamedRivals,
   OwnBrand,
   QuestionBatchResult,
-  ShareQuery,
   TopicChange,
-  TopicFigures,
-  TopicQuery,
   TopicsMarked,
   TopicUndone,
-  VoiceCourse,
   type AnswerExportQuery,
   type AssignTopic,
-  type ChangeQuery,
   type MarkTopics,
   type MoveTopics,
-  type ResultQuery,
+  type QuestionBatch,
   type RivalNames,
   type SaveOwnBrand,
   type TopicUndo,
 } from '@crawlfoundry/contracts/visibility-export'
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
 import {
+  MeasuredQuestions,
+  MeasuredQuestionsQuery,
+  MeasuredSource,
+  MeasuredSources,
+  MeasuredSourcesExport,
+  MeasuredSourcesExportQuery,
+  MeasuredSourcesQuery,
+  MeasuredTopics,
+  MeasurementStopState,
+  type MeasuredSourceQuery,
+  type MeasuredTopicsQuery,
+  type MeasurementStop,
+} from '@crawlfoundry/contracts/visibility-measured'
+import {
   AdoptedRivals,
+  AssistantDefaults,
+  Measurements,
   VisibilitySummary,
   type AdoptRivals,
+  type AssistantChoice,
+  type MeasurementQuery,
   type VisibilitySummaryQuery,
 } from '@crawlfoundry/contracts/visibility-summary'
 import { read } from './api-response.ts'
@@ -51,69 +52,63 @@ import { read } from './api-response.ts'
 type Records = ReturnType<typeof hc<DocumentApi>>['api']['v1']['workspaces'][':workspaceId']['documents']
 const cancel = (signal?: AbortSignal) => (signal ? { init: { signal } } : {})
 
-// The counted period, the citations of AI answers and the files made of them.
+// The measurements of the AI assistants, what they show and the files made of them.
 export function visibilityClient(records: Records, param: { workspaceId: WorkspaceId }) {
   return {
+    measurements: (json: MeasurementQuery, signal: AbortSignal) =>
+      read(records['visibility-measurements'].$post({ param, json }, cancel(signal)), Measurements),
+    measuredQuestions: (json: MeasuredQuestionsQuery, signal: AbortSignal) =>
+      read(
+        records['visibility-measured-questions'].$post(
+          { param, json: MeasuredQuestionsQuery.parse(json) },
+          cancel(signal),
+        ),
+        MeasuredQuestions,
+      ),
+    changeQuestions: (json: QuestionBatch) =>
+      read(records['visibility-questions'].$post({ param, json }), QuestionBatchResult),
+    measuredTopics: (json: MeasuredTopicsQuery, signal: AbortSignal) =>
+      read(records['visibility-measured-topics'].$post({ param, json }, cancel(signal)), MeasuredTopics),
+    measuredSources: (json: MeasuredSourcesQuery, signal: AbortSignal) =>
+      read(
+        records['visibility-measured-sources'].$post(
+          { param, json: MeasuredSourcesQuery.parse(json) },
+          cancel(signal),
+        ),
+        MeasuredSources,
+      ),
+    measuredSource: (json: MeasuredSourceQuery, signal: AbortSignal) =>
+      read(records['visibility-measured-source'].$post({ param, json }, cancel(signal)), MeasuredSource),
+    exportSources: (json: MeasuredSourcesExportQuery, signal?: AbortSignal) =>
+      read(
+        records['visibility-measured-source-export'].$post(
+          { param, json: MeasuredSourcesExportQuery.parse(json) },
+          cancel(signal),
+        ),
+        MeasuredSourcesExport,
+      ),
+    stopMeasurement: (json: MeasurementStop, signal?: AbortSignal) =>
+      read(
+        records['visibility-measurement-stop'].$post({ param, json }, cancel(signal)),
+        MeasurementStopState,
+      ),
+    // Without a choice it only reads.
+    assistantDefaults: (json: Partial<z.infer<typeof AssistantChoice>>, signal?: AbortSignal) =>
+      read(records['visibility-defaults'].$post({ param, json }, cancel(signal)), AssistantDefaults),
     visibilitySummary: (json: VisibilitySummaryQuery, signal: AbortSignal) =>
       read(
         records['visibility-summary'].$post({ param, json }, { init: { signal } }),
         VisibilitySummary,
       ),
-    answerResults: (json: ResultQuery, signal: AbortSignal) =>
-      read(records['visibility-results'].$post({ param, json }, cancel(signal)), AnswerResults),
-    answerChanges: (json: ChangeQuery, signal: AbortSignal) =>
-      read(records['visibility-changes'].$post({ param, json }, cancel(signal)), AnswerChanges),
     answerDetail: (id: DocumentId, signal: AbortSignal) =>
       read(records['visibility-answer'].$post({ param, json: { id } }, cancel(signal)), AnswerDetail),
-    answerHistory: (json: z.input<typeof AnswerHistoryQuery>, signal: AbortSignal) =>
-      read(
-        records['visibility-history'].$post(
-          { param, json: AnswerHistoryQuery.parse(json) },
-          cancel(signal),
-        ),
-        AnswerHistory,
-      ),
     brandReport: (brand: string, signal: AbortSignal) =>
       read(
         records['visibility-brand-report'].$post({ param, json: { brand } }, cancel(signal)),
         BrandReport,
       ),
-    citations: (json: CitationQuery, signal?: AbortSignal) =>
-      read(
-        records['visibility-citations'].$post(
-          { param, json: CitationQuery.parse(json) },
-          cancel(signal),
-        ),
-        VisibilityCitations,
-      ),
-    citation: (json: CitationDetailQuery, signal?: AbortSignal) =>
-      read(
-        records['visibility-citation'].$post(
-          { param, json: CitationDetailQuery.parse(json) },
-          cancel(signal),
-        ),
-        CitationDetail,
-      ),
-    exportCitations: (json: CitationExportQuery, signal?: AbortSignal) =>
-      read(
-        records['visibility-citation-export'].$post(
-          { param, json: CitationExportQuery.parse(json) },
-          cancel(signal),
-        ),
-        CitationExport,
-      ),
     exportAnswers: (json: AnswerExportQuery, signal?: AbortSignal) =>
       read(records['visibility-answer-export'].$post({ param, json }, cancel(signal)), AnswerExport),
-    topicFigures: (json: TopicQuery, signal: AbortSignal) =>
-      read(
-        records['visibility-topics'].$post({ param, json: TopicQuery.parse(json) }, cancel(signal)),
-        TopicFigures,
-      ),
-    voiceCourse: (json: ShareQuery, signal: AbortSignal) =>
-      read(
-        records['visibility-voice'].$post({ param, json: ShareQuery.parse(json) }, cancel(signal)),
-        VoiceCourse,
-      ),
     moveTopics: (json: MoveTopics) =>
       read(records['visibility-topic-move'].$post({ param, json }), TopicChange),
     markTopics: (json: MarkTopics) =>

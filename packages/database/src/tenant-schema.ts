@@ -190,6 +190,8 @@ export const organizations = app.table(
     ...moduleSelection(),
     id: uuid().$type<OrganizationId>().primaryKey(),
     name: text().notNull(),
+    slugChangedAt: millis('slug_changed_at'),
+    slugCorrected: boolean('slug_corrected').notNull().default(false),
     // IANA name for agent schedules. app.set_time_zone checks it against pg_timezone_names.
     timeZone: text('time_zone').notNull().default('Europe/Berlin'),
   },
@@ -208,7 +210,10 @@ export const workspaces = app
       organizationId: organization(),
       customerId: uuid('customer_id').notNull(),
       domain: text().notNull(),
+      slugChangedAt: millis('slug_changed_at'),
+      slugCorrected: boolean('slug_corrected').notNull().default(false),
       origin: text(),
+      visibilityAssistants: jsonb('visibility_assistants'),
       sampleTitle: text('sample_title'),
       sampleDescription: text('sample_description'),
       displayName: text('display_name'),
@@ -412,6 +417,20 @@ export const grants = app.table(
       .$type<WorkspaceId>()
       .references(() => workspaces.id),
     customerId: uuid('customer_id'),
+    parentId: uuid('parent_id'),
+    selection: text(),
+    includedCustomers: uuid('included_customers')
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    excludedSites: uuid('excluded_sites')
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    pausedSites: uuid('paused_sites')
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
     organizationId: organization(),
     preset: text(),
     label: text(),
@@ -437,10 +456,23 @@ export const grants = app.table(
       foreignColumns: [customers.organizationId, customers.id],
     }),
     unique().on(t.userId, t.workspaceId, t.requestId),
+    unique('grant_creator').on(t.id, t.organizationId, t.userId),
+    foreignKey({
+      name: 'grant_parent',
+      columns: [t.parentId, t.organizationId, t.userId],
+      foreignColumns: [t.id, t.organizationId, t.userId],
+    }).onDelete('cascade'),
+    unique('connection_child').on(t.parentId, t.customerId),
+    check(
+      'grant_selection',
+      sql`(${t.parentId} is null or (${t.selection} is null and ${t.customerId} is not null)) and
+        (${t.selection} is null or (${t.customerId} is not null and ${t.selection} in ('selected','allCurrent','allIncludingFuture')))`,
+    ),
     unique('access_grant_customer').on(t.id, t.organizationId, t.customerId),
     uniqueIndex('access_grant_connection_request')
       .on(t.userId, t.requestId)
       .where(sql`${t.customerId} is not null`),
+    index('access_grant_binding').on(sql`('grant:'||${t.id}::text)`),
     index('access_grant_connections')
       .on(t.organizationId, t.customerId)
       .where(sql`${t.customerId} is not null and not ${t.revoked}`),

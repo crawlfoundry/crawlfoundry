@@ -15,18 +15,20 @@ export function TipLines({ title, rows, note }: ValueTip) {
   return (
     <>
       <strong>{title}</strong>
-      <dl>
-        {rows.map(({ name, value, date, look }) => (
-          <div key={name}>
-            <dt>
-              {look && <i className={look} />}
-              {name}
-            </dt>
-            <dd>{value}</dd>
-            <dd className="sub">{date}</dd>
-          </div>
-        ))}
-      </dl>
+      {rows.length > 0 && (
+        <dl>
+          {rows.map(({ name, value, date, look }) => (
+            <div key={name}>
+              <dt>
+                {look && <i className={look} />}
+                {name}
+              </dt>
+              <dd>{value}</dd>
+              <dd className="sub">{date}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {note && <span className="sub">{note}</span>}
     </>
   )
@@ -117,28 +119,44 @@ export function SourcedValue({
       onBlur={() => setOpen(false)}
     >
       {children}
-      {open && <Tip id={id} tip={tip} />}
+      {open && (
+        <Tip id={id}>
+          <TipLines {...tip} />
+        </Tip>
+      )}
     </span>
   )
 }
 
 // Above everything else, also above an open window, and always inside the visible page.
-function Tip({ id, tip }: { id: string; tip: ValueTip }) {
+export function Tip({
+  id,
+  at,
+  x,
+  children,
+}: {
+  id?: string
+  // What it belongs to, the place around it if left out. On something wide it stands at x.
+  at?: Element
+  x?: number
+  children: ReactNode
+}) {
   const box = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const card = box.current
-    const at = card?.parentElement?.getBoundingClientRect()
-    if (!card || !at) return
-    card.showPopover()
+    const place = (at ?? card?.parentElement)?.getBoundingClientRect()
+    if (!card || !place) return
+    if (!card.matches(':popover-open')) card.showPopover()
     const { width, height } = card.getBoundingClientRect()
-    const left = Math.min(at.left + at.width / 2 - width / 2, innerWidth - width - gap)
+    const middle = x !== undefined && place.width > width ? x : place.left + place.width / 2
+    const left = Math.min(middle - width / 2, innerWidth - width - gap)
     card.style.left = Math.max(gap, left) + 'px'
-    const above = at.top - height - gap
-    card.style.top = (above >= gap ? above : at.bottom + gap) + 'px'
-  }, [tip])
+    const above = place.top - height - gap
+    card.style.top = (above >= gap ? above : place.bottom + gap) + 'px'
+  }, [at, x, children])
   return (
     <span ref={box} id={id} role="tooltip" popover="manual" className="monitor-tooltip src-tip">
-      <TipLines {...tip} />
+      {children}
     </span>
   )
 }

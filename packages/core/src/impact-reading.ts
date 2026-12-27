@@ -64,15 +64,20 @@ export function impactReading(
 // Search Console reports the address Google chose: with or without www, http and
 // a final slash. One expression per page keeps query filters exact.
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-export function pageExpressions(pages: readonly string[], limit = 2000) {
-  const patterns = new Set(
+export function pageExpressions(pages: readonly string[], limit?: number) {
+  return expressions(
     pages.map((page) => {
       const url = new URL(page)
       const path = url.pathname.replace(/\/+$/, '')
       const host = escaped(url.hostname.replace(/^www\./, ''))
       return 'https?://(www\\.)?' + host + (path ? escaped(path) + '/?' : '/')
     }),
+    limit,
   )
+}
+export const termExpressions = (terms: readonly string[]) => expressions(terms.map(escaped))
+function expressions(all: readonly string[], limit = 2000) {
+  const patterns = new Set(all)
   const groups: string[][] = []
   let size = Infinity
   for (const pattern of patterns) {

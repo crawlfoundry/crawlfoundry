@@ -95,7 +95,7 @@ function RefreshDialog({ page, targets, close }: { page: Board; targets: Target[
   }
   const all = count === Math.min(targets.length, limit)
   return (
-    <Dialog title={t('ruOpen')} closeLabel={t('close')} close={dismiss}>
+    <Dialog title={t('ruOpen')} closeLabel={t('close')} close={dismiss} settled={!!batch}>
       <section className="source-update">
         {batch ? (
           <div role="status">

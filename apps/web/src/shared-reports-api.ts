@@ -19,7 +19,7 @@ import {
   type ReleaseCommand,
   type ScheduleCommand,
 } from '@crawlfoundry/contracts/shared-reports'
-import { read, RequestError } from './api.ts'
+import { bare, read, RequestError } from './api-response.ts'
 
 function client(session: string, accessRevision: string) {
   return hc<SharedReportApi>('/', {
@@ -53,7 +53,7 @@ export function publicLinkApi(session: string, { workspaceId, accessRevision }: 
     create: (id: DocumentId, json: CreatePublicLink) =>
       read(route.$post({ param: { workspaceId, id }, json }), CreatedPublicLink),
     revoke: (id: DocumentId, link: string) =>
-      read(route.revoke[':link'].$post({ param: { workspaceId, id, link } }), PublicLinkInfo),
+      read(route.revoke[':link'].$post({ param: { workspaceId, id, link } }, bare), PublicLinkInfo),
   }
 }
 export function openPublicReport(json: OpenPublicReport) {

@@ -12,6 +12,7 @@ import {
   areaMinRadiusM,
   AreaMeasurement,
   AreaPosition,
+  AreaProgressPoint,
   AreaRunPage,
   AreaRunReport,
   AreaScheduleId,
@@ -19,6 +20,11 @@ import {
   BusinessSearchConfig,
   EditBusiness,
   LocalBand,
+  LocalClicks,
+  LocalDay,
+  LocalDaysQuery,
+  LocalSuggestions,
+  LocalTaskInput,
   LocalBusinessId,
   LocalQuery,
   LocalSurface,
@@ -123,6 +129,18 @@ export const LocalPlaces = z.strictObject({
     }),
   ),
 })
+export const LocalDaysInput = LocalDaysQuery.omit({ from: true, to: true }).extend(periodInput)
+export const LocalDayRows = z.strictObject({
+  surface: LocalSurface,
+  // The state at the end of each measured day, with what Search Console counted on that day.
+  items: z.array(LocalDay.extend({ clicks: count.nullable(), impressions: count.nullable() })),
+  clicks: LocalClicks.omit({ days: true, canLoad: true, loadedAt: true }).extend({
+    loadedAt: Instant.nullable(),
+  }),
+})
+export const LocalSuggestionRows = z.strictObject({
+  items: z.array(LocalSuggestions.shape.items.element.extend({ phrase: text })),
+})
 export const LocalTimelineInput = z.strictObject({
   ...span,
   ...intervalInput,
@@ -215,6 +233,7 @@ export const LocalRivalRows = z.strictObject({
       own: z.boolean(),
       // Chosen together with the measurement.
       declared: z.boolean(),
+      portal: z.boolean(),
       ...LocalNumbers.omit({ planned: true }).shape,
     }),
   ),
@@ -303,6 +322,12 @@ export const SavedGrid = Grid.extend({
   stoppedSchedule: z.boolean(),
 })
 const RunState = AreaRunPage.shape.items.element.shape.state
+export const GridProgress = z.strictObject({
+  open: z.boolean(),
+  done: count.nullable(),
+  checks: count.nullable(),
+  items: z.array(AreaProgressPoint.extend({ phrase: text, deviceName: Device })),
+})
 export const GridRuns = z.strictObject({
   items: z.array(
     z.strictObject({
@@ -340,8 +365,8 @@ const planned = {
     .optional()
     .describe('How often it measures in all, 1 if left out.'),
 }
-const center = AreaCenter.optional().describe(
-  'Latitude and longitude of the middle. Left out with businessId: where the business is.',
+const center = AreaCenter.describe(
+  'Explicit latitude and longitude. Required for every new grid, also with businessId.',
 )
 export const AddGrid = z.strictObject({
   location: Description.optional().describe(
@@ -361,7 +386,7 @@ export const ChangeGrid = z.strictObject({
   version: EditBusiness.shape.version,
   location: Description.optional(),
   keywords: AreaKeywordList.optional(),
-  center: AreaCenter.optional(),
+  center: AreaCenter.optional().describe('Required when changing the location.'),
   ...planned,
 })
 
@@ -399,7 +424,7 @@ export const BusinessDetail = Business.extend({
 })
 export const AddBusiness = z.strictObject({
   reference: SaveBusinessReference.shape.reference.describe(
-    'Long Google Maps address of the business, its CID or its Place ID. Short links are not followed.',
+    'Google Maps link, CID or Place ID. Google short links are resolved before saving.',
   ),
   name: SaveBusinessReference.shape.name.describe('Needed when the address does not contain the name.'),
   address: EditBusiness.shape.address,
@@ -494,7 +519,7 @@ export const ImportLocal = z.strictObject({
     .min(1)
     .max(importLimit),
 })
-export const MeasurementOnly = z.strictObject(one)
+export const MeasurementOnly = LocalTaskInput
 export const LocalFile = z.strictObject({
   dataset: z
     .enum(['points', 'results', 'comparison', 'history', 'competitors'])

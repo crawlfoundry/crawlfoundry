@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import type { CreditPrice } from '@crawlfoundry/contracts/supplier-contract'
+import { ExportRequest, exportPath, exportUnits } from '../ranking-sale.ts'
 import { decimal, units } from '../amount.ts'
 import { hasOperator } from '../providers/keyword-data-protocol.ts'
 import { keywordTag } from '../providers/dataforseo-protocol.ts'
@@ -13,9 +15,9 @@ import { openRouterPriceCap } from '../providers/visibility-openrouter.ts'
 
 // Everything the relay sends to a supplier passes this list. A field that is
 // not named here is refused, so no paid option can enter an order unpriced.
-export type Supplier = 'dataforseo' | 'openrouter'
+export type Supplier = 'dataforseo' | 'openrouter' | 'seranking'
 export const sold = {
-  keywordMetrics: ['dataforseo'],
+  keywordMetrics: ['dataforseo', 'seranking'],
   organic: ['dataforseo'],
   keywordDiscovery: ['dataforseo'],
   area: ['dataforseo'],
@@ -84,7 +86,15 @@ const oneFilter = z.tuple([z.string().max(120), z.string().max(20), term])
 const and = z.literal('and')
 const keywordTarget = z.union([z.tuple([depth, and, hosts]), z.tuple([depth, and, hosts, and, paths])])
 const pageTarget = either(z.tuple([z.literal('page_address'), z.literal('like'), text]))
+const referringDomain = z
+  .tuple([
+    z.tuple([z.literal('domain_from'), z.literal('='), domain]),
+    z.literal('or'),
+    z.tuple([z.literal('domain_from'), z.literal('like'), text]),
+  ])
+  .refine(([host, , suffix]) => suffix[2] === '%.' + host[2])
 const linkTarget = z.union([
+  referringDomain,
   either(z.tuple([z.literal('url_to'), z.literal('like'), text])),
   either(z.tuple([z.literal('domain_to'), z.literal('='), named])),
 ])
@@ -107,7 +117,7 @@ type Lists = {
 const ownAddresses = ({ target, filters }: Lists) =>
   !filters ||
   filters.every((part) =>
-    typeof part === 'string'
+    typeof part === 'string' || part[0] === 'domain_from'
       ? true
       : below(part[0] === 'domain_to' ? part[2] : inPattern(part[2]), target),
   )
@@ -348,6 +358,7 @@ const entries = new Map<string, Entry>([
     z
       .strictObject({
         ...linkList,
+        backlinks_status_type: z.enum(['live', 'lost']).optional(),
         target: domain,
         filters: linkTarget.optional(),
         mode: z.enum(['as_is', 'one_per_domain']).optional(),
@@ -460,7 +471,13 @@ export function checkRequest(
   supplier: Supplier,
   path: string,
   body: unknown,
+  price?: CreditPrice,
 ): Line | null {
+  if (supplier === 'seranking') {
+    const request = ExportRequest.safeParse(body).data
+    if (!request || !price || product !== 'keywordMetrics' || path !== exportPath) return null
+    return { tags: [], maximumUsd: String(exportUnits(price, request.keywords.length)) }
+  }
   const entry = entries.get(path)
   if (
     !entry ||

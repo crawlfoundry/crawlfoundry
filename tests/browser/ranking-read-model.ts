@@ -19,6 +19,7 @@ import {
   CompetitorOverlap,
   KeywordHistory,
   RankingCannibalization,
+  RankingSuggestions,
   RankingGroups,
   RankingHeatmap,
   RankingScatter,
@@ -52,6 +53,7 @@ import {
   serpOf,
   state,
   usdEach,
+  volumeOf,
   words,
 } from './ranking-rows.ts'
 
@@ -64,6 +66,8 @@ export function rankings(
 ) {
   const fake = {
     total: 1240,
+    // Cents left in the balance of the organization.
+    balance: 100000,
     beforePrice: undefined as (() => Promise<void>) | undefined,
     requests: [] as { path: string; body: Body }[],
     // Requests the real request schema refused: must stay empty.
@@ -514,7 +518,7 @@ export function rankings(
                 ? ('onlyUs' as const)
                 : null
         const gap = relation === null ? null : (mine ?? 101) - (best ?? 101)
-        return { id: r.id, phrase: r.phrase, volume: r.volume, relation, gap, own, cells }
+        return { ...volumeOf(r), relation, gap, own, cells }
       })
       const counted = (k: string) => all.filter((x) => x.relation === k).length
       // The gap order replaces the sort: largest deficit or lead first, no gap last.
@@ -605,13 +609,11 @@ export function rankings(
           pageSize: page.pageSize,
           total: page.total,
           items: page.slice.map(bareRow).map((r) => ({
-            id: r.id,
-            phrase: r.phrase,
+            ...volumeOf(r),
             position: r.position,
             depth: 100,
             measuredAt: r.measuredAt,
             types: r.serp === null ? null : serpOf(r),
-            volume: r.volume,
             added: serpChanges(r),
             removed: r.serp !== null && parseInt(r.id.slice(-4), 16) % 11 === 0 ? ['video'] : [],
             owners:
@@ -652,6 +654,21 @@ export function rankings(
             })),
         }),
       )
+    if (path === 'suggestions')
+      return json(
+        RankingSuggestions.parse({
+          workspaceId,
+          domain: 'garten.example',
+          asOf: '2026-12-01',
+          items: Array.from({ length: 8 }, (_, i) => ({
+            key: 'beet ' + i,
+            phrase: 'beet ' + i,
+            position: 3 + i,
+            traffic: 80 - i,
+            tracked: i === 7,
+          })),
+        }),
+      )
     if (path === 'measure/price') {
       await fake.beforePrice?.()
       const selection = body.selection
@@ -685,6 +702,20 @@ export function rankings(
               maximumCents: own ? 0 : keywords * each(size),
               operatorCents: own ? direct(size) : null,
             })),
+            offer: {
+              lines: [
+                {
+                  id: 'measurement',
+                  quantity: keywords,
+                  unit: own ? String(usdEach * (depth === 10 ? 0.1 : 1)) : '0.0' + each(depth),
+                  cents: own ? direct(depth) : keywords * each(depth),
+                  externalUsd: own ? (keywords * usdEach * (depth === 10 ? 0.1 : 1)).toFixed(4) : null,
+                },
+              ],
+              eurPerUsd: own ? String(eurPerUsd) : null,
+              availableCents: own ? null : fake.balance,
+              blocked: !own && keywords * each(depth) > fake.balance ? 'balance' : null,
+            },
           }),
           validUntil: Date.now() + 600000,
         }),

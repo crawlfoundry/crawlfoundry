@@ -34,7 +34,8 @@ await test('the matrix and the changes come from every answer, with the figures 
   await rows.answer(a, first, 'openai', at('2026-12-10T08:00:00Z'), named)
   await rows.answer(a, second, 'openai', at('2026-12-10T08:01:00Z'), named)
   await rows.answer(a, first, 'gemini', at('2026-12-10T08:02:00Z'), silent)
-  await rows.answer(a, first, 'openai', at('2026-12-12T07:00:00Z'), silent)
+  // Half past midnight in Berlin, still the day before in UTC.
+  await rows.answer(a, first, 'openai', at('2026-12-11T23:30:00Z'), silent)
   // The later answer of a day wins, whatever case its model is written in.
   const newest = await rows.answer(
     a,
@@ -184,7 +185,11 @@ await test('the matrix and the changes come from every answer, with the figures 
       [found.record.body.model, found.origin, found.provider, found.mentioned, found.cited],
       ['OpenAI', 'api', 'openai', true, false],
     )
-    assert.deepEqual(found.brands, [{ domain: 'garten.example', named: true, cited: false }])
+    // The place a person read in the assistant counts, also without a competitor beside it.
+    assert.deepEqual(
+      [found.rank, found.brands],
+      [1, [{ domain: 'garten.example', named: true, cited: false, rank: 1 }]],
+    )
     assert.equal(found.localRun, 'once')
     await assert.rejects(readAnswerDetail(t.app, owner, b, newest), { code: 'not_found' })
     await assert.rejects(readAnswerDetail(t.app, owner, a, first), { code: 'not_found' })

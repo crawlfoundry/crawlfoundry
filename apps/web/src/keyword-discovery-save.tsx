@@ -58,7 +58,12 @@ export function SaveDialog({
   // Part of a large selection can already be saved when a limit is reached.
   const leave = () => (result && result.added + result.existing > 0 ? saved(result) : close())
   return (
-    <Dialog title={t(tracked ? 'kdTrackTitle' : 'kdSaveTitle')} close={leave} closeLabel={t('close')}>
+    <Dialog
+      title={t(tracked ? 'kdTrackTitle' : 'kdSaveTitle')}
+      close={leave}
+      closeLabel={t('close')}
+      settled={!!result}
+    >
       <form
         className="stack kd-buy"
         onSubmit={(event) => {

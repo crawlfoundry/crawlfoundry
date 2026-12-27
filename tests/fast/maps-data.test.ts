@@ -3,18 +3,16 @@ import { test } from 'node:test'
 import {
   MapsMeasurement,
   buildAreaPoints,
-  mapsInfo,
-  type MapsPlace,
-} from '@crawlfoundry/contracts/documents'
-import { fraction } from '../../apps/web/src/area-data.ts'
-import {
   compareMaps,
+  fraction,
   mapsCsvRows,
+  mapsInfo,
   mapsRankText,
   mapsRivals,
   mapsStats,
   readMapsDetails,
-} from '../../apps/web/src/maps-data.ts'
+  type MapsPlace,
+} from '@crawlfoundry/contracts/documents'
 
 const place = (cid: string, name: string): MapsPlace => ({
   cid,

@@ -165,6 +165,7 @@ await test('the dialog says why bought links stay out, and shows them once they 
     const open = () =>
       page.getByRole('button', { name: 'Bericht erstellen', exact: true }).first().click()
     await open()
+    await dialog.getByRole('button', { name: 'Weiter', exact: true }).click()
     const row = dialog
       .getByRole('listitem')
       .filter({ hasText: 'Gekaufte Backlinks sind in Berichten noch nicht verfügbar.' })
@@ -172,6 +173,7 @@ await test('the dialog says why bought links stay out, and shows them once they 
     // Another purchase would change nothing.
     assert.doesNotMatch(await row.innerText(), /Messung fehlt|Messen|Preis im Werkzeug/)
     await screens('reports-links-held')
+    await dialog.getByRole('button', { name: 'Zurück', exact: true }).click()
     await dialog.getByRole('button', { name: 'Abbrechen', exact: true }).click()
 
     await lists(true)

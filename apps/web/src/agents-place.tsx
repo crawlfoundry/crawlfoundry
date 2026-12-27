@@ -1,3 +1,4 @@
+import './agents.css'
 import type { AgentsView, Environment } from '@crawlfoundry/contracts/agents'
 import { Button, ChoiceCard, Notice } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'

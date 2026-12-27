@@ -84,7 +84,12 @@ export const keywordOrderMessages = {
   koDepth: ['Top {count}', 'Top {count}'],
   koReuse: ['Aktuelle Daten werden kostenlos verwendet.', 'Current data is reused at no charge.'],
   koNew: ['Alle neu abrufen, auch bei aktuellen Daten', 'Refresh all, including current data'],
-  koScope: ['Auswahl und Datenstand', 'Selection and data freshness'],
+  koNewHint: [
+    'Auch vorhandene Daten werden neu abgerufen und berechnet.',
+    'Existing data is fetched and charged again too.',
+  ],
+  koStepChoice: ['Auswahl', 'Selection'],
+  koStepCost: ['Kosten', 'Cost'],
   koMissing: ['Kein passender Datenstand', 'No matching data'],
   koSavedOnly: [
     'Dieser gespeicherte Wert ersetzt die angefragte Messung nicht.',
@@ -104,24 +109,16 @@ export const keywordOrderMessages = {
     '{count, number} in Bearbeitung oder Klärung',
     '{count, number} in progress or under review',
   ],
-  koPendingRest: [
-    'Du bestätigst nur die neuen Abfragen. Laufende und ungeklärte Abrufe werden nicht erneut berechnet.',
-    'Only new lookups need confirmation. Requests in progress or under review will not be charged again.',
-  ],
   koPendingOnly: [
     'Kein neuer Abruf nötig. Den Status laufender oder ungeklärter Aufträge findest du unter „Datenabrufe“ in der Keyword-Datenbank.',
     'No new request needed. See Data requests in the keyword database for the status of requests in progress or under review.',
   ],
   koMatched: ['Zusammengefasst', 'Grouped'],
   koFetch: ['Neu abrufen', 'Fetch new data'],
-  koUnits: [
-    '{count, plural, one {# neue Abfrage} other {# neue Abfragen}}',
-    '{count, plural, one {# new lookup} other {# new lookups}}',
-  ],
   koReuseCount: ['{count, number} bereits aktuell', '{count, number} already current'],
-  koGrouped: [
-    'Gleichwertige Abfragen in dieser Auswahl werden nur einmal berechnet.',
-    'Equivalent lookups within this selection are charged only once.',
+  koGroupedCount: [
+    'Gleichwertig, nur einmal abgerufen · {count, plural, one {ein Keyword} other {# Keywords}}',
+    'Equivalent, fetched only once · {count, plural, one {one keyword} other {# keywords}}',
   ],
   koAllCurrent: [
     'Alle ausgewählten Daten sind aktuell. Es ist kein neuer Auftrag nötig.',
@@ -129,43 +126,27 @@ export const keywordOrderMessages = {
   ],
   koPrice: ['Höchstbetrag', 'Maximum charge'],
   koPlatformPrice: ['Höchstbetrag bei Crawl Foundry', 'Maximum Crawl Foundry charge'],
-  koPayer: ['Zahler · {name}', 'Paid by · {name}'],
   koConnectedPayer: ['Gekoppelte Cloud-Organisation', 'Connected cloud organization'],
   koFunding: [
     'Zuerst zählt verfügbares Geschenkguthaben. Den Rest deckt gekauftes Guthaben bis zum Höchstbetrag.',
     'Eligible gift credit is used first. Purchased credit covers the rest up to the maximum charge.',
   ],
-  koThisOrder: ['Budget für diesen Abruf', 'Budget for this request'],
-  koNextCheck: ['Budget für den nächsten Termin', 'Budget for the next check'],
   koAvailable: ['Aktuell verfügbar', 'Currently available'],
   koDailyRemaining: ['Heute im Tageslimit übrig', 'Daily budget remaining today'],
-  koCovered: ['Lokal gedeckt', 'Local budget sufficient'],
   koNoBalance: ['Guthaben reicht nicht', 'Insufficient balance'],
   koNoBudget: ['Limit reicht nicht', 'Limit exceeded'],
   koNoCapacity: ['Abrufbudget erschöpft', 'Request budget exceeded'],
   koOverlap: ['Abruf bereits offen', 'Request already pending'],
-  koNoHold: [
-    'Die Vorschau reserviert kein Guthaben. Bei Bestätigung wird erneut geprüft.',
-    'This preview reserves no funds. The budget is checked again on confirmation.',
-  ],
-  koCheckEach: [
-    'Jeder Termin wird separat geprüft. Für die gesamte Laufzeit wird kein Geld vorab reserviert.',
-    'Each check is assessed separately. No funds are reserved up front for the whole schedule.',
-  ],
   koGiftShare: [
     'Beim Höchstbetrag entfallen derzeit {gift} auf Geschenkguthaben und {paid} auf gekauftes Guthaben.',
     'At the maximum charge, the current split is {gift} in gift credit and {paid} in purchased credit.',
   ],
   koBase: ['Grundpreis', 'Base fee'],
   koEstimatedBase: ['Geschätzter Grundpreis', 'Estimated base fee'],
-  koLineCount: ['{label} · {count, number}', '{label} · {count, number}'],
-  koLineCountUpTo: ['{label} · bis {count, number}', '{label} · up to {count, number}'],
   koNewLookups: ['Neue Abfragen', 'New lookups'],
-  koLookup: ['Preis je neuer Abfrage', 'Per new lookup'],
-  koEstimatedLookup: ['Schätzung je neuer Abfrage', 'Per new lookup (estimated)'],
   koPageBilling: [
-    'Für je 10 angeforderte Treffer berechnet der Anbieter höchstens eine Ergebnisseite. Auch bei weniger organischen Treffern kann die volle angezeigte Gebühr anfallen. Wir werten nur die tatsächlich geprüften Positionen aus.',
-    'The provider charges for at most one results page per 10 results requested. You may pay the full fee shown even if you receive fewer organic results. Only positions actually checked count towards the analysis.',
+    'Die volle Gebühr fällt auch bei weniger Treffern an.',
+    'The full fee applies even if fewer results are returned.',
   ],
   koRounding: [
     'Erst die Summe pro Auftrag wird auf volle Cent aufgerundet.',
@@ -187,10 +168,6 @@ export const keywordOrderMessages = {
   koCloud: ['Cloud', 'Cloud'],
   koConnect: ['Connect', 'Connect'],
   koOwn: ['Eigener Zugang', 'Own account'],
-  koExternal: [
-    'Geschätzte Gesamtkosten über den eigenen Zugang · {cost}',
-    'Estimated total through your own account · {cost}',
-  ],
   koCharge: ['Kostenpflichtig abrufen · max. {price}', 'Order data · up to {price}'],
   koConfirmExternal: [
     'Kostenpflichtig über eigenen Zugang abrufen',

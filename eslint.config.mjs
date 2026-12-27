@@ -46,6 +46,12 @@ const toolResult = {
   selector: "Property[key.name='isError']",
   message: 'Answer MCP failures with toolFailure.',
 }
+// The server refuses a POST that does not say it is JSON, also one without a body.
+const plainPost = {
+  selector:
+    "CallExpression[callee.property.name='$post']:not(:has(Property[key.name='json'])):not(:has(Identifier[name=/^(bare|action)$/]))",
+  message: 'Send a command without a body with bare from api-response.ts.',
+}
 export default defineConfig([
   globalIgnores([
     '**/node_modules/**',
@@ -119,6 +125,11 @@ export default defineConfig([
         },
       ],
     },
+  },
+  {
+    files: ['apps/web/src/**/*.{ts,tsx}'],
+    ...errorRules,
+    rules: { 'errors/boundary': ['error', plainPost] },
   },
   {
     files: ['apps/web/src/**/*.tsx'],

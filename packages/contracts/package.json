@@ -8,6 +8,7 @@
   "exports": {
     "./agent/actions": "./src/agent/actions.ts",
     "./agent/ai-visibility": "./src/agent/ai-visibility.ts",
+    "./agent/ai-measured": "./src/agent/ai-measured.ts",
     "./agent/actions-files": "./src/agent/actions-files.ts",
     "./agent/common": "./src/agent/common.ts",
     "./agent/speed-api": "./src/agent/speed-api.ts",
@@ -50,6 +51,7 @@
     "./update-notice": "./src/update-notice.ts",
     "./log-record": "./src/log-record.ts",
     "./supplier-contract": "./src/supplier-contract.ts",
+    "./website-knowledge": "./src/website-knowledge.ts",
     "./company": "./src/company.ts",
     "./agent-contract": "./src/agent-contract.ts",
     "./agent/content": "./src/agent/content.ts",
@@ -119,6 +121,7 @@
     "./visibility": "./src/visibility.ts",
     "./visibility-summary": "./src/visibility-summary.ts",
     "./visibility-citations": "./src/visibility-citations.ts",
+    "./visibility-measured": "./src/visibility-measured.ts",
     "./visibility-export": "./src/visibility-export.ts",
     "./visibility-schedule": "./src/visibility-schedule.ts",
     "./ai-services": "./src/ai-services.ts",

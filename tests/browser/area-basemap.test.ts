@@ -15,9 +15,10 @@ await test('a cloud map needs one priced confirmation per image and never sends 
   await using site = await local({ web: true, worker: false, mapProfile })
   const owner = await featureClient(site, 'owner')
   const body = areaFixture(Date.now() - 60000)
+  const id = randomUUID()
   await ok(
     await owner.call('documents/save', {
-      id: randomUUID(),
+      id,
       title: 'Mitte',
       version: null,
       maximumCents: 0,
@@ -52,7 +53,7 @@ await test('a cloud map needs one priced confirmation per image and never sends 
     await page.goto(site.origin)
     await page.getByRole('button', { name: 'Demo öffnen' }).click()
     await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
-    await page.goto(site.origin + '/#/gebiet?site=' + site.fixture.a)
+    await page.goto(site.origin + '/#/gebiet?site=' + site.fixture.a + '&areaDoc=' + id)
     const load = page.getByRole('button', { name: 'Straßenkarte laden' })
     await load.waitFor()
     assert.match(await page.locator('.ar-consent').innerText(), /Maximal 0,01 USD/)
@@ -63,7 +64,9 @@ await test('a cloud map needs one priced confirmation per image and never sends 
     const url = calls[0]!
     assert.equal(url.origin + url.pathname, 'https://maps.googleapis.com/maps/api/staticmap')
     assert.deepEqual([...url.searchParams.keys()].sort(), ['center', 'key', 'scale', 'size', 'zoom'])
-    assert.equal(url.searchParams.get('center'), '52.51,13.4')
+    // What stands on the map covers a part of it, so the picture is centred a little beside the grid.
+    const [lat = 0, lon = 0] = (url.searchParams.get('center') ?? '').split(',').map(Number)
+    assert.ok(Math.abs(lat - 52.51) < 0.01 && Math.abs(lon - 13.4) < 0.01, `${lat},${lon}`)
     assert.equal(url.searchParams.get('key'), mapProfile.browserKey)
     await load.click()
     await page.locator('.ar-background img').waitFor()

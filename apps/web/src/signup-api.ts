@@ -8,7 +8,7 @@ import {
   SignupState,
   WelcomeState,
 } from '@crawlfoundry/contracts/signup'
-import { read } from './api.ts'
+import { bare, read } from './api-response.ts'
 
 const guest = hc<SignupApi>('/').api.v1
 const welcome = hc<WelcomeApi>('/').api.v1.organizations[':organizationId'].welcome
@@ -26,7 +26,10 @@ export const signupApi = {
   // Claims the gift once, afterwards it only reads.
   welcome: (session: string, organizationId: string) =>
     read(
-      welcome.$post({ param: { organizationId } }, { headers: { 'X-Crawl-Session': session } }),
+      welcome.$post(
+        { param: { organizationId } },
+        { headers: { ...bare.headers, 'X-Crawl-Session': session } },
+      ),
       WelcomeState,
     ),
 }

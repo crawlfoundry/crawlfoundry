@@ -210,7 +210,7 @@ await test('a local check through Connect whose request may not have arrived', a
     t.own.admin.query('UPDATE app.organization SET disabled_modules=$2 WHERE id=$1', [t.team, disabled])
   const cases = [
     ['a pause', (id: string) => t.pause(id), 'paused', () => Promise.resolve()],
-    ['lost access', () => modules(['keywords']), 'blocked', () => modules([])],
+    ['a module switched off', () => modules(['keywords']), 'active', () => modules([])],
     ['the next day', () => t.setClock(tomorrow + 86400000 + 300000), 'active', () => t.setClock(noon)],
   ] as const
   for (const [name, stop, plan, undo] of cases)

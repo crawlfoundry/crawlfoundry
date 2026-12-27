@@ -86,6 +86,7 @@ export const VisibilityGap = z
   .enum([
     'limit',
     'provider_limit',
+    'balance',
     'busy',
     'access',
     'request',
@@ -194,6 +195,7 @@ export const VisibilitySchedulePage = VisibilityOverview.omit({ closed: true }).
         label: VisibilityOffer.shape.label,
         model: VisibilityOffer.shape.model,
         via: VisibilityOffer.shape.via,
+        webSearch: VisibilityOffer.shape.webSearch,
         estimatedMicros: count,
         maximumMicros: count,
       }),

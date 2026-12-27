@@ -213,7 +213,12 @@ await test('area schedules persist, preview pricing with existing rates, enforce
   const routePreview = await routes.request(`/api/v1/workspaces/${a}/documents/preview-area-schedule`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ config: baseConfig(), cadence: 'weekly', maximumRuns: 2 }),
+    body: JSON.stringify({
+      config: baseConfig(),
+      centerConfirmed: true,
+      cadence: 'weekly',
+      maximumRuns: 2,
+    }),
   })
   assert.equal(routePreview.status, 200)
   assert.equal(AreaQuote.parse(await routePreview.json()).priced, true)

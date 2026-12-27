@@ -80,7 +80,7 @@ export async function open(tx: Tx, s: Scope, filter: BulkFilter) {
 }
 
 // The names a keyword belongs to. A smart list has no members, its rules decide.
-async function membership(tx: Tx, s: Scope, by: GroupBy) {
+export async function membership(tx: Tx, s: Scope, by: GroupBy) {
   if (by === 'topic') return sql`ARRAY[k.topic]`
   if (by === 'target_page') return sql`ARRAY[k.target_page]`
   if (by === 'tag') return sql`k.tags`

@@ -8,10 +8,16 @@ import { moduleQuery } from './modules.ts'
 export type Remark = agentContext.Remark
 export type WithheldData = z.infer<typeof agentContext.WithheldData>
 
-export async function connectionWebsites(db: Database, actor: Principal) {
+export async function connectionDirectory(db: Database, actor: Principal) {
   const found = await db.read(actor, (tx) => agentContext.websites(tx))
   if (!found) throw new Fault('forbidden')
   return found
+}
+
+export async function connectionWebsites(db: Database, actor: Principal) {
+  const found = await connectionDirectory(db, actor)
+  if (!found.customer) throw new Fault('forbidden')
+  return { ...found, customer: found.customer }
 }
 
 const ProjectNotes = z.strictObject({

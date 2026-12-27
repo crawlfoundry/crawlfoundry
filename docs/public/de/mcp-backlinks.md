@@ -24,6 +24,24 @@ Jede Zeile von `backlinks_list` beginnt mit ihren wichtigsten Feldern, damit ein
 
 Das Profil in `backlinks_get` zählt alle Links, die der Datenlieferant kennt. `backlinks_list` enthält die gespeicherten Zeilen, das können weniger sein oder welche aus mehreren Quellen. Weichen die Zahlen ab, sagt `note` in der Antwort, was mitzählt. Verlorene Links nennen Quelle und Zielseite, wo beides gespeichert ist. `changes` im Profil vergleicht dieselben zwei Listen wie die Ansicht `changes` von `backlinks_list`, solange kein täglicher Verlauf gespeichert ist, und nennt beide Tage.
 
+## Pakete und gespeicherte Listen
+
+Mit `backlinks_get` und `view: packages` siehst du Stand, Zustand und Preis je Paket. Der Stand ist das Datum des ältesten gespeicherten Teils. Sind alle Teile aktuell, ist das Paket frisch (`fresh`). Fehlen alle, wurde es noch nie geholt (`never`). Gibt es aktuelle Listen, die deine Verbindung nicht sehen darf, steht dort `not_shared`. Sonst ist es veraltet (`stale`). Schlug die letzte Bestellung eines Teils fehl, nennt `failure` den Grund.
+
+- `overview` enthält Summen, den Tagesverlauf mit neuen und verlorenen Links und bis zu 24 Monate Verlauf.
+- `links` enthält verweisende Domains, einzelne Links, den stärksten Link je Domain, Linktexte, Zielseiten und verlorene Links. Die Vorgabe liegt bei 1.000 Zeilen je Liste. Die Grenze deiner Installation gilt weiterhin. Die stärksten einzelnen Links kommen zuerst.
+- `competition` zeigt das monatliche Wachstum und fehlende Domains für bis zu vier bestätigte Wettbewerber deiner Website.
+
+Für einen gemeinsamen Höchstpreis gibst du die gewählten Namen in `packages` an `backlinks_preview` mit `action: data`. Aktuelle und schon bestellte Listen kosten nichts zusätzlich. Prüfe Preis und Budget, bevor du den Kauf bestätigst.
+
+Mit `backlinks_list`, `view: links` und `referrer` blätterst du durch die Links einer Domain. `anchor` findet stattdessen einen genauen Linktext und `target` eine einzelne Seite. Ein leerer `anchor` findet Links ohne Text. In `referrer` siehst du, wie viele aktive Links die Domainliste nennt (`reported`) und wie viele gespeichert sind (`saved`). Eine fehlende Liste, ein Auszug oder abweichende Zahlen erklären die Differenz.
+
+Die Links einer einzelnen Domain holst du, indem du `referrer` an `backlinks_preview` mit `action: data` gibst. Das sind höchstens 1.000 Zeilen. In `backlinks_list` zeigt `fetched` danach Datum und Größe dieser Liste und ob sie unvollständig (`partial`) ist. Sie ersetzt nie die volle Liste.
+
+`domains` und `links` filterst du zusätzlich nach Autorität (`authorityMin`, `authorityMax`), Art des Links (`linkKind`) und Platz auf der Seite (`place`). `groups` in der Antwort zählt, wie viele Zeilen jeder weitere Filter übrig lässt. Jede Domain nennt in `target` und `targets`, wohin ihre gespeicherten Links zeigen. Ist `savedLinks` leer (`null`), sind ihre Links noch nicht geholt. Bei der eigenen Website ergänzt `allSources` Domains, die nur die Search Console oder deine Besucher kennen, und `origin` zeigt nur die einer Quelle.
+
+Mit `view: gaps`, `minRivals` und `authorityMin` filterst du dieselben fehlenden Domains wie in der Wettbewerbsanalyse.
+
 ## Kaufen
 
 Eine Vorschau listet jede Position mit ihrem Preis und was schon kostenlos da ist. `purchases_confirm` kauft genau das innerhalb [des Budgets](mcp.md#budget-und-einkäufe) oder fragt dich. Zweimal bestätigen kauft nie doppelt.
@@ -52,6 +70,7 @@ Die Pfade stehen unter `/api/v1/sites/{siteId}`. Die mit `/domain-checks` gibt e
 | Pfad                                                                                                                       | Inhalt                                             |
 | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `GET /backlinks/overview`, `/history`, `/composition`                                                                      | Profil heute, über die Zeit, nach Art              |
+| `GET /backlinks/packages`, `/gaps`                                                                                         | Paketpreise und fehlende Domains                   |
 | `GET /backlinks/second-source`                                                                                             | Links des zweiten Datenanbieters                   |
 | `GET /backlinks/domains`, `/links`, `/anchors`, `/pages`, `/changes`, `/sources`, `/unlinked-pages`                        | Listen mit Filtern                                 |
 | `PATCH /backlinks/domains/{domain}`, `POST /backlinks/domains/bulk`                                                        | Eine oder mehrere verlinkende Domains bewerten     |

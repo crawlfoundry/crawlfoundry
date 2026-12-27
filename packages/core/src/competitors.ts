@@ -41,6 +41,7 @@ import { keywordOrderService, type KeywordPolicy } from './keyword-orders.ts'
 import { previewMarket, storedMonths } from './market-orders.ts'
 import type { StoredMonths } from './market-plan.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
+import { volumesFrom } from './rankings-depth.ts'
 import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
 
 // The competitor pool of a website (docs/competitors.md): readers of the
@@ -242,6 +243,7 @@ export function competitorAnalysisService(
       const q = DuelQuery.parse(input)
       return read(actor, id, CompetitorDuel, async (tx, s) => {
         const data = await compared(tx, s, q, duelPointLimit)
+        const from = await volumesFrom(tx, s, data.points)
         return {
           workspaceId: s.site,
           period: q.period,
@@ -249,7 +251,10 @@ export function competitorAnalysisService(
           b: data.b,
           day: data.day === null ? null : rankings.isoDay(data.day),
           total: data.total,
-          points: data.points,
+          points: data.points.map(({ id, ...point }) => ({
+            ...point,
+            ...from({ id, volume: point.volume }),
+          })),
           changes: data.changes,
           pages: data.pages.filter((p) => PublicPage.safeParse(p.url).success),
           recent: data.recent.map(({ before, ...r }) => ({

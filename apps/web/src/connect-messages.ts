@@ -370,7 +370,6 @@ export const connectMessages = {
   ],
   cnRate: ['Kurs mit Aufschlag', 'Rate including the margin'],
   cnCost: ['Kosten der Installation', 'Cost of the installation'],
-  cnPerMeasurement: ['je Messung, aus dem Guthaben', 'per measurement, from the balance'],
   cnBudgetNote: [
     'Der Betrag in Euro zählt zum Budget deiner Organisation.',
     'The amount in euros counts towards the budget of your organization.',

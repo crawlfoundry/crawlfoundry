@@ -5,11 +5,21 @@ import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
   AreaRunReport,
   AreaScheduleId,
+  AreaLocationQuery,
+  AreaLocations,
+  MapsReferenceInput,
+  MapsResolution,
   LocalBusinessCommand,
   LocalBusinessPage,
 } from '@crawlfoundry/contracts/documents'
 import { Fault } from '@crawlfoundry/core'
-import { changeBusiness, lastAreaRun, readBusinesses } from '@crawlfoundry/core/local-businesses'
+import {
+  changeBusiness,
+  lastAreaRun,
+  readBusinesses,
+  resolveBusinessReference,
+  searchAreaLocations,
+} from '@crawlfoundry/core/local-businesses'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 
@@ -43,6 +53,38 @@ export function businessRoutes({ db, actor }: Services) {
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
             c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/locations',
+      validator('json', (raw) => input(AreaLocationQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          AreaLocations,
+          await searchAreaLocations(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json').q,
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/resolve',
+      validator('json', (raw) => input(MapsReferenceInput, raw)),
+      async (c) =>
+        respond(
+          c,
+          MapsResolution,
+          await resolveBusinessReference(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json').reference,
           ),
           200,
         ),

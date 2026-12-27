@@ -7,27 +7,13 @@ import { KeywordOrders } from '@crawlfoundry/contracts/keyword-orders'
 import { SaveSchedule, SchedulePreviewInput } from '@crawlfoundry/contracts/schedules'
 import { ok } from '../features.ts'
 import { orderFixture } from '../keyword-orders.ts'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, stepsFit, windowEverywhere } from './checks.ts'
 import { product } from './product.ts'
-
-// Written only with CF_SHOTS.
-const folder = '.agent-work/staging/browser/'
 
 await test('figures of keywords are bought again on a schedule', async () => {
   await using p = await product(undefined, undefined, undefined, { simulateKeywords: true })
-  const { page, site, dialog, accept, click, clean } = p
+  const { page, site, dialog, click, clean } = p
   await using t = await orderFixture(undefined, site)
-  const pictures = async (name: string) => {
-    for (const [width, height] of [
-      [1440, 940],
-      [390, 844],
-    ] as const) {
-      await page.setViewportSize({ width, height })
-      await verifyLayout(page, name + ' ' + width)
-      await page.screenshot({ path: `${folder}${name}-${width}.png` })
-    }
-    await page.setViewportSize({ width: 1440, height: 940 })
-  }
   let sent: SaveSchedule | undefined
   let asked: SchedulePreviewInput | undefined
   page.on('request', (request) => {
@@ -35,20 +21,25 @@ await test('figures of keywords are bought again on a schedule', async () => {
     if (request.url().endsWith('/automation/preview'))
       asked = SchedulePreviewInput.parse(request.postDataJSON())
   })
-  const save = dialog.locator('.auto-modal-foot .primary')
+  const forward = dialog.locator('.step-form .actions [type=submit]')
   const age = dialog.getByRole('combobox', { name: 'Neu kaufen, wenn älter als' })
   const open = async () => {
     await page.goto(site.origin + '/jobs/schedules')
     await click('Neuer Zeitplan')
-    await accept('Kennzahlen')
+    await dialog
+      .getByRole('combobox', { name: 'Werkzeug', exact: true })
+      .selectOption({ label: 'Kennzahlen' })
   }
 
   // Without figures there is nothing to keep current, and the dialog says where they come from.
   const targets = await t.add(['rosen pflegen', 'tulpen setzen'])
   await open()
-  await dialog.getByText('Für keins deiner Keywords wurden bisher Kennzahlen gekauft.').waitFor()
-  assert.ok(await save.isDisabled())
-  await pictures('kennzahlen-leer')
+  await dialog
+    .getByText('Für keins deiner Keywords wurden bisher Kennzahlen gekauft.')
+    .filter({ visible: true })
+    .waitFor()
+  assert.ok(await forward.isDisabled())
+  await windowEverywhere(page, 'kennzahlen-leer')
 
   assert.equal((await t.order(await t.offer(targets))).status, 202)
   for (let n = 0; n < 100; n++) {
@@ -60,11 +51,13 @@ await test('figures of keywords are bought again on a schedule', async () => {
   await dialog.getByRole('button', { name: 'Monatlich', exact: true, pressed: true }).waitFor()
   assert.equal(await age.inputValue(), '27')
   await age.selectOption({ label: '3 Monate' })
-  await save.and(page.locator(':enabled')).waitFor()
+  await forward.and(page.locator(':enabled')).waitFor()
+  await stepsFit(page, 'kennzahlen-neu')
+  const buy = dialog.getByRole('button', { name: /^Kostenpflichtig aktivieren/, disabled: false })
+  await buy.waitFor()
   assert.deepEqual(asked?.scope, { kind: 'metrics', olderThanDays: 90 })
   await accessibility(page)
-  await pictures('kennzahlen-neu')
-  await save.click()
+  await buy.click()
   await dialog.waitFor({ state: 'detached' })
   assert.ok(sent && 'previewId' in sent)
 
@@ -76,6 +69,6 @@ await test('figures of keywords are bought again on a schedule', async () => {
   await page.getByRole('button', { name: 'Bearbeiten' }).first().click()
   await age.waitFor()
   assert.equal(await age.inputValue(), '90')
-  await pictures('kennzahlen-aendern')
+  await stepsFit(page, 'kennzahlen-aendern')
   clean()
 })

@@ -120,12 +120,12 @@ async function publish(
     return [{ key, volume, difficulty, competition, intent, trend }]
   })
   // Checks the buyer and the research again. Nothing is published without them.
+  const at = Date.now()
   if (!(await store.save(tx, task.id, lease, figures))) return 0
   await keywordDiscovery.bindLease(tx, task.id, lease)
   const run = await keywordDiscovery.runById(tx, task.workspaceId, id)
   if (!run) return 0
-  const at = Date.now()
-  const added = await keywordDiscovery.upsertCandidates(
+  const { inserted, changed } = await keywordDiscovery.upsertCandidates(
     tx,
     task.workspaceId,
     run.id,
@@ -133,8 +133,9 @@ async function publish(
     at,
     runLimits.candidates,
   )
-  await keywordDiscovery.updateRun(tx, task.workspaceId, run.id, {}, at)
-  return added
+  if (changed && run.updated_at < at)
+    await keywordDiscovery.updateRun(tx, task.workspaceId, run.id, { resultsChanged: true }, at)
+  return inserted
 }
 
 export function ideasJob(task: keywordDiscovery.Claimed): SupplierJob {

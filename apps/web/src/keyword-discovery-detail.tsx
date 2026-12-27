@@ -171,10 +171,17 @@ function Details({
   const facts: { label: string; value: ReactNode }[] = [
     ...(metrics
       ? [
-          { label: t('kdCpc'), value: source(metrics, 'cpc', cpcText(metrics.cpc, locale)) },
+          { label: t('kdCpc'), value: source.figure(metrics, 'cpc', cpcText(metrics.cpc, locale)) },
           {
             label: t('kdIntent'),
-            value: metrics.intent ? t(intentLabels[metrics.intent]) : '–',
+            value: metrics.intent
+              ? source.named(
+                  metrics,
+                  'kdIntent',
+                  t(intentLabels[metrics.intent]),
+                  t(intentLabels[metrics.intent]),
+                )
+              : '–',
           },
         ]
       : []),
@@ -193,7 +200,7 @@ function Details({
             {metrics && metrics.volume !== null ? (
               <>
                 <p className="kd-big">
-                  {source(metrics, 'volume', metrics.volume.toLocaleString(locale))}
+                  {source.figure(metrics, 'volume', metrics.volume.toLocaleString(locale))}
                   {change !== null && (
                     <small className={change >= 0 ? 'up' : 'down'}>
                       {change.toLocaleString(locale, { signDisplay: 'exceptZero' })} %
@@ -204,7 +211,7 @@ function Details({
                 <Curve values={metrics.trend.map((p) => p.volume)} label={t('kdTrendLabel')} />
                 {metrics.difficulty !== null && (
                   <span className="kd-detail-line">
-                    {source(metrics, 'difficulty', <Difficulty value={metrics.difficulty} />)}
+                    {source.figure(metrics, 'difficulty', <Difficulty value={metrics.difficulty} />)}
                     {t('kdDifficultyBand', { band: t(bandLabels[difficultyBand(metrics.difficulty)]) })}
                   </span>
                 )}

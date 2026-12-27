@@ -11,7 +11,7 @@ import { changeAccount, importKeywords, personalAccount, trashService } from '@c
 import { keywordDiscovery as store } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
 import { candidateFilter, refreshEnrichment } from '../../packages/core/src/keyword-discovery-enrich.ts'
-import { moduleQuery } from '../../packages/core/src/modules.ts'
+import { moduleCommand, moduleQuery } from '../../packages/core/src/modules.ts'
 import { code, denied, fanout, overview, world } from './keyword-discovery-fixture.ts'
 import {
   buyMetricsOnce,
@@ -21,6 +21,122 @@ import {
   recoverAiLease,
   cancelDuringRun,
 } from './keyword-discovery-orders.ts'
+
+await test('replaying discovery changes only the check time and preserves lease renewal', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { a, c, owner, other } = t.fixture
+  const { id } = await w.discovery.create(owner, a, {
+    seeds: ['Kaffeemaschine'],
+    market: 'DE',
+    language: 'de',
+    groups: ['base'],
+  })
+  const at = Date.now() + 1000
+  const key = 'ruhe'
+  const topic = 'abcdef0123456789'
+  const item = { key, saved: true, position: null, url: null, origin: null, topic, terms: [key] }
+  const topics = [
+    { id: topic, rank: 1, name: 'Ruhe' },
+    { id: '0123456789abcdef', rank: 2, name: 'Alt' },
+  ]
+  const write = (now: number, volume: number, stamp: number) =>
+    moduleCommand('keywords', t.app, owner, a, async (tx) => {
+      const sources = volume === 10 ? ['seed', 'saved'] : ['saved', 'seed', 'questions']
+      const candidates = await store.upsertCandidates(
+        tx,
+        a,
+        id,
+        [
+          {
+            key,
+            phrase: key,
+            words: 1,
+            question: null,
+            sources,
+            provenance: sources.map((source) => ({ source })),
+          },
+        ],
+        now,
+        5000,
+      )
+      const measured = await store.upsertMetrics(tx, a, 'DE', 'de', [
+        {
+          key,
+          phrase: key,
+          volume,
+          difficulty: null,
+          competition: null,
+          cpc: null,
+          intent: null,
+          trend: [],
+          measuredAt: at,
+        },
+      ])
+      await store.updateRun(tx, a, id, { seeds: ['Ruhe'], sources: { seed: {} } }, now)
+      await store.updateRun(tx, a, id, {}, now)
+      await store.labelRun(tx, a, id, { note: 'Ruhe', name: null, pinned: true })
+      const stored = await store.storeEnrichment(tx, a, id, stamp, [item], topics)
+      return { ...candidates, measured, stored }
+    })
+  const versions = async () =>
+    (
+      await t.admin.query(
+        `SELECT r.xmin::text AS run,c.xmin::text AS candidate,m.xmin::text AS metric,
+         t.xmin::text AS topic,r.enriched_at::text AS stamp
+       FROM data.discovery_run r JOIN data.discovery_candidate c ON c.run_id=r.id
+       JOIN data.discovery_metric m ON m.workspace_id=r.workspace_id AND m.key=c.key
+       JOIN data.discovery_topic t ON t.run_id=r.id AND t.id=c.topic
+       WHERE r.id=$1 AND c.key=$2`,
+        [id, key],
+      )
+    ).rows[0] as Record<string, string>
+  assert.deepEqual(await write(at, 10, at), { inserted: 1, changed: true, measured: true, stored: true })
+  const first = await versions()
+  assert.equal(first.stamp, String(at))
+  assert.deepEqual(await write(at + 1, 10, at), {
+    inserted: 0,
+    changed: false,
+    measured: false,
+    stored: false,
+  })
+  assert.deepEqual(await versions(), first)
+  await write(at + 2, 10, at + 2)
+  const checked = await versions()
+  assert.deepEqual(checked, { ...first, run: checked.run, stamp: String(at + 2) })
+  await assert.rejects(
+    moduleCommand('keywords', t.app, other, c, (tx) => store.storeEnrichment(tx, a, id, at + 3, [], [])),
+  )
+  assert.deepEqual(await versions(), checked)
+  topics.pop()
+  topics[0]!.name = 'Neu'
+  item.saved = false
+  assert.deepEqual(await write(at + 4, 11, at + 4), {
+    inserted: 0,
+    changed: true,
+    measured: true,
+    stored: true,
+  })
+  const changed = await versions()
+  for (const column of ['candidate', 'metric', 'topic']) assert.notEqual(changed[column], first[column])
+  assert.deepEqual(
+    (await t.admin.query('SELECT name FROM data.discovery_topic WHERE run_id=$1', [id])).rows,
+    [{ name: 'Neu' }],
+  )
+  const lease = randomUUID()
+  const task = await w.worker.process((tx) => store.claim(tx, lease, null))
+  assert.ok(task && task !== 'skipped')
+  const before = await t.admin.query<{ lease_until: string }>(
+    'UPDATE data.discovery_task SET lease_until=lease_until-30000 WHERE id=$1 RETURNING lease_until',
+    [task.id],
+  )
+  assert.equal(await w.worker.process((tx) => store.beat(tx, task.id, lease, {}, task.found)), true)
+  const after = await t.admin.query<{ lease_until: string }>(
+    'SELECT lease_until FROM data.discovery_task WHERE id=$1',
+    [task.id],
+  )
+  assert.ok(Number(after.rows[0]?.lease_until) > Number(before.rows[0]?.lease_until))
+})
 
 await test('free sources collect in the worker and share the autocomplete cache', async () => {
   await using t = await setup()
@@ -305,6 +421,22 @@ await test('topics, saving, export and live suggestions', async () => {
     tracked: false,
   })
   assert.deepEqual([resaved.added, resaved.existing], [0, 1])
+  // Every match of a filter without the rows somebody unticked: saved and exported alike.
+  const filter = { tab: 'volume' as const, onlyNew: true }
+  const matches = await w.discovery.candidates(owner, a, 1, { ...filter, pageSize: 200 })
+  assert.ok(matches.total > 1 && matches.total === matches.rows.length)
+  const [skipped, ...wanted] = matches.rows.map((r) => r.key)
+  const chosen = { ...filter, except: [skipped!] }
+  assert.equal((await w.discovery.candidates(owner, a, 1, chosen)).total, wanted.length)
+  const file = await w.discovery.exportCsv(owner, a, 1, chosen)
+  for (const { key, phrase } of matches.rows)
+    assert.equal(file.includes(phrase), key !== skipped, phrase)
+  const every = await w.discovery.save(owner, a, 1, { filter: chosen, list: null, tracked: false })
+  assert.equal(every.added, wanted.length)
+  assert.deepEqual(
+    (await w.discovery.candidates(owner, a, 1, { ...filter, pageSize: 200 })).rows.map((r) => r.key),
+    [skipped],
+  )
   // French and Spanish runs explain why nothing was saved.
   const french = await w.discovery.create(owner, a, {
     seeds: ['cafetière'],

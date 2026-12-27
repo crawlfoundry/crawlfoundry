@@ -33,7 +33,10 @@ export function useCompared() {
     title,
     rows: sides
       .toSorted((a, b) => Number(a.second) - Number(b.second))
-      .map(({ name, text, at }): TipRow => ({ name, value: text, date: displayDay(at, locale) })),
+      .map(({ name, text, at }): TipRow => ({
+        ...{ name, value: text },
+        date: Number.isFinite(at) ? displayDay(at, locale) : undefined,
+      })),
     note,
   })
   // The line below a value: both ends, or the other value where the two cannot be set side by side.
@@ -56,5 +59,8 @@ export function useCompared() {
       tip: tip(title, pair),
     }
   }
-  return { tip, compared }
+  // The same in one line, for a point of a small course.
+  const from = (supplier: DataSupplier, at: number) =>
+    supplierNames[supplier] + ' · ' + displayDay(at, locale)
+  return { tip, compared, from }
 }

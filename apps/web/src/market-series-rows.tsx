@@ -21,6 +21,7 @@ export function MarketRows({
     <>
       <Field
         optional
+        entry
         label={t('dsRows')}
         value={value}
         placeholder={String(max)}

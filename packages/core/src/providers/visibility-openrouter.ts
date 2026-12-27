@@ -219,6 +219,7 @@ export async function askOpenRouterVisibility(
   }
 
   const res = await dispatchJsonPost({
+    directAi: true,
     url: `${origin}/api/v1/chat/completions`,
     headers,
     body,

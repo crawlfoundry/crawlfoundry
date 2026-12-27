@@ -3,10 +3,14 @@ import { z } from 'zod'
 import { marketNames } from '@crawlfoundry/contracts/market-domain'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
-import { documents, observations, type Document } from './domain-profile.ts'
+import { Document, documents, named, observations } from './domain-profile.ts'
 export { alsoFirst, saveSupplierLinks, supplierPage } from './supplier-links.ts'
 
-export type LinkDocument = Omit<Document, 'kind'> & { kind: 'linkReport' | 'marketLinks' }
+export type LinkDocument = Omit<Document, 'kind'> & {
+  kind: 'linkReport' | 'marketLinks'
+  // The body holds only the rows a filter left, the columns describe the whole list.
+  thinned?: true
+}
 
 // The latest saved link observations of the given domains up to a day: per domain,
 // module and rival at most `per` of them, newest first, from every website of the
@@ -28,8 +32,71 @@ const nameList = (domain: string) =>
     marketNames(domain).map((name) => sql`${name}`),
     sql`,`,
   )
-const linkModule = (module: string) =>
-  module === 'links' || module.startsWith('link') || module === 'anchors' || module === 'referrers'
+const others = ['anchors', 'referrers', 'lostLinks', 'bestLinks', 'sourceLinks']
+const linkModule = (module: string) => module.startsWith('link') || others.includes(module)
+
+const savedDocuments = (rows: unknown) =>
+  z
+    .array(Document)
+    .parse(rows)
+    .map((row) => ({ ...row, body: named(row.body) }))
+// The newest bought selections of single links: the strongest one per domain and those of single
+// referring domains. They name links and prove nothing about others, so no other view reads them.
+export async function linkSelections(tx: Tx, s: Scope, domain: string, day: string) {
+  const found = await tx.execute(
+    sql`SELECT * FROM data.backlink_selections(${s.site},ARRAY[${nameList(domain)}]::text[],${day})`,
+  )
+  return savedDocuments(found.rows) as LinkDocument[]
+}
+
+// The lost links and the selections beside a long list, for an export in parts. newer: only lists
+// after the long one. Otherwise without the links it names itself, unless the list is newer.
+export async function linksBeside(tx: Tx, s: Scope, domain: string, day: string, newer: boolean) {
+  const found = await tx.execute(
+    sql`SELECT * FROM data.backlinks_beside(${s.site},ARRAY[${nameList(domain)}]::text[],${day},${newer})`,
+  )
+  return savedDocuments(found.rows).map((row) => ({ ...row, thinned: true as const })) as LinkDocument[]
+}
+// Which of these domains the newest list of referring domains names on any of its pages.
+export async function namedDomains(
+  tx: Tx,
+  s: Scope,
+  domain: string,
+  day: string,
+  hosts: readonly string[],
+) {
+  const found = await tx.execute(
+    sql`SELECT host FROM data.backlink_named(${s.site},ARRAY[${nameList(domain)}]::text[],${day},${JSON.stringify(hosts)}::jsonb)`,
+  )
+  return new Set(
+    z
+      .array(z.object({ host: z.string() }))
+      .parse(found.rows)
+      .map(({ host }) => host),
+  )
+}
+
+export type ExactLinks = {
+  // The registrable domain.
+  referrer?: string | undefined
+  // Null: links without text.
+  anchor?: string | null | undefined
+  to?: string | undefined
+}
+// Every saved list with the links that may match, from all of its pages. How long the whole lists
+// are stays in the columns.
+export async function matchingLinks(
+  tx: Tx,
+  s: Scope,
+  domain: string,
+  day: string,
+  { referrer, anchor, to }: ExactLinks,
+) {
+  const found = await tx.execute(sql`SELECT * FROM data.backlink_exact(
+    ${s.site},ARRAY[${nameList(domain)}]::text[],${day},${referrer ?? null},
+    ${anchor !== undefined},${anchor ?? null},${to ?? null})`)
+  return savedDocuments(found.rows).map((row) => ({ ...row, thinned: true as const })) as LinkDocument[]
+}
 
 // Days with a saved link observation of one domain and the modules of each day.
 export async function linkDays(tx: Tx, s: Scope, domain: string) {

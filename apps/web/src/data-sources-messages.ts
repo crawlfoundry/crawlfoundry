@@ -39,6 +39,8 @@ export const dataSourceMessages = {
   dvsDifficulty: ['Schwierigkeit', 'Difficulty'],
   dvsPrice: ['Klickpreis', 'Click price'],
   dvsCompetition: ['Wettbewerb', 'Competition'],
+  dvsImported: ['Import', 'Import'],
+  dvsResearch: ['Keyword-Recherche', 'Keyword research'],
   dvsRange: ['{from} bis {to}', '{from} to {to}'],
   dvsSame: ['gleich', 'the same'],
   dvsFrom: ['{value} vom {date}', '{value} on {date}'],

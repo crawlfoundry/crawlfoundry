@@ -1,11 +1,25 @@
 import { useEffect, useRef } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { Settings } from '@crawlfoundry/contracts/settings'
 import { usePage } from './context.ts'
 
+function useOptionsKey() {
+  const { site, generation } = usePage()
+  return ['preferences', generation, site.workspaceId, site.accessRevision]
+}
+// The answer of a saved change is the newest state, so the page shows it at once.
+export function useKeepOptions() {
+  const queries = useQueryClient()
+  const key = useOptionsKey()
+  return (settings: Settings) => {
+    queries.setQueryData(key, settings)
+  }
+}
+
 export function useSiteOptions() {
-  const { client, site, generation } = usePage()
+  const { client, site } = usePage()
   const query = useQuery({
-    queryKey: ['preferences', generation, site.workspaceId, site.accessRevision],
+    queryKey: useOptionsKey(),
     queryFn: ({ signal }) => client.settings(signal),
     retry: false,
     gcTime: 0,

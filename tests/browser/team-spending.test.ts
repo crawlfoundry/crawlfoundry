@@ -8,7 +8,7 @@ await test('owners set what members may spend, invite with an amount and answer 
   await using t = await local({ web: true, worker: false })
   const browser = await launch()
   const errors: string[] = []
-  async function visit(profile: 'owner' | 'editor') {
+  async function visit(profile: 'owner' | 'editor', title: string) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 940 } })
     const account = await context.request.post(t.origin + '/api/v1/demo', {
       headers: { origin: t.origin },
@@ -19,7 +19,7 @@ await test('owners set what members may spend, invite with an amount and answer 
     page.setDefaultTimeout(20_000)
     page.on('pageerror', (error) => errors.push(error.message))
     await page.goto(t.origin + '/#/org/team?org=' + t.fixture.org)
-    await page.getByRole('heading', { name: 'Team', exact: true }).waitFor()
+    await page.getByRole('heading', { name: title, exact: true }).waitFor()
     const main = page.getByRole('main')
     const dialog = page.getByRole('dialog')
     const amount = dialog.getByRole('textbox', { name: 'Betrag im Monat in Euro' })
@@ -43,7 +43,7 @@ await test('owners set what members may spend, invite with an amount and answer 
     }
   }
   try {
-    const owner = await visit('owner')
+    const owner = await visit('owner', 'Team und Guthaben')
     const jana = owner.main.getByRole('row', { name: /Jana Wolf/ })
     await jana.getByText('0,00 € · ohne Grenze').waitFor()
     await owner.click('Zugriff für Jana Wolf ändern')
@@ -88,7 +88,7 @@ await test('owners set what members may spend, invite with an amount and answer 
     await owner.submit('Verstanden')
     await owner.receipt('Bis 12,50 € im Monat')
 
-    const member = await visit('editor')
+    const member = await visit('editor', 'Team')
     await member.click('Mehr anfragen')
     await member.dialog.getByText('Bisher darfst du nichts ausgeben.').waitFor()
     const send = member.dialog.getByRole('button', { name: 'Anfrage senden' })

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
-import { LinkReportDocument } from '@crawlfoundry/contracts/market-reports'
+import { AnyLinkReportDocument } from '@crawlfoundry/contracts/market-reports'
 import { MarketLinks, type MarketLink } from '@crawlfoundry/contracts/documents'
 import type { product } from './product.ts'
 
@@ -89,7 +89,20 @@ export async function seedBacklinks(
   workspaceId: string,
   domain: string,
   rivals: string[],
-  { only = () => true, opened = true }: { only?: (title: string) => boolean; opened?: boolean } = {},
+  {
+    only = () => true,
+    opened = true,
+    gaps = false,
+    long = false,
+  }: {
+    only?: (title: string) => boolean
+    opened?: boolean
+    // Adds the domains that link to each rival and not to the own website.
+    gaps?: boolean
+    // Adds single links in more deliveries than a view reads, and those of nachgeholt.example
+    // fetched on their own.
+    long?: boolean
+  } = {},
 ) {
   const rnd = random(7)
   const pick = <T>(list: readonly T[]) => list[Math.floor(rnd() * list.length)]!
@@ -97,7 +110,7 @@ export async function seedBacklinks(
   const today = iso(now)
   const earlier = iso(now - 45 * dayMs)
   const brand = domain.split('.')[0]!
-  const docs: { kind: string; title: string; body: unknown }[] = []
+  const docs: { kind: string; title: string; body: unknown; page?: number }[] = []
 
   // Referring domains: a stable core, some gained inside the period, some lost.
   type Ref = {
@@ -399,6 +412,44 @@ export async function seedBacklinks(
       body: history(rival, [260, 180, 75][i] ?? 120, [0.012, 0.006, 0.026][i] ?? 0.01),
     })),
   )
+  if (gaps)
+    for (const [i, rival] of rivals.entries())
+      docs.push({
+        kind: 'linkReport',
+        title: 'Fehlende Domains ' + rival,
+        body: {
+          ...{ kind: 'linkReport', domain, date: today, market, partial: false },
+          ...{ source: 'Synthetischer Testbestand', delivery: 'purchase' },
+          report: {
+            type: 'linkGap',
+            rival,
+            // Every rival shares its strongest domains with the ones before it.
+            rows: Array.from({ length: 24 - i * 6 }, (_, k) => ({
+              domain: 'luecke-' + String(k + 1) + '.example',
+              ...{ links: 40 - k, rank: 900 - k * 30, spam: k % 9 === 8 ? 70 : k, first: earlier },
+            })),
+          },
+        },
+      })
+  if (long) {
+    const link = (from: string) => ({
+      ...{ from: 'https://' + from, to: 'https://' + domain + '/', anchor: 'Rosen' },
+      ...{ follow: true, first: earlier, lost: null },
+    })
+    const part = (page: number) =>
+      Array.from({ length: 100 }, (_, i) => link(`liste-${page}.example/${i}`))
+    for (let page = 1; page <= 11; page++)
+      docs.push({
+        ...{ kind: 'marketLinks', title: 'Lange Liste ' + page, page },
+        body: { ...marketLinks, partial: true, total: 3000, links: part(page) },
+      })
+    const single = { total: 1, links: [link('nachgeholt.example/n')], linkScope: 'nachgeholt.example' }
+    docs.push({
+      ...{ kind: 'marketLinks', title: 'Links einer Domain' },
+      body: { ...marketLinks, ...single },
+    })
+  }
+  const delivery = randomUUID()
   const client = new Client({ connectionString: url })
   await client.connect()
   try {
@@ -409,13 +460,14 @@ export async function seedBacklinks(
     await client.query('ALTER TABLE data.document DISABLE TRIGGER library_guard')
     for (const doc of docs.filter((d) => only(d.title))) {
       const body =
-        doc.kind === 'marketLinks' ? MarketLinks.parse(doc.body) : LinkReportDocument.parse(doc.body)
+        doc.kind === 'marketLinks' ? MarketLinks.parse(doc.body) : AnyLinkReportDocument.parse(doc.body)
       const time = now
+      const id = randomUUID()
       await client.query(
         'INSERT INTO data.document(workspace_id,id,kind,title,body,created_at,updated_at,fingerprint) VALUES($1,$2,$3,$4,$5,$6,$6,$7)',
         [
           workspaceId,
-          randomUUID(),
+          id,
           doc.kind,
           doc.title,
           JSON.stringify(body),
@@ -423,6 +475,11 @@ export async function seedBacklinks(
           createHash('sha256').update(JSON.stringify(body)).digest('hex'),
         ],
       )
+      if (doc.page)
+        await client.query(
+          'UPDATE data.domain_observation SET delivery=$2,page=$3 WHERE document_id=$1',
+          [id, delivery, doc.page],
+        )
     }
     if (opened)
       await client.query(

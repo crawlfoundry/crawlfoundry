@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import { logEvent, traceLocalWork } from '@crawlfoundry/core/log'
+import { reportArgs, traceChild } from './node-reports.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { access, readFile, rm, writeFile } from 'node:fs/promises'
@@ -40,7 +42,7 @@ async function startLocalLab(): Promise<() => Promise<void>> {
   const secret = randomBytes(32).toString('base64url')
   const child = spawn(
     process.execPath,
-    [fileURLToPath(new URL('../apps/lab/src/main.ts', import.meta.url))],
+    [...reportArgs(), fileURLToPath(new URL('../apps/lab/src/main.ts', import.meta.url))],
     {
       stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       env: {
@@ -53,6 +55,7 @@ async function startLocalLab(): Promise<() => Promise<void>> {
       windowsHide: true,
     },
   )
+  traceChild(child, 'lab')
   const exited = once(child, 'exit').catch(() => undefined)
   // Closing the IPC channel lets the lab close Chromium and remove its profile.
   // kill() remains the fallback, on Windows it ends only the Node process.
@@ -111,7 +114,7 @@ async function startLocalRenderer(): Promise<() => Promise<void>> {
       : join(tmpdir(), 'crawlfoundry-render-' + randomUUID() + '.sock')
   const child = spawn(
     process.execPath,
-    [fileURLToPath(new URL('../apps/renderer/src/main.ts', import.meta.url))],
+    [...reportArgs(), fileURLToPath(new URL('../apps/renderer/src/main.ts', import.meta.url))],
     {
       stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       env: {
@@ -122,6 +125,7 @@ async function startLocalRenderer(): Promise<() => Promise<void>> {
       windowsHide: true,
     },
   )
+  traceChild(child, 'renderer')
   const exited = once(child, 'exit').catch(() => undefined)
   let stopping = false
   child.once('exit', (code, signal) => {
@@ -155,22 +159,21 @@ async function startLocalRenderer(): Promise<() => Promise<void>> {
 
 // The launcher must never end without a reason in its log.
 function reportExit() {
-  const reason = (error: unknown) =>
-    error instanceof Error
-      ? error.name + ': ' + error.message + '\n' + (error.stack ?? '')
-      : String(error)
-  process.on('uncaughtException', (error) => {
-    console.error('Local development crashed. Uncaught exception: ' + reason(error))
+  const fields = { role: 'developer', pid: process.pid }
+  traceLocalWork('developer')
+  logEvent('info', 'process.started', fields)
+  process.on('uncaughtException', () => {
+    logEvent('error', 'developer.crashed', fields)
     process.exit(1)
   })
-  process.on('unhandledRejection', (error) => {
-    console.error('Local development crashed. Unhandled rejection: ' + reason(error))
+  process.on('unhandledRejection', () => {
+    logEvent('error', 'developer.rejected', fields)
     process.exit(1)
   })
   for (const signal of ['SIGHUP', 'SIGBREAK'] as const)
     process.on(signal, () => console.error('Local development received ' + signal + '.'))
   process.once('exit', (code) => {
-    console.error('Local development exited with code ' + code + ' at ' + new Date().toISOString())
+    logEvent('info', 'process.ended', { ...fields, exitCode: code })
   })
 }
 
@@ -183,6 +186,7 @@ const ticket = join(home, 'setup.txt')
 const command = join(home, 'stop')
 
 async function run() {
+  reportExit()
   if (process.argv[2] === '--stop') {
     await writeFile(command, 'stop', { mode: 0o600, flag: 'wx' })
     return
@@ -195,7 +199,6 @@ async function run() {
     return
   }
   await access(new URL('../apps/web/dist/index.html', import.meta.url))
-  reportExit()
   const stopLab = await startLocalLab()
   const stopRenderer = await startLocalRenderer().catch(async (error: unknown) => {
     await stopLab()

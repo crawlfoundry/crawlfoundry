@@ -23,7 +23,7 @@ const prompt = Prompt.parse({
   tracked: false,
 })
 const apiKey = 'inert-test-credential'
-const sonnet = 'claude-sonnet-5-5'
+const sonnet = 'claude-sonnet-5-6'
 const flash = 'gemini-3.8-flash'
 const allow = () => Promise.resolve(true)
 const send = (data: unknown) => () => Promise.resolve(JSON.stringify(data))
@@ -33,6 +33,10 @@ await test('direct ceilings include the full context, paid continuations, cache 
   assert.equal(visibilityMaximumUsd('anthropic', sonnet, 2048, true), '27.75528')
   assert.equal(visibilityMaximumUsd('anthropic', sonnet, 2048, true, { maxSearchUses: 1 }), '27.73528')
   assert.equal(visibilityMaximumUsd('anthropic', sonnet, 2048, false), '2.02048')
+  // Settings from before keep their model at the same rates.
+  assert.equal(visibilityMaximumUsd('anthropic', 'claude-sonnet-5-5', 2048, false), '2.02048')
+  for (const opus of ['claude-opus-5-5', 'claude-opus-5-6'])
+    assert.equal(visibilityMaximumUsd('anthropic', opus, 2048, false), '4.04096')
   assert.equal(visibilityMaximumUsd('gemini', flashLite, 2048, true), '0.1406768')
   assert.equal(visibilityMaximumUsd('gemini', flash, 2048, false), '2.064384')
   assert.equal(visibilityMaximumUsd('perplexity', hydra, 2048, false), '0.1583104')

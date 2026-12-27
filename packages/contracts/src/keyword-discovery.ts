@@ -289,6 +289,8 @@ const CandidateFields = z.strictObject({
   // The phrase begins with this text, or is exactly this text.
   starts: text(180).optional(),
   exact: text(180).optional(),
+  // Rows a person unticked after choosing every match.
+  except: z.array(CandidateKey).min(1).max(runLimits.saved).optional(),
   // A town of the run's country. onlyOpen: rows without a stored answer for it.
   place: PlaceCode.optional(),
   onlyOpen: z.boolean().optional(),

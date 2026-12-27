@@ -35,6 +35,10 @@ const result = await collect(
 )
 parentPort?.postMessage(
   result.ok
-    ? { details: result.details, coverage: input.subset || missing ? 'partial' : result.coverage }
+    ? {
+        details: result.details,
+        profiles: result.profiles,
+        coverage: input.subset || missing ? 'partial' : result.coverage,
+      }
     : null,
 )

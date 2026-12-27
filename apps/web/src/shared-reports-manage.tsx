@@ -7,6 +7,7 @@ import { RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
 import { useSiteOptions } from './site-options.ts'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
+import { RowPages } from './reports-preview.tsx'
 import { publicLinkApi, releaseApi } from './shared-reports-api.ts'
 import { CustomerCopy } from './shared-reports-document.tsx'
 
@@ -228,7 +229,7 @@ export function PublicReportLinks({ record }: { record: DocumentInfo }) {
         {t('plOpen')}
       </Button>
       {open && (
-        <Dialog close={close} closeLabel={t('close')} title={t('plTitle')}>
+        <Dialog close={close} closeLabel={t('close')} title={t('plTitle')} settled={!!created}>
           <div className="stack rp-release">
             <p>{t('plIntro')}</p>
             {created ? (
@@ -305,15 +306,15 @@ export function PublicReportLinks({ record }: { record: DocumentInfo }) {
                 value.items.length === 0 ? (
                   <span className="sub">{t('plNone')}</span>
                 ) : (
-                  <ul className="stack compact">
-                    {value.items.map((link) => {
+                  <RowPages label={t('plTitle')} items={value.items} size={3}>
+                    {(link) => {
                       const state = link.revokedAt
                         ? 'plRevoked'
                         : link.expiresAt !== null && link.expiresAt <= now
                           ? 'plExpired'
                           : 'plActive'
                       return (
-                        <li key={link.id} className="feature-row split">
+                        <li key={link.id}>
                           <span>
                             <Badge {...(state === 'plActive' ? { tone: 'teal' as const } : {})}>
                               {t(state)}
@@ -343,8 +344,8 @@ export function PublicReportLinks({ record }: { record: DocumentInfo }) {
                           )}
                         </li>
                       )
-                    })}
-                  </ul>
+                    }}
+                  </RowPages>
                 )
               }
             </ResultPanel>

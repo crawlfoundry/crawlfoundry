@@ -2,39 +2,48 @@
 
 Local rankings shows where your website stands in Google at several points of an area, for example across a city. The **Organic** tab shows normal search results, the **Google Maps** tab the places of your business in Google Maps. [Maps as a background](installation.md#local-ranking-maps) are optional.
 
-## Plan a measurement
+## Add a place
 
-1. Open **Local rankings** and select **Plan measurement**. Choose place, keywords, devices, grid and dates.
-2. Check the price per run and in total. Every point counts once per keyword and device. One keyword on one device in the smallest grid is nine requests. Points and searches without a result are charged as well.
-3. Confirm. **Save location** alone creates a draft and buys nothing.
+1. Select **Add a place** and search for a town, an address, coordinates or a postal code in Germany, Austria or Switzerland, for example `40822 Mettmann`. Your saved businesses are offered right away. The search is free and works offline on the server. After a typo it suggests similar names and never picks one by itself. The map shows every point. Drag the middle to move the grid. Points, radius, device, depth, country and language are behind **Change**.
+2. Add up to 20 keywords, without the name of the town. Free suggestions come from your rankings, your lists in the keyword database and the domain overview.
+3. Choose **Once**, **Weekly** or **Monthly**. You see the number of requests, the maximum price of one check and, for a schedule, the maximum of all checks together. **Measure now** buys exactly that with one click.
 
-For a single measurement set **Max. checks** to 1 and leave **Start later** off. A price is valid for up to five minutes. If the rate or the account changes later, the schedule stops with **Rate unavailable**. Check the price again under **Locations & schedules** and confirm it. If a delivery is interrupted, the maximum stays reserved until the original receipt has been found. Nothing is ordered twice.
+Every point counts once per keyword and device. One keyword on one device at nine points is nine requests. Points and searches without a hit are charged as well, points without a result are not. A price is valid for up to five minutes. Without a price or balance you can save the place and measure later.
+
+[Places: GeoNames, CC BY 4.0](https://www.geonames.org/) · [License](https://creativecommons.org/licenses/by/4.0/). The server uses a filtered and combined copy of the town and postal code lists.
 
 ## Measure again
 
-The bar below the map measures a stored grid again, outside its schedule. Choose keywords and device. Next to the button you see quantity, unit price, payer, available balance and until when the price is valid. **Measure for at most …** buys exactly that, there is no second question. The schedule stays as it is.
+**Measure all** above the list measures every keyword of the place again, outside its schedule. Tick some of them to measure only those. The maximum price stands at the button and applies to your selection. Select the price to see quantity, unit price, payer, available balance and how long it is valid. The schedule stays as it is.
 
-While it runs, the bar shows the progress. You can leave the page. Points that are not measured are not charged. Only one measurement of a grid runs at a time.
+While it runs, the list and the map show every point as soon as its result arrives. You can leave the page. Only one check of a place runs at a time. If a delivery is interrupted, the maximum stays reserved until the original receipt has been found. Nothing is ordered twice.
 
-## Read the map
+You pause, change or remove a schedule at its place. It does not make up for a pause. If the rate or the account changes later, the schedule stops. Confirm the new price to resume it.
 
-A marker such as `>5` means that your website did not appear up to position 5. A dashed marker stands for an incomplete or missing measurement, a dash for none at all. Select a point to see the original results in order.
+## Read the list and the history
 
-A share such as 3/8 counts only points that were checked deep enough. The history compares only the same coordinates with the same area, source and depth. A missing point never counts as a loss.
+Every row is a keyword with its grid as dots. Green means position 1 to 3, blue 4 to 10, red not listed, grey without a result. **Avg. position** counts only points where your website was found. That is why the number of points on page one stands next to it. **Mostly first** names who leads at most points.
+
+The history above shows the average of all keywords, for one place or all of them, separately for web search and Google Maps. Each day counts the latest reading of the last 35 days, so places measured on different days do not make the line jump, and a large grid counts no more than a small one. A mark shows when keywords or the grid changed.
+
+The clicks beside it come from Search Console. Google counts them for the whole website, never for a place. The country is named only when all impressions are proven to come from it. If you manage the website, opening the page loads missing days free of charge, for up to 100 keywords and one year back. Google Maps has no click figures.
+
+## See a keyword on the map
+
+Select a keyword. The map shows your position at every point, with the list of points beside it. A point opens the results Google showed there, with yours highlighted.
+
+- **Change** compares with an earlier check of the same points. A point without a result never counts as a loss.
+- **Competitors** shows who is listed at how many points. Select one to see both of you on the map. Known directories and platforms can be hidden as portals. This costs nothing.
+- **Next step** says what helps most. If you are missing at some points or have no page for the keyword yet, you can turn it into a task in the Action Center.
+- All checks are listed below the map. Under **More** you download them as CSV or delete one.
 
 ## Measure Google Maps
 
-1. Open the **Google Maps** tab and select **Plan measurement**.
-2. Choose your business. Paste the long address from Google Maps, which is free. You can also use a listing from an existing measurement or pay for a search by name and town.
-3. Check grid and keywords, then price and maximum, and confirm.
+1. Open the **Google Maps** tab and select **Choose a business**.
+2. Paste the link to your business from Google Maps, short links work as well. This is free. You can also take a listing from an existing check or a saved business. A saved business that nothing measures any more is removed there with the bin. A search by name and town costs one request, its maximum price stands at the button.
+3. Choose keywords and repetition as for a place, then start.
 
-The grid is placed around your business. Coordinates, market, device and maximum amounts are under **More settings**. Up to 20 listings are checked per point.
-
-`>20` means that your business was not among the 20 listings delivered. Such points are no hit and are left out of the average. That is why the number of points where it was found stands next to it. A dash marks a point without a result, which is not counted at all.
-
-Select a point to see the listings there. **Comparison with other businesses** shows the businesses that ranked at the front in the same measurement. This costs nothing extra.
-
-**Last run** under **Locations & schedules** shows whether a measurement worked, why it did not and what it cost.
+The grid is placed around your business. Up to 20 listings are checked per point. "Not listed" means that your business was not among them. Such points are left out of the average.
 
 ## Compare profiles and answer reviews
 
@@ -49,7 +58,7 @@ The **Profiles** tab shows your listing on Google Maps beside up to four other b
 
 ## Import a measurement
 
-With **Import** you add one keyword on one device at one point in time. The import buys nothing and opens none of the addresses. Keep every planned point in the file.
+With **Import a check** under **More** you add one keyword on one device at one point in time. The import buys nothing and opens none of the addresses. Keep every planned point in the file.
 
 ```json
 {

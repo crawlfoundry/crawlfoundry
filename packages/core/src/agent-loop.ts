@@ -19,11 +19,12 @@ import { agentLabel, playbook, playbookVersion, roleSpecs, stepText } from './ag
 import { planTick, type OpenWake, type PlannedRun, type ScheduledAgent } from './agent-schedule.ts'
 import { refusal, type RefuseStart } from './agent-starts.ts'
 import { sandboxFor, SandboxStopped, type AgentSandbox } from './agent-sandbox.ts'
+import { callTool, closeSteps, StepLog } from './agent-steps.ts'
 export type { AgentSandbox } from './agent-sandbox.ts'
 import {
   toolSpecs,
   toolsFor,
-  runToolCall,
+  type runToolCall,
   untrusted,
   type Agenda,
   type CreateTaskResult,
@@ -115,6 +116,9 @@ export type RunStore = {
   // Connect only: the durable intent before the first request and the receipt.
   openRemote?(lease: Lease): Promise<boolean>
   receipt?(lease: Lease, receipt: ConnectAgentReceipt): Promise<boolean>
+  pauseDeadline?(lease: Lease): Promise<number | null>
+  authorizeClose?(lease: Lease, ref: string): Promise<boolean>
+  atomicTool?<T>(work: () => Promise<T>): Promise<T>
   renew(lease: Lease, at: number): Promise<boolean>
   event(
     lease: Lease,
@@ -141,6 +145,8 @@ export type RunStore = {
     step: StepInput & { costCents?: number },
     at: number,
   ): Promise<unknown>
+  // The last own step of a paused run, after every other write is refused.
+  closeStep?(lease: Lease, step: StepInput & { costCents?: number }, at: number): Promise<unknown>
   wake: (
     lease: Lease,
     ...rest: [...Parameters<ToolContext['writes']['wake']>, at: number]
@@ -200,35 +206,6 @@ export type LoopResult =
       rounds: number
       failure?: string
     }
-
-// The last step of a task run carries the run's cost. Earlier steps are
-// written as they happen, so the timeline keeps its order.
-export class StepLog {
-  #held: { task: PackageId; step: StepInput } | null = null
-  wrote = false
-  readonly write: (task: PackageId, step: StepInput, cost?: number) => Promise<unknown>
-  readonly task: PackageId | null
-  constructor(write: StepLog['write'], task: PackageId | null) {
-    this.write = write
-    this.task = task
-  }
-  async record(task: PackageId, step: StepInput) {
-    if (task !== this.task) {
-      await this.write(task, step)
-      return
-    }
-    this.wrote = true
-    const previous = this.#held
-    this.#held = { task, step }
-    if (previous) await this.write(previous.task, previous.step)
-  }
-  async close(cost: number | undefined, closing: StepInput | null) {
-    const last =
-      this.#held ?? (this.task && !this.wrote && closing ? { task: this.task, step: closing } : null)
-    this.#held = null
-    if (last) await this.write(last.task, last.step, cost)
-  }
-}
 
 const wantedLabel = (provider: ModelProvider, model: string) =>
   ({ anthropic: 'Your Claude plan', openai: 'Your ChatGPT plan', google: 'Your Gemini plan' })[
@@ -489,6 +466,11 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
   const generation = await store.claim(runId, clock())
   if (generation === null) return { status: 'skipped' }
   const lease: Lease = { runId, generation }
+  let deadline: number | null = null
+  const pausing = async () => {
+    deadline ??= (await store.pauseDeadline?.(lease)) ?? null
+    return deadline !== null
+  }
   const uncertain = async (): Promise<LoopResult> => {
     try {
       await store.hold(lease)
@@ -523,7 +505,12 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       tokensIn = receipt.inputTokens
       tokensOut = receipt.outputTokens
     }
-    await steps?.close(billed ? charged : undefined, closing ?? null)
+    const run = { store, lease, steps, clock }
+    if (await closeSteps(run, pausing, billed ? charged : undefined, closing ?? null)) {
+      state = 'cancelled'
+      failure = 'stopped'
+      repositoryExplanation = undefined
+    }
     const settled = await store.settle(
       lease,
       {
@@ -549,7 +536,20 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       ...(failure && { failure }),
     }
   }
+  const settleError = async (error: unknown): Promise<LoopResult> => {
+    try {
+      // A pause refuses the next write as well. Its run still ends here.
+      const stale = error instanceof StaleLease
+      if (stale && !(await pausing())) return { status: 'stale' }
+      if (stale || error instanceof SandboxStopped) return await settle('cancelled', 'stopped')
+      return await settle('failed', 'error')
+    } catch (again) {
+      if (again instanceof StaleLease) return { status: 'stale' }
+      throw again
+    }
+  }
   try {
+    if (await pausing()) return await settle('cancelled', 'stopped')
     const agenda = await store.agenda(lease)
     const info = agenda.run
     const agent = agenda.agent
@@ -595,7 +595,9 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       tokensIn = result.tokensIn
       tokensOut = result.tokensOut
       billed = true
-      return await settle('completed', undefined, closingStep(role, result.summary))
+      // The proposal is saved. Its step stays, even when a pause arrives now.
+      await steps.record(info.packageId!, closingStep(role, result.summary))
+      return await settle('completed')
     }
     if (!info.connect)
       ctx.sandbox = await sandboxFor(
@@ -660,7 +662,10 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       const calls = outcome.toolCalls.slice(0, limits.toolCalls)
       messages.push({ role: 'assistant', content: text, toolCalls: calls })
       if (!outcome.toolCalls.length) return text
-      const results = await runCalls(ctx, offered, calls, limits.toolChars)
+      const results = await runCalls(ctx, offered, calls, pausing, (call) =>
+        callTool(store, ctx, steps, offered, call, limits.toolChars),
+      )
+      calls.length = results.length
       let finish: string | undefined
       for (const [index, result] of results.entries()) {
         messages.push({ role: 'tool', toolCallId: calls[index]!.id, content: result.content })
@@ -678,9 +683,39 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
         )
       return finish
     }
+    const stop = async () => {
+      messages.push({ role: 'system', content: pauseMessage })
+      // Only a funded direct order can cover one more answer. Never apply its calls.
+      const authorize = store.authorizeClose?.bind(store)
+      if (
+        authorize &&
+        billed &&
+        !remote &&
+        rounds > 0 &&
+        rounds < limits.rounds &&
+        deadline !== null &&
+        clock() < deadline &&
+        clock() - started < limits.runMs &&
+        budget.remaining > 0 &&
+        !deps.shutdown?.aborted
+      ) {
+        const last = await meteredCall({
+          ...call,
+          round: ++rounds,
+          request: { model: choice.model, messages, tools: [], maxOutputTokens: limits.minOutputTokens },
+          specChars: 2,
+          minOutputTokens: limits.minOutputTokens,
+          authorizeClose: async (ref) => !deps.shutdown?.aborted && authorize(lease, ref),
+        })
+        if (last === 'unknown') return uncertain()
+        if (typeof last !== 'string') await record(last.outcome, last.cost)
+      }
+      return settle('cancelled', 'stopped')
+    }
     let failures = 0
     let finish: string | undefined
     while (finish === undefined) {
+      if (await pausing()) return await stop()
       if (rounds >= limits.rounds)
         return await settle(
           'timed_out',
@@ -721,18 +756,12 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
         continue
       }
       finish = await applyReply(outcome)
+      if (await pausing()) return await stop()
     }
     const summary = finish.trim().slice(0, agentLimits.stepSummary)
     return await settle('completed', undefined, closingStep(role, summary))
   } catch (error) {
-    if (error instanceof StaleLease) return { status: 'stale' }
-    try {
-      if (error instanceof SandboxStopped) return await settle('cancelled', 'stopped')
-      return await settle('failed', 'error')
-    } catch (again) {
-      if (again instanceof StaleLease) return { status: 'stale' }
-      throw again
-    }
+    return settleError(error)
   }
 }
 // Every stored kind through the lease-bound reader of the store.
@@ -746,22 +775,33 @@ export function evidenceOf(store: RunStore, lease: Lease): EvidenceReader {
 export function closingStep(role: AgentRole, summary: string): StepInput {
   return { kind: roleSpecs[role].closing, summary: summary || stepText.closing }
 }
+export const pauseMessage = 'Bring your work to a clean end immediately. Start nothing new.'
+
 // Reads run in parallel. Platform writes run one after another in call order.
 async function runCalls(
   ctx: ToolContext,
   offered: Parameters<typeof runToolCall>[1],
   calls: Parameters<typeof runToolCall>[2][],
-  max: number,
+  pausing: () => Promise<boolean>,
+  invoke: (call: Parameters<typeof runToolCall>[2]) => Promise<ToolRun>,
 ) {
   const results: ToolRun[] = []
   const reads = calls
     .map((call, index) => ({ call, index }))
     .filter(({ call }) => offered.find((t) => t.name === call.name)?.effect === 'read')
   await Promise.all(
-    reads.map(async ({ call, index }) => (results[index] = await runToolCall(ctx, offered, call, max))),
+    reads.map(async ({ call, index }) => {
+      if (await pausing()) return
+      results[index] = await invoke(call)
+      await pausing()
+    }),
   )
   for (const [index, call] of calls.entries()) {
-    if (!results[index]) results[index] = await runToolCall(ctx, offered, call, max)
+    if (!results[index]) {
+      if (await pausing()) return results.slice(0, index)
+      results[index] = await invoke(call)
+      if (await pausing()) return results.slice(0, index + 1)
+    }
     // A handover ends the approved brief. No later write may use that approval.
     if (ctx.directTask && results[index]?.finish !== undefined) return results.slice(0, index + 1)
   }

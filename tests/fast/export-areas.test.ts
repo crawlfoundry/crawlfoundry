@@ -4,10 +4,9 @@ import type {
   BacklinkDomainRow,
   BacklinkLinkRow,
   BacklinkPageRow,
-  MergedRow,
 } from '@crawlfoundry/contracts/backlinks'
 import type { RankingRow } from '@crawlfoundry/contracts/rankings'
-import { backlinkAreas, mergedArea } from '../../apps/web/src/export-backlinks.ts'
+import { backlinkAreas } from '../../apps/web/src/export-backlinks.ts'
 import { csvTable } from '../../apps/web/src/export-data.ts'
 import { domainKeywordArea, type DomainKeywordRow } from '../../apps/web/src/export-domain-keywords.ts'
 import { rankingArea } from '../../apps/web/src/export-rankings.ts'
@@ -306,35 +305,32 @@ await test('links and linked pages put dead targets first and write the attribut
   ])
 })
 
-await test('merged own sources need a market check only for rows from the link database', () => {
-  const area = mergedArea(context, {
-    search: '2026-12-10',
-    visits: { metric: 'visitors', from: '2026-11-20', to: '2026-12-19' },
+await test('own sources need a market check only for rows from the link database', () => {
+  const area = backlinkAreas.domains({
+    ...context,
+    own: {
+      search: '2026-12-10',
+      visits: { metric: 'visitors', from: '2026-11-20', to: '2026-12-19' },
+    },
   })
-  const row = (origins: MergedRow['origins'], visits: number | null): MergedRow => ({
-    domain: 'blog.example',
-    origins,
-    authority: null,
-    links: null,
-    linksFrom: null,
-    visits,
-    first: null,
-    firstFrom: null,
-    last: null,
-    lastFrom: null,
-    state: 'active',
+  const row = (origins: BacklinkDomainRow['origins'], visits?: number): BacklinkDomainRow => ({
+    ...{ domain: 'blog.example', authority: null, links: null, nofollow: null, first: null },
+    ...{ state: 'active', spam: null, broken: null, origins },
+    ...(visits !== undefined && { visits }),
   })
   assert.deepEqual(area.checks([row(['search', 'visits'], 3)]), [])
-  assert.deepEqual(area.checks([row(['search'], null), row(['links'], null)]), [
-    { kind: 'backlinks', table: 'merged', domain, date: '2026-12-19' },
+  assert.deepEqual(area.checks([row(['search']), row(['links'])]), [
+    { kind: 'backlinks', table: 'domains', domain, date: '2026-12-19' },
   ])
-  const content = area.content([row(['visits'], 3), row(['search'], null)], 100)
+  const content = area.content([row(['visits'], 3), row(['search'])], 100)
   assert.deepEqual(content.figures.at(-1), {
     label: 'Besucher',
     value: '3',
     note: 'über diese Links',
   })
   assert.equal(content.sources.length, 3)
+  const visits = area.columns.find(({ key }) => key === 'visits')
+  assert.equal(visits?.label, 'Besucher')
 })
 
 const market = {

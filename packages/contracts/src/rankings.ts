@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { WorkspaceId } from './access.ts'
-import { KeywordQuote, RankDepth } from './keyword-orders.ts'
+import { KeywordQuote, QuoteLine, RankDepth } from './keyword-orders.ts'
 import { DecimalAmount } from './order-money.ts'
 import { Description, Device, KeywordId, Phrase, SerpType } from './keywords.ts'
 export { SerpType }
@@ -17,6 +17,7 @@ import {
   exportLimit,
   maxPeriodDays,
   rankingPageLimit,
+  volumeSource,
 } from './ranking-table.ts'
 
 // The table with its filters and rows is in ranking-table.ts.
@@ -206,6 +207,19 @@ export const MeasurePrice = z.strictObject({
   steps: z
     .array(z.strictObject({ depth: RankDepth, maximumCents: count, operatorCents: count.nullable() }))
     .max(10)
+    .optional(),
+  // For a number of new keywords: what a person sees before saving and buying them with one
+  // click. The binding quote follows with that click and never exceeds the maximum above.
+  offer: z
+    .strictObject({
+      lines: z.array(QuoteLine.extend({ quantity: count })).max(3),
+      // The rate of the reservation, only for the instance's own account.
+      eurPerUsd: DecimalAmount.nullable(),
+      // The smallest rest of balance and money limits. Null without one or for people who
+      // do not see the billing.
+      availableCents: count.nullable(),
+      blocked: z.enum(['limit', 'balance']).nullable(),
+    })
     .optional(),
   validUntil: time,
 })
@@ -563,6 +577,7 @@ export const CompetitorHeatmap = z.strictObject({
         id: KeywordId,
         phrase: Phrase,
         volume: count.nullable(),
+        ...volumeSource,
         relation: Relation.nullable(),
         // Own position minus the best fixed competitor, a missing side at
         // depth + 1. Positive: behind. Null without a stored result list.
@@ -631,6 +646,7 @@ export const SerpKeywords = z.strictObject({
         measuredAt: time,
         types: z.array(SerpType).max(64).nullable(),
         volume: count.nullable(),
+        ...volumeSource,
         // Net change of the period: types present at the end but not at the
         // first stored measurement of the period, and the reverse.
         added: z.array(SerpType).max(64),

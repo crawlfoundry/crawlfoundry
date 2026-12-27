@@ -251,10 +251,25 @@ export const helpMessages = {
     'Passe Titel und Darstellung an. Prüfe das Ergebnis in der Vorschau, bevor du den Bericht speicherst.',
     'Adjust the title and presentation. Check the preview before saving the report.',
   ],
-  hpKnowledge: ['Wissen hinzufügen', 'Add knowledge'],
+  hpKnowledge: ['Was Agenten über dich wissen', 'What agents know about you'],
   hpKnowledgeText: [
-    'Halte Fakten und Quellen in einem Dokument fest. Wer die Website verwaltet, kann auch das Markenprofil pflegen.',
-    'Save facts and sources in a document. Website managers can also maintain the brand profile.',
+    'Agenten arbeiten nur mit Aussagen, die du bestätigt hast. Geh offene Vorschläge nacheinander durch oder trag selbst etwas ein.',
+    'Agents only work with statements you confirmed. Go through open suggestions one by one or enter something yourself.',
+  ],
+  hpKnowledgeRead: ['Website auswerten', 'Analyze your website'],
+  hpKnowledgeReadText: [
+    'Ein Modell liest ausgewählte Seiten und schlägt Aussagen mit Zitat vor. Den Höchstpreis siehst du vorher.',
+    'A model reads the pages you pick and suggests statements with quotes. You see the maximum price first.',
+  ],
+  hpKnowledgeAdd: ['Selbst ergänzen', 'Add your own'],
+  hpKnowledgeAddText: [
+    'Trag in jedem Bereich ein, was nur du weißt. Es gilt sofort als bestätigt.',
+    'Enter what only you know in any area. It counts as confirmed right away.',
+  ],
+  hpKnowledgeEvidence: ['Beleg ansehen', 'See the evidence'],
+  hpKnowledgeEvidenceText: [
+    'Klick auf eine Aussage. Rechts daneben siehst du Zitat, Seite und Datum und kannst sie ändern.',
+    'Click a statement. Beside it you see the quote, page and date, and you can change it.',
   ],
   hpKnowledgeTabs: ['Vom Eintrag zum Briefing', 'From entry to brief'],
   hpKnowledgeTabsText: [

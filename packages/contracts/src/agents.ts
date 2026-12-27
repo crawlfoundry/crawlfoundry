@@ -789,6 +789,7 @@ export const AvailableModel = z.strictObject({
 })
 export type AvailableModel = z.infer<typeof AvailableModel>
 export const AgentRow = Agent.extend({
+  stopping: z.boolean().optional(),
   monthUsedCents: z.int().nonnegative().nullable(),
   lastRunAt: at.nullable(),
   nextStartAt: at.nullable(),

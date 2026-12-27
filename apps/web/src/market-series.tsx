@@ -174,6 +174,7 @@ function Schedules({ target, close }: { target: Target; close: () => void }) {
       close={() => {
         if (!busy) close()
       }}
+      settled={!screen}
     >
       <div className="ko-sheet stack compact rc-form">
         {!screen ? (

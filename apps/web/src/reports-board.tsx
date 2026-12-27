@@ -15,7 +15,7 @@ import { useOverviewData } from './overview-sources.ts'
 import { rankingsApi } from './rankings-api.ts'
 import { usePackages } from './use-packages.ts'
 
-const day = 86_400_000
+export const day = 86_400_000
 export type SourceState = { key: SourceKey; at: number | null; enabled: boolean }
 export const sourceIcons = {
   googleSearch: 'search',
@@ -170,15 +170,17 @@ export function SourceBoard({ states }: { states: SourceStatus[] }) {
               title={at ? new Date(at).toLocaleString(locale) : undefined}
             >
               <i aria-hidden="true" />
-              {state === 'open'
-                ? t('rsOpen')
-                : (state === 'old' ? t('rsOld') : t('rsCurrent')) +
-                  ' · ' +
-                  formatDay(calendarDay(at!), locale)}
+              <span>
+                {state === 'open'
+                  ? t('rsOpen')
+                  : (state === 'old' ? t('rsOld') : t('rsCurrent')) +
+                    ' · ' +
+                    formatDay(calendarDay(at!), locale)}
+              </span>
             </span>
             {state !== 'current' && site.canStart && (
               <Button variant="link" title={price(key)} onClick={() => openSite(site, path, query)}>
-                {t(state === 'open' ? 'rsSetUp' : 'rsMeasure')}
+                {t(state !== 'open' ? 'rsMeasure' : key === 'googleSearch' ? 'gcConfirm' : 'rsSetUp')}
               </Button>
             )}
           </li>

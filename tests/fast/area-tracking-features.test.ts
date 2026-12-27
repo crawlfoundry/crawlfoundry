@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { areaCompetitorLimit, areaInfo, type AreaMeasurement } from '@crawlfoundry/contracts/documents'
 import {
+  areaCompetitorLimit,
+  areaCsvFileName,
+  areaCsvRows,
+  areaInfo,
   areaStats,
   averageRank,
   compareAreaMeasurements,
   extractedCompetitors,
-  formatAverage,
-  parseAreaKeywords,
-  areaCsvFileName,
-  areaCsvRows,
-} from '../../apps/web/src/area-data.ts'
+  type AreaMeasurement,
+} from '@crawlfoundry/contracts/documents'
+import { parseAreaKeywords } from '../../apps/web/src/area-data.ts'
 import { csvCell } from '../../apps/web/src/delimited.ts'
 import { areaFixture } from '../area-fixture.ts'
 
@@ -37,7 +38,6 @@ await test('average rank, free competitor extraction and legacy competitor count
   const ownStats = areaStats(info, 'garten.example', 'all', rich)
   assert.ok(ownStats)
   assert.equal(ownStats.average, 1)
-  assert.equal(formatAverage(ownStats.average, 'de'), '1,0')
   assert.equal(
     averageRank([
       { checked: 0, rank: null },
@@ -45,7 +45,6 @@ await test('average rank, free competitor extraction and legacy competitor count
     ]),
     null,
   )
-  assert.equal(formatAverage(null, 'en'), '–')
 
   // Competitor extraction excludes own domain/subdomains, merges www/declared rivals, caps at legacy 20
   const competitors = extractedCompetitors(rich)

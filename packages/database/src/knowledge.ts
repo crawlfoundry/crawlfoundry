@@ -66,6 +66,7 @@ function match(q: string | undefined) {
 const filtered = (s: Scope, { tag, category, chamber: about, state }: KnowledgeFilter) =>
   and(
     knowledge(s),
+    sql`(app.channel()='app' OR ${ready})`,
     knowledgeFilter({ category, chamber: about, state }),
     tag ? sql`${d.body}->'tags' @> ${JSON.stringify([tag])}::jsonb` : undefined,
   )
@@ -121,11 +122,17 @@ export async function entire(tx: Tx, s: Scope, filter: KnowledgeFilter, limit: n
     .offset(offset)
   return rows.parse(found)
 }
-export async function byId(tx: Tx, s: Scope, ids: DocumentId[]) {
+export async function byId(tx: Tx, s: Scope, ids: DocumentId[], editing = false) {
   const found = await tx
     .select(columns)
     .from(d)
-    .where(and(knowledge(s), inArray(d.id, ids)))
+    .where(
+      and(
+        knowledge(s),
+        inArray(d.id, ids),
+        editing ? undefined : sql`(app.channel()='app' OR ${ready})`,
+      ),
+    )
   return rows.parse(found)
 }
 

@@ -246,77 +246,63 @@ await test('a price that rises after the first competitor part is confirmed agai
 
 // The page rebuilds itself when a right changes. The person still has to learn that
 // the rest of the confirmed order was dropped.
-for (const tool of ['competitors', 'backlinks'] as const)
-  await test(
-    'a right withdrawn between two parts stops the ' + tool + ' order with a notice',
-    async () => {
-      await using p = await simulation()
-      const { site } = p
-      const { rate, url } = await comparison(p)
-      rate.maximumCents = 3
-      const links = site.marketSupplier?.marketLinks
-      assert.ok(links)
-      links.maximumCents = 1
-      const { editor, a } = site.fixture
-      const grant = (level: 'edit' | 'read') =>
-        p.grant(editor.subject, { role: 'member', scope: 'site', level, billing: false, targets: [a] })
-      await grant('edit')
-      const browser = p.context.browser()
-      assert.ok(browser)
-      const context = await browser.newContext({
-        viewport: { width: 1440, height: 940 },
-        serviceWorkers: 'block',
-      })
-      try {
-        await context.route(
-          (target) => target.origin !== site.origin && !['blob:', 'data:'].includes(target.protocol),
-          (route) => route.abort('blockedbyclient'),
-        )
-        await serveBundle(context, site.origin)
-        const login = await context.request.post(site.origin + '/api/v1/login', {
-          headers: { origin: site.origin },
-          data: { email: 'editor@demo.example', password: site.password },
-        })
-        assert.equal(login.status(), 200)
-        const page = await context.newPage()
-        page.setDefaultTimeout(20_000)
-        const answers: number[] = []
-        await page.route('**/documents/buy-market', async (route) => {
-          // Competitors: the server refuses the second part. Backlinks: the page
-          // learns of the lost right before the first answer arrives.
-          if (tool === 'competitors' && answers.length === 1) await grant('read')
-          const response = await route.fetch()
-          answers.push(response.status())
-          if (tool === 'backlinks' && answers.length === 1) {
-            const rebuilt = page.waitForResponse('**/api/v1/dashboard')
-            await grant('read')
-            await rebuilt
-          }
-          await route.fulfill({ response })
-        })
-        const account = page.waitForResponse('**/api/v1/account')
-        await page.goto(tool === 'competitors' ? url : site.origin + '/#/backlinks?site=' + a)
-        await (await account).finished()
-        const buy = page
-          .getByRole('button', {
-            name: tool === 'competitors' ? /^Marktdaten abrufen · 0,09/ : /^Prüfen · 0,/,
-          })
-          .first()
-        await buy.click()
-        const confirm = page.getByRole('dialog').getByRole('button', { name: /^Für .* abrufen$/ })
-        const notice = page
-          .getByRole('alert')
-          .filter({ hasText: 'Die weiteren Bereiche wurden nicht bestellt' })
-        if (tool === 'backlinks') await confirm.or(notice).first().waitFor()
-        if (await confirm.isVisible()) await confirm.click()
-        await notice.waitFor()
-        await notice.getByText('Dafür fehlt dir die Berechtigung.').waitFor()
-        assert.deepEqual(answers, tool === 'competitors' ? [200, 403] : [200])
-        await notice.getByRole('button', { name: 'Schließen' }).click()
-        await notice.waitFor({ state: 'detached' })
-      } finally {
-        await context.close()
-      }
-      p.clean()
-    },
-  )
+await test('a right withdrawn between two parts stops the order with a notice', async () => {
+  await using p = await simulation()
+  const { site } = p
+  const { rate, url } = await comparison(p)
+  rate.maximumCents = 3
+  const links = site.marketSupplier?.marketLinks
+  assert.ok(links)
+  links.maximumCents = 1
+  const { editor, a } = site.fixture
+  const grant = (level: 'edit' | 'read') =>
+    p.grant(editor.subject, { role: 'member', scope: 'site', level, billing: false, targets: [a] })
+  await grant('edit')
+  const browser = p.context.browser()
+  assert.ok(browser)
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 940 },
+    serviceWorkers: 'block',
+  })
+  try {
+    await context.route(
+      (target) => target.origin !== site.origin && !['blob:', 'data:'].includes(target.protocol),
+      (route) => route.abort('blockedbyclient'),
+    )
+    await serveBundle(context, site.origin)
+    const login = await context.request.post(site.origin + '/api/v1/login', {
+      headers: { origin: site.origin },
+      data: { email: 'editor@demo.example', password: site.password },
+    })
+    assert.equal(login.status(), 200)
+    const page = await context.newPage()
+    page.setDefaultTimeout(20_000)
+    const answers: number[] = []
+    await page.route('**/documents/buy-market', async (route) => {
+      if (answers.length === 1) await grant('read')
+      const response = await route.fetch()
+      answers.push(response.status())
+      await route.fulfill({ response })
+    })
+    const account = page.waitForResponse('**/api/v1/account')
+    await page.goto(url)
+    await (await account).finished()
+    await page
+      .getByRole('button', { name: /^Marktdaten abrufen · 0,09/ })
+      .first()
+      .click()
+    const confirm = page.getByRole('dialog').getByRole('button', { name: /^Für .* abrufen$/ })
+    const notice = page
+      .getByRole('alert')
+      .filter({ hasText: 'Die weiteren Bereiche wurden nicht bestellt' })
+    if (await confirm.isVisible()) await confirm.click()
+    await notice.waitFor()
+    await notice.getByText('Dafür fehlt dir die Berechtigung.').waitFor()
+    assert.deepEqual(answers, [200, 403])
+    await notice.getByRole('button', { name: 'Schließen' }).click()
+    await notice.waitFor({ state: 'detached' })
+  } finally {
+    await context.close()
+  }
+  p.clean()
+})

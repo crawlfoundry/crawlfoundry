@@ -30,6 +30,7 @@ export const secondSupplies: readonly SuppliedData[] = [
 // follows the installation. second: an account of the second supplier is connected.
 export const DataSources = z.strictObject({
   second: z.boolean(),
+  metricsOnly: z.literal(true).optional(),
   kinds: z
     .array(z.strictObject({ kind: SuppliedData, leading: DataSupplier, own: DataSupplier.nullable() }))
     .length(SuppliedData.options.length),
@@ -47,7 +48,7 @@ export const suppliedLasts = { known: 30, unknown: 90 } as const
 
 const count = z.int().min(0)
 const instant = z.int().positive()
-// The price of one purchase from the second supplier, billed directly to the own account.
+// A missing channel means the supplier bills the own account directly.
 export const SupplierOffer = z.strictObject({
   id: z.uuid(),
   supplier: DataSupplier,
@@ -56,6 +57,8 @@ export const SupplierOffer = z.strictObject({
   // The supplier bills credits. units is the most this purchase uses.
   units: z.int().min(1),
   eurPer1000Units: DecimalAmount,
+  channel: z.enum(['cloud', 'connect']).optional(),
+  markupPercent: z.int().optional(),
   maximumCents: Cents,
   priceVersion: z.int().positive(),
   expiresAt: instant,
@@ -134,6 +137,8 @@ export type SupplierFailure = z.infer<typeof SupplierFailure>
 export const SupplierOrder = z.strictObject({
   id: z.uuid(),
   supplier: DataSupplier,
+  // Paid from a balance. Missing: the supplier bills the own account directly.
+  channel: SupplierOffer.shape.channel,
   state: z.enum(['queued', 'running', 'completed', 'partial', 'failed', 'unresolved', 'cancelled']),
   gaps: z.boolean(),
   keywords: count,

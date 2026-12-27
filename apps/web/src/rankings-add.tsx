@@ -3,13 +3,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
   Check,
-  Dialog,
   Field,
   Icon,
   Loading,
   Notice,
   Segments,
   Select,
+  StepDialog,
   TextArea,
 } from '@crawlfoundry/ui'
 import {
@@ -25,9 +25,9 @@ import {
 import { errorLabel, RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useSiteOptions } from './site-options.ts'
-import { priceText, useMeasurePrice, type Depth, type Measure } from './rankings-measure.tsx'
+import { PriceItems, priceText, useMeasureQuery, type Depth, type Measure } from './rankings-measure.tsx'
 import { depths } from './rankings-price.ts'
-import { SuggestionList, useSuggestions } from './rankings-suggestions.tsx'
+import { listRows, ListTurn, SuggestionList, useSuggestions } from './rankings-suggestions.tsx'
 import type { Rankings } from './rankings-data.ts'
 
 type Source = 'type' | 'list' | 'suggest'
@@ -67,10 +67,50 @@ function SettingsProblem({ options }: { options: ReturnType<typeof useSiteOption
   )
 }
 
+// The saved lists and the chosen one, a hundred rows at a time, most search volume first. The answer counts
+// the whole list and its tracked keywords, so the price needs no second request.
+function useSavedList(r: Rankings, listId: string, page: number, shown: boolean) {
+  const { t, client, site } = usePage()
+  const { data } = useQuery({
+    queryKey: [...r.scope, 'lists'],
+    queryFn: ({ signal }) => client.keywordLists(signal),
+    retry: false,
+  })
+  const lists = data?.lists ?? []
+  const chosen = lists.find((l) => l.id === listId)
+  const listScope = [...r.scope, 'list-keywords', site.revision, chosen?.id]
+  const part = Math.ceil((page * listRows) / largestPage)
+  const members = useQuery({
+    queryKey: [...listScope, part],
+    queryFn: async ({ signal }) => {
+      if (!chosen) throw new RequestError('not_found')
+      const data = await client.library(
+        { listId: chosen.id, order: 'volume', desc: true, page: part, size: largestPage },
+        signal,
+      )
+      if (data.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
+      return data
+    },
+    enabled: shown && !!chosen,
+    retry: false,
+    placeholderData: (data, old) =>
+      old && listScope.every((v, i) => old.queryKey[i] === v) ? data : undefined,
+  })
+  const listOptions: { value: string; label: string }[] = [
+    { value: '', label: t('rkAddPickList') },
+    ...lists.map((l) => ({
+      value: l.id,
+      label: t('rkAddListItem', { name: l.name, count: l.count }),
+    })),
+  ]
+  return { listOptions, chosen, members }
+}
+
 // Adding keywords to the tracking: typed, from a saved list or suggested. Typed keywords
 // get place, device and list on the right. A saved list shows its keywords,
 // each one can stay out of this tracking order while the list stays as it is.
-// The price of one measurement follows the choice in the purchase line.
+// The second step shows what one measurement costs. Its button saves the keywords and buys the
+// measurement at once. Saving alone needs no price.
 export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure; close: () => void }) {
   const { t, locale, client, feed, site, openSite } = usePage()
   const options = useSiteOptions()
@@ -87,38 +127,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
   const [depth, setDepth] = useState<Depth>(10)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<unknown>()
-  const lists = useQuery({
-    queryKey: [...r.scope, 'lists'],
-    queryFn: ({ signal }) => client.keywordLists(signal),
-    retry: false,
-  })
-  const chosen = lists.data?.lists.find((l) => l.id === listId)
-  // One page of the list, most search volume first. The answer counts the
-  // whole list and its tracked keywords, so the price needs no second request.
-  const listScope = [...r.scope, 'list-keywords', site.revision, chosen?.id]
-  const members = useQuery({
-    queryKey: [...listScope, page],
-    queryFn: async ({ signal }) => {
-      if (!chosen) throw new RequestError('not_found')
-      const data = await client.library(
-        { listId: chosen.id, order: 'volume', desc: true, page, size: largestPage },
-        signal,
-      )
-      if (data.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
-      return data
-    },
-    enabled: source === 'list' && !!chosen,
-    retry: false,
-    placeholderData: (data, old) =>
-      old && listScope.every((v, i) => old.queryKey[i] === v) ? data : undefined,
-  })
-  const listOptions: { value: string; label: string }[] = [
-    { value: '', label: t('rkAddPickList') },
-    ...(lists.data?.lists ?? []).map((l) => ({
-      value: l.id,
-      label: t('rkAddListItem', { name: l.name, count: l.count }),
-    })),
-  ]
+  const { listOptions, chosen, members } = useSavedList(r, listId, page, source === 'list')
   const typed = useMemo(() => phrases(text), [text])
   const fresh = members.data ? members.data.total - members.data.tracked : 0
   // A saved keyword keeps its own device and place.
@@ -147,13 +156,16 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
   const suggested = (suggestions.items ?? []).filter((s) => !s.tracked && picks.has(s.key))
   const entries = source === 'suggest' ? suggested.map((s) => s.phrase) : typed
   const count = source !== 'list' ? entries.length : chosen ? Math.max(0, fresh - left.size) : 0
+  const addDisabled = !count || busy || !options.data
   const measurements = count * targets.length
   // The server prices new keywords by count: one measurement per choice and the whole line.
   const allowed = measure.allowed
   // Prices the keywords recognized now at every depth, nothing without input.
   const counted = measurements ? Math.min(measurements, 10000) : 0
-  const cost = useMeasurePrice(r, counted ? { count: counted, depth } : undefined, allowed)
-  const deviceText = t(devices === 'both' ? 'rkBoth' : devices === 'mobile' ? 'rkMobile' : 'rkDesktop')
+  const priced = useMeasureQuery(r, counted ? { count: counted, depth } : undefined, allowed)
+  const cost = priced.price
+  const blocked = !!cost?.data.offer?.blocked
+  const deviceText = targets.map((d) => t(d === 'mobile' ? 'rkMobile' : 'rkDesktop')).join(' + ')
   const placeText = place.trim() || t('rkNational')
   // Every untracked keyword of the list except the ones left out here.
   async function listIds(list: KeywordList) {
@@ -171,8 +183,8 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
   }
   async function submit(andMeasure: boolean) {
     const settings = options.data
-    if (!settings || !count) return
-    const preview = andMeasure ? measure.approve(cost) : undefined
+    if (!settings || !count || (andMeasure && !cost)) return
+    const preview = andMeasure && cost ? measure.agree(cost) : undefined
     setBusy(true)
     setProblem(undefined)
     try {
@@ -202,7 +214,10 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
         })
       } else if (chosen) {
         const picked = left.size ? await listIds(chosen) : undefined
-        if (picked?.length === 0) return
+        if (picked?.length === 0) {
+          if (andMeasure) throw new RequestError('conflict')
+          return
+        }
         const result = await client.bulkKeywords({
           selection: picked
             ? { kind: 'ids', ids: picked }
@@ -213,8 +228,9 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
         ids.push(...result.ids)
       }
       await queries.invalidateQueries({ queryKey: r.scope })
+      if (andMeasure && !ids.length) throw new RequestError('conflict')
       close()
-      if (andMeasure && ids.length) measure.start.ids(ids, new Map(), depth, preview)
+      if (andMeasure) measure.start.ids(ids, new Map(), depth, preview)
     } catch (error) {
       setProblem(error)
     } finally {
@@ -247,175 +263,225 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
       />
     </div>
   )
-  return (
-    <Dialog title={t('rkAddTitle')} close={close} closeLabel={t('close')}>
-      <div className="stack rk-add">
-        <div className="rk-add-columns">
-          <div className="stack compact">
-            <Segments
-              label={t('rkAddSource')}
-              value={source}
-              change={setSource}
-              options={[
-                { value: 'type', label: t('rkAddType') },
-                { value: 'list', label: t('rkAddList') },
-                { value: 'suggest', label: t('rkAddSuggestions') },
-              ]}
-            />
-            {source === 'type' ? (
-              <>
-                <TextArea
-                  label={t('rkAddPhrases')}
-                  value={text}
-                  change={setText}
-                  rows={8}
-                  placeholder={t('rkAddPlaceholder')}
-                />
-                <span className="sub">{t('rkAddFound', { count: typed.length })}</span>
-              </>
-            ) : source === 'suggest' ? (
-              options.isError && !options.data ? null : (
-                <SuggestionList
-                  value={suggestions}
-                  chosen={new Set(suggested.map((s) => s.key))}
-                  toggle={(key, on) => {
-                    const next = new Set(picks)
-                    if (on) next.add(key)
-                    else next.delete(key)
-                    setPicked(next)
-                  }}
-                  openDomain={() => openSite(site, '/domains')}
-                />
-              )
-            ) : lists.data?.lists.length ? (
-              <>
-                <Select
-                  label={t('rkAddList')}
-                  value={listId}
-                  change={(id) => {
-                    setListId(id)
-                    setLeft(new Set())
-                    setPage(1)
-                  }}
-                  options={listOptions}
-                />
-                <ListKeywords
-                  chosen={!!chosen}
-                  fresh={count}
-                  data={members.data}
-                  error={members.error}
-                  page={page}
-                  setPage={setPage}
-                  left={left}
-                  toggle={(id, on) => {
-                    const next = new Set(left)
-                    if (on) next.delete(id)
-                    else next.add(id)
-                    setLeft(next)
-                  }}
-                />
-              </>
-            ) : (
-              <p className="sub">{t('rkAddNoLists')}</p>
-            )}
-          </div>
-          {source !== 'list' ? (
-            <div className="stack compact">
-              <Field
-                type="text"
-                label={t('rkPlace')}
-                placeholder={t('rkNational')}
-                value={place}
-                change={setPlace}
-                maxLength={64}
-                optional
+  const failed = problem !== undefined && <Notice tone="red" alert title={t(errorLabel(problem))} />
+  const choice = (
+    <div className="stack rk-add">
+      <div className="rk-add-columns">
+        <div className="stack compact">
+          <Segments
+            label={t('rkAddSource')}
+            value={source}
+            change={setSource}
+            options={[
+              { value: 'type', label: t('rkAddType') },
+              { value: 'list', label: t('rkAddList') },
+              { value: 'suggest', label: t('rkAddSuggestions') },
+            ]}
+          />
+          {source === 'type' ? (
+            <>
+              <TextArea
+                label={t('rkAddPhrases')}
+                value={text}
+                change={setText}
+                rows={8}
+                placeholder={t('rkAddPlaceholder')}
               />
-              <div className="stack compact rk-even">
-                <span className="rk-label">{t('rkDevice')}</span>
-                <Segments
-                  label={t('rkDevice')}
-                  value={devices}
-                  change={setDevices}
-                  options={[
-                    { value: 'desktop', label: t('rkDesktop') },
-                    { value: 'mobile', label: t('rkMobile') },
-                    { value: 'both', label: t('rkBoth') },
-                  ]}
-                />
-              </div>
-              {depthChoice}
-              <Field
-                type="text"
-                label={t('rkAddToList')}
-                placeholder={t('rkTagHint')}
-                value={tag}
-                change={setTag}
-                maxLength={80}
-                optional
+              <span className="sub">{t('rkAddFound', { count: typed.length })}</span>
+            </>
+          ) : source === 'suggest' ? (
+            options.isError && !options.data ? null : (
+              <SuggestionList
+                value={suggestions}
+                chosen={new Set(suggested.map((s) => s.key))}
+                toggle={(key, on) => {
+                  const next = new Set(picks)
+                  if (on) next.add(key)
+                  else next.delete(key)
+                  setPicked(next)
+                }}
+                openDomain={() => openSite(site, '/domains')}
               />
-            </div>
+            )
+          ) : listOptions.length > 1 ? (
+            <>
+              <Select
+                label={t('rkAddList')}
+                value={listId}
+                change={(id) => {
+                  setListId(id)
+                  setLeft(new Set())
+                  setPage(1)
+                }}
+                options={listOptions}
+              />
+              <ListKeywords
+                chosen={!!chosen}
+                fresh={count}
+                data={members.data}
+                error={members.error}
+                page={page}
+                setPage={setPage}
+                left={left}
+                toggle={(id, on) => {
+                  const next = new Set(left)
+                  if (on) next.delete(id)
+                  else next.add(id)
+                  setLeft(next)
+                }}
+              />
+            </>
           ) : (
-            <div className="rk-add-side">
-              {depthChoice}
-              <ListFacts data={chosen && members.data} left={left.size} fresh={count} />
+            <p className="sub">{t('rkAddNoLists')}</p>
+          )}
+        </div>
+        {source !== 'list' ? (
+          <div className="stack compact rk-add-settings">
+            <Field
+              type="text"
+              label={t('rkPlace')}
+              placeholder={t('rkNational')}
+              value={place}
+              change={setPlace}
+              maxLength={64}
+              optional
+            />
+            <div className="stack compact rk-even">
+              <span className="rk-label">{t('rkDevice')}</span>
+              <Segments
+                label={t('rkDevice')}
+                value={devices}
+                change={setDevices}
+                options={[
+                  { value: 'desktop', label: t('rkDesktop') },
+                  { value: 'mobile', label: t('rkMobile') },
+                  { value: 'both', label: t('rkBoth') },
+                ]}
+              />
             </div>
-          )}
-        </div>
-        <div className="kd-order">
-          <span className="tile teal">
-            <Icon name="trend" />
-          </span>
-          <div>
-            <strong>{t('rkAddLine', { count })}</strong>
-            <span className="sub">
-              {source === 'list' ? t('rkAddListKeeps') : deviceText + ' · ' + placeText} ·{' '}
-              {t('rkDepthPlain', { depth })}
-              {targets.length > 1 ? ' · ' + t('rkAddRuns', { count: measurements }) : ''}
-            </span>
+            {depthChoice}
+            <Field
+              type="text"
+              label={t('rkAddToList')}
+              placeholder={t('rkTagHint')}
+              value={tag}
+              change={setTag}
+              maxLength={80}
+              optional
+            />
           </div>
-          <LinePrice cost={cost} />
-        </div>
-        <SettingsProblem options={options} />
-        {problem !== undefined && <Notice tone="red" alert title={t(errorLabel(problem))} />}
-        <div className="actions end">
-          <Button onClick={close}>{t('cancel')}</Button>
-          <Button
-            disabled={!count || busy || !options.data}
-            onClick={() => {
-              submit(false).catch(() => undefined)
-            }}
-          >
-            {t('rkTrackOnly', { count })}
-          </Button>
-          {measure.allowed && (
-            <Button
-              variant="primary"
-              icon={busy ? 'loading' : 'refresh'}
-              disabled={!count || busy || !options.data}
-              onClick={() => {
-                submit(true).catch(() => undefined)
-              }}
-            >
-              {cost === undefined
-                ? t('rkTrackMeasure', { count })
-                : t('rkTrackMeasureFor', { count, price: priceText(cost, locale, t) })}
-            </Button>
-          )}
-        </div>
+        ) : (
+          <div className="rk-add-side">
+            {depthChoice}
+            <ListFacts data={chosen && members.data} left={left.size} fresh={count} />
+          </div>
+        )}
       </div>
-    </Dialog>
+      <SettingsProblem options={options} />
+      {failed}
+    </div>
+  )
+  const purchase = (
+    <>
+      <PurchaseStep
+        priced={priced}
+        title={t('rkAddLine', { count })}
+        about={source === 'list' ? [t('rkAddListKeeps')] : [deviceText, placeText]}
+        depth={depth}
+        runs={targets.length > 1 ? measurements : undefined}
+        list={source === 'list' ? members.data : undefined}
+        waiting={measure.busy}
+      />
+      {failed}
+    </>
+  )
+  const save = {
+    label: t('rkTrackOnly'),
+    ready: !addDisabled,
+    run: () => {
+      submit(false).catch(() => undefined)
+    },
+  }
+  return (
+    <StepDialog
+      title={t('rkAddTitle')}
+      close={close}
+      closeLabel={t('close')}
+      busy={busy}
+      wide
+      steps={[
+        { id: 'keywords', label: t('rkKeywords'), ready: !addDisabled, content: choice },
+        ...(allowed ? [{ id: 'measure', label: t('rkMeasure'), content: purchase }] : []),
+      ]}
+      // Only a price on the button can be agreed to.
+      finish={
+        allowed
+          ? {
+              label: cost
+                ? t('rkTrackMeasureFor', { price: priceText(cost, locale, t) })
+                : t('rkMeasure'),
+              icon: 'refresh',
+              ready: !addDisabled && !!cost && !blocked && !measure.busy,
+              run: () => {
+                submit(true).catch(() => undefined)
+              },
+            }
+          : save
+      }
+      other={allowed ? save : undefined}
+    />
   )
 }
 
-function LinePrice({ cost }: { cost: ReturnType<typeof useMeasurePrice> }) {
-  const { t, locale } = usePage()
+// What the button of the second step buys, or why there is no price.
+function PurchaseStep({
+  priced: { price, error, renew },
+  title,
+  about,
+  depth,
+  runs,
+  list,
+  waiting,
+}: {
+  priced: ReturnType<typeof useMeasureQuery>
+  title: string
+  about: string[]
+  depth: Depth
+  // Measurements, where a keyword takes more than one.
+  runs: number | undefined
+  // The saved list the keywords come from. Its tracked keywords cost nothing.
+  list: Library | undefined
+  // Another measurement is being started.
+  waiting: boolean
+}) {
+  const { t } = usePage()
+  const detail = [...about, t('rkDepthPlain', { depth })]
+  if (runs) detail.push(t('rkAddRuns', { count: runs }))
+  const reused = t('rkAddReusedCount', { count: list?.tracked ?? 0 })
+  if (price)
+    return (
+      <>
+        <PriceItems
+          price={price}
+          title={title}
+          detail={detail.join(' · ')}
+          reused={{ label: t('rkAddReused'), amount: reused }}
+        />
+        {waiting && <p role="status">{t('rkMeasureWait')}</p>}
+      </>
+    )
+  if (!error) return <Loading label={t('loading')} />
   return (
-    <span className="rk-k4-price">
-      <b className="kd-price">{cost === undefined ? '–' : priceText(cost, locale, t)}</b>
-      <small className="sub">
-        {cost?.about ? t('rkOperatorPerMeasurement') : t('rkPerMeasurement')}
-      </small>
-    </span>
+    <Notice
+      tone="red"
+      alert
+      title={t(errorLabel(error))}
+      action={
+        <Button icon="refresh" onClick={renew}>
+          {t('retry')}
+        </Button>
+      }
+    />
   )
 }
 
@@ -486,15 +552,16 @@ function ListKeywords({
         <span className="sub">{t('rkAddListEmpty')}</span>
       </div>
     )
-  const pages = Math.ceil(data.total / largestPage)
-  const from = (data.page - 1) * largestPage
+  // Until the next hundred arrives, the last rows of the one before stay.
+  const at = (page - 1) * listRows - (data.page - 1) * largestPage
+  const from = data.items[at] ? at : Math.max(0, data.items.length - listRows)
   return (
     <div className="rk-add-list">
       <p className="rk-add-summary sub rk-num" aria-live="polite">
         {t('rkAddSummary', { total: data.total, tracked: data.tracked, fresh })}
       </p>
       <ul aria-label={t('rkAddListKeywords')}>
-        {data.items.map((item) => {
+        {data.items.slice(from, from + listRows).map((item) => {
           const volume = item.metrics?.value.volume ?? null
           return (
             <li key={item.id} className={item.tracked ? 'tracked' : undefined}>
@@ -518,35 +585,7 @@ function ListKeywords({
           )
         })}
       </ul>
-      {pages > 1 && (
-        <div className="rk-add-pages">
-          <span className="sub rk-num">
-            {t('rkRange', {
-              from: n(from + 1),
-              to: n(from + data.items.length),
-              total: n(data.total),
-            })}
-          </span>
-          <Button
-            variant="ghost"
-            className="icon-only"
-            icon="left"
-            aria-label={t('pagerPrevious')}
-            title={t('pagerPrevious')}
-            disabled={page <= 1}
-            onClick={() => setPage(page - 1)}
-          />
-          <Button
-            variant="ghost"
-            className="icon-only"
-            icon="right"
-            aria-label={t('pagerNext')}
-            title={t('pagerNext')}
-            disabled={page >= pages}
-            onClick={() => setPage(page + 1)}
-          />
-        </div>
-      )}
+      <ListTurn page={page} total={data.total} go={setPage} />
     </div>
   )
 }

@@ -107,7 +107,7 @@ export const ConfirmOrder = z.strictObject({
   confirmed: z.literal(true),
 })
 export type ConfirmOrder = z.infer<typeof ConfirmOrder>
-// Why an order ended before it was sent (jobs.keyword_order.failure). Nothing was bought.
+// Why the order ended without a result. A sent order may already have incurred costs.
 export const keywordFailureFamily = {
   tariff: 'operator',
   balance: 'operator',
@@ -116,6 +116,7 @@ export const keywordFailureFamily = {
   busy: 'transient',
   expired: 'transient',
   revoked: 'user',
+  undelivered: 'internal',
   declined: 'transient',
 } as const
 export const KeywordFailure = reasonEnum(keywordFailureFamily)
@@ -144,6 +145,7 @@ export const KeywordOrder = z.strictObject({
   simulated: z.boolean(),
   priceVersion: z.int().positive(),
   state: OrderState,
+  failure: KeywordFailure.optional(),
   requested: z.int().min(1).max(100),
   cached: z.int().min(0).max(100),
   delivered: z.int().min(0).max(100),

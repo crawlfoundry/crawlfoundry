@@ -59,7 +59,15 @@ async function startMarket(db: WorkerDatabase) {
     return runCloudWorker(
       db,
       cloudKeywordSource(secret, origin, epoch),
-      cloudMarketAccount(secret, origin, epoch, db),
+      cloudMarketAccount(
+        secret,
+        origin,
+        epoch,
+        db,
+        process.env.CF_CLOUD_PROVIDERS === 'on'
+          ? await mountedMailKey('/run/secrets/providers-key')
+          : undefined,
+      ),
       research,
     )
   }

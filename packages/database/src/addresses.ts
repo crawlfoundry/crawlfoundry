@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { OrganizationId } from '@crawlfoundry/contracts/access'
 import { Resolved, WorkspaceNumbers, type ResolveQuery } from '@crawlfoundry/contracts/addresses'
-import { OrgSlug, WorkspaceSlug } from '@crawlfoundry/contracts/slugs'
+import { OrgSlug, SlugWindow, WorkspaceSlug } from '@crawlfoundry/contracts/slugs'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
@@ -10,6 +10,8 @@ import type { Scope } from './access.ts'
 export const Slugs = z.strictObject({
   organizations: z.record(z.string(), OrgSlug),
   sites: z.record(z.string(), WorkspaceSlug),
+  organizationWindows: z.record(z.string(), SlugWindow),
+  siteWindows: z.record(z.string(), SlugWindow),
 })
 export async function slugs(tx: Tx) {
   const result = await tx.execute(sql`SELECT app.address_slugs() AS value`)
@@ -29,7 +31,7 @@ export async function resolve(tx: Tx, query: ResolveQuery) {
   )
   return Resolved.nullable().parse(result.rows[0]?.value ?? null)
 }
-const Outcome = z.enum(['ok', 'conflict', 'invalid_request'])
+const Outcome = z.enum(['ok', 'conflict', 'invalid_request', 'limit_reached'])
 export async function renameOrganization(tx: Tx, team: OrganizationId, slug: string) {
   const result = await tx.execute(sql`SELECT app.rename_organization_slug(${team},${slug}) AS value`)
   return Outcome.parse(result.rows[0]?.value)

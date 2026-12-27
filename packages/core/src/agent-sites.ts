@@ -1,11 +1,14 @@
 import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { agentSites, type Database, type Principal } from '@crawlfoundry/database'
 import { Fault, workspaceCommand, workspaceQuery } from './access.ts'
+import { effects } from './modules.ts'
 import { organizationReach } from './organizations.ts'
 
 // Websites and the own client in the hands of a connection. People use organizationService.
-export const siteCard = (db: Database, actor: Principal, id: WorkspaceId) =>
-  workspaceQuery(db, actor, id, agentSites.Card, agentSites.card)
+export async function siteCard(db: Database, actor: Principal, id: WorkspaceId) {
+  const card = await workspaceQuery(db, actor, id, agentSites.Card, agentSites.card)
+  return { ...card, effects }
+}
 
 export async function addSite(db: Database, actor: Principal, org: OrganizationId, domain: string) {
   const result = await db.write(actor, async (tx) => {

@@ -42,7 +42,25 @@ export const Preferences = z.strictObject({
   revision: Revision,
 })
 export type Preferences = z.infer<typeof Preferences>
+// Without `was` any change in between is a conflict. With the values the person saw,
+// only a change of the same fields is.
+export const PreferencePatch = Preferences.partial()
+  .required({ revision: true })
+  .extend({ was: Preferences.omit({ revision: true }).partial().optional() })
+  .refine((value) => {
+    const names = Object.keys(value).filter((key) => key !== 'revision' && key !== 'was')
+    return (
+      names.length > 0 && (!value.was || names.sort().join() === Object.keys(value.was).sort().join())
+    )
+  })
+export type PreferencePatch = z.infer<typeof PreferencePatch>
+export const AddressTiming = z.strictObject({
+  lastChangeAt: z.int().positive(),
+  nextChangeAt: z.int().positive(),
+  correctionUntil: z.int().positive().nullable(),
+})
 export const Settings = Preferences.extend({
+  addressTiming: AddressTiming.nullable().optional(),
   workspaceId: WorkspaceId,
   owner: z.boolean(),
   operator: z.boolean(),

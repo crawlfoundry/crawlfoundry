@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from 'react'
-import { Button, Check, Dialog, Icon, Notice } from '@crawlfoundry/ui'
+import { Button, Check, Dialog, Notice } from '@crawlfoundry/ui'
 import type { BingConnection as Connection } from '@crawlfoundry/contracts/bing'
-import { ProviderRow } from './agents-connections.tsx'
+import { ProviderRow, ServiceMark } from './agents-connections.tsx'
 import { displayDate, usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 
@@ -44,7 +44,7 @@ export function BingConnection() {
     )
   return (
     <ProviderRow
-      mark={<Icon name="search" />}
+      mark={<ServiceMark icon="globe" />}
       name={t('biTitle')}
       by={issue ? t(issue) : connection ? connection.address : t(configured ? 'biHint' : 'biSetup')}
       state={t(connection && !expired ? 'gcLinked' : 'agNotConnected')}
@@ -57,9 +57,14 @@ export function BingConnection() {
       action={
         <span className="actions">
           {connection && (
-            <Button variant="ghost" icon="offline" onClick={() => show('disconnect')}>
-              {t('scDrop')}
-            </Button>
+            <Button
+              variant="ghost"
+              className="icon-only"
+              icon="offline"
+              aria-label={t('scDrop')}
+              title={t('scDrop')}
+              onClick={() => show('disconnect')}
+            />
           )}
           {configured &&
             (connection && !expired ? (
@@ -71,8 +76,11 @@ export function BingConnection() {
                 {t(pending || connection.loading ? 'csLoading' : 'csLoad')}
               </Button>
             ) : (
-              <Button icon="link" onClick={() => show('connect')}>
-                {t(connection ? 'biAgain' : 'biConnect')}
+              <Button
+                aria-label={connection ? undefined : t('biConnect')}
+                onClick={() => show('connect')}
+              >
+                {t(connection ? 'biAgain' : 'vbConnect')}
               </Button>
             ))}
           {problem}

@@ -51,26 +51,27 @@ export function visibilityScope(schedule: AutomationSchedule | null) {
   return schedule?.scope.kind === 'visibility' ? schedule.scope : null
 }
 
-// Opened from one question, the window starts with it. Agreeing ends all single plans of the website,
-// so their questions stay chosen as well.
-export function startDraft(page: VisibilitySchedulePage, prompt?: string): Draft {
-  const { schedule, offers, questions, plans, locked } = page
+// A new schedule starts with every question and the assistants this website is measured with.
+export function startDraft(
+  page: VisibilitySchedulePage,
+  assistants?: readonly VisibilityProvider[],
+): Draft {
+  const { schedule, offers, questions, locked } = page
   const scope = visibilityScope(schedule)
   const rhythm = schedule?.rhythm
   const open = (p: VisibilityProvider) => !locked.some((app) => app === p)
-  let chosen: string[] = questions.map((q) => q.prompt)
-  if (scope?.prompts === 'selected') chosen = [...(scope.promptIds ?? []), ...(prompt ? [prompt] : [])]
-  else if (!scope && prompt) chosen = [prompt, ...plans.map((p) => p.prompt)]
+  const offered = offers.map((o) => o.provider)
   return {
-    // A chosen one without a price stays, so nobody loses it without noticing. A new schedule starts
-    // without the apps, because they cost extra.
+    // A chosen one without a price stays, so nobody loses it without noticing. Without a choice for
+    // the website a new schedule starts without the apps, because they cost extra.
     providers: (scope
       ? scope.providers
-      : offers.map((o) => o.provider).filter((p) => !isAppProvider(p))
+      : offered.filter((p) => (assistants ? assistants.includes(p) : !isAppProvider(p)))
     ).filter(open),
-    all: scope ? scope.prompts !== 'selected' : !prompt,
+    all: scope?.prompts !== 'selected',
     addNew: true,
-    chosen: [...new Set(chosen)],
+    chosen:
+      scope?.prompts === 'selected' ? [...(scope.promptIds ?? [])] : questions.map((q) => q.prompt),
     frequency: rhythm && rhythm.frequency !== 'once' ? rhythm.frequency : 'weekly',
     weekday: rhythm?.weekdays?.[0] ?? 1,
     monthDay: rhythm?.monthDay ?? 1,

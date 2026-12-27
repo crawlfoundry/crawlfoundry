@@ -4,7 +4,7 @@ import { ArrangedOverview, OverviewArea } from '@crawlfoundry/contracts/modules'
 import { local } from '../../tools/local.ts'
 import { expectProblem, readHeaders } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
-import { account, confirmed, inspect } from '../site-transfer.ts'
+import { account, claimed, inspect } from '../site-transfer.ts'
 
 const path = 'settings/overview'
 
@@ -81,16 +81,14 @@ await test('a team hides areas of the overview for one website, and only its man
   // Another organization starts with every area again.
   const source = await account(t, 'owner')
   const target = await account(t, 'other')
-  const ticket = await target.issue()
-  const preview = await source.preview(ticket.code)
-  await source.act(confirmed(preview, ticket.code))
-  // While the transfer waits the website is paused, so nothing can be arranged.
+  const { code } = await source.create()
+  const proof = await claimed(target, code)
+  // The website keeps working until the current owner confirms.
+  await arrange(['audit'])
+  const done = await source.act(proof)
+  assert.ok(done.action === 'confirm')
   assert.equal((await seen(owner))?.canManage, undefined)
-  await expectProblem(await owner.call(path, { hide: [], show: ['audit'] }), 403)
-  const proposed = (await target.list()).transfers.at(0)
-  assert.ok(proposed)
-  await target.act(confirmed(proposed))
-  const moved = (await target.dashboard()).sites.find((row) => row.workspaceId === a)
+  const moved = (await target.dashboard()).sites.find((row) => row.workspaceId === done.workspaceId)
   assert.ok(moved?.canManage)
   assert.equal(moved.overviewHidden, undefined)
 })

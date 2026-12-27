@@ -1,0 +1,591 @@
+/* The company on one page (knowledge-brief.tsx): what it is on top, ten areas below, details
+   to the right of the areas in the same frame. */
+.kx-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 372px;
+}
+.kx-top > div {
+  display: grid;
+  align-content: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px var(--pad);
+}
+.kx-top > .kx-who + div {
+  border-inline-start: 1px solid var(--line);
+}
+.kx-top p {
+  margin: 0;
+}
+.kx-who {
+  position: relative;
+}
+.kx-who > .btn {
+  position: absolute;
+  top: 10px;
+  inset-inline-end: 10px;
+}
+.kx-who .say {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  padding-inline-end: 34px;
+  font-size: 18px;
+  line-height: 1.5;
+  letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
+}
+.kx-who .say > strong {
+  font-weight: 600;
+}
+.kx-who .say > .btn {
+  margin-top: 6px;
+  letter-spacing: 0;
+}
+.kx-who .say > .kx-name {
+  color: var(--teal);
+}
+.kx-who .say > p:not(.sub),
+.kx-one .big p {
+  color: var(--fg);
+}
+.kx-who .say > p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.kx-who .say > .sub {
+  font-size: 14.5px;
+  letter-spacing: 0;
+}
+.kx-who .kx-l {
+  margin-inline: calc(var(--pad) * -1);
+  border-top: 1px solid var(--line);
+  margin-bottom: -18px;
+}
+.kx-goal {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--sub);
+  font-size: 14px;
+}
+.kx-goal .icon,
+.kx-goal svg {
+  flex: none;
+}
+.kx-goal > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kx-goal b {
+  font-weight: 560;
+  color: var(--fg);
+  margin-inline-end: 4px;
+}
+.kx-count {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kx-count strong {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.kx-count .num {
+  color: var(--sub);
+  font-size: 13.5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.kx-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  min-width: 0;
+}
+.kx-bar > span {
+  flex: 1 0 0;
+  border-radius: 2px;
+  background: var(--viz-neutral-soft);
+}
+.kx-bar > .done {
+  background: var(--viz-good);
+}
+.kx-bar > .kx-changed {
+  background: var(--viz-warn);
+}
+.kx-bar > .kx-new {
+  background: var(--viz-info);
+}
+.kx-two {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.es-action .kx-two {
+  justify-content: center;
+}
+/* What runs or went wrong belongs to the numbers above it. */
+.kx-top > .kx-strip {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding-block: 9px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.kx-strip strong {
+  font-weight: 560;
+}
+.kx-strip > svg {
+  flex: none;
+  color: var(--teal);
+}
+.kx-strip[data-bad] {
+  background: color-mix(in srgb, var(--viz-warn) 7%, var(--surface));
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+.kx-strip[data-bad] > svg,
+.kx-warn > svg {
+  color: var(--viz-warn-text);
+}
+.kx-strip > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.kx-strip > .kx-bar {
+  flex: 0 1 260px;
+}
+.kx-strip > .num {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.kx-body {
+  min-width: 0;
+}
+.kx-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space);
+}
+.kx-area {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.kx-h {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 48px;
+  padding: 6px 10px 6px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.kx-h > svg {
+  flex: none;
+  color: var(--sub);
+}
+.kx-h h2 {
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  outline: none;
+}
+.kx-h .kx-n {
+  color: var(--viz-info-text);
+  font-size: 13px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.kx-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+.kx-l {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kx-l > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 47px;
+  padding: 7px 10px 7px var(--pad);
+  scroll-margin-block: calc(var(--header) + 12px) 12px;
+}
+.kx-l > li + li {
+  border-top: 1px solid var(--line);
+}
+.kx-l > li.kx-new {
+  background: color-mix(in srgb, var(--viz-info) 8%, var(--surface));
+  box-shadow: inset 3px 0 0 var(--viz-info);
+}
+.kx-l > li.kx-changed {
+  background: color-mix(in srgb, var(--viz-warn) 8%, var(--surface));
+  box-shadow: inset 3px 0 0 var(--viz-warn);
+}
+.kx-l > li[data-active] {
+  background: var(--teal-bg);
+  box-shadow: inset 3px 0 0 var(--teal);
+}
+.kx-l > .kx-none {
+  grid-template-columns: minmax(0, 1fr);
+}
+.kx-l p {
+  margin: 0;
+  font-size: 14.5px;
+}
+.kx-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  min-height: 32px;
+  align-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.42;
+  text-align: start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.kx-text > span,
+.kx-text > del {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.kx-text:hover > span {
+  color: var(--teal);
+}
+.kx-text > strong {
+  font-weight: 580;
+}
+.kx-text > del,
+.kx-one del {
+  color: var(--sub);
+  font-size: 13.5px;
+  text-decoration-thickness: 1px;
+}
+.kx-text > del {
+  -webkit-line-clamp: 2;
+}
+.kx-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.kx-src {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: var(--sub);
+}
+.kx-src[data-bad] {
+  color: var(--viz-warn-text);
+}
+:is(.kx-act, .kx-tools) .btn.icon-only {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  color: var(--sub);
+}
+:is(.kx-act, .kx-tools) .btn.icon-only:not(:disabled):hover {
+  color: var(--fg);
+}
+.kx-act .btn.icon-only.yes {
+  color: var(--viz-good-text);
+  background: var(--viz-good-soft);
+}
+.kx-act .btn.icon-only.yes:not(:disabled):hover {
+  color: var(--viz-good-text);
+  filter: brightness(1.12);
+}
+.kx-all {
+  align-self: flex-start;
+  margin: 6px var(--pad) 10px;
+}
+.kx-edit {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 4px 4px 0;
+}
+.kx-edit .field {
+  gap: 0;
+}
+.kx-edit textarea {
+  width: 100%;
+  min-height: 62px;
+  resize: none;
+  line-height: 1.45;
+  field-sizing: content;
+}
+
+/* The pane: areas in one column on the left, one statement on the right, one frame around both. */
+.kx[data-side] .kx-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.kx[data-side] .kx-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  border-inline-end: 1px solid var(--line);
+}
+.kx[data-side] .kx-area {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.kx[data-side] .kx-area + .kx-area {
+  border-top: 1px solid var(--line);
+}
+.kx-side {
+  position: sticky;
+  top: var(--header);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: calc(100dvh - var(--header));
+  overflow-y: auto;
+}
+.kx-side .kx-back {
+  display: none;
+  margin-inline: -8px -2px;
+}
+.kx-side .kx-back.inner {
+  display: inline-flex;
+}
+.kx-one,
+.kx-form {
+  display: grid;
+  gap: 16px;
+  padding: 18px var(--pad);
+  overflow-wrap: anywhere;
+}
+.kx-one p,
+.kx-form p {
+  margin: 0;
+}
+.kx-one .big {
+  display: grid;
+  gap: 8px;
+  font-size: 19px;
+  line-height: 1.42;
+  letter-spacing: -0.014em;
+  white-space: pre-line;
+}
+.kx-one .big del {
+  font-size: 15px;
+  letter-spacing: 0;
+}
+.kx-quote {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--inset);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.kx-quote mark {
+  justify-self: start;
+  padding: 1px 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--viz-warn) 32%, transparent);
+  color: var(--fg);
+}
+.kx-quote[data-bad] mark {
+  background: none;
+  color: var(--sub);
+}
+.kx-quote cite {
+  color: var(--sub);
+  font-size: 13px;
+  font-style: normal;
+}
+.kx-warn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.kx-warn > svg {
+  flex: none;
+}
+.kx-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  margin: 0;
+  font-size: 14.5px;
+}
+.kx-facts dt {
+  color: var(--sub);
+  font-size: 13px;
+}
+.kx-facts dd {
+  margin: 2px 0 0;
+}
+.kx-facts a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.kx-facts .select {
+  max-width: 100%;
+}
+.kx-do {
+  flex-wrap: wrap;
+}
+.kx-pick {
+  padding: 10px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.kx-side > .pages {
+  padding: 10px var(--pad);
+  border-top: 1px solid var(--line);
+}
+.kx-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.kx-form textarea {
+  min-height: 62px;
+  resize: none;
+  field-sizing: content;
+}
+.kx-ask {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.kx-ask[data-open] {
+  padding-inline-start: 12px;
+  box-shadow: inset 3px 0 0 var(--viz-info);
+}
+.kx-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  font-size: 13px;
+}
+.kx-foot:empty {
+  display: none;
+}
+.kx-foot .btn {
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+}
+
+/* The window that reads the website. */
+.kx-pages {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.kx-pages .check-control {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  padding: 6px 14px;
+}
+.kx-pages .check-control + .check-control {
+  border-top: 1px solid var(--line);
+}
+.kx-stop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--viz-warn) 10%, var(--surface));
+}
+.kx-stop p {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .kx-top,
+  .kx-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kx-top > .kx-who + div {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+  .kx-who .say {
+    font-size: 16.5px;
+  }
+  .kx-top > .kx-strip {
+    flex-wrap: wrap;
+  }
+  .kx-strip > span:first-of-type {
+    flex: 1 1 calc(100% - 40px);
+  }
+  .kx-strip > .kx-bar {
+    flex: 1 1 120px;
+  }
+  /* The pane takes the place of the list. */
+  .kx[data-side] :is(.kx-top, .kx-grid, .kx-foot) {
+    display: none;
+  }
+  .kx[data-side] .kx-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kx-side {
+    position: static;
+    max-height: none;
+  }
+  .kx-side .kx-back {
+    display: inline-flex;
+  }
+  .kx-side .kx-close {
+    display: none;
+  }
+  .kx-pages .check-control {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .kx-pages .check-control .sub {
+    grid-column: 2;
+  }
+}

@@ -17,6 +17,7 @@ import { usePage } from './context.ts'
 import { downloadBlob } from './delimited.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { pagerText } from './overview-pager.ts'
+import { KeywordDatabaseLink } from './keyword-database-link.tsx'
 import { useResearchTabs } from './research-tabs.ts'
 import {
   namedSubject,
@@ -201,6 +202,7 @@ export function ResultPages() {
             <header className="panel-title">
               <h2>{t('srpPhrases')}</h2>
               <span className="sub srp-num">{total.toLocaleString(locale)}</span>
+              {lookUp}
             </header>
             <div className="srp-find">
               <Field type="search" label={t('srpFind')} value={text} change={setText} maxLength={200} />
@@ -242,11 +244,7 @@ export function ResultPages() {
     if (!view)
       return (
         <>
-          <PageHeader
-            title={t('keywordResearch')}
-            tabs={tabs}
-            actions={!empty && !list.isError && lookUp}
-          />
+          <PageHeader title={t('keywordResearch')} tabs={tabs} actions={<KeywordDatabaseLink />} />
           {command.problem}
           {content()}
         </>

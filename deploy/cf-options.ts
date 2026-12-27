@@ -51,7 +51,7 @@ const helpText =
   '  node cf.mjs providers --home DIR --disable\n' +
   '    Replace optional data sources. See templates/providers.md for the private JSON format.\n' +
   '  node cf.mjs release-connect --home DIR --confirm\n' +
-  '    Leave the former Connect profile. Afterwards connect again in the admin area.\n' +
+  '    Leave the former Connect profile. Afterwards connect again in the settings under Operator.\n' +
   '  node cf.mjs tracking --home DIR [--offline | --disable]\n' +
   '    Configure internal website analytics. See templates/tracking.md.\n' +
   '  node cf.mjs site --home DIR --origin http://site.example --directory PUBLIC_HTML --email OWNER --organization ID\n' +
@@ -68,10 +68,15 @@ const helpText =
   '  node cf.mjs revoke --home DIR --grant ID\n' +
   '  node cf.mjs approve-supplier --home DIR --receipt FILE --confirm < scope.json\n' +
   '  node cf.mjs revoke-supplier --home DIR --grant ID --confirm\n' +
+  '  node cf.mjs probe-seranking --home DIR --channel cloud|connect [--confirm] < private.json\n' +
+  '    Preview one keyword export. Add maximumCents, validUntil and --confirm to buy. See docs/public/market-supplier.md.\n' +
+  '    Preis für ein Keyword prüfen. Mit maximumCents, validUntil und --confirm kaufen. Siehe docs/public/de/market-supplier.md.\n' +
   '  node cf.mjs record-agreement --home DIR --receipt FILE --confirm < agreement.json\n' +
   '    Record a written supplier agreement for as long as the contract lasts. See docs/cloud-operator.md.\n' +
   '  node cf.mjs end-agreement --home DIR --grant ID --confirm\n' +
-  '  node cf.mjs open-sales|close-sales --home DIR --channel cloud|connect --supplier dataforseo|openrouter --confirm\n' +
+  '  node cf.mjs open-sales|close-sales --home DIR --channel cloud|connect --supplier dataforseo|seranking|openrouter --confirm\n' +
+  '    SE Ranking requires separate accounts, a paid probe at the current price and a recorded agreement per channel.\n' +
+  '    Für SE Ranking brauchst du je Kanal ein eigenes Konto, einen Probeabruf zum aktuellen Preis und die erfasste Vereinbarung.\n' +
   '  node cf.mjs limit-connect --home DIR --euros N --confirm\n' +
   '    Most the relay may spend at suppliers in one month. Nothing is sold without it.\n' +
   '  node cf.mjs check-update --home DIR --package DIST\n' +

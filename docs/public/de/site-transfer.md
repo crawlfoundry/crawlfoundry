@@ -2,15 +2,14 @@
 
 Du kannst eine Website an eine andere Organisation auf derselben Installation übergeben. Beide Inhaber wirken mit. Die Zuordnung zu einem anderen Kunden innerhalb deiner Organisation ist keine Übergabe.
 
-1. Der empfangende Inhaber öffnet **Einstellungen → Organisation → Allgemein** und wählt **Website übernehmen**. Der Code erscheint einmal, gilt 24 Stunden und reicht für eine Übergabe. Gib ihn vertraulich weiter.
-2. Der bisherige Inhaber öffnet **Einstellungen → Website → Zugriff** und wählt **Website übergeben**. Gib den Code ein, prüfe das Ziel und gib jede Datenart einzeln frei.
-3. Bis zur Annahme ist die Website schreibgeschützt und beide Seiten können abbrechen. Der empfangende Inhaber prüft und bestätigt denselben Umfang. Ändern sich dazwischen Inhalt, Inhaber oder Rechte, beginnt die Prüfung neu.
+1. Öffne als bisheriger Inhaber **Einstellungen** → **Website** → **Allgemein** und wähle **Übergeben**. Prüfe, was mitgeht und was zurückbleibt. Warte, bis laufende Käufe abgeschlossen sind.
+2. Erstelle einen Code oder Link und gib ihn vertraulich weiter. Er gilt einmal und läuft nach 24 Stunden ab. Du siehst ihn nur einmal. **Neuen Code erstellen** beendet den alten. Ist der Mailversand eingerichtet, kannst du die Einladung an die eingegebene Adresse senden. Versand und Eingabeversuche sind begrenzt.
+3. Öffne als empfangender Inhaber den Link oder wähle **Website hinzufügen** → **Mit Code übernehmen**. Groß- und Kleinschreibung, Leerzeichen und Striche sind egal. Prüfe die Website und den Umfang und wähle einen Kunden deiner Organisation oder lass die Website mit einem eigenen beginnen. Die Website bleibt vorerst beim bisherigen Inhaber.
+4. Prüfe als bisheriger Inhaber den Namen des Empfängers und seine Organisation. Den gewählten Kunden siehst du nicht. Erst deine Bestätigung schließt die Übergabe ab. Beide Seiten können bis dahin zurückziehen. Ändern sich die Angaben, ziehe die Einladung zurück und beginne erneut.
+5. Der neue Inhaber bekommt eine E-Mail, sobald die Website da ist. Dafür muss der Mailversand eingerichtet sein.
 
 ## Was sich ändert
 
-- ID, Markt, Sprache und Seitenlimit bleiben gleich. Kunde, Anzeigename und alle bisherigen Zugriffe enden. Andere Websites und Mitgliedschaften sind nicht betroffen.
-- Übergeben lassen sich freigegebene Keywords, von Hand oder aus Dateien erfasste Messungen und geeignete Prüfungen von HTML-Exporten. Aufträge, HTML-Dateien, Schlüssel und Abrechnungen bleiben zurück.
-- Offene Aufträge, verbundene Dienste, bezahlte Bestellungen, private Dokumente und Zeitpläne verhindern eine Übergabe. Die Vorschau nennt jeden Grund.
-- Übergebene Prüfungen lesen nur angemeldete Mitglieder. API- und MCP-Schlüssel können es nicht und Kundenberichte lassen sie aus. Wird die Website später einem anderen Kunden zugeordnet, endet der Zugriff darauf dauerhaft.
+Die Zielorganisation braucht einen freien Platz und darf die Domain noch nicht haben. Liegt dieselbe Website dort noch im Archiv oder im Papierkorb, etwa weil sie früher schon zu dieser Organisation gehörte, muss sie zuerst zurückgeholt oder endgültig gelöscht werden. Das Fenster sagt, was davon zutrifft. Sie erhält eine neue Website-Kennung, die Domain, den Anzeigenamen, Markt, Sprache, Seitenlimit, die Keywords mit ihren Listen und die in der Prüfung genannten Messwerte aus Dateien oder eigener Eingabe. Prüfungen hochgeladener Seiten gehen ebenfalls mit, wenn alle Prüfungen der Website solche sind und keine davon schon von jemand anderem kam. Sie sind nur in der App lesbar, nicht über API-Schlüssel oder Programme.
 
-Bereits kopierte Texte und gespeicherte Dateien lassen sich nicht zurückholen.
+Die bisherige Website kommt ins Archiv. Dokumente, Aufgaben, Prüfungen aus eigenen Abrufen, gekaufte Suchwerte und Rechnungen bleiben zurück. Verbindungen, Programmzugänge, Budgets und Zeitpläne enden. Richte sie bei Bedarf am Ziel neu ein.

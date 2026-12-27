@@ -20,6 +20,7 @@ import {
 import { useGroups, useScatter } from './rankings-depth.ts'
 import { DoubtNote } from './rank-doubt.tsx'
 import { Bar, Scatter } from './rankings-heatmap.tsx'
+import { OriginFigure } from './supplier-value.tsx'
 import type { Label } from './messages.ts'
 
 type Point = RankingTimeline['points'][number]
@@ -629,7 +630,14 @@ function TopKeywords({
       id: 'volume',
       title: t('rkVolume'),
       numeric: true,
-      display: (row) => (row.volume === null ? <span className="rk-nil">–</span> : n(row.volume)),
+      display: (row) =>
+        row.volume === null ? (
+          <span className="rk-nil">–</span>
+        ) : (
+          <OriginFigure field="volume" source={row.volumeSource}>
+            {n(row.volume)}
+          </OriginFigure>
+        ),
     },
     {
       id: 'traffic',

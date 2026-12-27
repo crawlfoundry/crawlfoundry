@@ -33,6 +33,7 @@ import { ownPage } from './keywords.ts'
 import { mayPass, openPage, refusal } from './link-checks.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { addressIssue, briefAddress } from './page-address.ts'
+import { stem } from './content-facts.ts'
 import { commonTopics, missingTopics, pageProfile } from './page-profile.ts'
 import { lookupHits, type LookupHit } from './serp-lookups.ts'
 
@@ -196,7 +197,18 @@ export function compareResults(
   const counted = basis === 'all' ? others : others.filter(same)
   const facts = counted.flatMap((page) => page.facts ?? [])
   const common = commonTopics(facts)
+  const covered = (facts: NonNullable<store.BenchmarkPage['facts']>) => new Set(facts.terms.map(stem))
+  const ownWords = ownPage?.facts && covered(ownPage.facts)
+  const positions = others.flatMap(({ facts, position }) =>
+    facts && position !== null ? [{ position, terms: covered(facts) }] : [],
+  )
   const missing = (page: store.BenchmarkPage) => page.facts && missingTopics(page.facts, common)
+  const topics = (ownPage ? (missing(ownPage) ?? []) : common).slice(0, 20)
+  const coverage = [...new Set([...common.slice(0, 20), ...topics])].map(({ word }) => ({
+    word,
+    own: ownWords?.has(stem(word)) ?? null,
+    positions: positions.flatMap((p) => (p.terms.has(stem(word)) ? [p.position] : [])),
+  }))
   const described = (page: store.BenchmarkPage) => ({
     page,
     figures: figures(page),
@@ -227,8 +239,9 @@ export function compareResults(
     }),
     ...{
       compared: facts.length,
+      coverage,
       measures,
-      topics: (ownPage ? (missing(ownPage) ?? []) : common).slice(0, 20),
+      topics,
     },
   }
 }

@@ -15,8 +15,15 @@ import {
 import { nextCursor, skipOf, sortBy } from '@crawlfoundry/contracts/market-insights'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import type { MarketLink } from '@crawlfoundry/contracts/documents'
-import { backlinks, linkChecks, type Database, type Principal } from '@crawlfoundry/database'
-import { newest, sort, today } from './backlinks-analysis.ts'
+import {
+  backlinks,
+  linkChecks,
+  type Database,
+  type Principal,
+  type Scope,
+  type Tx,
+} from '@crawlfoundry/database'
+import { linkKey, singleLinks, sort, today } from './backlinks-analysis.ts'
 import { briefAddress, twin } from './company-brief.ts'
 import { Fault, noCrawler } from './fault.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
@@ -28,25 +35,28 @@ import { release } from './saved-lists.ts'
 const authority = (link: MarketLink) =>
   link.authority ? Math.round((link.authority.value / link.authority.max) * 100) : null
 
+// The lists that name the single links of a domain, as the page shows them.
+const lists = async (tx: Tx, s: Scope, domain: string, day: string) => [
+  ...(await backlinks.linkDocuments(tx, s, [domain], day, 1, { depth: 10 })),
+  ...(await backlinks.linkSelections(tx, s, domain, day)),
+]
+
 export function linkCheckService(db: Database, { file = false } = {}) {
   return {
-    // Only links of the newest saved list of the domain, so nobody names a page freely.
+    // Only links the saved lists of the domain name as standing, so nobody names a page freely.
     start(actor: Principal, id: WorkspaceId, input: LinkCheckStart) {
       const { domain: wanted, selection } = LinkCheckStart.parse(input)
       return moduleCommand('backlinks', db, actor, id, async (tx, s) => {
         const domain = wanted ?? marketDomain(s.domain)
-        const list = newest(
-          sort(await backlinks.linkDocuments(tx, s, [domain], today(), 1, { depth: 10 }), domain).links,
-          today(),
-        )
-        if (!list) throw new Fault('not_found')
-        const key = ({ from, to }: { from: string; to: string }) => from + '\n' + to
-        const known = new Map(list.links.map((link) => [key(link), link]))
+        const saved = singleLinks(sort(await lists(tx, s, domain, today()), domain), today())
+        if (!saved.day) throw new Fault('not_found')
+        const standing = saved.links.flatMap(({ link, lost }) => (lost ? [] : [link]))
+        const known = new Map(standing.map((link) => [linkKey(link), link]))
         const chosen =
           selection.kind === 'links'
-            ? [...new Set(selection.links.map(key))].map((name) => known.get(name))
+            ? [...new Set(selection.links.map(linkKey))].map((name) => known.get(name))
             : sortBy(
-                list.links.filter(
+                standing.filter(
                   (link) =>
                     selection.minAuthority === undefined ||
                     (authority(link) ?? -1) >= selection.minAuthority,
@@ -65,7 +75,7 @@ export function linkCheckService(db: Database, { file = false } = {}) {
           }
         })
         if (!links.length) throw new Fault('not_found')
-        const started = await linkChecks.start(tx, s, domain, list.date, links)
+        const started = await linkChecks.start(tx, s, domain, saved.day, links)
         if ('error' in started)
           throw started.error === 'not_configured' ? noCrawler() : new Fault(started.error)
         const [check] = await linkChecks.list(tx, s, started.id)
@@ -93,11 +103,11 @@ export function linkCheckService(db: Database, { file = false } = {}) {
         const [check] = await linkChecks.list(tx, s, wanted)
         if (!check) throw new Fault('not_found')
         if (file || actor.kind !== 'session') {
-          // The links are those of a saved list, so its release counts for them too.
-          const list = await backlinks.linkDocuments(tx, s, [check.domain], check.day, 1, { depth: 10 })
-          if (newest(sort(list, check.domain).links, check.day)?.date !== check.day)
+          // The links are those of saved lists, so their release counts for them too.
+          const saved = await lists(tx, s, check.domain, check.day)
+          if (singleLinks(sort(saved, check.domain), check.day).day !== check.day)
             throw new Fault(actor.kind === 'session' ? 'forbidden' : 'not_shared')
-          await release(tx, { ...s, file: file && actor.kind }, list)
+          await release(tx, { ...s, file: file && actor.kind }, saved)
         }
         const skip = skipOf(cursor)
         const { total, rows } = await linkChecks.rows(tx, wanted, { state, limit, skip })

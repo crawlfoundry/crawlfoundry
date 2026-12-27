@@ -109,6 +109,7 @@ function ExceptionDialog({
       close={() => {
         if (!busy) close()
       }}
+      settled={!reason && !path && !until}
     >
       <div className="stack">
         <p className="sub">{t('axInfo')}</p>

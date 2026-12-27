@@ -6,51 +6,82 @@ Supported MCP protocol versions are `2025-11-25` and `2026-07-28`. If a client p
 
 There are two ways:
 
-- **A connection** reads and changes data of one client, for one or more of its websites. This is the usual way.
+- **A connection** reads and changes data, everywhere or only for selected clients and websites. This is the usual way.
 - **A read key** reads the results of a single website. Existing keys keep working as before. [Older read keys](#older-read-keys) describes them. You no longer create new ones.
 
 Agents that take on tasks and hand in suggestions need a different key. [Use your own agent](external-agent.md) describes it.
 
 ## Connect a program
 
-1. As an owner, open **Settings → Connected agents** and choose your program. Its guide opens in the same place with the steps and one button, which opens the page of the program or copies a command.
-2. The program opens Crawl Foundry in the browser. Check which website it gets and what it may do, and select **Connect**.
-3. The guide turns to **Connected** by itself and shows a sentence to start with.
+1. As an owner, open **Settings → Agents and API** and select **Connect an agent**.
+2. Choose the reach, the program, its rights and a budget.
+3. Copy the command or open the program with the button. Your browser shows the page that confirms, with the same choice. Check it and select **Allow**.
 
-The page that confirms names the program and the address it returns to. If Crawl Foundry does not know the program, it warns you there. Connect it only if you started the sign-in yourself. A request is valid for ten minutes. People who are not owners see whom to ask.
+The window notices by itself when it worked and shows a sentence to start with.
 
-For your own code choose **Your own code** and then **Create key**. The key is shown once.
+The page that confirms names the program and the address it returns to. If Crawl Foundry does not know the program, it warns you there and nothing is chosen in advance. Connect it only if you started the sign-in yourself. A request is valid for ten minutes. People who are not owners see whom to ask.
+
+For your own code open the tab **API keys** and select **Create key**. The key is shown once. One week before it ends the list offers **Renew**.
 
 For Claude Code and Codex the commands are:
 
 ```bash
-claude mcp add --transport http --scope user crawlfoundry <address>
+claude mcp add --transport http --scope user crawlfoundry <address> && claude mcp login crawlfoundry
 
 codex mcp add crawlfoundry --url <address>
-codex mcp login crawlfoundry
 ```
 
-A connection belongs to one client. For a second client you create a second connection, so no program carries data from one client to another. An address `/mcp/<client>` serves this one client only.
+In PowerShell on Windows you join the two commands for Claude Code like this:
+
+```powershell
+claude mcp add --transport http --scope user crawlfoundry <address>; if ($LASTEXITCODE -eq 0) { claude mcp login crawlfoundry }
+```
+
+If Claude Code reports that `crawlfoundry` already exists, remove the old entry with `claude mcp remove --scope user crawlfoundry` and run the command again. Codex signs in by itself after adding. If no browser opens, run `codex mcp login crawlfoundry`.
 
 Programs in the cloud, such as Claude on the web and ChatGPT, reach only an installation with a public HTTPS address. Programs on your computer also reach a local one.
 
+## Choose the reach
+
+Under **Agents and API** the tree on the left shows **All websites**, your clients and their websites. On the right every program and every key has a switch for the chosen place.
+
+| Switch        | Meaning                                                                           |
+| ------------- | --------------------------------------------------------------------------------- |
+| Filled        | Switched on here                                                                  |
+| Outlined      | Comes from further up, from the client or from **All websites**                   |
+| In the middle | On for some, off for others. The line below says for example “On 3 of 9 websites” |
+| Off           | No access                                                                         |
+
+- **All websites** also covers new clients, new websites and websites you take over.
+- A whole client also covers its future websites.
+- What you switch off further down stays off as an exception. The rest still applies.
+- Every change applies at once and can be undone right after. Only owners change the reach.
+
+The settings of a website show the same for this one website under **Access**: every program and every key with its rights, its last use and a switch for this website. **Connect an agent** starts there with this website.
+
+Every call of a program works on exactly one website. A program can still combine the answers of several calls. If clients have to stay strictly separate, connect the program once per client or use the address `/mcp/<client>`. It serves this one client only. Older connections stay with their client.
+
+When a website leaves the organization, all programs and keys lose their access to it. If it comes back from the archive later, it stays off for programs until an owner switches it on again.
+
 ## Choose rights
 
-| Choice           | What the program may do                                                                          |
-| ---------------- | ------------------------------------------------------------------------------------------------ |
-| **View**         | Read stored data                                                                                 |
-| **Work**         | Also save changes, start free checks and move entries to the trash. Every purchase waits for you |
-| **Work and buy** | Also buy market data within a budget without asking                                              |
+| Choice             | What the program may do                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| **Read only**      | Read stored data                                                                            |
+| **Read and write** | Also save changes, start free checks and move entries to the trash                          |
+| **Budget**         | Buy market data within the amount without asking. With **Ask** every purchase waits for you |
 
-You can also choose per area. The rights are `read`, `write`, `delete`, `run` and `buy`. Members, roles and balances always stay with people. A program can never extend its own rights.
+Under **Fine-tune** you choose per area. The rights are `read`, `write`, `delete`, `run` and `buy`. Members, roles and balances always stay with people. A program can never extend its own rights.
 
-A program can never do more than the person who connected it. If this person loses the owner role or leaves the organization, the connection ends. If a website moves to another client, the connection loses it.
+A program can never do more than the person who connected it. If this person loses the owner role or leaves the organization, the connection ends.
 
 ## Budget and purchases
 
 Some data costs money, for example the search volume of keywords. With a budget a program buys it by itself. Without a budget it asks before every purchase.
 
 A budget has three limits: per purchase, in 30 days and in total until an end date. For [schedules](mcp-automation.md) the limit per purchase applies to every run. Above the button you see the whole sentence you agree to, with all amounts and with what pays for it. The limits of organization, client and website still apply.
+
+A budget applies to the websites you saw when you agreed. When a website joins later, the program asks before every purchase there until you extend the budget. If the selection changes while you agree, nothing is saved and you see the new state.
 
 - **See**: The page of a connection shows what was spent in the last 30 days and every purchase with its amount.
 - **Less, pause or end**: This applies at once. Orders already sent are still delivered.
@@ -125,13 +156,13 @@ A connection may send 300 requests per minute. One request may hold 1 MB. [Error
 
 ## Check and end a connection
 
-Under **Settings → Connected agents** you see each connection with its last use. Its own page shows what it read, changed and bought. The record keeps website, area and outcome for 90 days. It never stores inputs, search terms or answers.
+Under **Settings → Agents and API** you see each connection with its reach, rights, budget and spending. **Activity and purchases** shows what it read, changed and bought. The record keeps website, area and outcome for 90 days. It never stores inputs, search terms or answers.
 
-**Change level** gives or takes rights and websites. **Disconnect** ends the connection. This applies to the next request. A connection made by signing in ends by itself after 90 days without use. Data the program has already read stays there.
+**Rights and budget** changes what it may do. **Disconnect** or **Revoke key** ends it. This applies to the next request. A connection made by signing in ends by itself after 90 days without use. Data the program has already read stays there.
 
 ## Older read keys
 
-Before connections there were read keys. Such a key reads audits of one website and changes nothing. Existing ones keep working. You find them under **Settings → Access → Earlier access**.
+Before connections there were read keys. Such a key reads audits of one website and changes nothing. Existing ones keep working. You find them in the settings of the website under **Access → Earlier access**.
 
 Every request carries two headers:
 
@@ -183,4 +214,4 @@ Rankings and backlinks cover all snapshots of the website, including other domai
 
 ### Withdraw access
 
-Revoke an older key under **Settings → Access → Earlier access**. The next request is refused. It also ends when the person who created it loses the owner role or leaves the organization. Data the client has already read stays there.
+Revoke an older key in the settings of the website under **Access → Earlier access**. The next request is refused. It also ends when the person who created it loses the owner role or leaves the organization. Data the client has already read stays there.

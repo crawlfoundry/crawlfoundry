@@ -51,8 +51,8 @@ export function readQuestionCourse(
     course: Awaited<ReturnType<typeof visibilityResults.tracks>>[number]['points']
   }
   return moduleQuery('visibility', db, actor, site, plain<Found>(), async (tx, s) => {
-    const { since, until } = await visibilitySummary.reader(tx, s, period)
-    const selection = { prompts: [id], since, until }
+    const { zone, since, until } = await visibilitySummary.reader(tx, s, period)
+    const selection = { prompts: [id], zone, since, until }
     const { days } = await visibilityResults.days(tx, s, selection)
     const [track] = await visibilityResults.tracks(tx, s, selection, days)
     const { rows } = await visibilityResults.cells(tx, s, selection)

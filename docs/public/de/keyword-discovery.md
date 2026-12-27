@@ -71,7 +71,7 @@ Keywords mit gemeinsamen Wortstämmen bilden Themen. Die Chance reicht von 0 bis
 
 ## Speichern und aufbewahren
 
-Gespeicherte Keywords landen samt gekauften Kennzahlen in der Keyword-Datenbank. Du übernimmst ausgewählte Keywords oder alle Treffer des aktuellen Filters. Ein Keyword, das dort schon steht, behält Thema, Tags, Status, Zielseite und Notiz. Es bekommt nur die Liste und die Beobachtung in den Rankings dazu, wenn du sie auswählst. Das geht für Deutsch und Englisch. Für Französisch und Spanisch gibt es den CSV-Export.
+Gespeicherte Keywords landen samt gekauften Kennzahlen in der Keyword-Datenbank. Du übernimmst ausgewählte Keywords oder alle Treffer des aktuellen Filters, ohne die, die du wieder herausnimmst. Ein Keyword, das dort schon steht, behält Thema, Tags, Status, Zielseite und Notiz. Es bekommt nur die Liste und die Beobachtung in den Rankings dazu, wenn du sie auswählst. Das geht für Deutsch und Englisch. Für Französisch und Spanisch gibt es den CSV-Export.
 
 In der Keyword-Datenbank rufst du Kennzahlen für bis zu 1.000 ausgewählte Keywords auf einmal ab. Die Kaufvorschau nennt den Höchstbetrag für den ganzen Abruf, und eine Bestätigung genügt. Dahinter stehen Aufträge zu höchstens 100 Keywords. Kann ein Auftrag nicht starten, etwa weil das Guthaben aufgebraucht ist, werden die übrigen nicht berechnet und du kannst sie neu prüfen.
 

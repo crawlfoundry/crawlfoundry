@@ -21,6 +21,7 @@ const kinds: Names<RunKind> = {
   localVolume: { de: 'Suchvolumen je Ort', en: 'Search volume by place' },
   companyBrief: { de: 'Text über die Firma', en: 'Text about the company' },
   reviewAnswer: { de: 'Antwort auf eine Rezension', en: 'Answer to a review' },
+  websiteAnalysis: { de: 'Auswertung der Website', en: 'Website analysis' },
   area: { de: 'Lokale Rankings', en: 'Local rankings' },
   discovery: { de: 'Keyword-Recherche', en: 'Keyword research' },
   agent: { de: 'Agent', en: 'Agent' },

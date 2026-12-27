@@ -10,13 +10,13 @@ import {
   evidenceOf,
   loadCompany,
   loopLimits,
-  StepLog,
+  pauseMessage,
   toolWrites,
   type RunStore,
 } from './agent-loop.ts'
 import { agentLabel, playbook, playbookVersion } from './agent-roles.ts'
+import { callTool, closeSteps, StepLog } from './agent-steps.ts'
 import {
-  runToolCall,
   toolsFor,
   toolSpecs,
   type KnowledgePort,
@@ -125,12 +125,14 @@ export async function runComputer(run: computers.Admitted, deps: ComputerDeps) {
   const lease: Lease = { runId: run.runId, generation: run.generation }
   const started = clock()
   let steps: StepLog | null = null
+  const paused = async () => !!store.pauseDeadline && (await store.pauseDeadline(lease)) !== null
+  const stopped = { state: 'cancelled', failure: 'stopped' } as const
   const settle = async (
     outcome: Pick<Outcome, 'state' | 'failure'>,
     closing: Parameters<StepLog['close']>[1] = null,
     tokens?: ComputerResult['tokens'],
   ) => {
-    await steps?.close(undefined, closing)
+    if (await closeSteps({ store, lease, steps, clock }, paused, undefined, closing)) outcome = stopped
     const spent = { tokensIn: tokens?.input ?? 0, tokensOut: tokens?.output ?? 0 }
     await store.settle(lease, { ...outcome, chargedCents: 0, ...spent }, clock())
     await mail.sweep(clock())
@@ -138,7 +140,7 @@ export async function runComputer(run: computers.Admitted, deps: ComputerDeps) {
   }
   try {
     const session = await prepare(run, deps)
-    if (!session) return await settle({ state: 'cancelled', failure: 'stopped' })
+    if (!session) return await settle(stopped)
     steps = session.steps
     const { agent, ctx, offered } = session
     if (!(await mail.offer(lease, session.order))) throw new StaleLease()
@@ -146,8 +148,7 @@ export async function runComputer(run: computers.Admitted, deps: ComputerDeps) {
     let finished = 0
     for (;;) {
       const post = await mail.poll(lease, clock())
-      if (post.stop || deps.shutdown?.aborted)
-        return await settle({ state: 'cancelled', failure: 'stopped' })
+      if (post.stop || deps.shutdown?.aborted) return await settle(stopped)
       // One after another in the order of arrival, the reads too.
       for (const call of post.calls) {
         if (finish !== undefined) {
@@ -155,12 +156,17 @@ export async function runComputer(run: computers.Admitted, deps: ComputerDeps) {
           await mail.answer(lease, call.callId, { content, finish: true })
           continue
         }
-        const result = await runToolCall(
-          ctx,
-          offered,
-          { id: call.callId, name: call.name, arguments: call.arguments },
-          loopLimits.toolChars,
-        )
+        if (await paused()) {
+          await mail.answer(lease, call.callId, { content: pauseMessage, finish: true })
+          return await settle(stopped)
+        }
+        const { callId: id, name, arguments: input } = call
+        const request = { id, name, arguments: input }
+        const result = await callTool(store, ctx, steps, offered, request, loopLimits.toolChars)
+        if (await paused()) {
+          await mail.answer(lease, call.callId, { content: pauseMessage, finish: true })
+          return await settle(stopped)
+        }
         await store.event(lease, 'tool', result.event, clock())
         if (result.policy)
           await store.event(lease, 'policy', { reason: result.policy, name: result.event.name }, clock())
@@ -190,9 +196,10 @@ export async function runComputer(run: computers.Admitted, deps: ComputerDeps) {
       await wait(limits.pollMs)
     }
   } catch (error) {
-    if (error instanceof StaleLease) return 'stale'
     try {
-      return await settle({ state: 'failed', failure: 'error' })
+      const stale = error instanceof StaleLease
+      if (stale && !(await paused())) return 'stale'
+      return await settle(stale ? stopped : { state: 'failed', failure: 'error' })
     } catch (again) {
       if (again instanceof StaleLease) return 'stale'
       throw again

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { DocumentId, Report } from '@crawlfoundry/contracts/documents'
 import type { ScheduleCommand } from '@crawlfoundry/contracts/shared-reports'
-import { readDocument, sharedReports, storeDocument } from '@crawlfoundry/core'
+import { changeModule, getModules, readDocument, sharedReports, storeDocument } from '@crawlfoundry/core'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
 import { listScopes, type Principal } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
@@ -192,6 +192,36 @@ await test('a report schedule issues one frozen edition per slot', async (suite)
           .rowCount,
         2,
       )
+    })
+
+    await suite.test('a switched off module lets the schedule rest and take up again', async () => {
+      const { schedule } = await sharedReports.schedule(t.app, manager, a, id)
+      assert.ok(schedule)
+      await sharedReports.changeSchedule(t.app, manager, a, {
+        id,
+        version: schedule.version,
+        action: 'resume',
+      })
+      const toggle = async (enabled: boolean) => {
+        const { organizationVersion } = await getModules(t.app, owner, a)
+        await changeModule(t.app, owner, a, {
+          ...{ level: 'organization', version: organizationVersion, feature: 'reports', enabled },
+        })
+      }
+      await toggle(false)
+      const before = await jobs()
+      await due(Date.now() - 300)
+      const stored = await t.admin.query(
+        "SELECT state FROM jobs.automation_schedule WHERE tool_kind='reports' AND scope->>'reportId'=$1",
+        [id],
+      )
+      assert.deepEqual(stored.rows, [{ state: 'active' }])
+      assert.deepEqual(await jobs(), before)
+      await toggle(true)
+      await runAutomationPlannerTick(worker, undefined, () => Date.now())
+      const edition = (await jobs()).find((job) => !before.includes(job))
+      assert.ok(edition)
+      assert.equal(await sharedReports.processEdition(worker, edition), 'ready')
     })
   } finally {
     await worker.close()

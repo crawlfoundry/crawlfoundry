@@ -1,24 +1,31 @@
-import type { AuditSummary } from '@crawlfoundry/contracts/audit'
-import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
+import { useState, type ReactNode } from 'react'
 import type { SearchValue } from '@crawlfoundry/contracts/analytics'
+import type { Opportunity, PageScore } from '@crawlfoundry/contracts/agent/content'
+import { queryShare, type QueryMatch } from '@crawlfoundry/contracts/content-signals'
 import { Phrase } from '@crawlfoundry/contracts/keywords'
-import { Button, DataTable, Dialog, Panel } from '@crawlfoundry/ui'
-import { useState } from 'react'
+import { Button, DataTable, Icon, Loading, Panel, urlPath } from '@crawlfoundry/ui'
 import { searchMetrics, searchSummary } from './analytics-data.ts'
 import { metrics, range } from './analytics-labels.ts'
-import { queryShare, type QueryMatch } from '@crawlfoundry/contracts/content-signals'
-import { useObservedPages, type SearchData } from './content-source.tsx'
+import { useOpportunities } from './content-api.ts'
+import { inText } from './content-evidence.tsx'
+import {
+  BackToList,
+  bandOf,
+  ClicksDelta,
+  Missing,
+  missingText,
+  PositionDelta,
+  useFigures,
+  useReveal,
+} from './content-parts.tsx'
+import { PageRankings } from './content-rankings.tsx'
+import type { SearchData } from './content-source.tsx'
 import { usePage } from './context.ts'
+import { LoadProblem } from './evidence.tsx'
 import { measuredWindow } from './monitor-report-data.ts'
 import { Difference } from './monitor-report-trends.tsx'
 import { searchValue } from './search-performance-data.ts'
 import { CreateSearchWork } from './search-work.tsx'
-
-export type QueryContext = {
-  page: PageInsight | { path: string; address: string | undefined }
-  summary: AuditSummary | null
-  data: SearchData
-}
 
 export function Measurements({
   row,
@@ -51,270 +58,410 @@ export function Measurements({
   )
 }
 
-function CompareQuery({
-  page,
-  summary,
-  data,
-  match,
-  close,
-}: QueryContext & { match: QueryMatch; close: () => void }) {
-  const { t, site, openSite, locale } = usePage()
-  const directory = useObservedPages(summary)
-  const [shown, show] = useState(5)
-  const { report } = data
-  if (!report) return null
-  const { compare } = data
-  const paths = [page.path, ...match.others]
-  const share = queryShare(report, match, compare)
-  const portion = (n: number, total: number) =>
-    n.toLocaleString(locale) +
-    ' / ' +
-    total.toLocaleString(locale) +
-    ' · ' +
-    (n / total).toLocaleString(locale, { style: 'percent', maximumFractionDigits: 1 })
+// Another page of the website found for the same query, with the way to its own view.
+function OtherPage({ path }: { path: string }) {
+  const { t, site, openSite } = usePage()
+  const query = useOpportunities({ scope: 'all', search: path.slice(0, 200), limit: 20 })
+  const row = query.data?.items.find(({ url }) => url && urlPath(url) === path)
+  const pageId = row?.pageId
   return (
-    <Dialog dismissible title={t('ctCompare')} close={close} closeLabel={t('close')}>
-      <div className="ct-compare-query stack">
-        <div>
-          <strong>
-            <bdi>{match.query.name}</bdi>
-          </strong>
-          <p className="sub">
-            {t('msSearch')} · {range(t, locale, measuredWindow(report.current))}
-          </p>
-          {compare && report.previous && (
-            <p className="sub">
-              {t('msPrevious')} · {range(t, locale, report.previous.period)}
-            </p>
-          )}
-        </div>
-        {share && (
-          <div className="stack compact">
-            <p className="sub">{t('ctShareBasis')}</p>
-            <strong>
-              {t('ctMostImpressions')} · <bdi>{share.current.leader ?? t('ctSharedLead')}</bdi>
-            </strong>
-            {share.previous ? (
-              <>
-                <p className="sub">
-                  {t('msPrevious')} · <bdi>{share.previous.leader ?? t('ctSharedLead')}</bdi>
-                </p>
-                {share.changed && <p>{t('ctChangedLead')}</p>}
-              </>
-            ) : (
-              compare && <p className="sub">{t('ctUnpaired')}</p>
-            )}
-          </div>
+    <>
+      {pageId ? (
+        <Button
+          variant="link"
+          onClick={() => openSite(site, '/content', { url: pageId, ansicht: 'leistung' })}
+        >
+          <bdi>{path}</bdi>
+        </Button>
+      ) : (
+        <b>
+          <bdi>{path}</bdi>
+        </b>
+      )}
+      <small>
+        {pageId ? (row.title ?? '') : query.isSuccess ? t('coOutsideAudit') : ''}
+        {row?.score != null && (
+          <>
+            {' '}
+            <span className={'c-' + bandOf(row.score)}>{row.score}</span>
+          </>
         )}
-        {directory.status}
-        {paths.slice(0, shown).map((path) => {
-          const current = page.path === path
-          const evidence =
-            current && 'urlId' in page ? page : directory.pages?.find((row) => row.path === path)
-          const query = match.pairs.get(path)
-          if (!query) return null
-          return (
-            <article key={path} className="stack compact">
-              <div>
-                {summary && evidence && !current ? (
-                  <Button
-                    variant="link"
-                    onClick={() =>
-                      openSite(site, '/content', {
-                        report: summary.auditId,
-                        url: evidence.urlId,
-                        ansicht: 'leistung',
-                      })
-                    }
-                  >
-                    <bdi>{path}</bdi>
-                  </Button>
-                ) : (
-                  <strong>
-                    <bdi>{path}</bdi>
-                  </strong>
-                )}
-                {directory.pages && !evidence && <span className="sub"> · {t('ctOutsideAudit')}</span>}
-                {evidence?.facts?.title && <p>{evidence.facts.title}</p>}
-                {evidence?.facts?.description && <p className="sub">{evidence.facts.description}</p>}
-              </div>
-              {share && (
-                <div>
-                  {t('ctImpressionShare')} ·{' '}
-                  <strong>{portion(query.impressions, share.current.total)}</strong>
-                  {share.previous && query.previous && (
-                    <p className="sub">
-                      {t('msPrevious')} · {portion(query.previous.impressions, share.previous.total)}
-                    </p>
-                  )}
-                </div>
-              )}
-              <Measurements row={query} previous={compare ? query.previous : null} />
-              {compare && (
-                <CreateSearchWork report={report} row={query} group="queryPage" saved={data.saved} />
-              )}
-            </article>
-          )
-        })}
-        {shown < paths.length && (
-          <Button onClick={() => show(shown + 10)}>
-            {t('more')} · {paths.length - shown}
-          </Button>
-        )}
-        <p className="sub">{t('ctCheckPurpose')}</p>
-      </div>
-    </Dialog>
+      </small>
+    </>
   )
 }
 
-export function Queries({ page, summary, data }: QueryContext) {
-  const { t, locale, site, setFilterText, openSite } = usePage()
-  const [shown, show] = useState(10)
-  const { matches } = data.values(page.path)
-  const { compare } = data
-  const unavailable = data.report?.unavailable?.includes('queryPage')
-    ? t('gpUnavailable', { groups: t('msQueryPage') })
-    : null
-  const [active, select] = useState<string>()
-  const selected = matches.find((item) => item.query.name === active)
+// One query beside the list: which page Google shows how often, and what to do about it.
+function QueryDetail({
+  path,
+  match,
+  data,
+  close,
+}: {
+  path: string
+  match: QueryMatch
+  data: SearchData
+  close: () => void
+}) {
+  const { t, locale, site, openSite, setFilterText } = usePage()
+  const { number } = useFigures()
+  const [shown, show] = useState(4)
+  const frame = useReveal(match.query.name)
+  const { report, compare } = data
+  if (!report) return null
+  const { query, others } = match
+  const share = queryShare(report, match, compare)
+  const paths = [path, ...others]
+  const phrase = site.modules?.includes('keywords') ? Phrase.safeParse(query.name).data : undefined
+  const portion = (part: number, total: number) =>
+    (part / total).toLocaleString(locale, { style: 'percent', maximumFractionDigits: 0 })
   return (
-    <Panel title={t('msQuery') + ' · ' + matches.length} className="ct-queries">
-      <DataTable
-        rows={matches.slice(0, shown)}
-        identify={(item) => item.query.name}
-        caption={t('msQueryPage')}
-        empty={
-          <p className="feature-pad">
-            {unavailable ?? t(data.report?.queryPages ? 'ctNoQueries' : 'gpMissingPairs')}
-          </p>
-        }
-        columns={[
-          {
-            id: 'query',
-            title: t('msQueryOne'),
-            mobile: true,
-            display: ({ query, others }) => {
-              const phrase =
-                (!summary || site.latest?.auditId === summary.auditId) &&
-                site.modules?.includes('keywords')
-                  ? Phrase.safeParse(query.name).data
-                  : undefined
-              return (
-                <div className="ct-name">
-                  {phrase ? (
-                    <Button
-                      variant="link"
-                      aria-label={t('gpResearch') + ' · ' + phrase}
-                      onClick={() => {
-                        setFilterText(phrase, '/keywords')
-                        openSite(site, '/keywords')
-                      }}
-                    >
-                      <bdi>{query.name}</bdi>
-                    </Button>
-                  ) : (
-                    <bdi>{query.name}</bdi>
-                  )}
-                  <span className="sub ct-compact">
-                    {t('msImpressions')} · {query.impressions.toLocaleString(locale)}
-                    <br />
-                    {t('msCtr')} · {searchValue('ctr', searchSummary([query]).ctr, locale)}
-                    <br />
-                    {t('msPosition')} · {searchValue('position', query.position, locale)}
-                  </span>
-                  {!!others.length && (
-                    <>
-                      <span className="sub">
-                        {t('ctAlso')}{' '}
-                        <bdi>
-                          {others.slice(0, 2).join(' · ')}
-                          {others.length > 2 && ' +' + (others.length - 2)}
-                        </bdi>
-                      </span>
-                      <Button
-                        variant="link"
-                        aria-label={t('ctCompare') + ' · ' + query.name}
-                        onClick={() => select(query.name)}
-                      >
-                        {t('ctCompare')}
-                      </Button>
-                    </>
-                  )}
-                  {compare && (
-                    <CreateSearchWork
-                      report={data.report}
-                      row={query}
-                      group="queryPage"
-                      saved={data.saved}
-                    />
-                  )}
-                </div>
-              )
-            },
-          },
-          {
-            id: 'clicks',
-            title: t('msClicks'),
-            numeric: true,
-            mobile: true,
-            display: ({ query }) => (
+    <section ref={frame} className="cx-card" aria-label={t('coChosenQuery')}>
+      <div className="cx-top">
+        <BackToList back={close} />
+        <div>
+          <b>
+            <bdi>{t('coQuoted', { phrase: query.name })}</bdi>
+          </b>
+          <small>{range(t, locale, measuredWindow(report.current))}</small>
+        </div>
+        <Button
+          variant="ghost"
+          className="icon-only cx-wide"
+          icon="close"
+          title={t('coCloseDetail')}
+          aria-label={t('coCloseDetail')}
+          onClick={close}
+        />
+      </div>
+      {share && others.length > 0 && (
+        <p className="cx-say">
+          <b>
+            {share.current.leader === null
+              ? t('coSharedLead')
+              : t('coLeads', { page: share.current.leader })}
+          </b>{' '}
+          {share.previous && share.changed
+            ? share.previous.leader === null
+              ? t('coLeadNew')
+              : t('coLeadBefore', { page: share.previous.leader })
+            : compare && !share.previous
+              ? t('coLeadUnknown')
+              : ''}
+        </p>
+      )}
+      <ul className="cx-shares">
+        {paths.slice(0, shown).map((name) => {
+          const row = match.pairs.get(name)
+          if (!row) return null
+          const mine = name === path
+          return (
+            <li key={name} className={mine ? 'me' : undefined}>
               <div>
-                {query.clicks.toLocaleString(locale)}
-                {compare && query.previous && (
-                  <div className="sub">
-                    {t('msPrevious')} · {query.previous.clicks.toLocaleString(locale)}
-                  </div>
+                {mine ? (
+                  <>
+                    <b>
+                      <bdi>{name}</bdi>
+                    </b>
+                    <small>{t('coThisPage')}</small>
+                  </>
+                ) : (
+                  <OtherPage path={name} />
                 )}
               </div>
-            ),
-          },
-          {
-            id: 'impressions',
-            title: t('msImpressions'),
-            numeric: true,
-            display: ({ query }) => query.impressions.toLocaleString(locale),
-          },
-          {
-            id: 'ctr',
-            title: t('msCtr'),
-            numeric: true,
-            display: ({ query }) => searchValue('ctr', searchSummary([query]).ctr, locale),
-          },
-          {
-            id: 'position',
-            title: t('msPosition'),
-            numeric: true,
-            display: ({ query }) => (
-              <>
-                {searchValue('position', query.position, locale)}
-                {compare && query.previous?.position != null && (
-                  <div className="sub">
-                    {t('before')} · {searchValue('position', query.previous.position, locale)}
-                  </div>
+              <span className="v">
+                {share && others.length > 0 && (
+                  <b title={t('coShareText')}>{portion(row.impressions, share.current.total)}</b>
                 )}
-              </>
-            ),
-          },
-        ]}
-      />
-      {matches.length > 0 && (
-        <footer className="ct-empty">
-          <span>
-            {unavailable ??
-              t(data.report?.limited?.includes('queryPage') ? 'gpLimited' : 'ctQueryLimit')}
-          </span>
-          {shown < matches.length && <Button onClick={() => show(shown + 20)}>{t('more')}</Button>}
-        </footer>
+              </span>
+              <div className="line">
+                <small>
+                  {t('coShareLine', {
+                    impressions: number(row.impressions),
+                    clicks: number(row.clicks),
+                    position: row.position === null ? '–' : number(row.position, 1),
+                  })}
+                </small>
+                {share?.previous && row.previous && (
+                  <small>
+                    {t('coShareBefore', {
+                      share: portion(row.previous.impressions, share.previous.total),
+                    })}
+                  </small>
+                )}
+              </div>
+              {compare && (
+                <CreateSearchWork report={report} row={row} group="queryPage" saved={data.saved} />
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {shown < paths.length && (
+        <Button variant="link" onClick={() => show(shown + 10)}>
+          {t('coMorePages', { count: paths.length - shown })}
+        </Button>
       )}
-      {selected && (
-        <CompareQuery
-          page={page}
-          summary={summary}
-          data={data}
-          match={selected}
-          close={() => select(undefined)}
-        />
+      <div className="cx-foot">
+        {others.length > 0 && <span className="sub">{t('coShareHint')}</span>}
+        {phrase && (
+          <Button
+            icon="search"
+            onClick={() => {
+              setFilterText(phrase, '/keywords')
+              openSite(site, '/keywords')
+            }}
+          >
+            {t('coResearch')}
+          </Button>
+        )}
+      </div>
+    </section>
+  )
+}
+
+// Why there is no table yet, in one sentence.
+function Waiting({ data }: { data: SearchData }) {
+  const { t } = usePage()
+  if (data.query.isError) return <LoadProblem query={data.query} />
+  if (data.enabled && (data.query.isPending || data.loading)) return <Loading label={t('loading')} />
+  return (
+    <div className="cx-calm">
+      <b>{t('coNoQueries')}</b>
+      <p>
+        {t(
+          !data.enabled
+            ? data.unread
+            : data.alternate
+              ? 'ctPeriodMissing'
+              : data.previous
+                ? 'gcAwaitingReport'
+                : data.unread,
+        )}
+      </p>
+    </div>
+  )
+}
+
+export function PageQueries({
+  score,
+  row,
+  data,
+}: {
+  score: PageScore
+  row: Opportunity | undefined
+  data: SearchData
+}) {
+  const { t, site, openSite, setFilterText } = usePage()
+  const { number } = useFigures()
+  const [active, choose] = useState<string>()
+  const path = urlPath(score.url)
+  const reading = data.values(path)
+  const { matches } = reading
+  const { report, compare } = data
+  const topics = score.parts.find(({ part }) => part === 'topics')
+  const written = matches.map(({ query }) => ({ query, found: inText(query.name, topics) }))
+  const known = written.filter(({ found }) => found !== null)
+  const open = known.filter(({ found }) => !found?.there)
+  const selected = matches.find(({ query }) => query.name === active)
+  const why = missingText(t, topics?.reason)
+  const kpi = (label: string, value: ReactNode, tip?: string) => (
+    <div>
+      <span className="cl" title={tip}>
+        {label}
+      </span>
+      <span className="kv">
+        <strong>{value}</strong>
+      </span>
+    </div>
+  )
+  const cut = report?.unavailable?.includes('queryPage')
+    ? t('gpUnavailable', { groups: t('msQueryPage') })
+    : report?.limited?.includes('queryPage')
+      ? t('gpLimited')
+      : t('ctQueryLimit')
+  return (
+    <>
+      {data.controls}
+      <section className="panel cx-kpi" aria-label={t('coFigures')}>
+        {kpi(t('coQueries'), report ? number(matches.length) : <Missing why={t(data.unread)} />)}
+        {kpi(
+          t('coAnswered'),
+          known.length ? (
+            <>
+              {number(known.length - open.length)}{' '}
+              <span className="sub">{t('coOf', { count: number(known.length) })}</span>
+            </>
+          ) : (
+            <Missing why={why} />
+          ),
+          t('coAnsweredTip'),
+        )}
+        {kpi(
+          t('coUnanswered'),
+          known.length ? (
+            number(open.reduce((sum, { query }) => sum + query.impressions, 0))
+          ) : (
+            <Missing why={why} />
+          ),
+          t('coUnansweredTip'),
+        )}
+        {kpi(
+          t('coWithOther'),
+          report ? (
+            number(matches.filter(({ others }) => others.length).length)
+          ) : (
+            <Missing why={t(data.unread)} />
+          ),
+          t('coWithOtherTip'),
+        )}
+      </section>
+      <Panel
+        title={t('coQueries')}
+        tools={
+          <div className="actions">
+            {compare && (
+              <CreateSearchWork
+                key={report?.current.period.from}
+                report={report}
+                row={reading.row}
+                group="page"
+                saved={data.saved}
+              />
+            )}
+            {site.modules?.includes('keywords') && (
+              <Button
+                icon="search"
+                title={t('coResearch')}
+                aria-label={t('coResearch')}
+                onClick={() => {
+                  // The strongest query of the page is the natural first search.
+                  setFilterText(matches[0]?.query.name ?? row?.keyword ?? '', '/keywords')
+                  openSite(site, '/keywords')
+                }}
+              >
+                <span className="cx-label">{t('coResearch')}</span>
+              </Button>
+            )}
+          </div>
+        }
+      >
+        {!report ? (
+          <Waiting data={data} />
+        ) : (
+          <div className={'cx-split cx-queries' + (selected ? ' open' : '')}>
+            <div className="cx-table">
+              <DataTable
+                rows={matches}
+                identify={({ query }) => query.name}
+                caption={t('msQueryPage')}
+                marked={({ query }) => query.name === active}
+                pick={({ query }) => choose(query.name === active ? undefined : query.name)}
+                empty={
+                  <div className="cx-calm">
+                    <b>{t('coNoQueries')}</b>
+                    <p>{t(report.queryPages ? 'ctNoQueries' : 'gpMissingPairs')}</p>
+                  </div>
+                }
+                columns={[
+                  {
+                    id: 'query',
+                    title: t('coQuery'),
+                    mobile: true,
+                    sort: ({ query }) => query.name,
+                    display: ({ query, others }) => (
+                      <div className="cx-name">
+                        <b>
+                          <bdi>{query.name}</bdi>
+                        </b>
+                        {others.length > 0 && (
+                          <small className="c-warn">
+                            {t('coAlso', { page: others[0] ?? '', count: others.length })}
+                          </small>
+                        )}
+                      </div>
+                    ),
+                  },
+                  {
+                    id: 'there',
+                    title: t('coInText'),
+                    mobile: true,
+                    sort: ({ query }) => Number(inText(query.name, topics)?.there ?? -1),
+                    display: ({ query }) => {
+                      const found = inText(query.name, topics)
+                      if (!found) return <Missing why={topics?.evidence ? t('coCutList') : why} />
+                      const text = found.there
+                        ? t('coThere')
+                        : t('coLacks', { words: found.words.join(', ') })
+                      return (
+                        <span className={found.there ? 'c-good' : 'c-bad'} title={text}>
+                          <Icon name={found.there ? 'done' : 'close'} />
+                          <span className="sr">{text}</span>
+                        </span>
+                      )
+                    },
+                  },
+                  {
+                    id: 'clicks',
+                    title: t('coClicks'),
+                    numeric: true,
+                    mobile: true,
+                    sort: ({ query }) => query.clicks,
+                    display: ({ query }) => (
+                      <span className="pair">
+                        {compare && <ClicksDelta now={query.clicks} before={query.previous?.clicks} />}
+                        <b>{number(query.clicks)}</b>
+                      </span>
+                    ),
+                  },
+                  {
+                    id: 'impressions',
+                    title: t('coImpressions'),
+                    numeric: true,
+                    sort: ({ query }) => query.impressions,
+                    display: ({ query }) => number(query.impressions),
+                  },
+                  {
+                    id: 'position',
+                    title: t('coPosition'),
+                    numeric: true,
+                    mobile: true,
+                    sort: ({ query }) => query.position ?? 999,
+                    display: ({ query }) =>
+                      query.position === null ? (
+                        <Missing why={t('coNoMeasured')} />
+                      ) : (
+                        <span className="pair">
+                          {compare && (
+                            <PositionDelta
+                              now={query.position}
+                              before={query.previous?.position ?? null}
+                            />
+                          )}
+                          <b>{number(query.position, 1)}</b>
+                        </span>
+                      ),
+                  },
+                ]}
+              />
+              {matches.length > 0 && <p className="cx-say cx-below">{cut}</p>}
+            </div>
+            {selected && (
+              <aside>
+                <QueryDetail
+                  key={selected.query.name}
+                  {...{ path, data }}
+                  match={selected}
+                  close={() => choose(undefined)}
+                />
+              </aside>
+            )}
+          </div>
+        )}
+      </Panel>
+      {site.latest && site.latest.source !== 'sample' && site.modules?.includes('keywords') && (
+        <PageRankings auditId={site.latest.auditId} pageId={score.pageId} url={score.url} />
       )}
-    </Panel>
+    </>
   )
 }

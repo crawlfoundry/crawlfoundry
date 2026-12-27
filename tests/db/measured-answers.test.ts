@@ -57,7 +57,7 @@ await test('measured answers', async (suite) => {
   await suite.test(
     'the suggested comparison uses the first day and reports unmatched answers',
     async () => {
-      const base = new Date(ago(45)).toISOString().slice(0, 10)
+      const base = new Date(ago(45)).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' })
       const call = /ai_visibility_get (\{[^}]+\})/.exec(verdict)
       assert.ok(call?.[1])
       const args = JSON.parse(call[1]) as { view: string; base: string }

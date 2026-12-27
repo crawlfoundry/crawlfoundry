@@ -583,6 +583,7 @@ export const agentModelRules = app
         .notNull()
         .default(sql`'{}'::text[]`),
       maximumRunCents: integer('maximum_run_cents'),
+      byRole: jsonb('by_role'),
       allowStorage: boolean('allow_storage').notNull().default(true),
       revision: integer().notNull(),
       changedBy: text('changed_by').notNull(),

@@ -1,8 +1,11 @@
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import type {
-  ContentPage,
-  LinkSuggestion,
-  LinkSuggestionId,
+import {
+  StepTask,
+  type ContentPage,
+  type LinkSuggestion,
+  type LinkSuggestionId,
+  type PageScore,
+  type StepAction,
 } from '@crawlfoundry/contracts/agent/content'
 import { ruleText } from '@crawlfoundry/contracts/audit-export'
 import { careTexts } from '@crawlfoundry/contracts/content-signals'
@@ -12,6 +15,7 @@ import { content, type Database, type Principal, type Scope, type Tx } from '@cr
 import { z } from 'zod'
 import { Fault } from './access.ts'
 import { openLinks } from './content-links.ts'
+import { pageScore } from './content-opportunities.ts'
 import { decided, describe, inventory, namedPage, type Inventory } from './content.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { openTask } from './task-work.ts'
@@ -160,3 +164,111 @@ export const linkTasks = (db: Database, hands: Hands, workspace: WorkspaceId, id
       },
     }))
   })
+
+type Step = PageScore['steps'][number]
+const named = ({ evidence }: Step) => evidence.terms.join(', ').slice(0, 220).toWellFormed()
+// What a step is called and what holds once it is done.
+const stepTexts: Record<StepAction, { name: Texts; done: (step: Step) => Texts }> = {
+  cover_terms: {
+    name: ['Themen ergänzen', 'Cover missing topics'],
+    done: (step) => [`Der Text behandelt: ${named(step)}.`, `The text covers: ${named(step)}.`],
+  },
+  match_intent: {
+    name: ['Suchabsicht treffen', 'Match the intent'],
+    done: ({ evidence: { query } }) => [
+      `Die Seite gibt Menschen, was sie mit „${query}“ suchen.`,
+      `The page gives people what they look for with “${query}”.`,
+    ],
+  },
+  fix_headings: {
+    name: ['Hauptüberschrift klären', 'Fix the main heading'],
+    done: () => ['Die Seite hat genau eine Hauptüberschrift.', 'The page has exactly one main heading.'],
+  },
+  add_subheadings: {
+    name: ['Text gliedern', 'Structure the text'],
+    done: ({ evidence: { target } }) => [
+      `Zwischenüberschriften im Text: mindestens ${target}.`,
+      `Subheadings in the text: at least ${target}.`,
+    ],
+  },
+  simplify: {
+    name: ['Einfacher schreiben', 'Write more simply'],
+    done: () => [
+      'Lange Sätze sind geteilt und schwere Wörter ersetzt.',
+      'Long sentences are split and hard words replaced.',
+    ],
+  },
+  update: {
+    name: ['Text aktualisieren', 'Update the text'],
+    done: () => [
+      'Alle Angaben sind geprüft und auf dem heutigen Stand.',
+      'Every statement is checked and up to date.',
+    ],
+  },
+  link_page: {
+    name: ['Intern verlinken', 'Link to the page'],
+    done: ({ evidence: { target } }) => [
+      `Eigene Seiten, die hierher verlinken: mindestens ${target}.`,
+      `Own pages that link here: at least ${target}.`,
+    ],
+  },
+  cite: {
+    name: ['Quellen nennen', 'Name the sources'],
+    done: () => [
+      'Jede Zahl und jede Studie nennt ihre Quelle.',
+      'Every figure and study names its source.',
+    ],
+  },
+}
+
+// Chosen steps of one page as one task. The same steps are the same task, whoever asks.
+export async function stepTask(db: Database, hands: Hands, workspace: WorkspaceId, raw: StepTask) {
+  const { pageId, actions } = StepTask.parse(raw)
+  // Whoever may not open tasks learns that first, whatever the page is like.
+  await moduleCommand('agents', db, hands.writer, workspace, () => Promise.resolve(true))
+  const [opened] = await openTasks(db, hands, workspace, async (tx, s, site, language) => {
+    const { say, stated, age } = wording(language, site.basis)
+    const found = await pageScore(tx, s, site, pageId)
+    if (!found) throw new Fault('not_found')
+    const steps = found.steps.filter(({ action }) => !actions || actions.includes(action))
+    // The page was read again since.
+    if (actions && steps.length < actions.length)
+      throw new Fault('invalid_request', { fields: [{ path: 'actions', issue: 'not_a_step' }] })
+    // It has nothing left to do.
+    if (!steps.length) throw new Fault('conflict')
+    const [first] = steps
+    const page = site.pages.find(({ urlId }) => urlId === pageId)!
+    const { row } = site.search.values(page.path)
+    const title =
+      steps.length === 1
+        ? stepTexts[first!.action].name
+        : (['Seite verbessern', 'Improve page'] as const)
+    const names = steps.map(({ action }) => action).sort()
+    const task: Planned[number]['task'] = {
+      from: 'free',
+      task: {
+        subject: `steps:${pageId}:${names.join('+')}`,
+        goal: say(title) + ': ' + short(page.path),
+        rationale: say([
+          `Bewertung ${found.score} von 100. So viele Punkte bringt jeder Schritt.`,
+          `Score ${found.score} of 100. This is what each step adds.`,
+        ]),
+        pages: [page.url],
+        measuredAt: site.basis.audit?.checkedAt,
+        evidence: [
+          ...steps.flatMap(({ action, gain }) =>
+            stated(stepTexts[action].name, '+' + Math.round(gain * 10) / 10),
+          ),
+          ...stated(['Klicks', 'Clicks'], row?.clicks),
+          ...stated(['Impressionen', 'Impressions'], row?.impressions),
+          ...stated(['Position', 'Position'], row?.position),
+          ...age,
+        ],
+        acceptance: steps.map((step) => say(stepTexts[step.action].done(step)).slice(0, 300)),
+      },
+    }
+    return [{ id: pageId, task }]
+  })
+  const { taskId: packageId, status } = opened!
+  return { packageId, status }
+}

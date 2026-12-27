@@ -36,6 +36,8 @@ import { moduleCommand, moduleQuery } from './modules.ts'
 import { ceilingCents } from './pricing.ts'
 import { seRankingSource, seRankingUnits } from './providers/keyword-supplies.ts'
 import { orderKey } from './purchases/order-key.ts'
+import { creditCents, exportUnits } from './ranking-sale.ts'
+import { markupPercent } from './wallet-purchase.ts'
 import { limitCode } from './spending.ts'
 import {
   euroCents,
@@ -112,7 +114,7 @@ export function keywordDataService(
   async function offer(tx: Tx, s: Scope, wish: Wish) {
     const { first, fresh, selection } = wish
     const counts = { reused: 0, unknown: 0, pending: 0, unsuited: 0, left: 0 }
-    const terms = await store.offer(tx, s)
+    const terms = await store.metricOffer(tx, s)
     if (!terms) {
       if (first) return { counts, ...unpriced }
       throw new Fault((await settings.preferences(tx, s)).canBuy ? 'not_configured' : 'forbidden')
@@ -155,16 +157,21 @@ export function keywordDataService(
     await requireMarketService(db, tx)
     const list = [...targets.values()]
     const requests = [...new Set(list.map(({ source }) => source))].map((source) => ({ source }))
+    const { binding, epoch, available } = terms
+    const { sale } = binding
+    const channel = sale?.channel ?? 'selfhost'
+    const most = (count: number) => (sale ? exportUnits(sale, count) : seRankingUnits(count))
     const maximumUnits = requests.reduce(
-      (sum, { source }) => sum + seRankingUnits(list.filter((t) => t.source === source).length),
+      (sum, { source }) => sum + most(list.filter((t) => t.source === source).length),
       0,
     )
-    const { binding, epoch } = terms
-    const maximumCents = euroCents(maximumUnits, binding.eurPer1000Units)
+    const maximumCents = sale
+      ? creditCents(sale.channel, maximumUnits, binding.eurPer1000Units)
+      : euroCents(maximumUnits, binding.eurPer1000Units)
     const id = randomUUID()
     const expiresAt = Math.min(now + quoteMinutes * 60000, binding.validUntil)
     const plan = {
-      ...{ meter: 'seranking', channel: 'selfhost', epoch, binding, priceVersion: binding.priceVersion },
+      ...{ meter: 'seranking', channel, epoch, binding, priceVersion: binding.priceVersion },
       // SQL reads fresh: a volume from a research then fills no gap.
       ...{ targets: list, requests, maximumUnits, fresh },
       after: first ? [...new Set([...first.quotes.map((q) => q.id), ...first.running])] : [],
@@ -175,10 +182,18 @@ export function keywordDataService(
       ...{ id, supplier: 'seranking', keywords: list.length, units: maximumUnits },
       ...{ eurPer1000Units: binding.eurPer1000Units, maximumCents, expiresAt },
       priceVersion: binding.priceVersion,
+      ...(sale && { channel: sale.channel, markupPercent: markupPercent[sale.channel] }),
     }
     const budget = await budgetOf(tx, s)
-    const blocked = blockingOf(budget, maximumCents) ? ('limit' as const) : null
-    return { counts, second, blocked, remainingCents: budget.remainingCents }
+    const remainingCents =
+      available == null
+        ? budget.remainingCents
+        : Cents.parse(Math.max(0, Math.min(available, budget.remainingCents ?? available)))
+    const blocked =
+      blockingOf(budget, maximumCents) || (remainingCents !== null && remainingCents < maximumCents)
+        ? ('limit' as const)
+        : null
+    return { counts, second, blocked, remainingCents }
   }
 
   // Leaves out keywords without a volume of the first supplier that the second one knows.
@@ -240,9 +255,11 @@ export function keywordDataService(
       }),
     )
     const ends = [first?.expiresAt, second?.expiresAt].filter((at) => at != null)
+    const maximumCents = Cents.parse(exposure(rate, first?.quotes ?? []) + (second?.maximumCents ?? 0))
+    const short = second?.channel && remainingCents !== null && maximumCents > remainingCents
     return {
-      ...{ workspaceId: site, supplier, first, second, counts, blocked, remainingCents },
-      maximumCents: Cents.parse(exposure(rate, first?.quotes ?? []) + (second?.maximumCents ?? 0)),
+      ...{ workspaceId: site, supplier, first, second, counts, remainingCents, maximumCents },
+      blocked: short ? 'limit' : blocked,
       expiresAt: ends.length ? Math.min(...ends) : null,
     }
   }
@@ -329,9 +346,16 @@ const Progress = z.object({
 })
 function orderOf(row: keywordDiscovery.TaskRow): SupplierOrder {
   const { asked, delivered, reason } = Progress.parse(row.progress)
-  const plan = z.object({ targets: z.array(z.unknown()), after: z.array(z.string()) }).parse(row.plan)
+  const plan = z
+    .object({
+      targets: z.array(z.unknown()),
+      after: z.array(z.string()),
+      channel: z.enum(['selfhost', 'cloud', 'connect']).default('selfhost'),
+    })
+    .parse(row.plan)
   return SupplierOrder.parse({
     ...{ id: row.id, supplier: 'seranking', state: row.state, gaps: plan.after.length > 0 },
+    ...(plan.channel !== 'selfhost' && { channel: plan.channel }),
     ...{ keywords: plan.targets.length, asked, delivered, reason },
     ...{ maximumCents: row.maximum_cents, chargedCents: row.charged_cents, heldCents: row.held_cents },
     ...{ acceptedAt: row.accepted_at, finishedAt: row.finished_at, canCancel: row.can_cancel },

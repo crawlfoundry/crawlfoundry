@@ -29,9 +29,9 @@ import {
 } from './result-pages-data.ts'
 import { Refused } from './result-pages-parts.tsx'
 
-// A phrase has three views with an address of their own: its results, where each website
-// stood over the months, and the own page beside the others.
-export type PhraseView = 'hits' | 'history' | 'compare'
+// A phrase has two views of its own beside its results in the list: where each website stood
+// over the months, and the own page beside the others.
+type PhraseView = 'history' | 'compare'
 export function PhraseHead({
   subject,
   view,
@@ -44,11 +44,7 @@ export function PhraseHead({
   actions?: ReactNode
 }) {
   const { t, go, href, site } = usePage()
-  const here = { site: site.workspaceId }
-  const target = (id: PhraseView) => ({
-    ...here,
-    ...subjectSearch(subject, id === 'hits' ? undefined : id),
-  })
+  const target = (id?: PhraseView) => ({ site: site.workspaceId, ...subjectSearch(subject, id) })
   return (
     <PageHeader<PhraseView>
       lead={
@@ -56,10 +52,10 @@ export function PhraseHead({
           variant="ghost"
           icon="left"
           className="icon-only"
-          aria-label={t('srpBack')}
-          title={t('srpBack')}
-          href={href('/ergebnisse', here)}
-          onClick={() => go('/ergebnisse', here)}
+          aria-label={t('srpToHits')}
+          title={t('srpToHits')}
+          href={href('/ergebnisse', target())}
+          onClick={() => go('/ergebnisse', target())}
         />
       }
       title={<bdi>{subject.phrase}</bdi>}
@@ -67,7 +63,6 @@ export function PhraseHead({
         label: t('srpViews'),
         selected: view,
         items: [
-          { id: 'hits', label: t('srpHitsNone') },
           { id: 'history', label: t('srpCourse') },
           { id: 'compare', label: t('srpComparison') },
         ],

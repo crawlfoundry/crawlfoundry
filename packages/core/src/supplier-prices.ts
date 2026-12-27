@@ -76,6 +76,13 @@ export function balanceMeasurePrice(price: MeasurePrice): MeasurePrice {
         operatorCents: null,
       })),
     }),
+    ...(price.offer?.eurPerUsd && {
+      offer: {
+        ...price.offer,
+        lines: balanceLines(price.offer.lines, price.offer.eurPerUsd),
+        eurPerUsd: null,
+      },
+    }),
   }
 }
 

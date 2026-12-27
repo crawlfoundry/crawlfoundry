@@ -30,11 +30,7 @@ import {
   SpendingReport,
   SpendingRequest,
 } from '@crawlfoundry/contracts/spending-report'
-import {
-  SiteTransferCommand,
-  SiteTransferResult,
-  SiteTransfers,
-} from '@crawlfoundry/contracts/site-transfer'
+import { HandoverCommand, HandoverResult } from '@crawlfoundry/contracts/site-transfer'
 import { AvailableBalance, Funds, HeaderBalance } from '@crawlfoundry/contracts/funds'
 import { BillingReport, BillingRequest } from '@crawlfoundry/contracts/billing-report'
 import {
@@ -43,11 +39,18 @@ import {
   CheckoutCommand,
   CheckoutResult,
 } from '@crawlfoundry/contracts/checkout'
-import { Fault, organizationService, type headerBalanceService } from '@crawlfoundry/core'
+import { ConnectionOverview, ConnectionSearch } from '@crawlfoundry/contracts/connections'
+import {
+  connectionOverview,
+  Fault,
+  organizationService,
+  type headerBalanceService,
+} from '@crawlfoundry/core'
 import { hashPassword, type Sessions } from '../auth.ts'
 import { titleOf } from '../capabilities/index.ts'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
+import { visitorAddress } from '../visitor.ts'
 
 // What a connected program did in the words of its capability.
 const titled = ({ days, ...rest }: ActivityDays): ActivityDays => ({
@@ -69,6 +72,7 @@ export function organizationRoutes(
   origin?: string,
   // In a hosted installation a new person proves the mailbox first (routes/signup.ts).
   invitationWay?: () => Promise<'direct' | 'code'>,
+  visitor: ReturnType<typeof visitorAddress> = visitorAddress(false),
 ) {
   const org = organizationService(db, key, samplePayments, origin)
   function check(req: Request) {
@@ -102,25 +106,34 @@ export function organizationRoutes(
         200,
       ),
     )
-    .get('/site-transfers', async (c) =>
-      respond(
-        c,
-        SiteTransfers,
-        await org.transfers(await session(c.req.raw), id(c.req.param('organizationId'))),
-        200,
-      ),
-    )
     .post(
-      '/site-transfers',
-      validator('json', (raw) => input(SiteTransferCommand, raw)),
+      '/connection-overview',
+      validator('json', (raw) => input(ConnectionSearch, raw)),
       async (c) =>
         respond(
           c,
-          SiteTransferResult,
-          await org.transfer(
+          ConnectionOverview,
+          await connectionOverview(
+            db,
             await session(c.req.raw),
             id(c.req.param('organizationId')),
             c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/site-handovers',
+      validator('json', (raw) => input(HandoverCommand, raw)),
+      async (c) =>
+        respond(
+          c,
+          HandoverResult,
+          await org.handover(
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            c.req.valid('json'),
+            visitor(c),
           ),
           200,
         ),

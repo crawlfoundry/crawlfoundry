@@ -61,6 +61,8 @@ const empty: Read['data'] = {
     linkChanges: [],
   },
   links: [],
+  lost: [],
+  selected: [],
 }
 const data = (reports: Partial<Read['data']['reports']> = {}): Read['data'] => ({
   ...empty,

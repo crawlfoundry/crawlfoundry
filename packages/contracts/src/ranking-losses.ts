@@ -38,6 +38,7 @@ export const RankingLoss = RankingRow.pick({
   depth: true,
   baseline: true,
   volume: true,
+  volumeSource: true,
   sparkline: true,
   version: true,
 }).extend({

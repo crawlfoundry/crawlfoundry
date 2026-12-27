@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { Client } from 'pg'
 import { KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
 import { open } from './ranking-fixture.ts'
 
@@ -18,6 +19,7 @@ await test('ranking purchases need the displayed preview or explicit confirmatio
   const actions = main.getByRole('region', { name: 'Auswahl' })
   const start = actions.getByRole('button', { name: /^Messen/ })
   const dialog = page.getByRole('dialog', { name: 'Rankings messen' })
+  const add = page.getByRole('dialog', { name: 'Keywords hinzufügen' })
   async function one(operator = false) {
     terms.fake.operator = operator
     terms.fake.changeQuote = undefined
@@ -176,12 +178,172 @@ await test('ranking purchases need the displayed preview or explicit confirmatio
     assert.equal(await outcome(head), 'order')
     assert.equal(terms.fake.confirmed.at(-1)?.body.maximumCents, 6)
     await main.locator('.page-actions').getByRole('button', { name: 'Keywords', exact: true }).click()
-    const add = page.getByRole('dialog', { name: 'Keywords hinzufügen' })
     await add.getByRole('textbox', { name: /Keywords, eines je Zeile/ }).fill('rosen rot\nrosen weiß')
-    const submit = add.getByRole('button', { name: '2 neue Keywords für 0,02 € beobachten und messen' })
+    await add.getByRole('button', { name: 'Weiter' }).click()
+    const submit = add.getByRole('button', { name: 'Messen · 0,02 €' })
     assert.equal(await outcome(submit), 'order')
     assert.equal(terms.fake.confirmed.at(-1)?.body.maximumCents, 2)
+    // The click agreed to the shown maximum. It is no purchase without asking.
+    assert.equal(headers.at(-1), undefined)
   })
+
+  // The window for new keywords: one click saves and buys, never above the amount on its button.
+  async function priced(count: number) {
+    terms.fake.changeQuote = undefined
+    await page.goto(base)
+    await main.locator('.page-actions').getByRole('button', { name: 'Keywords', exact: true }).click()
+    await add
+      .getByRole('textbox', { name: /Keywords, eines je Zeile/ })
+      .fill(Array.from({ length: count }, (_, i) => 'Beet ' + i).join('\n'))
+    await add.getByRole('button', { name: 'Weiter' }).click()
+    return add.getByRole('button', { name: /^Messen/ })
+  }
+
+  await suite.test('saving changes the website, the purchase of that click goes on', async () => {
+    const admin = new Client({ connectionString: p.site.urls.migrate })
+    await admin.connect()
+    try {
+      const submit = await priced(12)
+      await add.getByRole('button', { name: 'Messen · 0,12 €' }).waitFor()
+      const before = terms.fake.confirmed.length
+      const saved = terms.fake.imported.length
+      await page.route('**/rankings/measure/quotes', async (route) => {
+        const seen = page.waitForResponse('**/api/v1/dashboard')
+        await admin.query('UPDATE app.workspace SET revision=revision+1 WHERE id=$1', [p.site.fixture.a])
+        await admin.query("SELECT pg_notify('cf_changes','')")
+        await (await seen).finished()
+        await route.fallback()
+      })
+      assert.equal(await outcome(submit), 'order')
+      await page
+        .locator('.kd-toast, [role=status]')
+        .getByText(/Messung gestartet · 12 Keywords/)
+        .waitFor()
+      assert.equal(await page.getByRole('dialog').count(), 0)
+      assert.equal(terms.fake.imported.length, saved + 1)
+      assert.deepEqual(
+        terms.fake.confirmed.slice(before).map((entry) => entry.body.maximumCents),
+        [12],
+      )
+    } finally {
+      await page.unroute('**/rankings/measure/quotes')
+      await admin.end()
+    }
+  })
+
+  await suite.test('an offer above the agreed maximum asks again, one below it does not', async () => {
+    let submit = await priced(3)
+    const before = terms.fake.confirmed.length
+    terms.fake.changeQuote = (q) => KeywordQuote.parse({ ...q, maximumCents: 4 })
+    assert.equal(await outcome(submit), 'review')
+    await dialog.getByText(/Der Preis hat sich geändert/).waitFor()
+    assert.equal(terms.fake.confirmed.length, before)
+    await dialog.getByRole('button', { name: 'Für höchstens 0,04 € messen' }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    submit = await priced(3)
+    terms.fake.changeQuote = (q) => KeywordQuote.parse({ ...q, maximumCents: 2 })
+    assert.equal(await outcome(submit), 'order')
+    assert.deepEqual(
+      terms.fake.confirmed.slice(before).map((entry) => entry.body.maximumCents),
+      [4, 2],
+    )
+  })
+
+  await suite.test('a lost answer repeats the same order, never a second one', async () => {
+    const submit = await priced(3)
+    const sent: { id: unknown; key: string | undefined }[] = []
+    await page.route('**/keywords/orders', async (route) => {
+      const request = route.request()
+      if (request.method() !== 'POST') return route.fallback()
+      const { id } = request.postDataJSON() as { id: unknown }
+      sent.push({ id, key: request.headers()['idempotency-key'] })
+      return sent.length === 1 ? route.abort() : route.fallback()
+    })
+    try {
+      await submit.click()
+      await dialog.getByText(/Bestätigung konnte nicht geprüft/).waitFor()
+      await dialog.getByRole('button', { name: 'Für höchstens 0,03 € messen' }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      assert.equal(sent.length, 2)
+      assert.deepEqual(sent[0], sent[1])
+    } finally {
+      await page.unroute('**/keywords/orders')
+    }
+  })
+
+  await suite.test('without a price or a balance only saving is possible', async () => {
+    await page.route('**/rankings/measure/price', (route) =>
+      (route.request().postDataJSON() as { count?: number }).count ? route.abort() : route.fallback(),
+    )
+    const submit = await priced(3)
+    await add.getByRole('alert').getByRole('button', { name: 'Erneut versuchen' }).waitFor()
+    assert.equal(await submit.isDisabled(), true)
+    await page.unroute('**/rankings/measure/price')
+    ranks.fake.balance = 2
+    await add.getByRole('alert').getByRole('button', { name: 'Erneut versuchen' }).click()
+    await add.getByText('Aktuell verfügbar').waitFor()
+    await add
+      .locator('.notice')
+      .getByText(/0,02\s€/)
+      .waitFor()
+    assert.equal(await submit.isDisabled(), true)
+    const before = [terms.fake.quotes.length, terms.fake.imported.length]
+    await add.getByRole('button', { name: 'Nur speichern' }).click()
+    await add.waitFor({ state: 'detached' })
+    assert.deepEqual([terms.fake.quotes.length, terms.fake.imported.length], [before[0], before[1]! + 1])
+    ranks.fake.balance = 100000
+  })
+
+  await suite.test(
+    'adding 21 terms waits for submission only, then buys while the first runs',
+    async () => {
+      const before = terms.fake.confirmed.length
+      const release = Promise.withResolvers<void>()
+      await page.goto(base)
+      await page.route('**/keywords/orders', async (route) => {
+        if (route.request().method() === 'POST') await release.promise
+        await route.fallback()
+      })
+      try {
+        const first = page.waitForRequest(
+          (req) => req.method() === 'POST' && req.url().endsWith('/keywords/orders'),
+        )
+        await main.getByRole('button', { name: /^Messen\s*0,06\s€/ }).click()
+        const { id } = (await first).postDataJSON() as { id: string }
+        terms.fake.orders = [terms.order(id, 2, 'waiting')]
+        await main
+          .locator('.page-actions')
+          .getByRole('button', { name: 'Keywords', exact: true })
+          .click()
+        await add
+          .getByRole('textbox', { name: /Keywords, eines je Zeile/ })
+          .fill(Array.from({ length: 21 }, (_, i) => 'Blume ' + i).join('\n'))
+        await add.getByRole('button', { name: 'Weiter' }).click()
+        const submit = add.getByRole('button', {
+          name: /^Messen · 0,21\s€$/,
+        })
+        await add.getByText(/Die vorige Messung startet noch/).waitFor()
+        await submit.waitFor()
+        assert.equal(await submit.isDisabled(), true)
+        const trackOnly = add.getByRole('button', { name: 'Nur speichern' })
+        assert.equal(await trackOnly.isEnabled(), true)
+        release.resolve()
+        assert.equal(await outcome(submit), 'order')
+        await add.waitFor({ state: 'detached' })
+        await page.getByText(/Messung gestartet · 21 Keywords · höchstens 0,21\s€/).waitFor()
+        const accepted = terms.fake.confirmed.slice(before)
+        assert.deepEqual(
+          accepted.map((entry) => entry.body.maximumCents),
+          [6, 21],
+        )
+        assert.notEqual(accepted[0]?.key, accepted[1]?.key)
+      } finally {
+        release.resolve()
+        terms.fake.orders = []
+        await page.unroute('**/keywords/orders')
+      }
+    },
+  )
 
   await suite.test('all chunks must agree before the first order can start', async () => {
     ranks.fake.total = 101

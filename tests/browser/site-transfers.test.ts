@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { openDatabase } from '@crawlfoundry/database'
+import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { policy } from '@crawlfoundry/core'
 import { account, add, submit, finish } from '../site-transfer.ts'
 import { featureClient, ok } from '../features.ts'
@@ -10,10 +11,10 @@ import { accessibility, verifyLayout } from './checks.ts'
 import { addClient } from './clients.ts'
 import { product } from './product.ts'
 
-await test('two organizations review an actual website transfer and a former tab loses the site', async () => {
+await test('a website moves to another organization with a code and the word of both owners', async () => {
   await using app = await product(undefined, undefined, undefined, { open: false })
   const { site, page, dialog, click, accept, screens } = app
-  const { b, foreignOrg } = site.fixture
+  const { foreignOrg } = site.fixture
   const a = await add(await account(site, 'owner'), 'transfer.example')
   const browser = app.context.browser()
   assert.ok(browser)
@@ -39,181 +40,169 @@ await test('two organizations review an actual website transfer and a former tab
   target.setDefaultTimeout(20_000)
   const receiverDialog = target.getByRole('dialog')
   const press = async (name: string) => target.getByRole('button', { name, exact: true }).click()
-  const access = (id: string) => site.origin + '/#/einstellungen?site=' + id + '&s=zugriff'
-  const settings = site.origin + '/#/org/einstellungen?org=' + foreignOrg
+  const general = (id: string) => site.origin + '/#/einstellungen?site=' + id
   const client = await featureClient(site, 'owner')
   const worker = await openDatabase({ url: site.urls.worker, role: 'worker', epoch: site.epoch, policy })
   await using cleanup = new AsyncDisposableStack()
   cleanup.defer(() => worker.close())
-  // What the website holds, while the receiving owner creates the code in the other browser.
-  const fill = async () => {
-    const job = await submit(client, a)
-    const report = await finish(worker, client, a, job)
-    await ok(
-      await client.call(
-        'settings',
-        {
-          name: 'Bisheriger interner Name',
-          language: 'de',
-          market: 'DE',
-          pageLimit: 17,
-          crawl: { rendering: 'auto', maxDepth: null, exclude: [] },
-          revision: 0,
+  // What the website holds.
+  const job = await submit(client, a)
+  await finish(worker, client, a, job)
+  await ok(
+    await client.call(
+      'settings',
+      {
+        name: 'Bisheriger interner Name',
+        language: 'de',
+        market: 'DE',
+        pageLimit: 17,
+        crawl: { rendering: 'auto', maxDepth: null, exclude: [] },
+        revision: 0,
+      },
+      a,
+    ),
+  )
+  await ok(
+    await client.call(
+      'keywords/import',
+      {
+        market: 'DE',
+        language: 'de',
+        device: 'desktop',
+        location: null,
+        engine: 'google',
+        source: 'manual',
+        list: 'Frühling',
+        tracked: true,
+        maximumCents: 0,
+        entries: [{ phrase: 'Blumensamen', topic: 'Garten' }],
+      },
+      a,
+    ),
+  )
+  await ok(
+    await client.call(
+      'documents/save',
+      {
+        id: crypto.randomUUID(),
+        title: 'Private Notiz',
+        version: null,
+        maximumCents: 0,
+        body: {
+          kind: 'report',
+          period: { from: '2026-03-01', to: '2026-03-02' },
+          intro: 'Team',
+          sections: [{ heading: 'Audit', date: '2026-03-02', text: 'Notes', source: 'Report' }],
         },
-        a,
-      ),
-    )
-    await ok(
-      await client.call(
-        'keywords/import',
-        {
-          market: 'DE',
-          language: 'de',
-          device: 'desktop',
-          location: null,
-          engine: 'google',
-          source: 'manual',
-          list: 'Frühling',
-          tracked: true,
-          maximumCents: 0,
-          entries: [{ phrase: 'Blumensamen', topic: 'Garten' }],
-        },
-        a,
-      ),
-    )
-    await ok(
-      await client.call(
-        'documents/save',
-        {
-          id: crypto.randomUUID(),
-          title: 'Private Notiz',
-          version: null,
-          maximumCents: 0,
-          body: {
-            kind: 'report',
-            period: { from: '2026-03-01', to: '2026-03-02' },
-            intro: 'Team',
-            sections: [{ heading: 'Audit', date: '2026-03-02', text: 'Notes', source: 'Report' }],
-          },
-        },
-        b,
-      ),
-    )
-    return { job, report }
+      },
+      a,
+    ),
+  )
+
+  const tile = page.getByRole('listitem').filter({ hasText: 'Übergeben' })
+  const code = async () => {
+    const shown = await dialog.getByText(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/).innerText()
+    assert.ok(!page.url().includes(shown))
+    return shown
   }
-  const issue = async () => {
-    await target.goto(settings)
-    await press('Empfangscode erstellen')
-    const code = await receiverDialog.getByLabel('Empfangscode', { exact: true }).inputValue()
-    assert.match(code, /^[A-Za-z0-9_-]{43}$/)
-    assert.ok(!target.url().includes(code))
-    await verifyLayout(target, 'one-time code')
-    await accessibility(target)
-    await receiverDialog.getByText('Schließen', { exact: true }).click()
-    await target.reload()
-    await target.getByRole('button', { name: 'Code zurückziehen' }).waitFor()
-    assert.equal(await target.getByLabel('Empfangscode', { exact: true }).count(), 0)
-    await press('Dunkle Darstellung')
-    await press('Sprache wechseln · EN')
-    await target.getByRole('button', { name: 'Revoke code' }).waitFor()
-    return code
-  }
-  const [{ job, report }, code] = await Promise.all([fill(), issue()])
-  const preview = async (id: string) => {
-    await page.goto(access(id))
-    await click('Website übergeben')
-    const field = dialog.getByLabel('Empfangscode')
-    assert.equal(await field.getAttribute('type'), 'password')
-    await field.fill(code.slice(0, 40))
-    await dialog.getByText(/allen 43 Zeichen/).waitFor()
-    assert.ok(await dialog.getByRole('button', { name: 'Ziel prüfen' }).isDisabled())
-    await field.fill(code)
-    await accept('Ziel prüfen')
-    await dialog.getByText('Atelier West', { exact: true }).waitFor()
-    assert.ok(!page.url().includes(code))
-  }
-  await preview(b)
-  await dialog.getByText('Übergabe derzeit nicht möglich').waitFor()
-  assert.equal(await dialog.getByRole('button', { name: 'Übergabe anbieten' }).count(), 0)
-  await dialog.getByText('Schließen', { exact: true }).click()
-  await preview(a)
-  await dialog.getByText('Atelier West', { exact: true }).click()
-  await dialog.getByText(foreignOrg, { exact: true }).waitFor()
-  await dialog.getByText('Atelier West', { exact: true }).click()
-  await dialog.getByText(/Seitenlimit 17/).waitFor()
-  await dialog.getByText('transfer.example', { exact: true }).waitFor()
-  const offer = dialog.getByRole('button', { name: 'Übergabe anbieten' })
-  await dialog.getByRole('checkbox', { name: /Ich bestätige das Ziel/ }).check()
-  assert.ok(await offer.isDisabled())
-  await dialog.getByRole('checkbox', { name: /1 Keyword/ }).check()
-  assert.ok(await offer.isDisabled())
-  await dialog.getByRole('checkbox', { name: /1 statische HTML-Prüfung/ }).check()
-  await screens('site-transfer-offer')
+  await page.goto(general(a))
+  await click('Übergeben')
+  await dialog.getByText('1 Keyword und 1 Audit', { exact: true }).waitFor()
+  await dialog.getByText('Dokumente, Aufgaben und gekaufte Suchwerte', { exact: true }).waitFor()
+  await screens('site-handover-review')
   await page.evaluate(() => {
     document.documentElement.style.zoom = '2'
   })
-  await verifyLayout(page, 'site transfer 200% zoom')
-  await offer.click()
+  await verifyLayout(page, 'site handover 200% zoom')
   await page.evaluate(() => {
     document.documentElement.style.zoom = ''
   })
-  await page.getByText(/Die Übergabe an Atelier West ist offen/).waitFor()
-  await page.goto(site.origin + '/#/einstellungen?site=' + a)
-  await page.getByText('Für diese Website sind Änderungen während der Übergabe pausiert.').waitFor()
-  assert.equal(await page.getByRole('button', { name: 'Angaben ändern' }).count(), 0)
-  await page.getByRole('link', { name: 'Übergabe ansehen', exact: true }).click()
-  await page.getByText(/Die Übergabe an Atelier West ist offen/).waitFor()
-  await press('Review transfer')
-  await receiverDialog.getByText(/Page limit 17/).waitFor()
-  assert.doesNotMatch(
-    await receiverDialog.innerText(),
-    /Blumensamen|Bisheriger interner Name|Private Notiz/,
-  )
-  const acceptSite = receiverDialog.getByRole('button', { name: 'Accept transfer' })
-  await receiverDialog.getByRole('checkbox', { name: /1 keyword/ }).check()
-  assert.ok(await acceptSite.isDisabled())
-  await receiverDialog.getByRole('checkbox', { name: /I confirm the source/ }).check()
-  assert.ok(await acceptSite.isDisabled())
-  await receiverDialog.getByRole('checkbox', { name: /1 static HTML audit/ }).check()
+  await accept('Code erstellen')
+  const lost = await code()
+  await screens('site-handover-code')
+  await accept('Fertig')
+  await tile.getByText(/^Wartet auf den Empfänger/).waitFor()
+  // The code is shown once. A new one ends it.
+  await tile.getByRole('button', { name: 'Ansehen' }).click()
+  await dialog.getByText(/^Der Code war nur einmal sichtbar/).waitFor()
+  assert.equal(await dialog.getByText(lost).count(), 0)
+  await accept('Neuen Code erstellen')
+  await dialog.getByText('Der bisherige Code gilt dann nicht mehr.').waitFor()
+  await accept('Neuen Code erstellen')
+  const valid = await code()
+  assert.notEqual(valid, lost)
+
+  // The receiving owner opens the link of the lost code first.
+  await target.goto(site.origin + '/#handover=' + lost)
+  await receiverDialog.getByText(/^Dieser Code gilt nicht/).waitFor()
+  assert.ok(!target.url().includes(lost.slice(0, 4)))
+  await verifyLayout(target, 'refused handover code')
+  await accessibility(target)
+  await receiverDialog.getByRole('button', { name: 'Abbrechen' }).click()
+  await press('Dunkle Darstellung')
+  await press('Sprache wechseln · EN')
+  await target.getByRole('main').getByRole('button', { name: 'Add website' }).first().click()
+  await receiverDialog.getByRole('button', { name: 'Take over with code' }).click()
+  const field = receiverDialog.getByLabel('Handover code')
+  // Typed by hand: no dashes and no capital letters.
+  await field.fill(valid.replaceAll('-', ' ').toLowerCase().slice(0, 12))
+  assert.ok(await receiverDialog.getByRole('button', { name: 'Next' }).isDisabled())
+  await field.fill(valid.replaceAll('-', ' ').toLowerCase())
+  assert.equal(await field.inputValue(), valid)
+  await receiverDialog.getByRole('button', { name: 'Next' }).click()
+  await receiverDialog.getByRole('heading', { name: 'Take over transfer.example' }).waitFor()
+  await receiverDialog.getByText('1 keyword and 1 audit', { exact: true }).waitFor()
+  assert.doesNotMatch(await receiverDialog.innerText(), /Blumensamen|Private Notiz/)
   for (const width of [1440, 1024, 768, 375]) {
     await target.setViewportSize({ width, height: 800 })
-    await verifyLayout(target, 'review ' + width)
+    await verifyLayout(target, 'take over ' + width)
     if (pictures && (width === 1440 || width === 375))
       await target.screenshot({
-        path: '.agent-work/staging/browser/site-transfer-inbox-' + width + '.png',
+        path: '.agent-work/staging/browser/site-handover-take-' + width + '.png',
       })
   }
   await accessibility(target)
-  // The new access reaches the page before the answer does. The page starts anew and still
-  // leads to the received website.
-  await target.route(
-    '**/site-transfers',
-    async (route) => {
-      const response = await route.fetch()
-      await receiverDialog.waitFor({ state: 'hidden' })
-      await route.fulfill({ response })
-    },
-    { times: 1 },
+  await target.setViewportSize({ width: 1440, height: 940 })
+  await receiverDialog.getByRole('button', { name: 'Take over', exact: true }).click()
+  await receiverDialog.getByText(/now confirms once more/).waitFor()
+  await verifyLayout(target, 'waiting for the current owner')
+
+  // The open window tells who accepted, without a reload and without moving a button.
+  await dialog.getByText(/von Atelier West möchte sie übernehmen/).waitFor()
+  await accept('Fertig')
+  await tile.getByRole('button', { name: 'Bestätigen' }).click()
+  await dialog.getByText(/von Atelier West möchte die Website übernehmen/).waitFor()
+  await screens('site-handover-confirm')
+  await accept('Endgültig übergeben')
+  await page.getByText('transfer.example gehört jetzt zu Atelier West.').waitFor()
+  await page.getByText('Hole die Website zuerst aus dem Archiv zurück.').waitFor()
+
+  // The new access loads the page of the other side again. The news outlives that.
+  await target.getByText(/^transfer\.example is here/).waitFor()
+  assert.equal(await receiverDialog.count(), 0)
+  await target.getByRole('link', { name: 'Open website' }).click()
+  await target.waitForURL(/\/w\/transfer/)
+  const dashboard = await receiver.request.get(site.origin + '/api/v1/dashboard')
+  const received = Dashboard.parse(await dashboard.json()).sites.find(
+    (s) => s.domain === 'transfer.example',
   )
-  await acceptSite.click()
-  await receiverDialog.waitFor({ state: 'hidden' })
-  await target
-    .getByRole('main')
-    .getByRole('button', { name: 'transfer.example', exact: true })
-    .first()
-    .waitFor()
-  await page.getByText('Dieses Ziel ist nicht verfügbar', { exact: true }).waitFor()
-  assert.doesNotMatch(await page.getByRole('main').innerText(), /Bisheriger interner Name|Atelier West/)
-  await target.goto(site.origin + '/#/einstellungen?site=' + a)
-  await target.getByRole('button', { name: 'Edit details' }).click()
-  assert.equal(await target.getByLabel('Website name').inputValue(), 'transfer.example')
+  assert.ok(received && received.workspaceId !== a)
+  const moved = received.workspaceId
+  const report = received.receivedAudits?.[0] ?? ''
+  await target.goto(general(moved))
+  await target.getByRole('heading', { name: 'Bisheriger interner Name' }).waitFor()
   // The received audit opens with its finding and the button for a work package.
   const receipt = (tab: typeof target) =>
     tab.getByRole('button', {
       name: /(Create work package|Arbeitspaket anlegen) · (Missing page title|Seitentitel fehlt)/,
     })
   await target.goto(
-    site.origin + '/#/audit?site=' + a + '&report=' + report + '&ansicht=findings&rule=title_missing',
+    site.origin +
+      '/#/audit?site=' +
+      moved +
+      '&report=' +
+      report +
+      '&ansicht=findings&rule=title_missing',
   )
   await receipt(target).first().waitFor()
   assert.ok(!(await target.getByRole('main').innerText()).includes(job))
@@ -236,32 +225,33 @@ await test('two organizations review an actual website transfer and a former tab
   await receiverDialog.getByText(/permanently ends access for the entire team/).waitFor()
   await receiverDialog.getByRole('button', { name: 'Cancel' }).click()
   await press('Change language · DE')
-  await target.goto(site.origin + '/#/einstellungen?site=' + a)
-  const customer = target.getByRole('region', { name: 'Kunde', exact: true })
-  const select = receiverDialog.getByRole('combobox', { name: /^(Neuer )?Kunde$/ })
-  await customer.getByRole('button', { name: 'Kunden zuordnen' }).click()
+  await target.goto(general(moved))
+  await target.getByRole('button', { name: 'Kunde ändern' }).click()
+  const row = target.getByRole('form', { name: 'Kunde' })
+  const select = row.getByRole('combobox', { name: 'Kunde' })
   await select.selectOption({ label: 'Floristik' })
-  const warning = receiverDialog.getByText(/verliert das gesamte Team dauerhaft den Zugriff/)
+  const warning = row.getByText(/verliert das gesamte Team dauerhaft den Zugriff/)
   await warning.waitFor()
   await verifyLayout(target, 'received audit assignment')
   await accessibility(target)
-  await receiverDialog.getByRole('button', { name: 'Kunden zuordnen' }).click()
-  await receiverDialog.waitFor({ state: 'hidden' })
+  await row.getByRole('button', { name: 'Speichern' }).click()
+  await row.waitFor({ state: 'hidden' })
   await retained
     .getByText(/^(This destination is unavailable|Dieses Ziel ist nicht verfügbar)$/)
     .waitFor({ timeout: 23000 })
   assert.equal(await receipt(retained).count(), 0)
   await target.reload()
-  await customer.getByRole('button', { name: 'Zuordnung ändern' }).click()
+  await target.getByRole('button', { name: 'Kunde ändern' }).click()
   await select.selectOption('')
-  await receiverDialog.getByRole('button', { name: 'Zuordnung aufheben' }).waitFor()
+  await row
+    .getByText(/Zugriff/)
+    .first()
+    .waitFor()
   assert.equal(await warning.count(), 0)
-  await receiverDialog.getByRole('button', { name: 'Abbrechen' }).click()
-  await target.goto(site.origin + '/#/audit?site=' + a + '&report=' + report)
+  await row.getByRole('button', { name: 'Abbrechen' }).click()
+  await target.goto(site.origin + '/#/audit?site=' + moved + '&report=' + report)
   await target.getByText('Dieses Ziel ist nicht verfügbar', { exact: true }).waitFor()
   assert.equal(await receipt(target).count(), 0)
-  await page.goto(access(b))
-  await page.getByRole('button', { name: 'Website übergeben', exact: true }).waitFor()
   assert.deepEqual(errors, [])
   app.clean()
 })

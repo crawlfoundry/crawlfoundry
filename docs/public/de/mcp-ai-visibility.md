@@ -51,7 +51,7 @@ Mit `mentioned=false` zeigt `ai_answers` mit `view: cited_pages` nur die Seiten 
 
 ## Fehlende Daten
 
-Antworten haben vier Herkünfte: die Apps, die Suche, die Schnittstellen der Modelle und eigene Einträge ohne bekannte Quelle. Sie werden nie zusammengezählt. Ohne `origin` bekommst du die mit den meisten Antworten.
+Antworten haben vier Herkünfte: die Apps, die Suche, die Schnittstellen der Modelle und eigene Einträge ohne bekannte Quelle. Nur die Ansicht `measurements` zählt sie gemeinsam. Ohne `origin` bekommst du die mit den meisten Antworten.
 
 Bei einem Datenlieferanten gekaufte Antworten, darunter die der Apps und von Google, erreichen ein Programm nur, wenn die Vereinbarung es einschließt. Sonst steht in `missing` `not_shared` mit den betroffenen Assistenten. Nach einer Änderung an den Schreibweisen zählt `waiting` die gespeicherten Antworten, die noch neu gezählt werden.
 
@@ -74,3 +74,20 @@ Alle Pfade außer denen der Prüfungen stehen unter `/api/v1/sites/{siteId}/ai`.
 | `GET /export`                                                                                               | Eine Auswahl als Datei                                          |
 
 Prüfungen gehören zur Organisation, deshalb beginnen ihre Pfade mit `/api/v1/organizations/{organizationId}/ai-checks`. `GET` listet sie auf, `GET /{check}` öffnet eine über ihre Nummer, `POST /{check}/cancel` stoppt sie, `DELETE /{check}` und `POST /{check}/restore` führen in den Papierkorb und zurück, `GET /{check}/export` macht eine Datei.
+
+## Vorauswahl und gemeinsame Messungen
+
+Mit `ai_visibility_get` liest du `defaults` und `measurements`. Für `measurements` begrenzt `days` den Zeitraum und `rowLimit` jede Liste auf 1 bis 100 Einträge. `total` nennt die volle Zahl. Die Anteile je Assistent und Marke gehören zur aktuellen Messung, mit `split=all` zu jeder. `current` nennt diese Messung, `comparison` die eine frühere für alle Veränderungen. `asked` und `answers` zeigen Lücken. Antworten, die in der App bleiben müssen, stehen in `missing`. `ai_visibility_save` mit `action=defaults` und `providers` speichert die Vorauswahl. Eine leere Liste setzt sie zurück. Über die API nutzt du GET und PUT auf `/ai/defaults` sowie GET auf `/ai/measurements`.
+
+Vier weitere Ansichten lesen dieselbe Messung:
+
+| Ansicht              | GET                          | Inhalt                                                                                                                                                                                                |
+| -------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `measured_questions` | `/ai/measurements/questions` | Jede Frage bei jedem Assistenten mit Stand, neuester Antwort, Platz und Vergleich. `show` filtert nach `missing`, `won`, `lost` und `open`. `promptId` mit `course=true` ergänzt jede frühere Antwort |
+| `measured_topics`    | `/ai/measurements/topics`    | Anteil, Veränderung, führende Marke und Suchen je Thema. `topic` ergänzt den Verlauf jeder Marke                                                                                                      |
+| `measured_sources`   | `/ai/measurements/sources`   | Seiten oder mit `level=domains` Websites mit Anteil und Veränderung. Filter: `owner`, `kind`, `assistant`, `domain` und `search`                                                                      |
+| `measured_source`    | `/ai/measurements/source`    | Die Fragen und Antworten hinter der Seite oder Website in `item`                                                                                                                                      |
+
+Während eines Laufs zeigt `measured_questions` jede Antwort, sobald sie da ist. `state` ist `waiting`, `asking`, `counting`, `answered`, `failed` oder `unresolved`, und `reason` nennt den Grund einer fehlenden Antwort, etwa `balance`, wenn das Guthaben beim Anbieter aufgebraucht ist. Frage dafür nicht erneut, sondern lies später noch einmal. `provisional` kennzeichnet Antworten eines Laufs, der noch nicht fertig ist.
+
+Für neue Fragen gibst du bei `ai_preview` mit `action=questions` oder POST `/ai/runs/preview` neben `providers` eine Liste `drafts` mit je `id` (neue UUID), `text`, `brand`, `market`, `language`, `tracked` und optional `topic` an. Du brauchst Schreib- und Kaufrecht. Erst die bestätigte Bestellung speichert die Fragen. Gibt es eine Frage schon, nennt `duplicate` ihre `id` in `fields`. Ein laufender bezahlter Zeitplan fragt neue beobachtete Fragen ab seinem nächsten Lauf mit, bis zu seinem bestätigten Limit. Wiederhole `purchases_confirm` nur mit derselben `previewId`. Bei einem höheren Preis zeigt `preview_outdated` den neuen Höchstbetrag in `newMaximumCents`.

@@ -47,7 +47,7 @@
   font-weight: 420;
   line-height: 1.4;
   text-align: start;
-  white-space: normal;
+  white-space: pre-line;
 }
 .src-tip dl {
   display: grid;
@@ -160,20 +160,6 @@
 .src-slot .kl-priced .btn {
   min-width: 0;
   white-space: normal;
-}
-.bl2-tools .src-slot {
-  padding-inline: 0;
-}
-/* The choice of the supplier uses the line above the chart that is kept free for notices. */
-.bl2-fill-slot.two {
-  flex-flow: row wrap;
-  align-items: center;
-  justify-content: space-between;
-}
-.bl2-fill-slot .src-slot {
-  margin-inline-start: auto;
-  min-height: 0;
-  padding: 0;
 }
 /* Without a course of its own a tile cannot be chosen. Its value stays as clear as the others. */
 .src-tile > .btn.ghost.bl2-cell:disabled {

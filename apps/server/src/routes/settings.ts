@@ -7,7 +7,7 @@ import {
   Settings,
   RegisterSite,
   RegisteredSite,
-  Preferences,
+  PreferencePatch,
   AccessRequest,
   Readers,
   Issued,
@@ -54,7 +54,7 @@ export function settingsRoutes({ db, actor }: Services, origin: string) {
     )
     .post(
       '/',
-      validator('json', (raw) => input(Preferences, raw)),
+      validator('json', (raw) => input(PreferencePatch, raw)),
       async (c) =>
         respond(
           c,

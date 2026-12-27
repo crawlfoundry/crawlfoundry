@@ -109,8 +109,9 @@ export async function saveCandidates(
     result.measured += members.filter((row, i) => !left.has(i) && purchasedReading(row)).length
   }
   // The saved state of the run changed. Its enrichment refreshes on the next read.
-  await moduleCommand('keywords', db, actor, site, (tx, s) =>
-    store.updateRun(tx, s.site, run.id, {}, Date.now()),
-  )
+  if (result.added)
+    await moduleCommand('keywords', db, actor, site, (tx, s) =>
+      store.updateRun(tx, s.site, run.id, { resultsChanged: true }, Date.now()),
+    )
   return SavedCandidates.parse(result)
 }

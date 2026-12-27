@@ -201,7 +201,10 @@ async function team(call: Call<Reach>, found: ExportSource, input: Input, site?:
     },
   )
   const path = fill(filePaths.organization, { organizationId: org, id: file.id })
-  return ready(file, addresses.appUrl(call.origin, path))
+  const url = new URL(addresses.appUrl(call.origin, path))
+  // A connection for several customers opens the file with the grant that wrote it.
+  if (call.actor.targetSite) url.searchParams.set('site', call.actor.targetSite)
+  return ready(file, url.href)
 }
 
 // A filter can hide every row of a measured list.

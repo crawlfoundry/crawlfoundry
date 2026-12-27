@@ -112,7 +112,6 @@ await test('area and tab switches keep the main column and the page head in plac
         'Wettbewerbsanalyse',
         'Keyword-Datenbank',
         'Content',
-        'Prompt Explorer',
         'Wissen',
         'Übersicht',
         'Dashboard',

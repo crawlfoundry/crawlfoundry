@@ -14,6 +14,7 @@ import {
 } from '@crawlfoundry/core'
 import { createTask, finishTask, listTasks, readTask } from '@crawlfoundry/core/task-work'
 import { removeTask } from '@crawlfoundry/core/tasks'
+import { listStatements, reviewStatements } from '@crawlfoundry/core/website-knowledge'
 import { company, keywordOrders } from '@crawlfoundry/database'
 import { agentServer, without, type Channel, type Program, type Reply } from '../agent.ts'
 import { prepare } from '../capabilities/content.ts'
@@ -131,6 +132,13 @@ await test('a connection works through the content of one website', async (suite
       dataOf(
         await server.call(program, 'project_remember', { site: a, category, title, text: title + '.' }),
       )
+    // What a program notes counts once a person confirmed it.
+    assert.deepEqual((await check()).clientRules, [])
+    const { items: open } = await listStatements(t.app, owner, a, { state: 'proposed' })
+    assert.equal(open.length, 2)
+    await reviewStatements(t.app, owner, a, {
+      items: open.map(({ id, version, field }) => ({ id, version, field, action: 'confirm' })),
+    })
     const { clientRules, unmeasured } = await check()
     assert.deepEqual(clientRules?.map(({ kind, title }) => [kind, title]).sort(), [
       ['decision', 'Kein Vergleich mit Baumärkten'],

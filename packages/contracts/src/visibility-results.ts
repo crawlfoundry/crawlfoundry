@@ -22,7 +22,7 @@ import {
 
 // Questions against assistants, their course and changes, topics and spellings, all counted on the
 // server from the stored rows of each answer. Assistants are told apart by their model name, and a day
-// is a day in UTC, as in the tracking view.
+// is a day in the time zone of the organization.
 
 const count = z.int().nonnegative()
 const percent = z.int().min(0).max(100)
@@ -125,9 +125,18 @@ export const AnswerDetail = z.strictObject({
     mentioned: true,
     cited: true,
   }).shape,
+  // The place among the brands of the answer. Null without a mention or while the order is not known.
+  rank: z.int().positive().nullable(),
   // The own brand first, then the stored competitors the person may see. Null until counted.
   brands: z
-    .array(z.strictObject({ domain: z.string(), named: z.boolean(), cited: z.boolean() }))
+    .array(
+      z.strictObject({
+        domain: z.string(),
+        named: z.boolean(),
+        cited: z.boolean(),
+        rank: z.int().positive().nullable(),
+      }),
+    )
     .nullable(),
 })
 export type AnswerDetail = z.infer<typeof AnswerDetail>

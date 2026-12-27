@@ -12,6 +12,7 @@ import { decimal, scale, units } from '../amount.ts'
 import type { PriceLookups } from '../automation.ts'
 import type { CheckAccounts } from '../domain-checks.ts'
 import type { DiscoveryDeps } from '../keyword-discovery.ts'
+import type { TextHub } from '../model-texts.ts'
 import type { KeywordPolicy } from '../keyword-orders.ts'
 import type { SupplierSource } from '../providers/market-supplier.ts'
 import type { VisibilityService } from '../visibility-runs.ts'
@@ -22,6 +23,7 @@ export type QuestionDesk = Pick<VisibilityService, 'priceRun' | 'startRun'>
 // What the services behind the sources need beside the database: the suppliers and
 // their prices, chosen once in apps/server/src/app.ts.
 export type PurchaseDeps = {
+  knowledgeHub?: TextHub
   keywordRates: RateCard | KeywordPolicy | undefined
   research?: DiscoveryDeps | undefined
   supplier?: SupplierSource | undefined
@@ -32,7 +34,13 @@ export type PurchaseDeps = {
   checkAccounts?: CheckAccounts
 }
 // db is the one to use. While a purchase is accepted it is an open transaction.
-export type PurchaseCall = { db: Database; actor: Principal; site: WorkspaceId }
+export type PurchaseCall = {
+  db: Database
+  actor: Principal
+  site: WorkspaceId
+  // The total a person let the app buy without asking. Left out: they confirmed it themselves.
+  quietCents?: number | undefined
+}
 export type Offered<T> = {
   // supplier also for an installation on Connect. service.ts tells them apart.
   payer: Payer
@@ -51,6 +59,7 @@ export type Offered<T> = {
   expectedCents?: number
   supplierUsd: string | null
   availableCents: number | null
+  budgetCents?: number | null
   // The service already refuses: too little balance, or a limit that no approval lifts.
   blocked: 'balance' | 'limit' | null
   expiresAt: number
@@ -58,6 +67,7 @@ export type Offered<T> = {
   quotes: { source: string; id: string }[]
   needs: { supplier: string; product: string; account: string }[]
   // Phrases the purchase saves as keywords.
+  analysis?: PurchasePreview['analysis']
   newKeywords?: number
   unsuited?: PurchasePreview['unsuited']
   // Only for schedules.

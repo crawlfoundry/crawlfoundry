@@ -140,3 +140,145 @@ export const AdoptRivals = z.strictObject({ domains: z.array(WebsiteDomain).min(
 export type AdoptRivals = z.infer<typeof AdoptRivals>
 export const AdoptedRivals = z.strictObject({ workspaceId: WorkspaceId, added: count })
 export type AdoptedRivals = z.infer<typeof AdoptedRivals>
+
+export const AssistantChoice = z.strictObject({
+  providers: z.array(VisibilityProvider).max(VisibilityProvider.options.length),
+})
+// unavailable: chosen, but nobody can ask it right now. The choice stays stored.
+export const AssistantDefaults = AssistantChoice.extend({
+  unavailable: AssistantChoice.shape.providers,
+  custom: z.boolean(),
+})
+
+export const MeasurementQuery = z.strictObject({
+  days: z.int().min(1).max(540).optional(),
+  rowLimit: z.int().min(1).max(100).optional(),
+  // The brands of each assistant are always part of the current measurement. all: of every one.
+  split: z.enum(['current', 'all']).optional(),
+})
+export type MeasurementQuery = z.infer<typeof MeasurementQuery>
+
+export const measurementLimit = 30
+// The run, or the day in the organization's time zone before the first whole run.
+export const MeasurementId = z.union([z.uuid(), Day])
+export type MeasurementId = z.infer<typeof MeasurementId>
+const speaker = {
+  provider: VisibilityProvider.nullable(),
+  model: Answer.shape.model,
+  origin: AnswerOrigin,
+}
+const rank = z.int().positive().nullable()
+const NoRank = z.enum(['no_answers', 'not_mentioned', 'no_rank'])
+const Brand = z.strictObject({
+  domain: z.string(),
+  own: z.boolean(),
+  mentioned: count,
+  cited: count,
+  // Of the answers beside it. Null without one.
+  mentionedPercent: percent.nullable(),
+  citedPercent: percent.nullable(),
+  bestRank: rank,
+  // Why there is no best rank. no_rank: named, but the order is not known.
+  reason: NoRank.nullable(),
+})
+const brands = z.array(Brand).max(rivalLimit + 1)
+const moved = { mentioned: z.int(), cited: z.int() }
+const Movement = z.strictObject({
+  prompt: DocumentId,
+  question: z.string(),
+  ...speaker,
+  // The two answers behind it.
+  answer: DocumentId,
+  earlier: DocumentId,
+  before: rank,
+  now: rank,
+  beforeReason: NoRank.nullable(),
+  nowReason: NoRank.nullable(),
+  // 1 is new, -1 is gone. rank: how many places it rose.
+  mention: z.int().min(-1).max(1),
+  citation: z.int().min(-1).max(1),
+  rank: z.int().nullable(),
+})
+const Movements = z.strictObject({ total: count, rows: z.array(Movement).max(100) })
+// An answer counts once for each page and website, as cited when it links to it, else as read.
+const used = { answers: z.int().positive(), cited: count, read: count }
+const Sources = z.strictObject({
+  total: count,
+  rows: z
+    .array(
+      z.strictObject({
+        key: z.string(),
+        domain: z.string(),
+        owner: z.enum(['own', 'rival', 'other']),
+        ...used,
+        questions: count,
+        assistants: z.array(z.strictObject({ ...speaker, ...used })),
+      }),
+    )
+    .max(100),
+})
+// All assistants together. For every question and assistant the newest answer of a measurement counts
+// once, whatever its origin. A failed request is a gap, never an answer without the brand.
+export const Measurements = z.strictObject({
+  workspaceId: WorkspaceId,
+  // Why there is no figure at all.
+  reason: z.enum(['no_answers', 'running', 'counting']).nullable(),
+  // The run on its way. Its answers join when it is finished, only those of the very first one before.
+  running: z.strictObject({ answers: count, expected: count }).nullable(),
+  // Some answers are not counted yet, so the figures still change by themselves.
+  counting: z.boolean(),
+  competition: z.boolean(),
+  // Without a tracked competitor: those the competitor analysis has confirmed.
+  offer: rivalHead.offer,
+  // What the brands below are called. Null: no name is stored, so no answer can name it.
+  names: z
+    .array(z.strictObject({ domain: z.string(), own: z.boolean(), name: shortText(120).nullable() }))
+    .max(rivalLimit + 1),
+  points: z
+    .array(
+      z.strictObject({
+        id: MeasurementId,
+        at: z.int().positive(),
+        // What was asked and what of it was answered.
+        asked: count,
+        answers: count,
+        questions: count,
+        questionsChanged: z.boolean().nullable(),
+        assistantsChanged: z.boolean().nullable(),
+        brands,
+        assistants: z.array(
+          z.strictObject({ ...speaker, asked: count, answers: count, brands: brands.optional() }),
+        ),
+      }),
+    )
+    .max(measurementLimit),
+  // The last measurement with an answer. Everything below belongs to it.
+  current: MeasurementId.nullable(),
+  // Nothing was finished before, so the answers of the run on its way are shown as they come in.
+  provisional: z.boolean(),
+  // The one earlier measurement for all changes, wins and losses: the latest that shares at least
+  // comparableCoverage percent of the questions and assistants. Only these pairs are compared.
+  comparison: z.discriminatedUnion('state', [
+    z.strictObject({
+      state: z.literal('ready'),
+      id: MeasurementId,
+      at: z.int().positive(),
+      pairs: z.int().positive(),
+      coverage: percent,
+    }),
+    z.strictObject({ state: z.literal('partial'), coverage: percent }),
+    z.strictObject({ state: z.literal('none') }),
+  ]),
+  // In percentage points. Null unless the comparison is ready. assistants: of the own brand.
+  change: z
+    .strictObject({
+      brands: z.array(z.strictObject({ domain: z.string(), own: z.boolean(), ...moved })),
+      assistants: z.array(z.strictObject({ ...speaker, ...moved })),
+    })
+    .nullable(),
+  won: Movements,
+  lost: Movements,
+  pages: Sources,
+  domains: Sources,
+})
+export type Measurements = z.infer<typeof Measurements>

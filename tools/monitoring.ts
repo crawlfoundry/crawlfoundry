@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
+import { reportArgs, traceChild } from './node-reports.ts'
 import { access, cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
@@ -138,17 +139,19 @@ export async function startTracking(directory: string, home?: string) {
       DO_NOT_TRACK: '1',
       NODE_ENV: 'production',
     })
-    const db = spawn(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy'], {
+    const args = [...reportArgs(), 'node_modules/prisma/build/index.js', 'migrate', 'deploy']
+    const db = spawn(process.execPath, args, {
       env: { ...env, DATABASE_URL: urls.migrate },
       windowsHide: true,
       cwd: source,
       stdio: 'ignore',
       timeout: 90000,
     })
+    traceChild(db, 'tracking_migration')
     const code: unknown = (await once(db, 'exit'))[0]
     if (code !== 0) throw new Error('Local Umami migration failed')
     await provision(source, urls.migrate, keys)
-    const server = spawn(process.execPath, ['server.js'], {
+    const server = spawn(process.execPath, [...reportArgs(), 'server.js'], {
       env: {
         ...env,
         ...(!home ? { DISABLE_BOT_CHECK: '1' } : {}),
@@ -159,6 +162,7 @@ export async function startTracking(directory: string, home?: string) {
       cwd: bundle,
       stdio: 'ignore',
     })
+    traceChild(server, 'tracking')
     resources.defer(async () => {
       if (server.exitCode !== null || server.signalCode !== null) return
       const stopped = once(server, 'exit')

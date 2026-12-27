@@ -69,7 +69,7 @@ export const SeRankingFigures = z.object({
     .record(z.string().regex(/^\d{4}-(?:0[1-9]|1[0-2])-01$/), z.number().nonnegative())
     .nullish(),
 })
-const Row = SeRankingFigures.extend({ is_data_found: z.boolean() })
+export const SeRankingRow = SeRankingFigures.extend({ is_data_found: z.boolean() })
 // L (local) has no counterpart here.
 const intents: Partial<Record<string, Intent>> = {
   I: 'informational',
@@ -125,7 +125,7 @@ const seranking: DataSupply<
     const found = new Map<string, Observation>()
     const wanted = new Set(request.targets.map(({ phrase }) => normalize(phrase)))
     for (const raw of rows) {
-      const row = Row.safeParse(raw)
+      const row = SeRankingRow.safeParse(raw)
       if (!row.success) continue
       const key = normalize(row.data.keyword)
       // A term nobody asked for or one named twice belongs to no target.

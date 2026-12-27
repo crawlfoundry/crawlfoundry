@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { Button, Dialog, Loading, Notice, Select, TextArea } from '@crawlfoundry/ui'
+import { Button, Loading, Notice, Select, StepDialog, TextArea } from '@crawlfoundry/ui'
 import { Device, normalize, Phrase } from '@crawlfoundry/contracts/keywords'
 import { RankDepth, rankDepths } from '@crawlfoundry/contracts/keyword-orders'
 import type { Place } from '@crawlfoundry/contracts/market-places'
@@ -41,157 +41,84 @@ export function phrasesIn(text: string) {
   return [...found.values()]
 }
 
-type Offer = NonNullable<ResultQuote['offer']>
-function OfferView({
+export type Offer = NonNullable<ResultQuote['offer']>
+// Quantity, unit prices, payer, what is free already and how long the offer holds.
+export function OfferPreview({
   wish,
   town,
   quote,
   offer,
-  renew,
-  leave,
-  leaveText,
-  close,
-  bought,
 }: {
   wish: ResultWish
   town: string | null
   quote: ResultQuote
   offer: Offer
-  renew: () => void
-  leave: () => void
-  leaveText: string
-  close: () => void
-  bought: (order: ResultOrder) => void
 }) {
-  const page = usePage()
-  const { t, locale, site, data } = page
-  const api = useResultPages()
-  const command = useCommand('result-pages')
-  const expired = useExpired(offer.expiresAt)
-  // A refused offer is used up. The same button would only fail again.
-  const [refused, refuse] = useState(false)
-  if (command.error && !command.retryable && !refused) refuse(true)
+  const { t, locale, site, data } = usePage()
   const payer = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   const price = euro(offer.maximumCents, locale)
   const count = offer.lines.reduce((sum, line) => sum + line.quantity, 0)
   const pages = wish.kind === 'serps'
-  const rest = euro(quote.availableCents ?? 0, locale)
   const { oldestAt } = quote.current
   return (
-    <>
-      <PurchasePreview
-        icon={pages ? 'search' : 'trend'}
-        title={t(pages ? 'srpBuyPages' : 'srpBuyCourse', { count })}
-        detail={
-          pages
-            ? t('srpBuyPagesHint', { place: placeText({ ...wish, town }, locale, t), depth: wish.depth })
-            : t('srpBuyCourseHint', { place: countryText(wish.market, locale) })
-        }
-        total={price}
-        totalLabel={t('ppAtMost')}
-        currency="EUR"
-        lines={offer.lines.map((line) => ({
-          label: t(line.item === 'result_page' ? 'srpLinePage' : 'srpLineCourse'),
-          quantity: line.quantity,
-          // With the own account the unit price is in US dollars. Its ceiling stands below.
-          ...(quote.payer === 'wallet' && { unit: line.unitPrice }),
-          amount: euro(line.cents, locale),
-        }))}
-        reused={
-          quote.current.count > 0 && oldestAt !== null
-            ? {
-                label: t('srpCurrent', {
-                  count: quote.current.count,
-                  date: new Date(oldestAt).toLocaleDateString(locale),
-                }),
-              }
-            : undefined
-        }
-        payer={
-          quote.payer === 'supplier' ? t('ppOwnAccess') : t('ppBalanceOf', { name: payer?.name ?? '' })
-        }
-        available={quote.availableCents}
-        supplier={
-          offer.supplier
-            ? {
-                maximumUsd: offer.supplier.maximumUsd,
-                budget: { eurPerUsd: offer.supplier.eurPerUsd, maximumCents: offer.maximumCents },
-              }
-            : undefined
-        }
-        expiresAt={offer.expiresAt}
-        blocked={offer.blocked !== null}
-        note={
-          [quote.payer === 'wallet' && t('srpBilled'), quote.running > 0 && t('srpRunning')]
-            .filter(Boolean)
-            .join(' ') || undefined
-        }
-      />
-      {offer.blocked && (
-        <OwnLimit needed={offer.maximumCents} available={quote.availableCents} close={close}>
-          <Notice
-            tone="amber"
-            icon="wallet"
-            title={t(offer.blocked === 'balance' ? 'lvNoBalance' : 'lvNoLimit', { rest })}
-            action={
-              offer.blocked === 'balance' &&
-              payer && <TopUpButton {...page} view={{ organization: payer }} variant="primary" />
+    <PurchasePreview
+      icon={pages ? 'search' : 'trend'}
+      title={t(pages ? 'srpBuyPages' : 'srpBuyCourse', { count })}
+      detail={
+        pages
+          ? t('srpBuyPagesHint', { place: placeText({ ...wish, town }, locale, t), depth: wish.depth })
+          : t('srpBuyCourseHint', { place: countryText(wish.market, locale) })
+      }
+      total={price}
+      totalLabel={t('ppAtMost')}
+      currency="EUR"
+      lines={offer.lines.map((line) => ({
+        label: t(line.item === 'result_page' ? 'srpLinePage' : 'srpLineCourse'),
+        quantity: line.quantity,
+        // With the own account the unit price is in US dollars. Its ceiling stands below.
+        ...(quote.payer === 'wallet' && { unit: line.unitPrice }),
+        amount: euro(line.cents, locale),
+      }))}
+      reused={
+        quote.current.count > 0 && oldestAt !== null
+          ? {
+              label: t('srpCurrent', {
+                count: quote.current.count,
+                date: new Date(oldestAt).toLocaleDateString(locale),
+              }),
             }
-          />
-        </OwnLimit>
-      )}
-      {command.problemIn(close)}
-      <div className="actions end">
-        <Button onClick={leave}>{leaveText}</Button>
-        {expired || refused ? (
-          <Button
-            variant="primary"
-            icon="refresh"
-            onClick={() => {
-              command.clear()
-              refuse(false)
-              renew()
-            }}
-          >
-            {t('ppRenew')}
-          </Button>
-        ) : (
-          <Button
-            // A balance that is too low has its own way out above.
-            variant={offer.blocked === 'balance' ? 'plain' : 'primary'}
-            icon={pages ? 'search' : 'trend'}
-            disabled={offer.blocked !== null || command.pending}
-            onClick={() =>
-              command.run(
-                () =>
-                  api.confirm(
-                    ConfirmResults.parse({
-                      kind: wish.kind,
-                      id: offer.id,
-                      priceVersion: offer.priceVersion,
-                      maximumCents: offer.maximumCents,
-                      confirmed: true,
-                    }),
-                  ),
-                bought,
-              )
+          : undefined
+      }
+      payer={
+        quote.payer === 'supplier' ? t('ppOwnAccess') : t('ppBalanceOf', { name: payer?.name ?? '' })
+      }
+      available={quote.availableCents}
+      supplier={
+        offer.supplier
+          ? {
+              maximumUsd: offer.supplier.maximumUsd,
+              budget: { eurPerUsd: offer.supplier.eurPerUsd, maximumCents: offer.maximumCents },
             }
-          >
-            {t('srpBuy', { price })}
-          </Button>
-        )}
-      </div>
-    </>
+          : undefined
+      }
+      expiresAt={offer.expiresAt}
+      blocked={offer.blocked !== null}
+      note={
+        [quote.payer === 'wallet' && t('srpBilled'), quote.running > 0 && t('srpRunning')]
+          .filter(Boolean)
+          .join(' ') || undefined
+      }
+    />
   )
 }
-
 // The preview is free but freezes an offer, so it is asked for once and again only on request.
-function useQuote(wish: ResultWish) {
+export function useResultQuote(wish: ResultWish | undefined, enabled = true) {
   const { site, generation } = usePage()
   const api = useResultPages()
   return useQuery({
     queryKey: ['result-quote', generation, site.workspaceId, site.accessRevision, wish],
-    queryFn: ({ signal }) => api.quote(wish, signal),
+    queryFn: ({ signal }) => api.quote(wish!, signal),
+    enabled: enabled && !!wish,
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -200,70 +127,105 @@ function useQuote(wish: ResultWish) {
   })
 }
 
-// What a wish costs and the consent to it.
-export function ResultPreview({
-  wish: asked,
-  town,
-  leave,
-  leaveText,
-  close,
-  bought,
-}: {
-  wish: ResultWish
-  town: string | null
-  leave: () => void
-  leaveText: string
-  close: () => void
-  bought: (order: ResultOrder) => void
-}) {
-  const { t } = usePage()
-  const [again, setAgain] = useState(false)
-  const wish = again ? { ...asked, fresh: true } : asked
-  const query = useQuote(wish)
-  const renew = () => {
+// What a wish costs, what stands in the way and the one click that buys it.
+function useResultOffer(
+  asked: ResultWish | undefined,
+  town: string | null,
+  close: () => void,
+  bought: (order: ResultOrder) => void,
+) {
+  const page = usePage()
+  const { t, locale, site, data } = page
+  const api = useResultPages()
+  const command = useCommand('result-pages')
+  // The wish whose phrases are looked up again although they are up to date.
+  const [again, setAgain] = useState<ResultWish>()
+  const wish = asked && again === asked ? { ...asked, fresh: true } : asked
+  const query = useResultQuote(wish)
+  const quote = query.isFetching ? undefined : query.data
+  const offer = quote?.offer
+  const expired = useExpired(offer?.expiresAt ?? Infinity)
+  // A refused offer is used up. The same button would only fail again.
+  const [refused, refuse] = useState<string>()
+  if (offer && command.error && !command.retryable && refused !== offer.id) refuse(offer.id)
+  const payer = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
+  const current = !!quote && quote.current.count > 0
+  function renew() {
+    command.clear()
     query.refetch().catch(() => undefined)
   }
-  if (query.isError)
+  function body() {
+    if (!wish) return null
+    if (query.isError) return <Notice alert tone="red" title={t(errorLabel(query.error))} />
+    if (!quote) return <Loading label={t('loading')} />
+    if (!offer)
+      return (
+        <Notice
+          icon={current ? 'done' : 'clock'}
+          title={t(current ? 'srpAllCurrent' : 'srpAllRunning')}
+          description={current ? t('srpAllCurrentHint') : t('srpRunning')}
+        />
+      )
+    const rest = euro(quote.availableCents ?? 0, locale)
     return (
       <>
-        <Notice
-          alert
-          tone="red"
-          title={t(errorLabel(query.error))}
-          action={<Button onClick={renew}>{t('retry')}</Button>}
-        />
-        <div className="actions end">
-          <Button onClick={leave}>{leaveText}</Button>
-        </div>
+        <OfferPreview {...{ wish, town, quote, offer }} />
+        {offer.blocked && (
+          <OwnLimit needed={offer.maximumCents} available={quote.availableCents} close={close}>
+            <Notice
+              tone="amber"
+              icon="wallet"
+              title={t(offer.blocked === 'balance' ? 'lvNoBalance' : 'lvNoLimit', { rest })}
+              action={
+                offer.blocked === 'balance' &&
+                payer && <TopUpButton {...page} view={{ organization: payer }} variant="primary" />
+              }
+            />
+          </OwnLimit>
+        )}
+        {command.problemIn(close)}
       </>
     )
-  if (!query.data || query.isFetching) return <Loading label={t('loading')} />
-  const quote = query.data
-  if (quote.offer)
-    return (
-      <OfferView
-        key={quote.offer.id}
-        {...{ wish, town, quote, offer: quote.offer, renew, leave, leaveText, close, bought }}
-      />
-    )
-  const current = quote.current.count > 0
-  return (
-    <>
-      <Notice
-        icon={current ? 'done' : 'clock'}
-        title={t(current ? 'srpAllCurrent' : 'srpAllRunning')}
-        description={current ? t('srpAllCurrentHint') : t('srpRunning')}
-      />
-      <div className="actions end">
-        <Button onClick={leave}>{leaveText}</Button>
-        {current && (
-          <Button variant="primary" icon="refresh" onClick={() => setAgain(true)}>
-            {t('srpAnyway')}
-          </Button>
-        )}
-      </div>
-    </>
-  )
+  }
+  function finish(): Parameters<typeof StepDialog>[0]['finish'] {
+    if (query.isError) return { label: t('retry'), icon: 'refresh', run: renew }
+    if (!quote || !wish) return { label: t('loading'), icon: 'loading', ready: false, run: renew }
+    if (!offer)
+      return current
+        ? { label: t('srpAnyway'), icon: 'refresh', run: () => setAgain(asked) }
+        : { label: t('close'), run: close }
+    if (expired || refused === offer.id) return { label: t('ppRenew'), icon: 'refresh', run: renew }
+    return {
+      label: t('srpBuy', { price: euro(offer.maximumCents, locale) }),
+      icon: wish.kind === 'serps' ? 'search' : 'trend',
+      ready: offer.blocked === null,
+      run: () =>
+        command.run(
+          () =>
+            api.confirm(
+              ConfirmResults.parse({
+                kind: wish.kind,
+                id: offer.id,
+                priceVersion: offer.priceVersion,
+                maximumCents: offer.maximumCents,
+                confirmed: true,
+              }),
+            ),
+          bought,
+        ),
+    }
+  }
+  return {
+    known: !!query.data?.offer,
+    busy: command.pending,
+    // The window keeps its size while the price is on its way.
+    step: {
+      id: 'cost',
+      label: t('koStepCost'),
+      content: <div className="stack compact srp-order ln-cost">{body()}</div>,
+    },
+    finish: finish(),
+  }
 }
 
 // A known wish: what it costs, nothing to fill in. group: the phrases are open already and only
@@ -284,20 +246,19 @@ export function ResultOrderDialog({
   bought: (order: ResultOrder) => void
 }) {
   const { t } = usePage()
-  const quote = useQuote(wish)
-  if (group && !quote.data?.offer) return null
+  const offer = useResultOffer(wish, town, close, bought)
+  if (group && !offer.known) return null
   return (
-    <Dialog title={title} closeLabel={t('close')} close={close} dismissible>
-      <div className="kd-buy">
-        <div className="kd-buy-body srp-order">
-          <ResultPreview
-            {...{ wish, town, close, bought }}
-            leave={close}
-            leaveText={t(group ? 'srpWithout' : 'cancel')}
-          />
-        </div>
-      </div>
-    </Dialog>
+    <StepDialog
+      title={title}
+      closeLabel={t('close')}
+      close={close}
+      wide
+      busy={offer.busy}
+      steps={[{ ...offer.step, closed: group }]}
+      other={group ? { label: t('srpWithout'), run: close } : undefined}
+      finish={offer.finish}
+    />
   )
 }
 
@@ -320,22 +281,14 @@ export function LookUpDialog({
   const [depth, setDepth] = useState<RankDepth>(10)
   const [wish, setWish] = useState<Extract<ResultWish, { kind: 'serps' }>>()
   const phrases = phrasesIn(text)
+  const over = phrases.length > most
   const settings = options.data
   const market = chosen ?? settings?.market
-  function body() {
-    if (wish)
-      return (
-        <ResultPreview
-          wish={wish}
-          leave={() => setWish(undefined)}
-          leaveText={t('back')}
-          close={close}
-          town={town?.labelDe ?? null}
-          bought={(order) =>
-            bought(order, { ...wish, phrase: wish.phrases[0] ?? '', town: town?.labelDe ?? null })
-          }
-        />
-      )
+  const place = town?.labelDe ?? null
+  const offer = useResultOffer(wish, place, close, (order) => {
+    if (wish) bought(order, { ...wish, phrase: wish.phrases[0] ?? '', town: place })
+  })
+  function fields() {
     if (options.isError && !settings)
       return (
         <Notice
@@ -354,7 +307,6 @@ export function LookUpDialog({
         />
       )
     if (!settings || !market) return <Loading label={t('loading')} />
-    const over = phrases.length > most
     return (
       <>
         <TextArea
@@ -399,31 +351,39 @@ export function LookUpDialog({
           />
         </div>
         <PlaceField key={market} market={market} service="results" value={town} change={setTown} />
-        <div className="actions end">
-          <Button onClick={close}>{t('cancel')}</Button>
-          <Button
-            variant="primary"
-            icon="next"
-            disabled={!phrases.length || over}
-            onClick={() =>
-              setWish({
-                ...{ kind: 'serps', phrases, market, language: settings.language, fresh: false },
-                ...{ device, location: town?.name ?? null, depth },
-              })
-            }
-          >
-            {t('srpPrice')}
-          </Button>
-        </div>
       </>
     )
   }
   return (
-    <Dialog title={t('srpLookUp')} closeLabel={t('close')} close={close}>
-      <div className="kd-buy">
-        <div className="kd-buy-body srp-order">{body()}</div>
-      </div>
-    </Dialog>
+    <StepDialog
+      title={t('srpLookUp')}
+      closeLabel={t('close')}
+      close={close}
+      wide
+      busy={offer.busy}
+      steps={[
+        {
+          id: 'phrases',
+          label: t('srpPhrases'),
+          ready: !!settings && !!market && phrases.length > 0 && !over,
+          content: fields(),
+          next: {
+            label: t('srpPrice'),
+            icon: 'next',
+            run: (go) => {
+              if (!settings || !market) return
+              setWish({
+                ...{ kind: 'serps', phrases, market, language: settings.language, fresh: false },
+                ...{ device, location: town?.name ?? null, depth },
+              })
+              go()
+            },
+          },
+        },
+        offer.step,
+      ]}
+      finish={offer.finish}
+    />
   )
 }
 

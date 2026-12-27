@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { OrganizationId } from './access.ts'
-import { AgentId, ModelName, ModelPolicy } from './agents.ts'
+import { AgentId, AgentRole, ModelName, ModelPolicy } from './agents.ts'
 import { DecimalAmount } from './order-money.ts'
 
 // Models an organization may choose for its agents. The installation keeps one
@@ -135,6 +135,7 @@ export type ModelProbe = z.infer<typeof ModelProbe>
 
 // Set by the operator of the installation.
 export const ModelRules = z.strictObject({
+  byRole: z.partialRecord(AgentRole, ModelName).optional(),
   revision: z.int().nonnegative(),
   blocked: z.array(ModelName).max(200),
   // Whether organizations may choose models whose operators store input.
@@ -217,6 +218,7 @@ export type AgentModelsView = z.infer<typeof AgentModelsView>
 
 // What the operator of the installation sees and may block.
 export const AgentModelsControl = z.strictObject({
+  selfhost: z.boolean().optional(),
   rules: ModelRules,
   checkedAt: at.nullable(),
   options: z.array(ModelOption).max(400),

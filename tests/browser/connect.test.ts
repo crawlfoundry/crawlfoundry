@@ -163,6 +163,11 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
     await button('Mit Crawl Foundry verbinden').click()
     // The page asks by itself until the payer has decided.
     await page.getByText('Kein Guthaben bei Crawl Foundry').waitFor()
+    // The way to the balance leads to the other installation with a plain click.
+    await page.route('https://app.crawlfoundry.com/**', (route) => route.fulfill({ status: 204 }))
+    const left = page.waitForRequest('https://app.crawlfoundry.com/o/studio-nord/funds')
+    await page.getByRole('link', { name: 'Aufladen', exact: true }).first().click()
+    await left
     assert.deepEqual(actions.map((a) => a.action).slice(0, 2), ['start', 'collect'])
     await button('Limit ändern').first().click()
     await dialog.getByLabel('Höchstens im Monat, in Euro').fill('25')
@@ -218,7 +223,11 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
     view = { ...none, available: false }
     await show('installation')
     await page.getByText('Connect ist hier nicht verfügbar').waitFor()
-    await page.getByRole('link', { name: 'Zu den Anbietern' }).waitFor()
+    // The arrow of the page head leads there as well.
+    await page
+      .getByRole('link', { name: 'Zu den Anbietern' })
+      .filter({ hasText: 'Zu den Anbietern' })
+      .waitFor()
 
     await show('payer')
     await button('Bearbeiten: seo.studio-nord.example').waitFor()

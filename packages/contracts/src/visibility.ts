@@ -98,8 +98,18 @@ const profile = z.string().regex(/^[0-9a-f]{64}$/)
 const intervalDays = z.union([z.literal(1), z.literal(7)])
 const promptRevision = { prompt: DocumentId, version: Revision }
 const providers = z.array(LiveVisibilityProvider).min(1).max(liveProviderLimit)
+export const NewQuestion = Prompt.omit({ kind: true }).extend({ topic: Topic.optional() })
 const batch = {
-  prompts: z.array(z.strictObject(promptRevision)).min(1).max(promptLimit),
+  prompts: z
+    .array(
+      z.union([
+        z.strictObject(promptRevision),
+        // A new question. It is stored together with the order, so it has no version yet.
+        z.strictObject({ prompt: DocumentId, draft: NewQuestion }),
+      ]),
+    )
+    .min(1)
+    .max(promptLimit),
   providers: z.array(VisibilityProvider).min(1).max(runProviderLimit),
 }
 const schedule = {
@@ -329,6 +339,10 @@ export const VisibilityRunState = z.enum([
   'running',
   'removed',
   'unavailable',
+  'balance',
+  'access',
+  'provider_limit',
+  'busy',
   'invalid',
   'interrupted',
   'revoked',
@@ -385,7 +399,9 @@ export const ExplorationProviderResult = z.strictObject({
   label: shortText(80),
   model: Answer.shape.model,
   state: z.enum(['completed', 'failed', 'unavailable', 'invalid', 'unresolved']),
-  refusal: z.enum(['limit', 'access', 'request', 'searchFailure']).optional(),
+  refusal: z
+    .enum(['balance', 'access', 'provider_limit', 'limit', 'request', 'searchFailure'])
+    .optional(),
   response: Answer.shape.response.nullable(),
   citations: Answer.shape.citations,
   sources: Answer.shape.sources,
@@ -450,6 +466,7 @@ export const VisibilityState = z.strictObject({
   plan: VisibilityPlan.nullable(),
   plans: z.array(VisibilityPlan).max(8),
   runs: z.array(VisibilityRunEntry).max(20),
+  priceChanged: z.literal(true).optional(),
   quote: VisibilityQuote.optional(),
   explorationQuote: ExplorationQuote.nullable().optional(),
   exploration: Exploration.nullable().optional(),
@@ -477,13 +494,19 @@ function find(words: string, name: string, from = 0) {
 }
 // Match a whole name. A link or source list is evidence of a citation,
 // not necessarily a mention in the text of the answer.
-export function named(text: string, { names, excludes = [] }: Names) {
+// Where the first of the names stands, null without any.
+export function firstName(text: string, { names, excludes = [] }: Names) {
   let words = normalized(text).replace(/https?:\/\/\S+/gu, ' ')
   for (const phrase of excludes.map(normalized))
-    // A line break never stands in a name, so the words around the gap form no new one.
+    // A line break never stands in a name, so the words around the gap form no new one. The gap keeps
+    // its length, because the order of the brands compares the places of their names.
     for (let at = find(words, phrase); at >= 0; at = find(words, phrase, at + 1))
-      words = words.slice(0, at) + '\n' + words.slice(at + phrase.length)
-  return names.some((name) => find(words, normalized(name)) >= 0)
+      words = words.slice(0, at) + '\n'.repeat(phrase.length) + words.slice(at + phrase.length)
+  const positions = names.map((name) => find(words, normalized(name))).filter((at) => at >= 0)
+  return positions.length ? Math.min(...positions) : null
+}
+export function named(text: string, names: Names) {
+  return firstName(text, names) !== null
 }
 export const mentions = (text: string, brand: string) => named(text, { names: [brand] })
 // A question about one of the stored names counts all of them. Any other brand stays exact.
@@ -500,20 +523,23 @@ export function answerLinks(response: Answer) {
   )
   return { citationUrls: [...citations], sourceUrls: [...sources] }
 }
+function linksTo(domain: string, urls: readonly string[]) {
+  // "www.beispiel.de" and "beispiel.de" are the same website, as in the list of citations.
+  const site = domain.replace(/^www\./, '')
+  return urls.some((url) => {
+    const host = new URL(url).hostname
+    return host === site || host.endsWith('.' + site)
+  })
+}
 export function evidence(
   response: Answer,
   brand: string | Names,
   domain: string,
   links = answerLinks(response),
 ) {
-  // "www.beispiel.de" and "beispiel.de" are the same website, as in the list of citations.
-  const site = domain.replace(/^www\./, '')
   return {
     mentioned: named(response.response, typeof brand === 'string' ? { names: [brand] } : brand),
-    cited: links.citationUrls.some((url) => {
-      const host = new URL(url).hostname
-      return host === site || host.endsWith('.' + site)
-    }),
+    cited: linksTo(domain, links.citationUrls),
     citations: links.citationUrls.length,
     sources: links.sourceUrls.length,
     followUps: new Set(response.followUps).size,
@@ -533,15 +559,16 @@ export function citationPage(address: string) {
 
 // Raise it with every change of the functions above that counts a stored answer differently. The
 // server then counts all of them again.
-export const answerRule = 2
+export const answerRule = 3
 type Own = { domain: string; brand: string; spelling?: BrandSpelling | null }
 type Rival = { domain: string; brand?: string | undefined; names?: readonly string[] | undefined }
 // Everything the stored rows of an answer contain (visibility_evidence.sql). brands holds hits only.
+// spot orders the named brands, stated is the own place that a person read in the assistant.
 export function answerFindings(response: Answer, own: Own, rivals: readonly Rival[]) {
   const links = answerLinks(response)
   const found = (domain: string, names: Names) => {
-    const { mentioned, cited } = evidence(response, names, domain, links)
-    return { domain, named: mentioned, cited }
+    const spot = firstName(response.response, names)
+    return { domain, named: spot !== null, cited: linksTo(domain, links.citationUrls), spot }
   }
   const mine = found(own.domain, ownNames(own.brand, own.spelling))
   const others = rivals
@@ -554,9 +581,10 @@ export function answerFindings(response: Answer, own: Own, rivals: readonly Riva
       ...links.citationUrls.map((url) => ({ url, kind: 'cited' as const })),
       ...links.sourceUrls.map((url) => ({ url, kind: 'read' as const })),
     ].map((link, index) => ({ ...link, ...citationPage(link.url), place: index + 1 })),
-    brands: [{ ...mine, own: true }, ...others.map((other) => ({ ...other, own: false }))].filter(
-      (brand) => brand.named || brand.cited,
-    ),
+    brands: [
+      { ...mine, own: true, stated: (mine.named && response.mentionRank) || null },
+      ...others.map((other) => ({ ...other, own: false, stated: null })),
+    ].filter((brand) => brand.named || brand.cited),
   }
 }
 export type AnswerFindings = ReturnType<typeof answerFindings>

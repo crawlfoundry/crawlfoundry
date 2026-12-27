@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ExchangeRate } from './provider-settings.ts'
 
 export const purchaseProducts = [
   'keywordMetrics',
@@ -76,6 +77,33 @@ export const AgreementTerms = z
   .refine((a) => a.endsAt === null || a.endsAt >= a.startsAt)
   .refine(sellable)
 const confirmed = z.literal(true)
+// An export is priced either per answered request or per returned keyword.
+export const CreditPrice = z.strictObject({
+  basis: z.enum(['export', 'row']),
+  credits: z.int().positive().max(5000),
+  eurPer1000Units: ExchangeRate.refine((v) => (v.split('.')[1]?.length ?? 0) <= 7),
+})
+export type CreditPrice = z.infer<typeof CreditPrice>
+export const CreditTariff = CreditPrice.extend({
+  priceVersion: z.int().positive(),
+  validUntil: z.int().positive(),
+})
+export type CreditTariff = z.infer<typeof CreditTariff>
+export const RankingAccess = z.strictObject({
+  account: z.string().trim().min(1).max(200),
+  apiKey: z.string().regex(/^[!-~]{16,512}$/),
+})
+export const RankingProbe = CreditPrice.extend({
+  action: z.literal('probe-seranking'),
+  confirmed,
+  channel: sales.channel,
+  epoch: id,
+  accountHash: hash,
+  keyHash: hash,
+  sealed: z.base64url().min(50).max(2048).nullable(),
+  consumed: z.int().positive(),
+  proof: hash,
+})
 export const RecordAgreement = z.strictObject({
   action: z.literal('record-agreement'),
   confirmed,

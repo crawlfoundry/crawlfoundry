@@ -3,6 +3,7 @@ import { sorted, type Interval } from '@crawlfoundry/contracts/agent/common'
 import {
   Anchors,
   Composition,
+  DomainsInput,
   LinkChanges,
   LinkChangesInput,
   LinkedPages,
@@ -17,6 +18,7 @@ import {
   Sources,
   SourcesInput,
   TableInput,
+  SingleLinksInput,
   UnlinkedInput,
   UnlinkedPages,
 } from '@crawlfoundry/contracts/agent/backlinks'
@@ -91,6 +93,7 @@ const totalsOf = (totals: BacklinkView['totals']) =>
     authority: totals.authority,
     day: totals.date,
     nofollow: totals.nofollow,
+    nofollowDomains: totals.nofollowDomains ?? null,
     broken: totals.broken,
     brokenPages: totals.brokenPages,
     spam: totals.spam,
@@ -225,6 +228,16 @@ export const history = capability({
           newLinks: point.newLinks,
           lostLinks: point.lostLinks,
         })),
+        rivals: view.rivals.map(({ date, points, ...rival }) => ({
+          ...rival,
+          day: date,
+          points: points.map((point) => ({
+            day: point.date,
+            linkingDomains: point.domains,
+            links: point.links ?? null,
+            authority: point.authority ?? null,
+          })),
+        })),
       },
       ...framed(view),
       missing: await lacking(
@@ -313,7 +326,7 @@ export const composition = capability({
 })
 
 // ---------------------------------------------------------------- the four lists
-export type Asked = z.output<typeof TableInput>
+export type Asked = z.output<typeof SingleLinksInput> & z.output<typeof DomainsInput>
 // A page of the domain, or a folder with a slash at the end.
 function targetOf(domain: string, to: string | undefined) {
   if (!to) return undefined
@@ -330,11 +343,20 @@ export const tableQuery =
     if (!tableFilters(table, target).includes(filter))
       throw wrong('filter', 'invalid_value', tableFilters(table, target))
     const order = sort && sorted(sort)
+    if ((asked.origin ?? asked.allSources) && (domain !== own(call) || target))
+      throw wrong(asked.origin ? 'origin' : 'allSources', 'invalid_value')
     return programInput(BacklinkTableQuery, {
       ...{ domain, span: 90, table, filter, target },
       text: asked.search ?? '',
       ...(order && { sort: sortIn(listSorts[table], order.by), descending: order.desc }),
+      referrer: asked.referrer,
+      anchor: asked.anchor === '' ? null : asked.anchor,
       minAuthority: asked.authorityMin,
+      maxAuthority: asked.authorityMax,
+      kind: asked.linkKind,
+      place: asked.place,
+      origin: asked.origin,
+      others: asked.allSources,
       maxSpam: asked.spamMax,
       mark: asked.flag,
     })
@@ -348,8 +370,11 @@ const modulesOf = {
 // A saved list names fewer links than the overview counts, and lost ones stay in it. Without a
 // word both numbers read like a contradiction.
 function noteOf({ table, counts, overview }: BacklinkTable, asked: Asked) {
-  const { target, authorityMin, spamMax, flag } = asked
-  if (target ?? authorityMin ?? spamMax ?? flag) return null
+  const { target, authorityMin, authorityMax, spamMax, flag, referrer, anchor } = asked
+  const { linkKind, place, origin, allSources } = asked
+  const narrowed = [target, authorityMin, authorityMax, spamMax, flag, referrer, anchor]
+  if ([...narrowed, linkKind, place, origin, allSources].some((value) => value !== undefined))
+    return null
   const [all = 0, lost = 0] = [counts.all, counts.lost]
   const live = all - lost
   const [name, known, here] = {
@@ -368,6 +393,9 @@ function noteOf({ table, counts, overview }: BacklinkTable, asked: Asked) {
   ]
   return notes.join(' ') || null
 }
+const groupsOf = ({ groups }: BacklinkTable) => ({
+  ...{ authority: groups?.bands ?? [], linkKinds: groups?.kinds ?? {}, places: groups?.places ?? {} },
+})
 type Row<T extends BacklinkTableName> = Extract<BacklinkTable, { table: T }>['rows'][number]
 async function rowsOf<T extends BacklinkTableName>(call: Call, table: T, asked: Asked) {
   const query = tableQuery(table)(call, asked)
@@ -384,10 +412,12 @@ async function rowsOf<T extends BacklinkTableName>(call: Call, table: T, asked: 
   )
   return {
     items,
+    found,
     head: {
       domain: found.domain,
       day: found.date,
       reported: found.reported,
+      ...(found.table === 'links' && found.referrer && { referrer: found.referrer }),
       counts: found.counts,
       note: noteOf(found, asked),
     },
@@ -396,13 +426,16 @@ async function rowsOf<T extends BacklinkTableName>(call: Call, table: T, asked: 
       next,
       asOf: time(found.date),
       source: bought,
-      missing: await lacking(
-        call,
-        group,
-        [found.domain],
-        { items: !found.date && modulesOf[table] },
-        !found.date,
-      ),
+      missing: [
+        ...(await lacking(
+          call,
+          group,
+          [found.domain],
+          { items: !found.date && modulesOf[table] },
+          !found.date,
+        )),
+        ...(found.denied ? [{ fields: ['items.visits'], reason: 'no_right' as const }] : []),
+      ],
       link,
     },
   }
@@ -411,22 +444,23 @@ export const domains = capability({
   id: 'backlinks.domains',
   right: 'read',
   paged: true,
-  brief: ['domain', 'state', 'authority', 'links', 'first', 'flag'],
+  brief: ['domain', 'state', 'authority', 'links', 'first', 'target', 'flag'],
   title: { de: 'Verlinkende Domains', en: 'Linking domains' },
   text: {
-    de: 'Domains, die verlinken, mit Autorität, Links, Spamwert und eigener Bewertung.',
-    en: 'Domains that link, with authority, links, spam value and what somebody decided about them.',
+    de: 'Domains, die verlinken, mit Autorität, Links, Spamwert, Zielseite und eigener Bewertung. savedLinks null heißt: ihre Links sind noch nicht geholt.',
+    en: 'Domains that link, with authority, links, spam value, target page and what somebody decided about them. savedLinks null: their links were not fetched yet.',
   },
-  input: TableInput,
+  input: DomainsInput,
   output: LinkingDomains,
   rest: { method: 'GET', path: '/backlinks/domains' },
-  untrusted: ['items.note'],
+  untrusted: ['items.note', 'items.target'],
   example: { domain, filter: 'all', sort: '-authority' },
   async run(call, asked) {
-    const { items, head, frame } = await rowsOf(call, 'domains', asked)
+    const { items, found, head, frame } = await rowsOf(call, 'domains', asked)
     return {
       data: {
         ...head,
+        groups: { ...groupsOf(found), origins: found.groups?.origins ?? null },
         items: items.map((row) => ({
           domain: row.domain,
           state: row.state,
@@ -435,6 +469,11 @@ export const domains = capability({
           nofollow: row.nofollow,
           spam: row.spam,
           first: row.first,
+          savedLinks: row.saved?.links ?? null,
+          target: row.saved?.target ?? null,
+          targets: row.saved?.targets ?? null,
+          origins: row.origins ?? null,
+          visits: row.visits ?? null,
           flag: row.mark?.flag ?? null,
           note: row.mark?.note ?? null,
         })),
@@ -454,16 +493,26 @@ export const links = capability({
     de: 'Einzelne Links mit Quelle, Ziel, Linktext, Follow und Status der Zielseite.',
     en: 'Single links with source, target, anchor text, follow and the status of the target page.',
   },
-  input: TableInput,
+  input: SingleLinksInput,
   output: Links,
   rest: { method: 'GET', path: '/backlinks/links' },
-  untrusted: ['items.from', 'items.anchor', 'items.to', 'items.type', 'items.place'],
+  untrusted: [
+    ...['items.from', 'items.anchor', 'items.to', 'items.type', 'items.place'],
+    ...['groups.targets.to', 'groups.anchors.anchor'],
+  ],
   example: { domain, filter: 'follow' },
   async run(call, asked) {
-    const { items, head, frame } = await rowsOf(call, 'links', asked)
+    const { items, found, head, frame } = await rowsOf(call, 'links', asked)
+    // A tool names the first one only: long addresses would take the place of links.
+    const first = <T>(rows: T[] = []) => (call.channel === 'mcp' ? rows.slice(0, 1) : rows)
     return {
       data: {
         ...head,
+        groups: {
+          ...groupsOf(found),
+          targets: first(found.groups?.targets),
+          anchors: first(found.groups?.anchors),
+        },
         items: items.map((row) => ({
           from: row.from,
           to: row.to,
@@ -476,6 +525,7 @@ export const links = capability({
           seen: row.seen,
           type: row.type,
           place: row.position,
+          country: row.country,
           spam: row.spam,
         })),
       },

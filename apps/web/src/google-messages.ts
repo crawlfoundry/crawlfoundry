@@ -1,34 +1,10 @@
 export const googleMessages = {
-  gcOverview: ['Verbindungen je Website', 'Connections by website'],
-  gcFilter: ['Einrichtung', 'Setup'],
   gcAwaitingReport: [
     'Erster Abruf mit dem neuen Zugang steht aus.',
     'Waiting for the first report from the new account.',
   ],
-  gcFix: ['Kein Zugriff zum Aktualisieren', 'No permission to refresh'],
-  gcWaiting: ['Wartet auf den ersten Seitenaufruf', 'Waiting for the first page view'],
-  gcNoSync: ['Noch kein Abruf', 'No reports yet'],
-  gcPaused: ['Nach Wiederherstellung pausiert', 'Paused after restore'],
-  gcLastRead: ['Letzter Abruf · {date}', 'Last report · {date}'],
-  gcSignal: ['Tracking-Signal · {date}', 'Tracking signal · {date}'],
-  gcReadStored: ['Stand neu laden', 'Reload status'],
-  gcUpdated: ['Stand neu geladen', 'Status reloaded'],
-  gcViewWebsite: ['Verbindungen für {domain} bearbeiten', 'Manage connections for {domain}'],
-  gcMissingGsc: ['Search Console fehlt', 'Missing Search Console'],
-  gcMissingVisitors: ['Besucherdaten fehlen', 'No visitor connection'],
-  gcActionNeeded: ['Prüfung erforderlich', 'Needs review'],
-  gcUsage: [
-    '{count, number} von {total, number} Websites',
-    '{count, number} of {total, number} websites',
-  ],
-  gcConfigure: ['Einrichten', 'Set up'],
 
   connections: ['Verbindungen', 'Connections'],
-  gcSources: ['Messwerte', 'Data sources'],
-  gcConnectHint: [
-    'Lege fest, woher die Messwerte für {domain} kommen.',
-    'Choose the data source for {domain}.',
-  ],
   gcOrgHintShort: ['Die Property wählst du je Website.', 'Choose the property per website.'],
   gcOrganization: ['Verbindungen der Organisation', 'Organization connections'],
   gcPropertyHint: [
@@ -40,17 +16,12 @@ export const googleMessages = {
     'Choose Crawl Foundry tracking or your own analytics service.',
   ],
   gcNoAccount: ['Kein Google-Konto verbunden', 'No connected Google account'],
-  gcOpen: ['Auswertung öffnen', 'Open report'],
   gcDisabled: ['Modul ausgeschaltet', 'Module disabled'],
   gcLinked: ['Verbunden', 'Connected'],
   gcScope: ['Für diese Website', 'For this website'],
   gcAccountHint: [
     'Verbinde ein Konto oder verwende einen vorhandenen Zugang.',
     'Connect an account or use an existing one.',
-  ],
-  gcNoneEnabled: [
-    'In dieser Organisation sind zurzeit keine Messdienste aktiviert.',
-    'No measurement services are currently enabled for this organization.',
   ],
 
   gcAccounts: ['Google-Konten', 'Google accounts'],

@@ -23,6 +23,10 @@ export type Principal =
       // What this call does, set only by the register of capabilities. SQL checks it
       // against the rights of the connection (app.grant_opens). any reads across all
       // areas that the connection may read and changes nothing (app.grant_reads).
+      // SQL resolves the customer grant from this website on every transaction.
+      targetSite?: string
+      // Fail a later transaction of the same call if the website moved meanwhile.
+      targetCustomer?: string
       area?: AgentArea | 'any'
       right?: AgentRight
     }
@@ -52,6 +56,7 @@ export type Database = {
   write: <T>(actor: Principal, run: (tx: Tx, queue: PgBoss) => Promise<T>) => Promise<T>
   process: <T>(run: (tx: Tx) => Promise<T>) => Promise<T>
   listen: (handle: () => void) => Promise<() => Promise<void>>
+  listenKnowledge?: (handle: (payload: string) => void) => Promise<() => Promise<void>>
   queue: PgBoss
   close: () => Promise<void>
 }
@@ -183,6 +188,24 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
     write: (actor, callback) => run(actor, false, (tx) => callback(tx, queue)),
     process: (callback) => run(undefined, false, callback),
     queue,
+    async listenKnowledge(handle) {
+      if (role !== 'app') throw new StorageError('forbidden')
+      const client = new Client({ connectionString: url, application_name: 'cf-knowledge' })
+      client.on('notification', ({ payload }) => {
+        if (payload) handle(payload)
+      })
+      client.on('error', report)
+      try {
+        await client.connect()
+        await client.query('LISTEN cf_knowledge')
+      } catch (error) {
+        await client.end()
+        throw error
+      }
+      return async () => {
+        await client.end()
+      }
+    },
     async listen(handle) {
       const client = new Client({ connectionString: url, application_name: 'cf-events' })
       client.on('notification', handle)

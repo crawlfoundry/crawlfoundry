@@ -309,9 +309,11 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
           close={() => showPool(false)}
           closeLabel={t('close')}
           dismissible
+          settled
         >
           <CompetitorPool
             source="analysis"
+            window
             changed={() => {
               queries.invalidateQueries({ queryKey: r.scope }).catch(() => undefined)
             }}

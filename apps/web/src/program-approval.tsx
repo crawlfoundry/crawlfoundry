@@ -8,7 +8,7 @@ import { Button, Icon, Notice, PageHeader, Panel, State } from '@crawlfoundry/ui
 import { RequestError } from './api.ts'
 import { when } from './agents-labels.ts'
 import { displayDate, usePage } from './context.ts'
-import { useProgramCommand } from './program-api.ts'
+import { useProgramCommand } from './program-command.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { ResultPanel } from './feature-state.tsx'
 import type { Label } from './messages.ts'

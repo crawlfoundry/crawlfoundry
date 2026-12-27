@@ -10,6 +10,7 @@ import {
   PeriodPicker,
   ReadonlyField,
   Segments,
+  StepDialog,
   TextArea,
 } from '@crawlfoundry/ui'
 import { MailAddress } from '@crawlfoundry/contracts/mail'
@@ -21,12 +22,14 @@ import {
 } from '@crawlfoundry/contracts/documents'
 import { calendarDay } from '@crawlfoundry/contracts/monitoring'
 import {
+  chapterLabels,
   chapterSource,
   composeReport,
   defaultReportSettings,
   effectiveBrand,
   recipientLimit,
   reportSources,
+  reportText,
   sourceChapters,
   sourceLabels,
   type ReportSettings,
@@ -53,22 +56,10 @@ import {
   useSourceStates,
 } from './reports-board.tsx'
 import { useReportPeriod, useReportSnapshot } from './reports-readings.tsx'
+import { PreviewPages } from './reports-preview.tsx'
 import { TemplateChoice, useTemplates } from './reports-templates.tsx'
 
 type Layout = ReportSettings['layout']
-// E2 needs room for the 450 px form beside a readable page preview.
-const wideQuery = '(min-width: 1280px)'
-function useWide() {
-  const [wide, setWide] = useState(() => matchMedia(wideQuery).matches)
-  useEffect(() => {
-    const media = matchMedia(wideQuery)
-    const update = () => setWide(media.matches)
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
-  return wide
-}
-
 export function useBrand() {
   const { site, data } = usePage()
   const api = deliveryApi(data.identity.session, site)
@@ -190,7 +181,7 @@ function PlanRecipients({
   const manage = plan.data?.canManage ?? false
   return (
     <Dialog title={t('rsPlanTitle')} closeLabel={t('close')} close={close}>
-      <div className="stack rs-done">
+      <div className="stack">
         <p>{t(manage || !plan.data ? 'rsPlanText' : 'rsPlanReader')}</p>
         {manage && (
           <>
@@ -298,13 +289,12 @@ export function PlanButton({
 // and the click never waits for it.
 export function CreateReportModal({ close }: { close: () => void }) {
   const { t } = usePage()
-  const wide = useWide()
   const [ready, setReady] = useState(false)
   useEffect(() => startTransition(() => setReady(true)), [])
   if (!ready)
     return (
       <Dialog title={t('rpCreate')} closeLabel={t('close')} close={close}>
-        <div className={'rs-create rs-opening ' + (wide ? 'rs-wide' : 'rs-compact')}>
+        <div className="rs-opening">
           <Loading label={t('loading')} />
         </div>
       </Dialog>
@@ -314,7 +304,6 @@ export function CreateReportModal({ close }: { close: () => void }) {
 
 function CreateReportForm({ close }: { close: () => void }) {
   const { t, locale, site, data, search, go, openSite } = usePage()
-  const wide = useWide()
   const [settings, setSettings] = useState(() => defaultReportSettings(locale))
   const { theme, depth, layout } = settings
   const choose = (patch: Partial<ReportSettings>) => setSettings((s) => ({ ...s, ...patch }))
@@ -353,13 +342,27 @@ function CreateReportForm({ close }: { close: () => void }) {
   const { span, period } = useReportPeriod()
   const builder = reportApi(data.identity.session, site)
   const enabled = states.states.map((s) => s.key)
-  const visibleOrder = order.filter((key) => enabled.includes(key))
+  // What the report can show comes first, what still lacks data below it.
+  const given = (key: SourceKey) => !!status.find((s) => s.key === key)?.chapters
+  const present = order.filter((key) => enabled.includes(key) && given(key))
+  const visibleOrder = [...present, ...order.filter((key) => enabled.includes(key) && !given(key))]
+  // Chapters that stay out for lack of data, and sources this choice does not ask for.
+  const absent = (key: SourceKey) => draft.missing.filter((m) => chapterSource(m.chapter) === key)
+  const lacking = (key: SourceKey) =>
+    absent(key)
+      .filter(
+        (m) =>
+          !['no_right', 'left_out'].includes(m.reason) &&
+          (m.reason !== 'nothing_found' || key === 'work'),
+      )
+      .filter((m) => m.chapter !== 'links' || !draft.linksHeld)
+      .map((m) => reportText(locale)(chapterLabels[m.chapter]))
+      .join(', ')
   const name = DocumentTitle.safeParse(draft.title)
   const ready = draft.body !== null && name.success && !draft.loading
   const sending = mode === 'mail'
-  const canSend = !sending || recipients.length > 0
   function move(key: SourceKey, by: number) {
-    const list = visibleOrder.slice()
+    const list = present.slice()
     const at = list.indexOf(key)
     const target = at + by
     if (at < 0 || target < 0 || target >= list.length) return
@@ -369,8 +372,12 @@ function CreateReportForm({ close }: { close: () => void }) {
     setOrder(next)
     pick(next, kept)
   }
+  // Without recipients the report is only created. It opens and can go out from there.
   function deliver(record: Stored) {
-    if (sending)
+    if (sending && !recipients.length) {
+      close()
+      go('/berichte', { site: site.workspaceId, entry: record.id })
+    } else if (sending)
       run(
         () =>
           delivery.send(record.id, {
@@ -418,37 +425,51 @@ function CreateReportForm({ close }: { close: () => void }) {
         const missing = !state?.chapters
         const on = !missing && chosen(key)
         const held = key === 'domains' && draft.linksHeld
-        const date = state?.at ? formatDay(calendarDay(state.at), locale) : undefined
+        const day = state?.at ? calendarDay(state.at) : undefined
+        const date = day && formatDay(day, locale)
+        const soon = !!day && day > period.to
+        const out = absent(key)
+        const unasked = missing && !!out.length && out.every((m) => m.reason === 'left_out')
+        const names = !unasked && !(missing && date) ? lacking(key) : ''
         return (
           <li key={key} className={missing ? 'rs-missing' : undefined}>
-            <Check
-              hiddenLabel
-              label={t(sourceLabels[key])}
-              checked={on}
-              disabled={missing || !!saved}
-              change={(show) =>
-                pick(order, (k) => (k === key ? (show ? sourceChapters[k] : []) : kept(k)))
-              }
-            />
+            {!missing && (
+              <Check
+                hiddenLabel
+                label={t(sourceLabels[key])}
+                checked={on}
+                disabled={!!saved}
+                change={(show) =>
+                  pick(order, (k) => (k === key ? (show ? sourceChapters[k] : []) : kept(k)))
+                }
+              />
+            )}
             <span className="rs-source-icon">
               <Icon name={sourceIcons[key]} />
             </span>
             <span className="rs-section-name">
               <strong>{t(sourceLabels[key])}</strong>
-              <small>
-                {!missing
-                  ? t('rsChapterCount', { count: state.chapters }) +
-                    (date ? ' · ' + t('rsMeasuredOn', { date }) : '')
-                  : date
-                    ? t('rsNoChapterInPeriod', { date })
-                    : !held && t('rsMissing')}
-              </small>
+              {!(missing && (names || held)) && (
+                <small>
+                  {!missing
+                    ? t('rsChapterCount', { count: state.chapters }) +
+                      (date ? ' · ' + t('rsMeasuredOn', { date }) : '')
+                    : unasked
+                      ? t('rsLeftOut')
+                      : date
+                        ? t(soon ? 'rsFromTomorrow' : 'rsNoChapterInPeriod', { date })
+                        : t('rsMissing')}
+                </small>
+              )}
+              {names && <small>{t('rsMissingChapters', { names })}</small>}
               {held && <small>{t('rsLinksHeld')}</small>}
             </span>
             {missing ? (
               // Another purchase would not bring them in either.
               site.canStart &&
-              !held && (
+              !held &&
+              !unasked &&
+              !soon && (
                 <span className="rs-section-measure">
                   <small>{price(key)}</small>
                   <Button
@@ -462,7 +483,7 @@ function CreateReportForm({ close }: { close: () => void }) {
                   </Button>
                 </span>
               )
-            ) : (
+            ) : present.length > 1 ? (
               <span className="rs-section-move">
                 <Button
                   variant="ghost"
@@ -475,47 +496,37 @@ function CreateReportForm({ close }: { close: () => void }) {
                   variant="ghost"
                   icon="down"
                   aria-label={t('rpLater')}
-                  disabled={index === visibleOrder.length - 1 || !!saved}
+                  disabled={index === present.length - 1 || !!saved}
                   onClick={() => move(key, 1)}
                 />
               </span>
-            )}
+            ) : null}
           </li>
         )
       })}
     </ol>
   )
-  const design = (
-    <Segments<Layout>
-      label={t('rpDesign')}
-      value={layout}
-      change={(layout) => choose({ layout })}
-      options={[
-        { value: 'letter', label: t('rpLetter') },
-        { value: 'ledger', label: t('rpLedger') },
-        { value: 'cards', label: t('rpCards') },
-      ]}
-    />
-  )
-  const preview = draft.body ? (
-    <ReportPage domain={site.domain} locale={locale} title={draft.title} body={draft.body} preview />
-  ) : (
+  const deselected = reportSources.some((key) => !chosen(key))
+  // Why there is no report yet.
+  const empty = !draft.body && (
     <Notice
       icon="chart"
       title={t(
         draft.loading
           ? 'loading'
-          : reportSources.some((key) => !chosen(key))
+          : deselected
             ? 'rpSelectOne'
-            : 'rsNothingMeasured',
+            : depth === 'changes'
+              ? 'rsNoChanges'
+              : status.some((s) => s.at)
+                ? 'rsNothingInPeriod'
+                : 'rsNothingMeasured',
       )}
+      description={!draft.loading && !deselected && depth === 'full' && t('rsAuditIsEnough')}
     />
   )
-  const action = sending
-    ? recipients.length
-      ? t('rsCreateSend', { count: recipients.length })
-      : t('rsCreateSendNone')
-    : t('rpCreate')
+  const mailing = sending && recipients.length > 0
+  const action = mailing ? t('rsCreateSend', { count: recipients.length }) : t('rpCreate')
   if (result && planning === 'recipients' && saved)
     return (
       <PlanRecipients
@@ -539,7 +550,7 @@ function CreateReportForm({ close }: { close: () => void }) {
     )
   if (result)
     return (
-      <Dialog title={t('rsCreated')} closeLabel={t('close')} close={close}>
+      <Dialog title={t('rsCreated')} closeLabel={t('close')} close={close} settled>
         <div className="stack rs-done">
           <p>{result.sent ? t('rsSentTo', { count: result.sent }) : t('rsLinkReady')}</p>
           {result.url && (
@@ -577,103 +588,130 @@ function CreateReportForm({ close }: { close: () => void }) {
         </div>
       </Dialog>
     )
-  return (
-    <Dialog title={t('rpCreate')} closeLabel={t('close')} close={close}>
-      <div className={'rs-create ' + (wide ? 'rs-wide' : 'rs-compact')}>
-        <div className="rs-form">
-          {(templates.data?.canChange || !!templates.data?.items.length) && (
-            <Row label={t('rtTemplate')}>
-              <TemplateChoice
-                templates={templates}
-                settings={settings}
-                chosen={template}
-                choose={start}
-                disabled={!!saved}
-              />
-            </Row>
-          )}
-          <Row label={t('rsTheme')}>
-            <Segments<ReportSettings['theme']>
-              label={t('rsTheme')}
-              value={theme}
-              change={(theme) => choose({ theme })}
-              options={[
-                { value: 'seo', label: t('rsThemeSeo') },
-                { value: 'work', label: t('rsThemeWork') },
-              ]}
+  const content = (
+    <div className="rs-create">
+      <div className="rs-form">
+        {(templates.data?.canChange || !!templates.data?.items.length) && (
+          <Row label={t('rtTemplate')}>
+            <TemplateChoice
+              templates={templates}
+              settings={settings}
+              chosen={template}
+              choose={start}
+              disabled={!!saved}
             />
           </Row>
-          <Row label={t('rsDepth')}>
-            <Segments<ReportSettings['depth']>
-              label={t('rsDepth')}
-              value={depth}
-              change={(depth) => choose({ depth })}
-              options={[
-                { value: 'changes', label: t('rsDepthChanges') },
-                { value: 'full', label: t('rsDepthFull') },
-              ]}
-            />
-          </Row>
-          <Row label={t('rpPeriod')}>
-            <PeriodPicker<string>
-              label={t('rpPeriod')}
-              value={span}
-              options={rangeOptions(t).map((option, i) => ({
-                ...option,
-                value: periodSteps[i] ?? defaultStep,
-              }))}
-              change={(value) => {
-                const step = periodSteps.find((p) => p === value)
-                if (step) go('/berichte', { ...search, zeit: step })
-              }}
-            />
-          </Row>
-          {!wide && <Row label={t('rpDesign')}>{design}</Row>}
-          {sections}
-          {wide && (
-            <TextArea label={t('rsNote')} rows={3} maxLength={2000} value={note} change={setNote} />
-          )}
-        </div>
-        <div className="rs-preview">
-          <div className="rs-preview-bar">
-            <span>{t('rpPreview')}</span>
-            {wide && design}
-          </div>
-          <div className="rs-preview-page">{preview}</div>
-        </div>
-        {!wide && (
-          <div className="rs-send-block">
-            <TextArea label={t('rsNote')} rows={2} maxLength={2000} value={note} change={setNote} />
-          </div>
         )}
-        <div className="rs-send">
-          <Segments<'mail' | 'link'>
-            label={t('rsDelivery')}
-            value={mode}
-            change={setMode}
+        <Row label={t('rpPeriod')}>
+          <PeriodPicker<string>
+            label={t('rpPeriod')}
+            value={span}
+            options={rangeOptions(t).map((option, i) => ({
+              ...option,
+              value: periodSteps[i] ?? defaultStep,
+            }))}
+            change={(value) => {
+              const step = periodSteps.find((p) => p === value)
+              if (step) go('/berichte', { ...search, zeit: step })
+            }}
+          />
+        </Row>
+        <Row label={t('rsTheme')}>
+          <Segments<ReportSettings['theme']>
+            label={t('rsTheme')}
+            value={theme}
+            change={(theme) => choose({ theme })}
             options={[
-              { value: 'mail', label: t('rsByMail'), icon: 'mail' },
-              { value: 'link', label: t('rsLinkOnly'), icon: 'link' },
+              { value: 'seo', label: t('rsThemeSeo') },
+              { value: 'work', label: t('rsThemeWork') },
             ]}
           />
-          {sending ? (
-            <Recipients list={recipients} change={setRecipients} suggestions={suggestions.data ?? []} />
-          ) : (
-            <span className="rs-send-note">{t('rsLinkNote')}</span>
-          )}
-          <Button onClick={close}>{t('cancel')}</Button>
-          <Button
-            variant="primary"
-            icon={sending ? 'mail' : 'plus'}
-            disabled={!ready || !canSend || pending}
-            onClick={submit}
-          >
-            {action}
-          </Button>
-        </div>
-        {problem && <div className="rs-problem">{problem}</div>}
+        </Row>
+        <Row label={t('rsDepth')}>
+          <Segments<ReportSettings['depth']>
+            label={t('rsDepth')}
+            value={depth}
+            change={(depth) => choose({ depth })}
+            options={[
+              { value: 'changes', label: t('rsDepthChanges') },
+              { value: 'full', label: t('rsDepthFull') },
+            ]}
+          />
+        </Row>
+        <Row label={t('rpDesign')}>
+          <Segments<Layout>
+            label={t('rpDesign')}
+            value={layout}
+            change={(layout) => choose({ layout })}
+            options={[
+              { value: 'letter', label: t('rpLetter') },
+              { value: 'ledger', label: t('rpLedger') },
+              { value: 'cards', label: t('rpCards') },
+            ]}
+          />
+        </Row>
         {draft.problems}
       </div>
-    </Dialog>
+      <PreviewPages>
+        {draft.body ? (
+          <ReportPage
+            domain={site.domain}
+            locale={locale}
+            title={draft.title}
+            body={draft.body}
+            preview
+          />
+        ) : (
+          empty
+        )}
+      </PreviewPages>
+    </div>
+  )
+  const dispatch = (
+    <>
+      <Segments<'mail' | 'link'>
+        label={t('rsDelivery')}
+        value={mode}
+        change={setMode}
+        options={[
+          { value: 'mail', label: t('rsByMail'), icon: 'mail' },
+          { value: 'link', label: t('rsLinkOnly'), icon: 'link' },
+        ]}
+      />
+      {sending ? (
+        <>
+          <Recipients list={recipients} change={setRecipients} suggestions={suggestions.data ?? []} />
+          <div className="rs-note">
+            <TextArea label={t('rsNote')} rows={3} maxLength={2000} value={note} change={setNote} />
+          </div>
+        </>
+      ) : (
+        <p>{t('rsLinkNote')}</p>
+      )}
+    </>
+  )
+  return (
+    <StepDialog
+      wide
+      title={t('rpCreate')}
+      closeLabel={t('close')}
+      close={close}
+      busy={pending}
+      steps={[
+        { id: 'content', label: t('rsStepContent'), content },
+        { id: 'sections', label: t('rsSections'), content: sections },
+        {
+          id: 'delivery',
+          label: t('rsDelivery'),
+          content: (
+            <>
+              {empty || dispatch}
+              {problem}
+            </>
+          ),
+        },
+      ]}
+      finish={{ label: action, icon: mailing ? 'mail' : 'plus', ready, run: submit }}
+    />
   )
 }

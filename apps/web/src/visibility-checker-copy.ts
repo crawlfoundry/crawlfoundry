@@ -2,9 +2,8 @@ import type { Locale } from './messages.ts'
 
 export const checkerCopy = {
   de: {
-    title: 'KI-Checker',
-    single: 'Einzelbefund',
-    compare: 'Vergleich',
+    compare: 'Mit einer Domain vergleichen',
+    example: 'andere-firma.de',
     add: 'Domain hinzufügen',
     known: 'Diese Domain ist schon im Vergleich.',
     remove: 'Entfernen',
@@ -18,7 +17,6 @@ export const checkerCopy = {
     some: 'Ein Teil der auswertbaren Antworten verlinkt diese Domain.',
     zero: 'Keine auswertbare Antwort verlinkt diese Domain.',
     proof: 'Zitate je Frage',
-    method: 'So wird ausgewertet',
     models: 'Modellvergleich',
     open: 'Frage für Belege öffnen',
     miss: 'Kein Link',
@@ -26,25 +24,19 @@ export const checkerCopy = {
     hint: 'Jede gültige Antwort zählt einmal. Nur direkte Zitate der Domain oder ihrer Subdomains zählen als Link. Weitere Quellen bleiben außen vor.',
     scope:
       'Pro Frage und Modell zählt die neueste gespeicherte Antwort auf dieser Seite. Fragen ohne Antwort bleiben unberücksichtigt.',
-    same: 'Alle Domains werden kostenlos anhand derselben Antworten verglichen. Marke und Tracking bleiben unverändert.',
     missing: 'Ohne vollständige Zitatdaten oder gültige Antwort',
-    new: 'Frage & Preisvorschau',
     saved: 'Gespeicherte Prompts',
-    explorer: 'Explorer',
+    explorer: 'Frühere Fragen',
     source: 'Datenbasis',
     run: 'Abfrage',
     campaign: 'Marke, Markt und Sprache',
     other:
       'Archiv, Google-Rankings, Crawler-Zugang und Common Crawl sind in diesen KI-Antworten nicht enthalten.',
-    empty:
-      'Für den Befund brauchst du gespeicherte KI-Antworten. Der Checker zeigt dann Zitate je Frage und Modell.',
-    date: 'Stand',
-    domain: 'Domain',
+    empty: 'Noch keine KI-Antworten gespeichert. Sie entstehen in der KI-Sichtbarkeit.',
   },
   en: {
-    title: 'AI checker',
-    single: 'Single report',
-    compare: 'Comparison',
+    compare: 'Compare with a domain',
+    example: 'other-company.com',
     add: 'Add domain',
     known: 'This domain is already in the comparison.',
     remove: 'Remove',
@@ -58,7 +50,6 @@ export const checkerCopy = {
     some: 'Some eligible answers link to this domain.',
     zero: 'No eligible answer links to this domain.',
     proof: 'Citations by question',
-    method: 'How results are calculated',
     models: 'Model comparison',
     open: 'Open a question for evidence',
     miss: 'No link',
@@ -66,18 +57,14 @@ export const checkerCopy = {
     hint: 'Each valid answer counts once. Only direct citations of the domain or its subdomains count as links. Additional sources are excluded.',
     scope:
       'Only the latest saved answer per question and model on this page counts. Questions without answers are excluded.',
-    same: 'All domains are compared for free using the same answers. The brand and tracking stay unchanged.',
     missing: 'Missing complete citation data or a valid answer',
-    new: 'Question & pricing',
     saved: 'Saved prompts',
-    explorer: 'Explorer',
+    explorer: 'Earlier questions',
     source: 'Data source',
     run: 'Query',
     campaign: 'Brand, market and language',
     other:
       'These AI answers do not cover archive data, Google rankings, crawler access or Common Crawl.',
-    empty: 'Save AI answers to see citations by question and model.',
-    date: 'As of',
-    domain: 'Domain',
+    empty: 'No AI answers saved yet. They come from AI visibility.',
   },
 } satisfies Record<Locale, Record<string, string>>

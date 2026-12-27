@@ -50,6 +50,7 @@ import { placeAddress } from './rankings-losses-data.ts'
 import { priceText, type Price } from './rankings-measure.tsx'
 import { serpLabel } from './rankings-serp-types.ts'
 import { subjectSearch } from './result-pages-data.ts'
+import { OriginFigure } from './supplier-value.tsx'
 
 const features: [keyof RankingRow['features'], SymbolName, Label][] = [
   ['ai', 'bot', 'rkFeatureAi'],
@@ -392,7 +393,14 @@ export function RankingsTable({
       numeric: true,
       sort: sortable,
       sortLabel: sortLabel(t('rkVolume')),
-      display: (row) => (row.volume === null ? <span className="rk-nil">–</span> : n(row.volume)),
+      display: (row) =>
+        row.volume === null ? (
+          <span className="rk-nil">–</span>
+        ) : (
+          <OriginFigure field="volume" source={row.volumeSource}>
+            {n(row.volume)}
+          </OriginFigure>
+        ),
     },
     ...(full
       ? ([
@@ -406,7 +414,9 @@ export function RankingsTable({
               row.cpc === null ? (
                 <span className="rk-nil">–</span>
               ) : (
-                money(row.cpc.minor, row.cpc.currency, locale)
+                <OriginFigure field="cpc" source={row.cpcSource}>
+                  {money(row.cpc.minor, row.cpc.currency, locale)}
+                </OriginFigure>
               ),
           },
           {

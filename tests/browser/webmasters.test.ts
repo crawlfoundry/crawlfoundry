@@ -73,7 +73,7 @@ await test('a person connects Bing and IndexNow in place and sees the loading ti
 
   // The key file first, then the proof.
   await page.goto(site.origin + '/#/einstellungen?s=connections&site=' + a)
-  await click('IndexNow einrichten')
+  await click('IndexNow verbinden')
   await accept('Schlüsseldatei anlegen')
   await dialog.getByText('Unter dieser Adresse liegt noch keine Datei.').waitFor()
   await screens('index-now-file')
@@ -95,6 +95,7 @@ await test('a person connects Bing and IndexNow in place and sees the loading ti
   await screens('bing-connect')
   await accept('Bei Bing anmelden')
   await page.waitForURL(/\/settings\/connections/)
+  assert.equal(new URL(page.url()).pathname, '/o/studio-nord/w/garten-example/settings/connections')
   await visible(origin + '/')
   await page
     .getByText(/^Stand /)

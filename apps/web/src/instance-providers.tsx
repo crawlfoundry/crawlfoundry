@@ -47,7 +47,7 @@ export const providerNames = {
 const defaultModels: Record<string, string> = {
   openai: 'gpt-6-luna',
   gemini: 'gemini-2.5-flash-lite',
-  anthropic: 'claude-sonnet-5-5',
+  anthropic: 'claude-sonnet-5-6',
   perplexity: 'perplexity/sonar',
   // The fanout standard pair: discovery asks exactly openai/gpt-6-luna and google/gemini-3.8-flash.
   openrouter: 'openai/gpt-6-luna',
@@ -361,6 +361,7 @@ function ProviderDialog({
   }, [feedback])
   const parsed = payload(kind, item?.version ?? 0, draft)
   const answered = allowed !== (programs === true)
+  const changed = dirty || answered
   const edit = (change: Partial<Draft>) => {
     setDraft({ ...draft, ...change })
     setDirty(true)
@@ -464,6 +465,7 @@ function ProviderDialog({
     <Dialog
       title={t(second && !item ? 'prvSerankingNew' : providerNames[kind])}
       closeLabel={t('close')}
+      settled={!changed}
       close={() => {
         if (!busy) close()
       }}
@@ -636,7 +638,7 @@ function ProviderDialog({
           <div className="actions">
             <Button
               type="submit"
-              variant={dirty || answered ? 'primary' : 'plain'}
+              variant={changed ? 'primary' : 'plain'}
               disabled={dirty ? !parsed.success : !answered}
             >
               {t('save')}

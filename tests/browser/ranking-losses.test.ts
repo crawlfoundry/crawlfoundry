@@ -67,6 +67,13 @@ await test('losses: list, time axis, reasons, next step and empty states', async
   await verifyLayout(page, 'losses')
   await accessibility(page)
   await shot(page, 'liste-1440-hell')
+  // A volume names where it came from in the tip.
+  await list.locator('.src-v').first().hover()
+  const tip = page.getByRole('tooltip')
+  await tip.getByText('Suchvolumen im Monat').waitFor()
+  assert.deepEqual(await tip.locator('dt').allTextContents(), ['Eigene Eingabe'])
+  await page.mouse.move(0, 0)
+  await tip.waitFor({ state: 'hidden' })
   const before = await boxes(page)
 
   // The whole story of one keyword. The address names it.

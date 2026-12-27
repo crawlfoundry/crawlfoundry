@@ -47,7 +47,12 @@ function RequestForm({ organization, needed, close }: Request) {
   const [problem, setProblem] = useState<Label>()
   if (receipt)
     return (
-      <Dialog title={t('rqSent', { name: receipt.approver })} close={close} closeLabel={t('close')}>
+      <Dialog
+        title={t('rqSent', { name: receipt.approver })}
+        close={close}
+        closeLabel={t('close')}
+        settled
+      >
         <div className="stack">
           <p>{t('rqSentHint', { name: receipt.approver })}</p>
           <div className="actions end">

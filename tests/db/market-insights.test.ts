@@ -174,15 +174,17 @@ await test('competitor views, keyword gaps and link gaps', async (suite) => {
   await suite.test('gaps name the lists behind them and those nobody fetched', async () => {
     const gaps = await rivals.keywordGaps(owner, a, {})
     assert.deepEqual(
-      gaps.rows.map((row) => [row.phrase, row.rivals.length, row.volume, row.own]),
+      gaps.rows.map((row) => [row.phrase, row.rivals.length, row.volume, row.volumeDay, row.own]),
       [
-        ['hortensie', 2, 900, null],
-        ['dahlie', 1, 500, null],
+        ['hortensie', 2, 900, date(2), null],
+        ['dahlie', 1, 500, date(2), null],
       ],
     )
     assert.deepEqual(gaps.missing, [])
     const weaker = await rivals.keywordGaps(owner, a, { kind: 'weaker' })
     assert.deepEqual(phrases(weaker.rows), ['rosen'])
+    // The volume of a shared keyword comes from the own list.
+    assert.equal(weaker.rows[0]?.volumeDay, date(1))
     assert.deepEqual(weaker.missing, ['zwei.example'])
     assert.deepEqual(phrases((await rivals.keywordGaps(owner, a, { kind: 'stronger' })).rows), ['hecke'])
     const market = await rivals.market(owner, a, {})

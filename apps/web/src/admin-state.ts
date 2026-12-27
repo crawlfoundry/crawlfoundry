@@ -22,7 +22,7 @@ export function useOperatorStatus() {
 const fresh = <T>(query: { isError: boolean; fetchStatus: string; data: T | undefined }) =>
   query.isError || query.fetchStatus === 'paused' ? undefined : query.data
 
-// The state every page of the admin area shares: navigation, overview and details.
+// The state every page of the operator shares: navigation, overview and details.
 export function useAdmin() {
   const { data: page } = useSessionPage()
   const status = useOperatorStatus()

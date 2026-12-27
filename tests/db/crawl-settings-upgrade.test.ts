@@ -44,9 +44,14 @@ await test('the crawl settings take over existing websites and refuse foreign or
 
   await migrate(urls.migrate, epoch, policy)
 
-  // Only the former default moves. Every other column of every website stays.
+  // Only the former default moves. Every other column that existed before stays.
+  const known = new Set(Object.keys(before[0] ?? {}))
+  assert.ok(known.has('page_limit'))
+  const kept = (await rows()).map((row) =>
+    Object.fromEntries(Object.entries(row).filter(([column]) => known.has(column))),
+  )
   assert.deepEqual(
-    await rows(),
+    kept,
     before.map((row) => ({ ...row, page_limit: row.page_limit === 25 ? 5000 : row.page_limit })),
   )
   const defaults = { rendering: 'auto', maxDepth: null, exclude: [] }

@@ -5,7 +5,15 @@ import {
 } from '@crawlfoundry/contracts/agent/ai-visibility'
 import type { Payer } from '@crawlfoundry/contracts/agent/purchases'
 import type { VisibilityProvider } from '@crawlfoundry/contracts/visibility'
-import { purchaseCover, visibilityRuns, type Scope, type Tx } from '@crawlfoundry/database'
+import {
+  purchaseCover,
+  visibilityBrand,
+  visibilityRuns,
+  type Scope,
+  type Tx,
+} from '@crawlfoundry/database'
+import { withinSchedules } from '../question-watch.ts'
+import { checkMeasuredQuestions, saveMeasuredQuestions } from '../visibility-questions.ts'
 import { decimal, scale, units } from '../amount.ts'
 import { Fault } from '../fault.ts'
 import { moduleCommand, purchaseCommand } from '../modules.ts'
@@ -29,11 +37,42 @@ export const savedQuestions = ({ questions: open }: PurchaseDeps) => {
     order: QuestionsOrder,
     offer: ({ db, actor, site }, wish) =>
       moduleCommand('visibility', db, actor, site, async (tx, s) => {
-        const { groups, times, running } = await missing(tx, s, wish)
+        const { drafts } = wish
+        const { groups, times, running } = drafts
+          ? { groups: [all(wish)], times: [], running: [] }
+          : await missing(tx, s, wish)
+        if (
+          drafts &&
+          (drafts.length !== wish.questions.length ||
+            new Set(drafts.map((draft) => draft.id)).size !== drafts.length ||
+            drafts.some((draft, i) => draft.id !== wish.questions[i]?.prompt))
+        )
+          throw new Fault('invalid_request')
+        if (
+          drafts &&
+          (
+            await visibilityBrand.questions(
+              tx,
+              s,
+              drafts.map((q) => q.id),
+            )
+          ).length
+        )
+          throw new Fault('conflict')
+        if (drafts) await checkMeasuredQuestions(tx, s, drafts)
         const runs: Run[] = []
         // Without anything left to ask it still says who would pay.
         for (const { questions, providers } of groups.length ? groups : [all(wish)])
-          runs.push({ questions, price: await desk().priceRun(tx, s, questions, providers) })
+          runs.push({
+            questions,
+            price: await desk().priceRun(
+              tx,
+              s,
+              questions,
+              providers,
+              drafts?.map((q) => q.language),
+            ),
+          })
         const cost = totals(runs)
         const buys = groups.length > 0
         const { availableCents, coveredCents } = await purchaseCover(tx, s, cost.maximumCents)
@@ -52,6 +91,7 @@ export const savedQuestions = ({ questions: open }: PurchaseDeps) => {
           needs: runs.flatMap(({ price }) => price.needs),
           order: buys
             ? {
+                ...(drafts && { drafts }),
                 runs: runs.map(({ questions, price: { terms, cents } }) => ({
                   questions,
                   terms,
@@ -61,11 +101,20 @@ export const savedQuestions = ({ questions: open }: PurchaseDeps) => {
             : null,
         }
       }),
-    accept: ({ db, actor, site }, { runs }, key) =>
+    accept: ({ db, actor, site }, { runs, drafts }, key) =>
       purchaseCommand('visibility', db, actor, site, async (tx, s) => {
+        // A running schedule reads new watched questions too, as far as its confirmed limit goes.
+        const versions =
+          drafts && (await withinSchedules(db, tx, s, () => saveMeasuredQuestions(tx, s, drafts))).result
         await stillOpen(tx, s, runs)
-        for (const [n, run] of runs.entries())
-          await desk().startRun(tx, s, orderKey(key, 'run.' + String(n)), run)
+        for (const [n, { questions, ...run }] of runs.entries())
+          await desk().startRun(tx, s, orderKey(key, 'run.' + String(n)), {
+            ...run,
+            questions: questions.map(({ prompt, version }) => ({
+              prompt,
+              version: versions?.get(prompt) ?? version,
+            })),
+          })
       }),
   })
 }
@@ -86,7 +135,8 @@ function notConfigured(): never {
 }
 
 const all = ({ questions }: QuestionsWish): Group => ({
-  questions: questions.map(({ prompt }) => ({ prompt, version: 1 })),
+  // Only counted or new. A new question gets its version when the purchase stores it.
+  questions: questions.map(({ prompt }) => ({ prompt, version: 0 })),
   providers: questions[0]?.providers ?? [],
 })
 // What nobody answered within the last day and nobody asks right now.

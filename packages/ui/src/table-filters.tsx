@@ -258,7 +258,7 @@ function ViewsDialog({
 }) {
   const [name, setName] = useState('')
   return (
-    <Dialog title={text.views} close={close} closeLabel={text.close} dismissible>
+    <Dialog title={text.views} close={close} closeLabel={text.close} dismissible settled={!name.trim()}>
       <div className="stack">
         {views.items.length ? (
           <ul className="table-views">

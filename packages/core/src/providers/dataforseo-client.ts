@@ -267,13 +267,14 @@ const isBulk = (kind: ProductKey): kind is BulkProduct =>
 // Both live SERP modes use the advanced normal rate. The organic request
 // allows one extra asynchronous overview. AI mode costs two base units.
 // Only this fixed payload shape is priced, with one result page, no add-ons.
-export async function coversLiveSearch(
+// Why the account cannot pay for it, null when it can.
+export async function liveSearchRefusal(
   login: string,
   authorization: string,
   maximumUsd: string,
   authorize: Authorize,
   override?: Transport,
-): Promise<boolean> {
+): Promise<'balance' | 'unavailable' | null> {
   try {
     if (!override) await slot(createHash('sha256').update(login).digest('hex'))
     const raw = await transportFor(authorize)(override)({
@@ -288,15 +289,15 @@ export async function coversLiveSearch(
       })
       .parse(price.serp).live.advanced
     const cap = units(DecimalAmount.parse(maximumUsd))
-    return (
+    const priced =
       normal.length === 1 &&
       normal[0]?.cost_type === 'per_request' &&
       units(normal[0].cost) === units('0.002') &&
-      cap >= 2n * units(normal[0].cost) &&
-      units(money.balance) >= cap
-    )
+      cap >= 2n * units(normal[0].cost)
+    if (!priced) return 'unavailable'
+    return units(money.balance) >= cap ? null : 'balance'
   } catch {
-    return false
+    return 'unavailable'
   }
 }
 

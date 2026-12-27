@@ -20,6 +20,8 @@ export async function marketAccount(
     statement_timeout: 20000,
   })
   let ready = false
+  // A connection that ends between two checks must not end the process. The next check fails.
+  client.on('error', () => undefined)
   await client.connect()
   try {
     // Settings are bound to the installation. A foreign epoch is refused here.

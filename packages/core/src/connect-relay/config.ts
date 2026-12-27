@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { z } from 'zod'
+import { RankingAccess } from '@crawlfoundry/contracts/supplier-contract'
 import { AllowedOrigin } from '../connect-profile.ts'
 import { digest } from '../digest.ts'
 import { readSupplierSecret } from '../market-supplier-secret.ts'
@@ -19,6 +20,7 @@ export const RelaySettings = z.strictObject({
   eurPerUsd: directSettings.shape.eurPerUsd.refine((rate) => /^\d{1,2}(?:\.\d{1,5})?$/.test(rate)),
   // The exchange rate is checked by hand. Without a fresh one nothing is sold.
   rateValidUntil: z.iso.date(),
+  seranking: RankingAccess.optional(),
   dataforseo: directSettings.pick({ login: true, password: true }),
   openrouter: z.strictObject({ apiKey: z.string().min(16).max(512) }).nullable(),
 })
@@ -46,6 +48,7 @@ export function relayConfig(raw: unknown) {
     identity: identity(key),
     rateUntil,
     accounts: {
+      seranking: rest.seranking ? digest(rest.seranking.account) : null,
       dataforseo: digest(rest.dataforseo.login.toLowerCase()),
       openrouter: rest.openrouter && digest(rest.openrouter.apiKey),
     },

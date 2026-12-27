@@ -175,7 +175,7 @@ export function CheckDialog({
   const count = input.urls.length
   if (answer?.result.ok)
     return (
-      <Dialog title={t('ixCheck')} closeLabel={t('close')} close={close}>
+      <Dialog title={t('ixCheck')} closeLabel={t('close')} close={close} settled>
         <div className="stack">
           <CheckResults {...answer} />
           <div className="actions end">

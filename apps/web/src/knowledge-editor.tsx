@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
-import { DocumentTitle, Note, Profile } from '@crawlfoundry/contracts/documents'
+import { DocumentTitle, Note } from '@crawlfoundry/contracts/documents'
 import {
   Button,
   Check,
@@ -17,50 +17,10 @@ import { categories, chambers, options } from './knowledge-index.ts'
 import { usePage } from './context.ts'
 import { useDocument, useSave } from './documents.tsx'
 import { LoadProblem } from './evidence.tsx'
-import { type Entry, noteTags, profileTitle, readKnowledgeFile } from './knowledge-data.ts'
+import { type NoteEntry, noteTags, readKnowledgeFile } from './knowledge-data.ts'
 
-export type Editing = { kind: 'profile' | 'note'; previous?: Entry }
-
-function ProfileFields({ value, change }: { value: Profile; change: (profile: Profile) => void }) {
-  const { t } = usePage()
-  return (
-    <>
-      <Field
-        label={t('knBrand')}
-        type="text"
-        maxLength={120}
-        value={value.brand}
-        change={(brand) => change({ ...value, brand })}
-      />
-      <TextArea
-        label={t('knAudience')}
-        placeholder={t('knAudienceHint')}
-        rows={3}
-        required
-        maxLength={2400}
-        value={value.audience}
-        change={(audience) => change({ ...value, audience })}
-      />
-      <TextArea
-        label={t('knOffer')}
-        placeholder={t('knOfferHint')}
-        rows={4}
-        required
-        maxLength={5000}
-        value={value.offer}
-        change={(offer) => change({ ...value, offer })}
-      />
-      <TextArea
-        label={t('knTone')}
-        placeholder={t('knToneHint')}
-        rows={3}
-        maxLength={1600}
-        value={value.tone ?? ''}
-        change={(tone) => change({ ...value, tone: tone || null })}
-      />
-    </>
-  )
-}
+// Without a previous one it is a new note.
+export type Editing = { previous?: NoteEntry }
 
 type DocumentDraft = { name: string; body: Note; tags: string }
 
@@ -200,37 +160,22 @@ function DocumentFields({
 
 export function KnowledgeEditor({ target, close }: { target: Editing; close: () => void }) {
   const { t, site, go, search } = usePage()
-  const { kind, previous } = target
-  const isProfile = kind === 'profile'
+  const { previous } = target
   const original = previous?.body
-  const current = useDocument(kind, previous?.id)
+  const current = useDocument('note', previous?.id)
   const stale = previous && current.data && current.data.version !== previous.version
-  const [profile, update] = useState<Profile>(
-    original?.kind === 'profile'
-      ? original
-      : {
-          kind: 'profile',
-          brand: site.displayName ?? '',
-          audience: '',
-          offer: '',
-          tone: null,
-        },
-  )
   const [note, write] = useState<DocumentDraft>({
     name: previous?.title ?? '',
-    body:
-      original?.kind === 'note'
-        ? original
-        : {
-            kind: 'note',
-            category: 'fact',
-            chamber: 'client',
-            content: '',
-            origin: null,
-            tags: [],
-            reviewed: false,
-          },
-    tags: original?.kind === 'note' ? original.tags.join('\n') : '',
+    body: original ?? {
+      kind: 'note',
+      category: 'fact',
+      chamber: 'client',
+      content: '',
+      origin: null,
+      tags: [],
+      reviewed: false,
+    },
+    tags: original?.tags.join('\n') ?? '',
   })
   const [dirty, touch] = useState(false)
   const [confirm, ask] = useState(false)
@@ -246,7 +191,6 @@ export function KnowledgeEditor({ target, close }: { target: Editing; close: () 
   useEffect(() => {
     document.querySelector<HTMLElement>('main h1')?.focus()
   }, [])
-  const title = isProfile ? profileTitle(profile.brand, previous) : note.name
   const tags = noteTags(note.tags)
   const disabled = pending || loading || retryable
   function stay() {
@@ -257,28 +201,19 @@ export function KnowledgeEditor({ target, close }: { target: Editing; close: () 
     touch(true)
     warn(false)
   }
-  const action = isProfile
-    ? previous
-      ? 'knEditProfile'
-      : 'knNewProfile'
-    : previous
-      ? 'knEditNote'
-      : 'knNewNote'
   return (
     <form
       className="stack kn-form"
       onSubmit={(event) => {
         event.preventDefault()
         if (disabled || stale || current.isError || !dirty) return
-        const value = isProfile
-          ? Profile.safeParse({ ...profile, tone: profile.tone?.trim() || null })
-          : Note.safeParse({ ...note.body, tags, origin: note.body.origin?.trim() || null })
-        if (!value.success || !DocumentTitle.safeParse(title).success) {
+        const value = Note.safeParse({ ...note.body, tags, origin: note.body.origin?.trim() || null })
+        if (!value.success || !DocumentTitle.safeParse(note.name).success) {
           warn(true)
           return
         }
         save(
-          title,
+          note.name,
           value.data,
           (saved) => {
             committed.current = true
@@ -288,7 +223,7 @@ export function KnowledgeEditor({ target, close }: { target: Editing; close: () 
                 site: site.workspaceId,
                 entry: saved.id,
                 page: search.page,
-                status: search.status,
+                status: search.status ?? 'note',
                 filter: search.filter,
               })
           },
@@ -296,28 +231,18 @@ export function KnowledgeEditor({ target, close }: { target: Editing; close: () 
         )
       }}
     >
-      <PageHeader title={t(action)} />
+      <PageHeader title={t(previous ? 'knEditNote' : 'knNewNote')} />
       <Panel>
         <fieldset className="stack" disabled={disabled}>
-          {isProfile ? (
-            <ProfileFields
-              value={profile}
-              change={(next) => {
-                change()
-                update(next)
-              }}
-            />
-          ) : (
-            <DocumentFields
-              draft={note}
-              loading={loading}
-              setLoading={setLoading}
-              change={(next) => {
-                change()
-                write(next)
-              }}
-            />
-          )}
+          <DocumentFields
+            draft={note}
+            loading={loading}
+            setLoading={setLoading}
+            change={(next) => {
+              change()
+              write(next)
+            }}
+          />
         </fieldset>
         <div className="stack kn-submit">
           {current.isError && <LoadProblem query={current} />}
@@ -330,7 +255,7 @@ export function KnowledgeEditor({ target, close }: { target: Editing; close: () 
               action={<Button onClick={close}>{t('knLatest')}</Button>}
             />
           )}
-          {invalid && (tags || isProfile) && <Notice alert title={t('knInvalid')} tone="red" />}
+          {invalid && tags && <Notice alert title={t('knInvalid')} tone="red" />}
           {problem}
           <div className="feature-row">
             <Button disabled={pending || loading} onClick={() => (dirty ? ask(true) : close())}>
@@ -341,11 +266,7 @@ export function KnowledgeEditor({ target, close }: { target: Editing; close: () 
               variant="primary"
               icon={pending ? 'loading' : 'check'}
               disabled={
-                disabled ||
-                stale ||
-                current.isError ||
-                !dirty ||
-                (!isProfile && (!tags || invalidDates(note.body)))
+                disabled || stale || current.isError || !dirty || !tags || invalidDates(note.body)
               }
             >
               {t('save')}

@@ -6,7 +6,7 @@ import type { Principal } from '@crawlfoundry/database'
 import { sql } from 'drizzle-orm'
 import { site } from './action-agent-fixture.ts'
 import { setup } from '../setup.ts'
-import { transfer } from './github-transfer.ts'
+import { handovers } from './handover.ts'
 
 type View = {
   canManage: boolean
@@ -294,11 +294,16 @@ await test('an organization works with several GitHub accounts', async (suite) =
     )
   })
   await suite.test(
-    'a connection blocks a transfer, afterwards the new organization connects',
+    'a handover ends the connection, afterwards the new organization connects',
     async () => {
-      assert.deepEqual(await transfer(t, [owner, org], [other, foreignOrg], a), ['connections'])
-      assert.equal(await transfer(t, [owner, org], [other, foreignOrg], b), null)
-      const result = await connect(other, b, foreignOrg, 6, 61, 2)
+      assert.equal((await connect(owner, b, org, 9, 11, 2))?.connection?.owner, 'studio')
+      const moved = await handovers(t).move([owner, org], [other, foreignOrg], b)
+      const ended = await t.admin.query(
+        'SELECT count(*)::integer AS n FROM app.repository_connection WHERE workspace_id=$1 AND enabled',
+        [b],
+      )
+      assert.deepEqual(ended.rows, [{ n: 0 }])
+      const result = await connect(other, moved, foreignOrg, 6, 61, 0)
       assert.equal(result?.connection?.owner, 'foreign')
       assert.ok(
         !(await accounts(owner, org))?.accounts.some((x) => x.sites.some((s) => s.workspaceId === b)),

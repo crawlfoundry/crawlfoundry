@@ -37,6 +37,7 @@ import {
   SaveView,
   trackLimit,
 } from '../rankings.ts'
+import { DataSupplier } from '../supplier-names.ts'
 import { RankDepth } from '../keyword-orders.ts'
 import { RunState } from '../runs.ts'
 import {
@@ -189,6 +190,13 @@ export const MoversInput = z.strictObject({
   baseline,
   top: z.int().min(1).max(10).optional().describe('Rows of each kind, 5 if left out.'),
 })
+// Who measured a search volume or a click price and when. entered: imported or typed in. research:
+// found by the keyword research of the website, which keeps no supplier. Left out if unknown.
+export const Measured = z.strictObject({
+  by: z.enum([...DataSupplier.options, 'entered', 'research']),
+  at: Instant,
+})
+export type Measured = z.infer<typeof Measured>
 const Mover = z.strictObject({
   id: Id,
   phrase: text,
@@ -199,6 +207,7 @@ const Mover = z.strictObject({
   change: known,
   url: text.nullable(),
   volume: known,
+  volumeMeasured: Measured.optional(),
 })
 const Compared = columns.baseline.unwrap()
 export const Movers = z.strictObject({
@@ -242,6 +251,7 @@ export const RankKeyword = RankRow.extend({
   previousAt: Instant.nullable(),
   traffic: known,
   cpc: RankingRow.shape.cpc,
+  cpcMeasured: Measured.optional(),
   features: RankingRow.shape.features,
   resultTypes: z.array(SerpType).nullable(),
   searchConsole: RankingRow.shape.searchConsole,
@@ -469,6 +479,7 @@ export const RivalMatrix = z.strictObject({
       id: Id,
       phrase: text,
       volume: known,
+      volumeMeasured: Measured.optional(),
       relation: Relation.nullable(),
       // Own position minus the best chosen competitor. Positive: behind.
       gap: known,
@@ -511,6 +522,7 @@ export const TypedKeywords = z.strictObject({
       phrase: text,
       position: Place,
       volume: known,
+      volumeMeasured: Measured.optional(),
       measuredAt: Instant,
       types: z.array(SerpType).nullable(),
       added: z.array(SerpType),

@@ -1,8 +1,25 @@
 # SEO-Daten einkaufen
 
-Rankings, Suchergebnisse, Keyword-Kennzahlen, Domainanalysen und Backlinks kommen von DataForSEO. Im Eigenbetrieb verwendest du dort dein eigenes Konto. Die meisten Betreiber [tragen es nur unter **Admin-Bereich** → **Anbieter** ein](providers.md). [Keyword-Kennzahlen kann auch SE Ranking liefern](providers.md#zwei-anbieter-für-seo-daten). Diese Seite erklärt Angebote und Belege, das Konto in einer Datei und den Anschluss eines eigenen Gateways.
+Rankings, Suchergebnisse, Keyword-Kennzahlen, Domainanalysen und Backlinks kommen von DataForSEO. Im Eigenbetrieb verwendest du dort dein eigenes Konto. Die meisten Betreiber [tragen es nur unter **Einstellungen** → **Betreiber** → **Anbieter** ein](providers.md). [Keyword-Kennzahlen kann auch SE Ranking liefern](providers.md#zwei-anbieter-für-seo-daten). Diese Seite erklärt Angebote und Belege, das Konto in einer Datei und den Anschluss eines eigenen Gateways.
 
 Kläre vorher, ob du die Ergebnisse für den Kunden speichern darfst. Vergleiche die [Preise deines Kontos](https://docs.dataforseo.com/v3/appendix/user_data/) mit dem ersten Angebot.
+
+## Keyword-Kennzahlen von SE Ranking in Cloud und Connect
+
+Verwende als Betreiber je Kanal ein eigenes Konto und einen eigenen Schlüssel. Lass die private Datei und die Vereinbarung auf deinem Server. Für Cloud brauchst du den Marktdienst der Cloud. Hinterlege für Connect im privaten Betreiberzugang `connect-relay` unter `seranking` die Felder `account` und `apiKey`. Setze das Monatslimit mit `limit-connect`. Kunden erhalten nur den bestätigten Tarif und die angefragten Werte.
+
+1. Lege eine private JSON-Datei an mit `account` (fester Kontoname), `apiKey`, `eurPer1000Units` (positiver Eurobetrag als Text mit bis zu sieben Nachkommastellen), `basis` und `credits` (positive ganze Zahl). Trage die vereinbarten Punkte je beantwortetem Abruf (`export`) oder je zurückgegebenem Keyword einschließlich ausdrücklich fehlender Werte (`row`) ein. Lass den Verkauf geschlossen, wenn keine der Regeln bestätigt ist.
+2. Der erste Befehl zeigt kostenlos den Preis. Ergänze `maximumCents` und `validUntil` aus der Vorschau in deiner privaten Datei. Der zweite Befehl kauft auf deine Rechnung Kennzahlen für ein Keyword in Deutschland. Bei Erfolg werden Verbrauch, Preis und Beleg gespeichert und der Verkauf geschlossen. Kläre eine fehlende Antwort vor einem neuen Abruf mit dem Anbieter.
+3. Erfasse die schriftliche Vereinbarung für `seranking`, den Kanal, den zurückgegebenen `accountHash`, das Produkt `keywordMetrics` und die Nutzung `wallet`. Für Connect brauchst du zusätzlich `connect`, `app` und `export`. Öffne den Verkauf ausdrücklich. Für Connect gibst du in beiden Probebefehlen, der Vereinbarung und beim Öffnen `connect` an.
+
+```sh
+node cf.mjs probe-seranking --home DIR --channel cloud < private.json
+node cf.mjs probe-seranking --home DIR --channel cloud --confirm < private.json
+node cf.mjs record-agreement --home DIR --receipt FILE --confirm < agreement.json
+node cf.mjs open-sales --home DIR --channel cloud --supplier seranking --confirm
+```
+
+Schließe den Verkauf vor einem Wechsel von Schlüssel, Konto oder Preis mit `close-sales`. Wiederhole die Probe und öffne den Verkauf erneut. Für ein neues Konto brauchst du eine eigene Vereinbarung. Der Höchstbetrag wird einmal reserviert. Es zählen nur belegte Antworten mit 50 % Aufschlag in Cloud oder 40 % in Connect, einmal auf volle Cent aufgerundet. Der Rest fließt zurück. Unklare Abrufe werden nie erneut gesendet. Nach 24 Stunden wird die Reservierung freigegeben. Änderungen am Kontostand gelten nie als Beleg.
 
 ## Angebot und Kauf
 

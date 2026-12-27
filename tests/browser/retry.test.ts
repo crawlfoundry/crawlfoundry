@@ -65,6 +65,7 @@ await test('an expired module for a previously unopened tab gives one explicit r
     const tab = await browser.newPage({ viewport: { width: 1440, height: 940 } })
     tab.setDefaultTimeout(20_000)
     let attempts = 0
+    let delivered = 0
     let commands = 0
     let navigation = 0
     tab.on('request', (req) => {
@@ -72,7 +73,12 @@ await test('an expired module for a previously unopened tab gives one explicit r
       if (req.isNavigationRequest()) navigation++
     })
     await tab.route('**/assets/settings-*.js', async (route) => {
-      if (++attempts > 1) return route.continue()
+      attempts++
+      // Its file is gone until the page is loaded again, however often it is asked for.
+      if (navigation > 1) {
+        delivered++
+        return route.continue()
+      }
       const expired = await route.fetch({ url: demo.origin + '/assets/expired-module.js' })
       assert.equal(expired.status(), 404)
       await route.fulfill({ response: expired })
@@ -88,9 +94,9 @@ await test('an expired module for a previously unopened tab gives one explicit r
     assert.equal(await reload.count(), 1)
     assert.equal(navigation, 1)
     await reload.click()
-    await tab.getByText('Aktive Auswahl', { exact: true }).waitFor()
+    await tab.getByRole('group', { name: 'Domain', exact: true }).waitFor()
     assert.equal(navigation, 2)
-    assert.equal(attempts, 2)
+    assert.equal(delivered, 1)
     assert.equal(commands, 0)
   } finally {
     await browser.close()

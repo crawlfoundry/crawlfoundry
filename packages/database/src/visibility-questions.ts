@@ -12,6 +12,7 @@ import {
 } from '@crawlfoundry/contracts/visibility'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
+import { ordered, ownPlace } from './visibility-measurements.ts'
 
 // Questions and answers as lists for programs. Built on the counted rows of visibility_evidence.sql
 // like visibility-results.ts, but also for questions nobody watches. Row security decides which rows
@@ -109,6 +110,7 @@ export async function answers(
   q: AnswerFilter,
   { limit, offset }: { limit: number; offset: number },
 ) {
+  const known = await ordered(tx, s)
   const { rows } =
     await tx.execute(sql`WITH page AS (SELECT a.answer,a.prompt,a.provider,a.model,a.origin,a.measured_at,a.mentioned,a.cited,count(*) OVER () AS total,
       row_number() OVER (ORDER BY a.measured_at DESC,a.answer) AS at
@@ -117,7 +119,7 @@ export async function answers(
       ${q.origin ? sql`AND a.origin=${q.origin}` : sql``} ${q.mentioned === undefined ? sql`` : sql`AND a.mentioned=${q.mentioned}`}
     ORDER BY at LIMIT ${limit} OFFSET ${offset})
     SELECT p.answer AS id,p.prompt,q.body->>'text' AS question,p.provider,p.model,p.origin,p.measured_at AS "measuredAt",p.mentioned,p.cited,
-      CASE WHEN p.mentioned THEN (d.body->>'mentionRank')::integer END AS rank,
+      CASE WHEN p.mentioned THEN coalesce((d.body->>'mentionRank')::integer,${ownPlace(s, known, sql`p.answer`)}) END AS rank,
       ARRAY(SELECT m.domain FROM data.visibility_mention m WHERE m.workspace_id=${s.site} AND m.answer=p.answer AND m.named AND NOT m.own
         ORDER BY m.domain) AS competitors,
       substr(d.body->>'response',CASE WHEN p.mentioned THEN greatest(1,${searchPosition(sql`d.body->>'response'`, sql`q.body->>'brand'`)}-80) ELSE 1 END,280) AS excerpt,

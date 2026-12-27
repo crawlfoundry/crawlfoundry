@@ -12,8 +12,14 @@ import {
   listingKey,
   LocalComparison,
   LocalComparisonQuery,
+  type LocalClicks,
   LocalCourse,
   LocalCourseQuery,
+  LocalDays,
+  LocalDaysQuery,
+  LocalSuggestionQuery,
+  LocalSuggestions,
+  LocalTaskInput,
   type LocalFigures,
   LocalListQuery,
   LocalMeasurement,
@@ -40,8 +46,12 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { Fault } from './access.ts'
-import { moduleQuery } from './modules.ts'
+import { normalize } from '@crawlfoundry/contracts/keywords'
+import { belongsTo } from '@crawlfoundry/contracts/market-snapshots'
+import { digest, Fault } from './access.ts'
+import { siteLocale } from './market-access.ts'
+import { moduleCommand, moduleQuery } from './modules.ts'
+import { openTask } from './task-work.ts'
 
 // Grids over organic results and over Google Maps in one form. All figures come from the functions the
 // browser counts with (contracts/area-figures.ts, contracts/maps-figures.ts).
@@ -159,6 +169,19 @@ export function readLocalMeasurement(
   })
 }
 
+const portals = [
+  'gelbeseiten.de',
+  'dasoertliche.de',
+  'dastelefonbuch.de',
+  'meinestadt.de',
+  'yelp.de',
+  'yelp.com',
+  '11880.com',
+  'jameda.de',
+  'tripadvisor.de',
+  'facebook.com',
+]
+
 export function readLocalRivals(
   db: Database,
   actor: Principal,
@@ -182,10 +205,17 @@ export function readLocalRivals(
       workspaceId: s.site,
       measurement: head(stored),
       own: read(),
-      rivals: keys.map((key) => ({
-        ...read(key),
-        declared: body.kind === 'areaMeasurement' && body.rivals.includes(key),
-      })),
+      rivals: keys.map((key) => {
+        const domain =
+          body.kind === 'areaMeasurement'
+            ? key
+            : body.places.find((place) => listingKey(place) === key)?.domain
+        return {
+          ...read(key),
+          declared: body.kind === 'areaMeasurement' && body.rivals.includes(key),
+          portal: !!domain && portals.some((host) => belongsTo(domain, host)),
+        }
+      }),
     }
   })
 }
@@ -322,6 +352,108 @@ export function withheldLocalMeasurements(
 ) {
   return moduleQuery('keywords', db, actor, workspace, z.int(), (tx, s) =>
     localResults.withheld(tx, s, id),
+  )
+}
+
+export function readLocalDays(db: Database, actor: Principal, site: WorkspaceId, raw: LocalDaysQuery) {
+  const query = LocalDaysQuery.parse(raw)
+  const span = Date.parse(query.to) - Date.parse(query.from)
+  if (span < 0 || span >= 366 * 86_400_000 || (query.businessId && query.surface !== 'maps'))
+    throw new Fault('invalid_request')
+  return moduleQuery('keywords', db, actor, site, LocalDays, async (tx, s) => {
+    const { items, ...chosen } = await localResults.days(tx, s, query)
+    const keywords = chosen.words.length
+    const none = { scope: null, loaded: 0, loadedAt: null, issue: null, canLoad: false, days: [] }
+    const counted = async (): Promise<LocalClicks> => {
+      if (query.surface === 'maps') return { ...none, keywords, reason: 'maps' }
+      if (!keywords) return { ...none, keywords, reason: 'not_measured' }
+      const found = await localResults.clicks(tx, s, chosen, query)
+      if (typeof found === 'string') return { ...none, keywords, reason: found }
+      return found.loaded
+        ? { ...found, keywords, reason: null }
+        : { ...found, keywords, reason: 'not_loaded', scope: null }
+    }
+    return {
+      workspaceId: s.site,
+      surface: query.surface,
+      items: items.map(({ figures: { share3, share10, ...figures }, ...row }) => {
+        const reason = figures.measured ? ('not_delivered' as const) : ('not_measured' as const)
+        const part = (counts: LocalFigures['top3'], share: number | null) => ({
+          ...counts,
+          share,
+          reason: share === null ? reason : null,
+        })
+        const top = { top3: part(figures.top3, share3), top10: part(figures.top10, share10) }
+        return { ...row, figures: { ...figures, ...top } }
+      }),
+      clicks: await counted(),
+    }
+  })
+}
+
+export function suggestLocalKeywords(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  raw: LocalSuggestionQuery,
+) {
+  const query = LocalSuggestionQuery.parse(raw)
+  return moduleQuery('keywords', db, actor, site, LocalSuggestions, async (tx, s) => ({
+    workspaceId: s.site,
+    ...(await localResults.suggestions(tx, s, query)),
+  }))
+}
+
+export async function openLocalTask(
+  db: Database,
+  { reader, writer }: { reader: Principal; writer: Principal },
+  site: WorkspaceId,
+  raw: z.infer<typeof LocalTaskInput>,
+) {
+  const { measurementId: id } = LocalTaskInput.parse(raw)
+  const { measurement, points } = await readLocalMeasurement(db, reader, site, { id })
+  const { surface, phrase, location, market, business, observedAt } = measurement
+  const outside = points.filter((p) => p.checked !== null && p.rank === null)
+  const gaps = points.filter((p) => p.checked === null)
+  if (!outside.length && !gaps.length) throw new Fault('invalid_request')
+  const de = (await siteLocale(db, reader, site)) === 'de'
+  const place = business ? `${business.name} (${location})` : location
+  const identity = [surface, market, normalize(location), business?.id, normalize(phrase)]
+  const evidence = [
+    { label: de ? 'Nicht dabei' : 'Not found', value: outside.length },
+    { label: de ? 'Ohne Ergebnis' : 'No result', value: gaps.length },
+  ]
+  const missing = (rows: typeof points, label: string) =>
+    rows.flatMap((_, i) =>
+      i % 60 === 0
+        ? [
+            {
+              label,
+              value: rows
+                .slice(i, i + 60)
+                .map((p) => p.index + 1)
+                .join(', '),
+            },
+          ]
+        : [],
+    )
+  return moduleCommand('agents', db, writer, site, (tx, s) =>
+    openTask(tx, s, {
+      from: 'free',
+      task: {
+        subject: 'local:' + digest(JSON.stringify(identity)),
+        goal: de ? `„${phrase}“ in ${place} prüfen` : `Check “${phrase}” in ${place}`,
+        rationale: de
+          ? 'Prüfe, wo du fehlst. Punkte ohne Ergebnis zählen nicht als verpasster Treffer.'
+          : 'Check where you are missing. Points without results do not count as misses.',
+        measuredAt: observedAt,
+        evidence: [
+          ...evidence,
+          ...missing(outside, de ? 'Fehlende Punkte' : 'Missing points'),
+          ...missing(gaps, de ? 'Punkte ohne Ergebnis' : 'Points without results'),
+        ],
+      },
+    }),
   )
 }
 

@@ -12,6 +12,7 @@ import {
 import type { OrderKeywords } from '@crawlfoundry/contracts/rankings'
 import type { KeywordOrder } from '@crawlfoundry/contracts/keyword-orders'
 import { usePage } from './context.ts'
+import { useFailureLabel } from './failure-reasons.ts'
 import { LoadProblem } from './evidence.tsx'
 import { cost, usd, usdCeiling } from './order-money.tsx'
 import { CancelOrder } from './order-cancel.tsx'
@@ -236,6 +237,7 @@ function RunKeywords({
   const items = (list.data?.items ?? []).toSorted((a, b) => rank[a.state] - rank[b.state])
   const failed = missing(order)
   const unmeasured = items.flatMap((i) => (i.state === 'delivered' ? [] : [i.id]))
+  const failure = useFailureLabel()
   const reason = t(reasons[order.state] ?? 'rkRunReasonNoResult')
   // An outage of the supplier delays a queued order by minutes or hours.
   const next =
@@ -299,6 +301,9 @@ function RunKeywords({
           done={measure.refresh}
         />
       </header>
+      {order.failure && order.state !== 'unresolved' && (
+        <p className="sub rk-run-note">{t(failure(order.failure))}</p>
+      )}
       {open(order) && (
         <p className="sub rk-run-note" role="status">
           {next ? t('rkRunNext', { time: next }) : t('rkRunOpen')}

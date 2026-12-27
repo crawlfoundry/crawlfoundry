@@ -6,9 +6,9 @@ The complete and always current reference is the OpenAPI 3.1 document of your in
 
 ## Get a key
 
-1. Open **Settings → Connected agents** and choose **Your own code**.
-2. Choose the client, the website and the [rights](mcp.md#choose-rights). Under **Fine-tune** you add websites and choose no end date, 30 days, 90 days or one year.
-3. Select **Create key** and store it in the protected storage of your program. It is shown once and starts with `cfk_`.
+1. Open **Settings → Agents and API → API keys** and select **Create key**.
+2. Choose the [reach](mcp.md#choose-the-reach), the [rights](mcp.md#choose-rights) and when the key expires: after 30 days, 90 days, one year or never.
+3. Copy the key and store it in the protected storage of your program. It is shown once and starts with `cfk_`.
 
 Send it with every request. No other header is needed.
 
@@ -17,7 +17,7 @@ curl https://<your-host>/api/v1/sites \
   -H "Authorization: Bearer <key>"
 ```
 
-You can have 20 active connections per client. Never put a key in an address, a chat or your source code.
+At most 20 active connections can reach one client. Never put a key in an address, a chat or your source code.
 
 ## Paths
 

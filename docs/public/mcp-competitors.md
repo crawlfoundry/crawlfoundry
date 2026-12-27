@@ -22,6 +22,8 @@ Comparisons use the confirmed competitors. A suggestion joins in once somebody c
 
 `counts` in `list` counts all competitors by state, `page.total` only those of the chosen state. `overlap` and `visibility` are shares from 0 to 1: of the keywords you rank for, and of the clicks first places everywhere would bring. In `duel`, `before` holds the places before a change of lead, and `asOf` is the day of the newest measurement.
 
+In `keywords`, `duel` and `gaps`, `volumeMeasured` says who measured the search volume and when, as in [rankings](mcp-rankings.md).
+
 Figures in `gaps` belong to the bought list and its day. If `research_metrics` names other ones for the same phrase, those count.
 
 ## Missing data

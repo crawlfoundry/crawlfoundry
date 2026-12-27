@@ -11,7 +11,8 @@ import {
 } from '@crawlfoundry/contracts/audit'
 import { work, type Database, type Tx } from '@crawlfoundry/database'
 
-import { CrawlData, RenderSummary } from '@crawlfoundry/contracts/evidence'
+import { AuditProfiles, CrawlData, RenderSummary } from '@crawlfoundry/contracts/evidence'
+import { ContentFeatures } from '@crawlfoundry/contracts/agent/content'
 import { DeviceSummary } from '@crawlfoundry/contracts/devices'
 import { ExternalTargets } from '@crawlfoundry/contracts/external-links'
 import type { CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
@@ -96,11 +97,24 @@ const CrawlReport = z.strictObject({
   sitemapUnchecked: z.int().min(0).max(1_000_000).optional(),
 })
 export type CrawlReport = z.infer<typeof CrawlReport>
+const Profile = z.strictObject({ features: ContentFeatures })
+// The score is secondary. A damaged profile never costs the report it belongs to.
+function validProfile(raw: string | null) {
+  if (raw === null) return true
+  try {
+    return Buffer.byteLength(raw) <= 5000 && Profile.safeParse(JSON.parse(raw)).success
+  } catch {
+    return false
+  }
+}
 export const Receipt = z.strictObject({
   id: z.uuid(),
   effectId: z.uuid(),
   charge: Cents,
   details: CrawlData.optional(),
+  profiles: AuditProfiles.transform((rows) =>
+    rows.map((raw) => (validProfile(raw) ? raw : null)),
+  ).optional(),
   crawl: CrawlReport.optional(),
   // Rule set 11. How the site crawl rendered its pages.
   render: RenderSummary.optional(),
@@ -262,11 +276,13 @@ function rejected(
   metrics: Metrics,
   details: CrawlData | undefined,
   crawl?: CrawlReport,
+  profiles?: Receipt['profiles'],
 ) {
   const computed = details ? summarize(details, metrics.coverage) : null
   return (
     invalidSelection(input, metrics, details, crawl) ||
     invalidPageEvidence(input, details) ||
+    (profiles && profiles.length !== details?.pages.length) ||
     ((input.mode !== 'sample' || input.packageId) && !details) ||
     (computed &&
       (computed.findingCount !== metrics.findingCount ||
@@ -506,7 +522,7 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
     }
     // Resource checks additionally need the confirmed public approval of this job.
     if (
-      rejected(job.input, metrics, details, crawl) ||
+      rejected(job.input, metrics, details, crawl, parsed.data.profiles) ||
       (job.input.assets &&
         (job.publicApprovalId == null || job.approvalId != null || job.price !== 0 || charge !== 0))
     ) {
@@ -528,6 +544,7 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
       details && render && !job.input.render ? render : undefined,
       details && device && !job.input.render && !job.input.packageId ? device : undefined,
       external,
+      parsed.data.profiles,
     )
   })
 }
@@ -565,12 +582,13 @@ export async function processAudit(
   const step = await prepare(db, lease, clock())
   if (!step) return
   if (step.action === 'export') {
-    const { details, coverage } = step.data
+    const { details, coverage, profiles } = step.data
     await complete(db, lease, clock(), {
       id: randomUUID(),
       effectId: step.effectId,
       charge: 0,
       details,
+      profiles,
       metrics: summarize(details, coverage),
     } satisfies Receipt)
     return
@@ -735,7 +753,7 @@ export {
 } from './keyword-worker.ts'
 export { finishPurchases } from './purchase-stop.ts'
 export { reviewDiscoveryReceipt } from './keyword-discovery-review.ts'
-export { redeliverKeywordOrder } from './keyword-redelivery.ts'
+export { redeliverBlockedOrder, redeliverKeywordOrder } from './keyword-redelivery.ts'
 export { reconcileKeywordReceipt } from './keyword-reconciliation.ts'
 export { processAreaSchedule, redeliverAreaRun } from './area-dispatch.ts'
 export { processVisibilityApps, type AppAccounts } from './visibility-app-orders.ts'
@@ -748,6 +766,7 @@ export {
 export {
   noticeLostVolume,
   noticeOperator,
+  noticeVisibility,
   noticeWebmasters,
   reportOutage,
   warnAgreements,

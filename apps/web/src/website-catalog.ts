@@ -28,13 +28,18 @@ import { indexMonitorMessages } from './index-monitor-messages.ts'
 import { domainsMessages } from './domains-messages.ts'
 import { competitorsMessages } from './competitors-messages.ts'
 import { contentMessages } from './content-messages.ts'
+import { contentPageMessages } from './content-page-messages.ts'
+import { contentWorkMessages } from './content-work-messages.ts'
 import { backlinksMessages } from './backlinks-messages.ts'
+import { knowledgeBriefMessages } from './knowledge-brief-messages.ts'
+import { backlinksWords } from './backlinks-words.ts'
 import { knowledgeMessages } from './knowledge-messages.ts'
 import { reportsMessages } from './reports-messages.ts'
 import { behaviorMessages } from './behavior-messages.ts'
 import { brandCheckMessages } from './brand-check-messages.ts'
 import { checksMessages } from './checks-messages.ts'
 import { toolsMessages } from './tools-messages.ts'
+import { visibilityAreaMessages } from './visibility-area-messages.ts'
 import { visibilityMessages } from './visibility-messages.ts'
 import { visibilityTopicMessages } from './visibility-topics-messages.ts'
 import { visibilityScheduleMessages } from './visibility-schedule-messages.ts'
@@ -60,7 +65,7 @@ import { rankingMessages } from './ranking-messages.ts'
 import { rankingsMessages } from './rankings-messages.ts'
 import { rankingLossMessages } from './rankings-losses-messages.ts'
 import { areaMessages } from './area-messages.ts'
-import { areaNowMessages } from './area-now-messages.ts'
+import { areaViewMessages } from './area-view-messages.ts'
 import { rankCampaignMessages } from './rank-campaign-messages.ts'
 import { rankFeatureMessages } from './rank-features-messages.ts'
 import { researchMessages } from './research-messages.ts'
@@ -98,14 +103,19 @@ export const websiteCatalog = {
   ...domainsMessages,
   ...competitorsMessages,
   ...contentMessages,
+  ...contentWorkMessages,
+  ...contentPageMessages,
   ...backlinksMessages,
+  ...backlinksWords,
   ...knowledgeMessages,
+  ...knowledgeBriefMessages,
   ...reportsMessages,
   ...behaviorMessages,
   ...brandCheckMessages,
   ...checksMessages,
   ...toolsMessages,
   ...visibilityMessages,
+  ...visibilityAreaMessages,
   ...visibilityTopicMessages,
   ...visibilityScheduleMessages,
   ...analyticsMessages,
@@ -130,7 +140,7 @@ export const websiteCatalog = {
   ...rankingsMessages,
   ...rankingLossMessages,
   ...areaMessages,
-  ...areaNowMessages,
+  ...areaViewMessages,
   ...rankCampaignMessages,
   ...rankFeatureMessages,
   ...researchMessages,

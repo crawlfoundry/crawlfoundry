@@ -8,6 +8,7 @@ import { MarketDomain } from '../market-domain.ts'
 import { Relation } from '../rankings.ts'
 import { WebsiteDomain } from '../settings.ts'
 import { Day, Id, Instant, periodInput, sortBy, SearchPhrase } from './common.ts'
+import { Measured } from './rankings.ts'
 import { amount, Compared, count, Format, place, placeInput, search, share, text } from './market.ts'
 
 // Rows the examples below name. tests/capabilities/competitors.ts creates them.
@@ -173,6 +174,7 @@ export const RankedKeywords = z.strictObject({
       id: Id,
       phrase: text,
       volume: count.nullable(),
+      volumeMeasured: Measured.optional(),
       relation: Relation.nullable(),
       // Places behind the best competitor, below 0 ahead of it.
       gap: z.int().nullable(),
@@ -224,7 +226,12 @@ export const Duel = z.strictObject({
       volume: count.nullable(),
     }),
   ),
-  items: z.array(z.strictObject({ phrase: text, volume: count.nullable(), a: rank, b: rank })),
+  items: z.array(
+    z.strictObject({
+      ...{ phrase: text, volume: count.nullable(), volumeMeasured: Measured.optional() },
+      ...{ a: rank, b: rank },
+    }),
+  ),
 })
 
 // ---------------------------------------------------------------- gaps
@@ -283,6 +290,7 @@ export const KeywordGaps = z.strictObject({
     z.strictObject({
       phrase: text,
       volume: count.nullable(),
+      volumeMeasured: Measured.optional(),
       difficulty: amount.nullable(),
       intent: Intent.nullable(),
       // Estimated visits of the competitors together. Null: their lists name none.

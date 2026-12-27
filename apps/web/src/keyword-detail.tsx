@@ -495,7 +495,7 @@ function ListDialog({
             change={setName}
           />
         ) : (
-          <Field label={t('kpListNew')} value={name} change={setName} maxLength={80} />
+          <Field entry label={t('kpListNew')} value={name} change={setName} maxLength={80} />
         )}
         <div className="actions end">
           <Button onClick={close}>{t('cancel')}</Button>
@@ -525,7 +525,7 @@ function TagDialog({
   const offered = (tags.data?.tags ?? []).filter((g) => !own.includes(g.name))
   const [name, setName] = useState('')
   return (
-    <Dialog title={t('klTags')} closeLabel={t('close')} close={close}>
+    <Dialog title={t('klTags')} closeLabel={t('close')} close={close} settled={!name.trim()}>
       <form
         className="stack"
         onSubmit={(event) => {
@@ -551,7 +551,7 @@ function TagDialog({
             ))}
           </ul>
         )}
-        <Field label={t('kpTagNew')} value={name} change={setName} maxLength={40} />
+        <Field entry label={t('kpTagNew')} value={name} change={setName} maxLength={40} />
         {offered.length > 0 && (
           <div className="kl-choices">
             {offered.slice(0, 12).map((g) => (

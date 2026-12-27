@@ -1,9 +1,5 @@
-import { Dialog, Notice } from '@crawlfoundry/ui'
 import type { AreaRunReport, AreaSchedule } from '@crawlfoundry/contracts/documents'
-import { areaTime } from './area-data.ts'
-import { displayDate, usePage } from './context.ts'
 import { failureView, type FailureInput } from './failure-view.ts'
-import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { euro, unitPrice } from './order-money.tsx'
 import type { Locale, Translate } from './messages.ts'
 
@@ -66,65 +62,6 @@ export function runFacts(report: AreaRunReport, t: Translate, locale: Locale) {
   }
 }
 
-export function RunProblem({ report }: { report: AreaRunReport }) {
-  const { t, locale } = usePage()
-  const { reason, cost, reference } = runFacts(report, t, locale)
-  return (
-    <Notice
-      tone="amber"
-      title={runTitle(report, t)}
-      description={[reason, cost, reference && t('fvReference', { id: reference })]
-        .filter(Boolean)
-        .join(' · ')}
-    />
-  )
-}
-
-export function useAreaRun(schedule: AreaSchedule | undefined, enabled = true) {
-  const { client } = usePage()
-  return useSiteQuery(
-    ['area-run', schedule?.id, schedule?.version],
-    (signal) => client.areaRun(schedule?.id ?? '', signal),
-    enabled && Boolean(schedule),
-  )
-}
-
-export function LastRunDialog({ schedule, close }: { schedule: AreaSchedule; close: () => void }) {
-  const { t, locale } = usePage()
-  const query = useAreaRun(schedule)
-  return (
-    <Dialog title={t('amLastRun')} closeLabel={t('close')} close={close} dismissible>
-      <ResultPanel query={query}>
-        {(report) => {
-          const { reason, stopped, cost, reference } = runFacts(report, t, locale)
-          const planned = report.state !== 'waiting' || schedule.state === 'active'
-          const next = schedule.nextAt !== null && areaTime(schedule.nextAt, locale)
-          const rows = [
-            [t('arSetupTitle'), schedule.config.location],
-            [t('status'), planned ? runTitle(report, t) : t('amNotMeasured')],
-            [t('amReason'), reason],
-            [t('arObservation'), report.at !== null && displayDate(report.at, locale)],
-            [t('amCost'), cost],
-            [t('amNextDate'), stopped || next],
-            [t('amReference'), reference],
-          ] as const
-          return (
-            <dl className="rk-add-facts">
-              {rows.map(
-                ([label, value]) =>
-                  value && (
-                    <div key={label}>
-                      <dt>{label}</dt>
-                      <dd>
-                        <bdi>{value}</bdi>
-                      </dd>
-                    </div>
-                  ),
-              )}
-            </dl>
-          )
-        }}
-      </ResultPanel>
-    </Dialog>
-  )
-}
+// Its date has come, so the run begins any moment.
+export const startsNow = (schedule: AreaSchedule) =>
+  schedule.state === 'active' && schedule.nextAt !== null && schedule.nextAt <= Date.now()

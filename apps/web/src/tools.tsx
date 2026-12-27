@@ -2,8 +2,12 @@ import { useState } from 'react'
 import type { CheckKind } from '@crawlfoundry/contracts/domain-checks'
 import { Button, PageHeader, Notice, Panel, SiteMark } from '@crawlfoundry/ui'
 import { SavedAnswers } from './brand-check.tsx'
+import type { Draft } from './checks-data.ts'
 import { useSessionPage, type Search } from './context.ts'
 import { checkTabs, DomainCheck, OpenCheck, useCheckTarget } from './domain-check.tsx'
+import type { WebsiteChoice } from './domain-check-form.tsx'
+import { SavedCitations } from './visibility-checker.tsx'
+import { SitePrompts } from './visibility-explorer.tsx'
 
 type Tool = NonNullable<Search['tool']>
 const kinds = Object.fromEntries(
@@ -11,7 +15,7 @@ const kinds = Object.fromEntries(
 ) as Partial<Record<Tool, CheckKind>>
 
 export function Tools() {
-  const { t, go, data, search } = useSessionPage()
+  const { t, go, data, search, site } = useSessionPage()
   const enabled = (feature: 'visibility' | 'backlinks') =>
     data.sites.some((site) => site.modules?.includes(feature)) ||
     data.directory?.tools?.includes(feature)
@@ -29,7 +33,11 @@ export function Tools() {
   // The address of a check names no tool. The check itself tells which one it belongs to.
   const target = useCheckTarget()
   const [opened, setOpened] = useState<CheckKind>()
-  const [question, setQuestion] = useState('')
+  const [begin, setBegin] = useState<Partial<Draft>>({})
+  // The website named in the address or opened last is filled in until someone takes it out.
+  const [without, setWithout] = useState(false)
+  const sites = data.sites.filter((own) => own.modules?.includes('visibility'))
+  const last = sites.find((own) => own.workspaceId === site?.workspaceId) ?? null
   const selected = target ? checkTabs[opened ?? 'links'] : (search.tool ?? items[0]?.id)
   if (!selected || (search.check && !target) || !items.some((item) => item.id === selected))
     return (
@@ -39,9 +47,19 @@ export function Tools() {
       />
     )
   const kind = kinds[selected]
-  const open = (tool: Tool, text = '') => {
-    setQuestion(text)
-    go('/tools', { tool })
+  const open = (tool: Tool, lead = '') => {
+    setBegin({ lead })
+    go('/tools', { tool, site: search.site })
+  }
+  const websites: WebsiteChoice = {
+    sites,
+    chosen: without ? null : last,
+    choose: (own, draft) => {
+      // Its own name was filled in and leaves with the website.
+      setBegin(draft.brand === last?.domain ? { ...draft, brand: '' } : draft)
+      setWithout(!own)
+      go('/tools', { tool: selected, site: own?.workspaceId }, true)
+    },
   }
   return (
     <div className="stack">
@@ -53,13 +71,21 @@ export function Tools() {
         <OpenCheck
           key={target.number}
           target={target}
+          tied={!!search.site}
           opened={setOpened}
           ask={(text) => open('prompts', text)}
         />
       ) : kind ? (
         <>
-          <DomainCheck key={kind} kind={kind} question={kind === 'prompt' ? question : ''} />
+          {kind !== 'prompt' ? (
+            <DomainCheck key={kind} kind={kind} />
+          ) : websites.chosen ? (
+            <SitePrompts key={websites.chosen.workspaceId} begin={begin} websites={websites} />
+          ) : (
+            <DomainCheck kind={kind} begin={begin} websites={websites} />
+          )}
           {kind === 'brand' && <SavedAnswers />}
+          {kind === 'mentions' && last && <SavedCitations key={last.workspaceId} sites={sites} />}
         </>
       ) : (
         <KeywordSites />

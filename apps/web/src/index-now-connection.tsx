@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Button, Dialog, Icon, Notice } from '@crawlfoundry/ui'
+import { Button, Dialog, Notice } from '@crawlfoundry/ui'
 import { keyFile, type IndexPing } from '@crawlfoundry/contracts/index-ping'
-import { ProviderRow } from './agents-connections.tsx'
+import { ProviderRow, ServiceMark } from './agents-connections.tsx'
 import { displayDate, usePage } from './context.ts'
 import { downloadText } from './delimited.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
@@ -25,7 +25,7 @@ export function IndexNowConnection() {
   const { host, last } = data
   return (
     <ProviderRow
-      mark={<Icon name="link" />}
+      mark={<ServiceMark icon="bell" />}
       name={t('inTitle')}
       by={t('inHint')}
       state={t(host ? 'gcLinked' : 'agNotConnected')}
@@ -36,8 +36,8 @@ export function IndexNowConnection() {
       action={
         data.mayRun ? (
           <span className="actions">
-            <Button icon={host ? 'check' : 'link'} onClick={() => show(true)}>
-              {t(host ? 'inCheck' : 'inConnect')}
+            <Button aria-label={host ? undefined : t('inConnect')} onClick={() => show(true)}>
+              {t(host ? 'inCheck' : 'vbConnect')}
             </Button>
             {open && <IndexNowDialog close={() => show(false)} />}
           </span>

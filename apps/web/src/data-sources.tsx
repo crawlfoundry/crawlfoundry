@@ -143,7 +143,8 @@ export function SourceTable({
         })),
     }))
   }
-  const swaps = (line: Line): line is SuppliedData => !isFixed(line) && secondSupplies.includes(line)
+  const swaps = (line: Line): line is SuppliedData =>
+    !isFixed(line) && (sources.metricsOnly ? line === 'keywordMetrics' : secondSupplies.includes(line))
   const role = (line: Line, supplier: DataSupplier) => {
     if (!swaps(line))
       return supplier === 'dataforseo' ? (
@@ -245,8 +246,8 @@ export function WebsiteSources({ site }: { site: Pick<WorkspaceOverview, 'worksp
     queryFn: api.capabilities,
     staleTime: Infinity,
   })
-  const { sources, choose } = useDataSources(site.workspaceId, !!capabilities.data?.hosted)
-  if (!sources?.second) return null
+  const { sources, choose } = useDataSources(site.workspaceId, !!capabilities.data)
+  if (!sources?.second || (!capabilities.data?.hosted && !sources.metricsOnly)) return null
   return (
     <Panel title={t('adData')}>
       <SourceTable sources={sources} choose={choose} domain={site.domain} />

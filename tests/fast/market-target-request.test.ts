@@ -23,7 +23,7 @@ import { priceReply } from '../dataforseo-rates.ts'
 
 const day = new Date().toISOString().slice(0, 10)
 const domain = 'shop.example'
-const config = productionSupplier.parse({
+const settings = {
   provider: 'dataforseo',
   organizationId: randomUUID(),
   workspaceId: randomUUID(),
@@ -38,7 +38,8 @@ const config = productionSupplier.parse({
   password: 'simulation-only',
   domainSnapshot: { rows: 1000 },
   marketLinks: { rows: 1000 },
-})
+}
+const config = productionSupplier.parse(settings)
 const folder = { scope: 'folder', path: '/blog' } as const
 const page = { scope: 'page', path: '/blog/a' } as const
 const home = { scope: 'page', path: '/' } as const
@@ -558,4 +559,45 @@ await test('paid keywords keep their position', async () => {
   await run(plan, [])
   assert.deepEqual(sent.at(-1)?.item_types, ['paid'])
   assert.deepEqual(sent.at(-1)?.order_by, ['ranked_serp_element.serp_item.rank_group,asc'])
+})
+
+await test('whole backlink lists order the strongest 1000 within the approved limit', async () => {
+  const selection = { ...request().selection, kind: 'marketLinks' as const }
+  const asked = { selection, refresh: true }
+  for (const type of ['anchors', 'referrers', 'linkPages', 'linkGap'] as const)
+    assert.equal(standardRows('marketLinks', { type }), 1000)
+  const live = freshTerms(asked, config)
+  const lost = freshTerms({ ...asked, lost: true }, config)
+  assert.notEqual(live.key, lost.key)
+  for (const plan of [live, lost]) {
+    assert.equal(plan.rows, 1000)
+    assert.ok(validateMarketPlan(plan, config))
+    const result = await delivered(plan, [])
+    assert.deepEqual(sent.at(-1)?.order_by, ['rank,desc'])
+    assert.equal(sent.at(-1)?.backlinks_status_type, plan.lost ? 'lost' : 'live')
+    assert.ok(result.body.kind === 'marketLinks')
+    assert.equal(result.body.lostOnly, plan.lost)
+  }
+  const limited = productionSupplier.parse({ ...settings, marketLinks: { rows: 80 } })
+  assert.equal(freshTerms(asked, limited).rows, 80)
+  assert.throws(() => freshTerms({ ...asked, rows: 81 }, limited), { code: 'invalid_request' })
+})
+
+await test('scoped link orders freeze the mode or source filter and keep separate receipts', async () => {
+  const selection = { ...request().selection, kind: 'marketLinks' as const }
+  const asked = { selection, refresh: false }
+  const best = freshTerms({ ...asked, linkScope: 'one_per_domain' }, config)
+  const source = freshTerms({ ...asked, linkScope: 'magazin.example' }, config)
+  assert.equal(new Set([best.key, source.key, freshTerms(asked, config).key]).size, 3)
+  assert.ok(validateMarketPlan(best, config))
+  assert.ok(validateMarketPlan(source, config))
+  await delivered(best, [])
+  assert.equal(sent.at(-1)?.mode, 'one_per_domain')
+  assert.deepEqual(sent.at(-1)?.order_by, ['rank,desc'])
+  await delivered(source, [])
+  assert.deepEqual(sent.at(-1)?.filters, [
+    ['domain_from', '=', 'magazin.example'],
+    'or',
+    ['domain_from', 'like', '%.magazin.example'],
+  ])
 })

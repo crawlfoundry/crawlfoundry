@@ -78,6 +78,8 @@ import { hc } from 'hono/client'
 import {
   AreaRunReport,
   LocalBusinessPage,
+  AreaLocations,
+  MapsResolution,
   type LocalBusinessCommand,
   KnowledgePage,
   type KnowledgeSelection,
@@ -139,7 +141,7 @@ import {
   Settings,
   Readers,
   Revoked,
-  type Preferences,
+  type PreferencePatch,
   type RegisterSite,
   RegisteredSite,
 } from '@crawlfoundry/contracts/settings'
@@ -261,7 +263,7 @@ import {
   quietPurchaseHeader,
   type AccountChange,
 } from '@crawlfoundry/contracts/account'
-import { read, RequestError } from './api-response.ts'
+import { bare, read, RequestError } from './api-response.ts'
 import { keywordOrderClient } from './keyword-order-client.ts'
 import { visibilityClient } from './visibility-client.ts'
 import { webmasterClient } from './webmaster-client.ts'
@@ -311,7 +313,10 @@ export const api = {
     read(sessions.login.$post({ json: { email, password } }), SessionState),
   demo: (profile: DemoProfile) => read(sessions.demo.$post({ json: { profile } }), SessionState),
   logout: (session: string) =>
-    read(sessions.logout.$post({}, { headers: { 'X-Crawl-Session': session } }), SessionState),
+    read(
+      sessions.logout.$post({}, { headers: { ...bare.headers, 'X-Crawl-Session': session } }),
+      SessionState,
+    ),
   jobs: (session: string, json: JobQuery, signal: AbortSignal) =>
     read(
       audit.dashboard.jobs.$post(
@@ -425,6 +430,16 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       read(volumes.orders.$get({ param }, { init: { signal } }), LocalVolumeOrders),
     places: (query: PlaceQuery, signal: AbortSignal) =>
       read(towns.$get({ param, query }, { init: { signal } }), PlacePage),
+    searchAreaLocations: (q: string, signal?: AbortSignal) =>
+      read(
+        businesses.locations.$post({ param, json: { q } }, signal ? { init: { signal } } : {}),
+        AreaLocations,
+      ),
+    resolveBusinessReference: (reference: string, signal?: AbortSignal) =>
+      read(
+        businesses.resolve.$post({ param, json: { reference } }, signal ? { init: { signal } } : {}),
+        MapsResolution,
+      ),
     businesses: (signal: AbortSignal) =>
       read(businesses.$get({ param }, { init: { signal } }), LocalBusinessPage),
     changeBusiness: (command: LocalBusinessCommand) =>
@@ -623,7 +638,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
     // delivered and stored is charged, the rest of the reservation is released.
     cancelMarket: (orderId: string) =>
       read(
-        records['market-orders'][':orderId'].cancel.$post({ param: { ...param, orderId } }),
+        records['market-orders'][':orderId'].cancel.$post({ param: { ...param, orderId } }, bare),
         Cancellation,
       ),
     browse: (json: Browse, signal: AbortSignal) =>
@@ -723,7 +738,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
     addReading: (json: AddReading) => read(terms.readings.$post({ param, json }), MutationResult),
     settings: (signal: AbortSignal) => read(settings.$get({ param }, { init: { signal } }), Settings),
     register: (json: RegisterSite) => read(settings.sites.$post({ param, json }), RegisteredSite),
-    preferences: (json: Preferences) => read(settings.$post({ param, json }), Settings),
+    preferences: (json: PreferencePatch) => read(settings.$post({ param, json }), Settings),
     readers: (signal: AbortSignal) =>
       read(settings.readers.$get({ param }, { init: { signal } }), Readers),
     oauthConnections: (signal: AbortSignal) =>

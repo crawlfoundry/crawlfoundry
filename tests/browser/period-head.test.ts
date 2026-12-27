@@ -78,10 +78,10 @@ await test('every page offers the same six period steps in its head, never in th
   // In the card of the trend, not in the head: the head is the same on every tab.
   assert.equal(await page.locator('.page-bar .period-picker').count(), 0)
   assert.equal(await period.group.getAttribute('aria-label'), 'Zeitraum der Verläufe')
-  assert.equal(await period.group.locator('[aria-pressed="true"]').getAttribute('title'), '16 Monate')
+  assert.equal(await period.selected(), 480)
   await period.group.getByRole('button', { name: '3 Monate', exact: true }).click()
   await page.waitForURL(/[?&]span=90d(?:&|$)/)
-  assert.equal(await period.group.locator('[aria-pressed="true"]').getAttribute('title'), '3 Monate')
+  assert.equal(await period.selected(), 90)
   // Keyword research has no figures that follow a period.
   await page.goto(site.origin + '/#/keywords?site=' + a)
   await page.getByRole('heading', { level: 1 }).waitFor()

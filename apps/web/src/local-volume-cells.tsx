@@ -1,5 +1,8 @@
+import type { ReactNode } from 'react'
 import type { KeywordRow } from '@crawlfoundry/contracts/keywords'
+import { SourcedValue } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
+import { sourced, useCompared } from './supplied-figures.ts'
 
 // The town whose figures the table shows. loading: an order for it is on its way.
 export type ShownTown = { name: string; country: string; loading: boolean }
@@ -28,10 +31,39 @@ export function LocalValue({ row, town }: { row: Pick<KeywordRow, 'local'>; town
       </span>
     )
   const shared = local.shared ? t('lvSharedHint', { count: local.shared }) : undefined
+  const volume = local.volume.toLocaleString(locale)
   return (
-    <span title={shared}>
-      {local.volume.toLocaleString(locale)}
+    <LocalSource
+      title={t('lvVolume', { place: town.name })}
+      value={volume}
+      at={local.observedAt}
+      note={shared}
+    >
+      {volume}
       {shared && <span className="sub"> {t('lvShared')}</span>}
-    </span>
+    </LocalSource>
+  )
+}
+
+// A figure of the town with its source. Only the first supplier measures towns.
+export function LocalSource({
+  title,
+  value,
+  at,
+  note,
+  children,
+}: {
+  title: string
+  value: ReactNode
+  at: number | null | undefined
+  note?: string | undefined
+  children: ReactNode
+}) {
+  const { tip } = useCompared()
+  if (typeof value !== 'string') return <>{children}</>
+  return (
+    <SourcedValue tip={tip(title, [sourced('dataforseo', 0, value, at ?? Number.NaN)], note)}>
+      {children}
+    </SourcedValue>
   )
 }

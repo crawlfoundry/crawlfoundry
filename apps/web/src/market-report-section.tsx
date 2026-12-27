@@ -140,6 +140,7 @@ export function ReportOrder({
       }}
       closeLabel={t('close')}
       dismissible={!pending}
+      settled={active}
     >
       <div className="stack">
         <div>

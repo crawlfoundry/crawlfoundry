@@ -155,7 +155,7 @@ export const webmasterMessages = {
     'Lege die Datei in das Hauptverzeichnis deiner Website. Sie zeigt den Suchmaschinen, dass die Meldungen von dir kommen.',
     'Put the file into the main folder of your website. It shows the search engines that the reports come from you.',
   ],
-  inConnect: ['IndexNow einrichten', 'Set up IndexNow'],
+  inConnect: ['IndexNow verbinden', 'Connect IndexNow'],
   inCheck: ['Prüfen', 'Check'],
   inStart: ['Schlüsseldatei anlegen', 'Create the key file'],
   inFile: ['Schlüsseldatei', 'Key file'],

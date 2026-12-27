@@ -25,9 +25,12 @@ export type Reply = {
   body: Record<string, unknown>
   text: string
 }
-// The usual budget as an owner confirms it in the browser.
-export const budgetOf = (payer: Payer, change: Partial<z.input<typeof BudgetTerms>> = {}) =>
-  ConfirmBudget.parse({ ...usualBudget, ...change, payer, language: 'de', confirmed: true })
+// The usual budget as an owner confirms it in the browser, for the websites they see there.
+export const budgetOf = (
+  payer: Payer,
+  sites: readonly string[],
+  change: Partial<z.input<typeof BudgetTerms>> = {},
+) => ConfirmBudget.parse({ ...usualBudget, ...change, payer, sites, language: 'de', confirmed: true })
 const all = presetRights('buy')
 export const everyRight = all
 // All rights except one. Without read an area is gone, the others need it. A shared place

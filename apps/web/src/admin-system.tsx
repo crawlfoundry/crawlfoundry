@@ -1,6 +1,6 @@
 import { useContext, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Check, Notice, PageHeader, Panel, State } from '@crawlfoundry/ui'
+import { Check, Notice, Panel, State } from '@crawlfoundry/ui'
 import { backupOf } from './admin-checks.ts'
 import { AdminModules } from './admin-modules.tsx'
 import { Fold, Refresh, Row, Stamp, StateText, useEventText } from './admin-parts.tsx'
@@ -155,7 +155,7 @@ function CreationPolicy() {
 }
 
 export function AdminSystem({ admin }: { admin: Admin }) {
-  const { t, locale } = useSessionPage()
+  const { t } = useSessionPage()
   const website = useContext(PageContext)
   const { status } = admin
   const named = useEventText()
@@ -164,11 +164,9 @@ export function AdminSystem({ admin }: { admin: Admin }) {
     queryFn: api.capabilities,
     staleTime: Infinity,
   })
-  const latest = status?.events[0]
   return (
     <>
-      <PageHeader title={t('adSystem')} actions={<Refresh admin={admin} />} />
-      <Panel title={t('instance')}>
+      <Panel title={t('instance')} tools={<Refresh admin={admin} />}>
         {!status && <State kind="error" title={t('opUnconfirmed')} description={t('adPartlyText')} />}
         <ul className="ad-rows ad-system">
           {status && (
@@ -184,25 +182,22 @@ export function AdminSystem({ admin }: { admin: Admin }) {
           )}
           {website?.site.modules && <AdminModules />}
           <CreationPolicy />
-          {latest && (
-            <Fold
-              top={t('adEvents')}
-              sub={t('adLatestEvent', { event: named(latest), at: displayDate(latest.at, locale) })}
-            >
-              <ul className="ad-rows">
-                {status.events.map((record, index) => (
-                  <li key={index}>
-                    <span>{named(record)}</span>
-                    <span className="ad-end sub">
-                      <Stamp at={record.at} />
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </Fold>
-          )}
         </ul>
       </Panel>
+      {!!status?.events.length && (
+        <Panel title={t('adEvents')}>
+          <ul className="ad-rows">
+            {status.events.map((record, index) => (
+              <li key={index}>
+                <span>{named(record)}</span>
+                <span className="ad-end sub">
+                  <Stamp at={record.at} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
     </>
   )
 }

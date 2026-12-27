@@ -56,6 +56,7 @@ import {
   type Chosen,
 } from './rankings-losses-data.ts'
 import { priceText, useMeasurePrice, type Measure } from './rankings-measure.tsx'
+import { OriginFigure } from './supplier-value.tsx'
 
 // Losses: the fallen keywords on the left, the open one on the right with everything that was seen
 // around it on one time axis. Both cards keep their size whatever keyword is open.
@@ -247,7 +248,15 @@ function LossList({
       sort: () => 0,
       sortLabel: t('kdSortBy', { column: t('rlVolume') }),
       display: (row) =>
-        row.volume === null ? <span className="rk-nil">–</span> : <span>{n(row.volume)}</span>,
+        row.volume === null ? (
+          <span className="rk-nil">–</span>
+        ) : (
+          <span className="rl-volume" onClick={() => go(path, { ...search, ...lossAddress(row) })}>
+            <OriginFigure field="volume" source={row.volumeSource}>
+              {n(row.volume)}
+            </OriginFigure>
+          </span>
+        ),
     },
     {
       id: 'loss',

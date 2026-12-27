@@ -17,7 +17,13 @@ await test('an installation with its own account sees the invoice in US dollars'
   assert.equal((await connectionBudgets.purchasePayer(t.app, owner, org)).payer, 'supplier')
   // An owner cannot agree for another payer than the one of now.
   await assert.rejects(
-    connectionBudgets.confirmBudget(t.app, owner, org, program.connection.id, budgetOf('wallet')),
+    connectionBudgets.confirmBudget(
+      t.app,
+      owner,
+      org,
+      program.connection.id,
+      budgetOf('wallet', [t.fixture.a]),
+    ),
     { code: 'conflict' },
   )
   await t.agree(program, { perPurchaseCents: 2, perPeriodCents: 3, totalCents: 3 })
@@ -62,9 +68,12 @@ await test('with example data the balance pays until a real account is entered',
   const payer = await connectionBudgets.purchasePayer(t.app, owner, org)
   assert.equal(payer.payer, 'wallet')
   assert.ok(payer.availableCents)
-  await assert.rejects(connectionBudgets.confirmBudget(t.app, owner, org, id, budgetOf('supplier')), {
-    code: 'conflict',
-  })
+  await assert.rejects(
+    connectionBudgets.confirmBudget(t.app, owner, org, id, budgetOf('supplier', [t.fixture.a])),
+    {
+      code: 'conflict',
+    },
+  )
   await t.agree(program)
   assert.partialDeepStrictEqual(await t.buy(program, ['blumen']), {
     state: 'accepted',

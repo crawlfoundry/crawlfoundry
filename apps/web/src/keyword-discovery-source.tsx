@@ -3,30 +3,39 @@ import type { CandidateMetrics } from '@crawlfoundry/contracts/keyword-discovery
 import { SourcedValue } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { currency } from './keyword-library-data.ts'
+import type { Label } from './messages.ts'
 import { sourced, useCompared } from './supplied-figures.ts'
 import { useLeading } from './supplied-data.ts'
 
 const titles = { volume: 'dvsVolume', difficulty: 'dvsDifficulty', cpc: 'dvsPrice' } as const
 export type IdeaFigure = keyof typeof titles
-// Who measured a figure of the research and when. Silent while only one supplier is connected.
+// Who measured a figure of the research and when. A line marks one of the supplier that does not
+// lead, where two are connected.
 export function useIdeaSource() {
   const { t, locale } = usePage()
-  const { tip } = useCompared()
+  const { tip, from } = useCompared()
   const leading = useLeading('keywordDiscovery')
-  return (metrics: CandidateMetrics, field: IdeaFigure, shown: ReactNode) => {
-    const text =
-      field === 'cpc'
-        ? metrics.cpc && currency(metrics.cpc, locale)
-        : metrics[field]?.toLocaleString(locale)
-    if (!leading || !text) return shown
+  const named = (metrics: CandidateMetrics, title: Label, text: string, shown: ReactNode) => {
     const supplier = metrics.supplier ?? 'dataforseo'
     return (
       <SourcedValue
-        mark={supplier !== leading}
-        tip={tip(t(titles[field]), [sourced(supplier, 0, text, metrics.measuredAt)])}
+        mark={!!leading && supplier !== leading}
+        tip={tip(t(title), [sourced(supplier, 0, text, metrics.measuredAt)])}
       >
         {shown}
       </SourcedValue>
     )
+  }
+  const figure = (metrics: CandidateMetrics, field: IdeaFigure, shown: ReactNode) => {
+    const text =
+      field === 'cpc'
+        ? metrics.cpc && currency(metrics.cpc, locale)
+        : metrics[field]?.toLocaleString(locale)
+    return text ? named(metrics, titles[field], text, shown) : shown
+  }
+  return {
+    figure,
+    named,
+    from: (metrics: CandidateMetrics) => from(metrics.supplier ?? 'dataforseo', metrics.measuredAt),
   }
 }

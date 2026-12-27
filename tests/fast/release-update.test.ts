@@ -150,6 +150,15 @@ await test('reject altered images, linked files and unexpected distribution entr
   assert.throws(() => prepareUpdate(extra.input), /Unexpected release entry/)
 })
 
+await test('updates require the exact place list and its credit even before signing', (t) => {
+  for (const file of ['src/places.br', 'NOTICE']) {
+    const { input } = candidate(t, undefined, undefined, (bundle) =>
+      writeFileSync(join(bundle, 'images/app', file), 'changed before signing'),
+    )
+    assert.throws(() => prepareUpdate(input), /Unexpected packaged places/)
+  }
+})
+
 await test('a signed release still needs the exact standalone client built from this checkout', (t) => {
   for (const name of ['Dockerfile', 'LICENSE', 'main.mjs']) {
     const { input } = candidate(t, undefined, undefined, (bundle) =>

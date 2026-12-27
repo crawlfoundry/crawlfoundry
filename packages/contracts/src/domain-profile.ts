@@ -42,6 +42,8 @@ export const MarketExport = z.discriminatedUnion('kind', [
     group: z.enum(['keywords', 'backlinks']),
     documents: z.array(z.uuid()).min(1).max(20),
   }),
+  // The newest comparison of the referring domains with each of these competitors.
+  z.strictObject({ kind: z.literal('linkGaps'), rivals: z.array(MarketDomain).min(1).max(10) }),
   z.strictObject({
     kind: z.enum(['keywords', 'visibility']),
     ids: z.array(z.uuid()).min(1).max(5000).optional(),
@@ -92,6 +94,9 @@ export const ProfileModule = z.enum([
   'targetPages',
   'targetReferrers',
   'targetLinks',
+  'lostLinks',
+  'bestLinks',
+  'sourceLinks',
 ])
 export type ProfileModule = z.infer<typeof ProfileModule>
 export const linkModules = [
@@ -106,6 +111,9 @@ export const linkModules = [
   'links',
   'targetReferrers',
   'targetLinks',
+  'lostLinks',
+  'bestLinks',
+  'sourceLinks',
 ] as const satisfies readonly ProfileModule[]
 export function isLinkModule(module: ProfileModule) {
   return (linkModules as readonly string[]).includes(module)

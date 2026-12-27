@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   Settings,
   RegisterSite,
   RegisteredSite,
   Preferences,
+  PreferencePatch,
   Readers,
   Issued,
   AccessRequest,
@@ -59,11 +61,24 @@ export function removeConnection(
     return Connections.parse(await connectionSettings(tx, s))
   })
 }
-export function updateSettings(db: Database, actor: Principal, id: WorkspaceId, body: Preferences) {
+export function updateSettings(db: Database, actor: Principal, id: WorkspaceId, body: PreferencePatch) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   return workspaceCommand(db, actor, WorkspaceId.parse(id), async (tx, s) => {
-    if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
-    const result = await settings.save(tx, s, Preferences.parse(body))
+    const { was, revision, ...change } = PreferencePatch.parse(body)
+    const attempt = async () => {
+      const current = await settings.preferences(tx, s)
+      if (!current.canManage) throw new Fault('forbidden')
+      const held = Preferences.strip().parse(current)
+      const untouched =
+        was &&
+        Object.entries(was).every(([key, value]) =>
+          isDeepStrictEqual(value, held[key as keyof Preferences]),
+        )
+      if (held.revision !== revision && !untouched) throw new Fault('conflict')
+      return settings.save(tx, s, Preferences.parse({ ...held, ...change }))
+    }
+    // The first attempt keeps the website locked, so the second sees what came in between.
+    const result = (await attempt()) ?? (await attempt())
     if (!result) throw new Fault('conflict')
     return result
   })

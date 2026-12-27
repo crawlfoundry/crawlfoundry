@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react'
-import { Button, Notice, Segments } from '@crawlfoundry/ui'
+import { useState } from 'react'
+import { Button, Segments } from '@crawlfoundry/ui'
 import type { AnswerOrigin, RivalReason } from '@crawlfoundry/contracts/visibility-summary'
 import type { VisibilityCitations } from '@crawlfoundry/contracts/visibility-citations'
 import { usePage } from './context.ts'
@@ -10,7 +10,7 @@ import { AddRival } from './overview-setup.tsx'
 type Origins = Pick<VisibilityCitations, 'origins' | 'origin'>
 const originOrder: AnswerOrigin[] = ['app', 'search', 'api', 'unknown']
 // A chosen origin without answers in this period stays visible.
-export const shownOrigins = (data: Origins) =>
+const shownOrigins = (data: Origins) =>
   originOrder.filter(
     (origin) => origin === data.origin || data.origins.some((row) => row.origin === origin),
   )
@@ -37,13 +37,6 @@ export function OriginPicker({
   )
 }
 
-export type RivalStep = {
-  kind: 'module' | 'adopt' | 'none'
-  action: ReactNode
-  domains: string[]
-  problem: ReactNode
-  dialog: ReactNode
-}
 // The one next step towards competitors, for every view that needs them.
 export function useRivalStep(data?: { reason: RivalReason | null; offer: string[] }) {
   const { t, site, go, client, data: dashboard } = usePage()
@@ -92,46 +85,4 @@ export function useRivalStep(data?: { reason: RivalReason | null; offer: string[
       </Button>
     ),
   }
-}
-
-// At most one hint, inside the frame of the table it concerns: what is still on its way comes
-// before what could be set up.
-export function CitationHint({ data }: { data: VisibilityCitations }) {
-  const { t, locale } = usePage()
-  const step = useRivalStep(data)
-  const n = (value: number) => value.toLocaleString(locale)
-  if (data.waiting)
-    return (
-      <Notice
-        tone="blue"
-        icon="clock"
-        title={t('ztCounting')}
-        description={t('ztCountingNote', { count: data.waiting })}
-      />
-    )
-  if (data.running)
-    return (
-      <Notice
-        tone="blue"
-        icon="clock"
-        title={t('ztRunning')}
-        description={t('ztRunningNote', {
-          answers: n(data.running.answers),
-          expected: n(data.running.expected),
-        })}
-      />
-    )
-  if (!step.kind) return step.dialog
-  const text = {
-    module: [t('ztNoModule'), t('ztNoModuleNote')],
-    none: [t('ztNoRival'), t('ztNoRivalNote')],
-    adopt: [t('ztAdopt', { count: step.domains.length }), step.domains.join(', ')],
-  }[step.kind]
-  return (
-    <>
-      <Notice icon="info" title={text[0] ?? ''} description={text[1]} action={step.action} />
-      {step.problem}
-      {step.dialog}
-    </>
-  )
 }

@@ -21,11 +21,12 @@ export type AreaRight = 'off' | 'read' | 'write'
 export type Lifetime = '' | '30' | '90' | '365'
 export type Money = Omit<BudgetTerms, 'groups'>
 export type Choice = {
-  sites: string[]
   // buy exactly while there is a budget.
   level: Level
   areas: Record<AgentArea, AreaRight>
   trash: boolean
+  // Off only for connections that were made without the right to buy. They do not even ask.
+  buys: boolean
   end: Lifetime
   budget: Money | null
 }
@@ -47,14 +48,14 @@ const start = (level: Level) => ({
     AgentArea.options.map((area) => [area, usual(area, level)]),
   ) as Choice['areas'],
   trash: level !== 'view',
+  buys: true,
 })
-export const freshChoice = (level: Level, sites: string[]): Choice => ({
+export const freshChoice = (level: Level, end: Lifetime = ''): Choice => ({
   ...start(level),
-  sites,
-  end: '',
+  end,
   budget: level === 'buy' ? usualMoney : null,
 })
-// Another level starts its areas again. Websites and end stay.
+// Another level starts its areas again. The end stays.
 export const withLevel = (choice: Choice, level: Level): Choice => ({
   ...choice,
   ...start(level),
@@ -64,11 +65,12 @@ export const withLevel = (choice: Choice, level: Level): Choice => ({
 // and never more for one purchase than the usual step.
 export function withBudget(choice: Choice, perPeriodCents: number): Choice {
   if (!perPeriodCents)
-    return choice.level === 'buy' ? { ...choice, level: 'work', budget: null } : choice
+    return choice.level === 'view' ? choice : { ...choice, level: 'work', budget: null, buys: true }
   const base = choice.level === 'view' ? withLevel(choice, 'buy') : choice
   return {
     ...base,
     level: 'buy',
+    buys: true,
     budget: {
       days: choice.budget?.days ?? usualMoney.days,
       perPeriodCents: Cents.parse(perPeriodCents),
@@ -94,8 +96,8 @@ export const changeCount = (choice: Choice) =>
   changedAreas(choice).length + (choice.trash === (choice.level !== 'view') ? 0 : 1)
 
 // The right to buy without a budget only lets the program ask a person each time.
-export function rightsOf({ level, areas, trash }: Choice): ConnectionRights {
-  const full = presetRights(level === 'view' ? 'work' : 'buy')
+export function rightsOf({ level, areas, trash, buys }: Choice): ConnectionRights {
+  const full = presetRights(level === 'view' || !buys ? 'work' : 'buy')
   return Object.fromEntries(
     AgentArea.options.flatMap((area) => {
       if (areas[area] === 'off') return []
@@ -108,10 +110,12 @@ export function rightsOf({ level, areas, trash }: Choice): ConnectionRights {
 export const groupsOf = ({ areas }: Choice) =>
   PurchaseGroup.options.filter((group) => areas[group] === 'write')
 
-// The budget as the person agrees to it, with who pays at that moment.
+// The budget as the person agrees to it, with who pays and which websites it covers at that
+// moment. The server refuses it when either changed meanwhile.
 export const agreed = (
   choice: Choice,
   payer: Pick<PurchasePayer, 'payer'> | undefined,
+  sites: ConfirmBudget['sites'],
   language: ConfirmBudget['language'],
 ): ConfirmBudget | undefined =>
   choice.budget && payer
@@ -119,19 +123,15 @@ export const agreed = (
         ...choice.budget,
         groups: groupsOf(choice),
         payer: payer.payer,
+        sites,
         language,
         confirmed: true,
       }
     : undefined
 
-export function choiceOf(
-  rights: ConnectionRights,
-  sites: string[],
-  budget: Money | null = null,
-): Choice {
+export function choiceOf(rights: ConnectionRights, budget: Money | null = null): Choice {
   const all = Object.values(rights).flat()
   const own = {
-    sites,
     areas: Object.fromEntries(
       AgentArea.options.map((area) => {
         const list = rights[area]
@@ -139,6 +139,8 @@ export function choiceOf(
       }),
     ) as Choice['areas'],
     trash: all.includes('delete'),
+    // Reading alone says nothing about it.
+    buys: all.includes('buy') || all.every((right) => right === 'read'),
     end: '' as const,
   }
   if (budget) return { ...own, level: 'buy', budget }

@@ -567,8 +567,10 @@ export const CrawlData = z
       d.links.every((e) => e.from < d.pages.length && e.to < d.pages.length),
   )
 export type CrawlData = z.infer<typeof CrawlData>
+export const AuditProfiles = z.array(z.string().max(5000).nullable()).max(ownedPageLimit)
 export const ExportAnalysis = z.strictObject({
   details: CrawlData,
+  profiles: AuditProfiles.optional(),
   coverage: AuditSummary.shape.coverage,
 })
 export type ExportAnalysis = z.infer<typeof ExportAnalysis>

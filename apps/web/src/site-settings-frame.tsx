@@ -1,4 +1,4 @@
-import { useContext, useId, useState, type ReactNode } from 'react'
+import { Suspense, useContext, useId, useState, type ReactNode } from 'react'
 import {
   canAdminister,
   canInvite,
@@ -10,13 +10,16 @@ import { Button, PageHeader, type SymbolName } from '@crawlfoundry/ui'
 import { placesLabel } from './closure-api.ts'
 import { PageContext, useSessionPage, type Page, type Route, type Search } from './context.ts'
 import type { Label } from './messages.ts'
+import { operatorEntries } from './operator-places.ts'
+import { screenModule } from './screen-module.tsx'
 import { useSiteOptions } from './site-options.ts'
 
-// The one place for settings. Every address of organization, website and account
+// The one place for settings. Every address of operator, organization, website and account
 // settings opens its entry inside this frame: entries left, cards right.
+const OperatorCount = screenModule(() => import('./operator-count.tsx').then((m) => m.OperatorCount))
 type Section = NonNullable<Search['s']>
 type Entry = {
-  path: Extract<Route, '/org/einstellungen' | '/einstellungen' | '/konto'>
+  path: Extract<Route, '/betreiber' | '/org/einstellungen' | '/einstellungen' | '/konto'>
   section: Section
   label: Label
   icon: SymbolName
@@ -51,11 +54,7 @@ function websiteEntries(prefs?: Settings) {
     { path, section: 'crawler', label: 'crawler', icon: 'audit' },
   ]
   if (prefs?.canManage) items.push({ path, section: 'connections', label: 'connections', icon: 'plug' })
-  if (prefs?.owner) items.push({ path, section: 'access', label: 'access', icon: 'team' })
-  items.push(
-    { path, section: 'agents', label: 'agents', icon: 'bot' },
-    { path, section: 'notifications', label: 'notifications', icon: 'mail' },
-  )
+  if (prefs?.owner) items.push({ path, section: 'access', label: 'access', icon: 'bot' })
   return items
 }
 
@@ -65,9 +64,18 @@ const personalEntries: Entry[] = [
 ]
 
 function useGroups(site?: Page['site'], prefs?: Settings) {
-  const { data, sellsConnect } = useSessionPage()
+  const { t, data, sellsConnect } = useSessionPage()
   const organizations = data.directory?.organizations ?? []
   const groups: Group[] = []
+  // The whole installation comes first and only for the person who runs it.
+  if (data.directory?.operator)
+    groups.push({
+      id: 'operator',
+      title: 'adArea',
+      name: t('adWhole'),
+      search: {},
+      items: operatorEntries.map((entry) => ({ path: '/betreiber', ...entry })),
+    })
   // The organization of the open website, and any that has no website to open yet.
   for (const o of organizations) {
     const own = site?.organizationId === o.organizationId
@@ -97,9 +105,11 @@ function useGroups(site?: Page['site'], prefs?: Settings) {
 // The first entry of a group is the plain address of its area.
 const address = (group: Group, { path, section }: Entry): Search => ({
   ...group.search,
-  ...(!((path === '/org/einstellungen' && section === 'general') || section === 'account') && {
-    s: section,
-  }),
+  ...(!(
+    (path === '/org/einstellungen' && section === 'general') ||
+    section === 'account' ||
+    section === 'operator'
+  ) && { s: section }),
 })
 
 function SettingsNavigation({ point, groups }: { point: SettingsPoint; groups: Group[] }) {
@@ -127,7 +137,7 @@ function SettingsNavigation({ point, groups }: { point: SettingsPoint; groups: G
         {groups.map((g) => (
           <div
             key={g.id}
-            className="settings-group"
+            className={'settings-group' + (g.id === 'operator' ? ' operator-blue' : '')}
             role="group"
             aria-label={[t(g.title), g.name].filter(Boolean).join(' ')}
           >
@@ -152,6 +162,11 @@ function SettingsNavigation({ point, groups }: { point: SettingsPoint; groups: G
                   }}
                 >
                   {t(entry.label)}
+                  {entry.section === 'operator' && (
+                    <Suspense fallback={null}>
+                      <OperatorCount t={t} />
+                    </Suspense>
+                  )}
                 </Button>
               )
             })}
@@ -178,7 +193,11 @@ function Frame({
       <PageHeader title={t('settings')} actions={actions} />
       <div className="settings-layout">
         <SettingsNavigation point={point} groups={groups} />
-        <div className="stack site-settings-main">{children}</div>
+        <div
+          className={'stack site-settings-main' + (point.path === '/betreiber' ? ' operator-blue' : '')}
+        >
+          {children}
+        </div>
       </div>
     </div>
   )

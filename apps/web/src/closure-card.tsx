@@ -19,18 +19,15 @@ import { SettingsSection } from './site-settings-form.tsx'
 import { Toast } from './toast.tsx'
 import { BinnedToast } from './trash-undo.tsx'
 
-// The last card of a website, a client or an organization. An archived one can only
-// be deleted here, the notice above it offers the way back.
+// The last card of a client or an organization, a website has its own (site-end-card.tsx).
+// An archived one can only be deleted here, the notice above it offers the way back.
 export function CloseCard({
   org,
   target,
-  manages = canInvite(org),
   archived = false,
 }: {
   org: Organization
-  target: Target
-  // Whether this person manages exactly this target. The server checks it again.
-  manages?: boolean
+  target: Target & { kind: 'customer' | 'organization' }
   archived?: boolean
 }) {
   const { t, go } = useSessionPage()
@@ -38,7 +35,7 @@ export function CloseCard({
   const { kind } = target
   const whole = kind === 'organization'
   const removes = whole ? org.role === 'owner' : canAdminister(org)
-  if (!removes && (whole || !manages || archived)) return null
+  if (!removes && (whole || !canInvite(org) || archived)) return null
   return (
     <SettingsSection title={t('arcTitle')}>
       {!archived && (
@@ -73,7 +70,7 @@ export function CloseCard({
           target={target}
           reachable={!archived}
           close={() => setOpen(undefined)}
-          // An archived website stays readable. Everything else has no page any more.
+          // An archived client has no page any more.
           after={() => {
             if (open === 'delete' || kind === 'customer') go('/dashboard')
           }}
@@ -188,9 +185,10 @@ export function ClosureToast() {
 }
 // The confirmation after a step, with the way back and the way to the place.
 function ClosureNote({ note }: { note: Extract<Announcement, { text: string }> }) {
-  const { t, data, feed, go, href, search } = useSessionPage()
+  const { t, data, feed, go, href, search, openSite } = useSessionPage()
   const [busy, setBusy] = useState(false)
-  const { org, undo, place } = note
+  const { org, undo, place, site, act } = note
+  const arrived = data.sites.find((s) => s.workspaceId === site)
   const target = org && place ? placeSearch(org, place) : undefined
   const there = search.s === 'archive' && (search.ansicht === 'papierkorb') === (place === 'trash')
   async function restore({ kind, id, name }: Target) {
@@ -217,10 +215,46 @@ function ClosureNote({ note }: { note: Extract<Announcement, { text: string }> }
       setBusy(false)
     }
   }
+  const follow = async (run: () => unknown) => {
+    setBusy(true)
+    try {
+      const done = run()
+      if (done instanceof Promise) await done
+      else announce()
+    } catch (error) {
+      if (error instanceof RequestError && error.code === 'unauthorized') feed.fail(error)
+      else announce({ text: t(errorLabel(error)) })
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <Toast text={note.text}>
-      {(undo ?? (target && !there)) && (
+      {(undo ?? act ?? arrived ?? (target && !there)) && (
         <>
+          {act && (
+            <Button
+              variant="link"
+              disabled={busy}
+              onClick={() => {
+                follow(act.run).catch(feed.fail)
+              }}
+            >
+              {act.text}
+            </Button>
+          )}
+          {arrived && (
+            <Button
+              variant="link"
+              href={href('/uebersicht', { site: arrived.workspaceId })}
+              onClick={() => {
+                announce()
+                openSite(arrived)
+              }}
+            >
+              {t('hoOpenSite')}
+            </Button>
+          )}
           {undo && (
             <Button
               variant="link"

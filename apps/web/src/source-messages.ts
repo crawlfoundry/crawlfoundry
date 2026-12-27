@@ -46,8 +46,6 @@ export const sourceMessages = {
   ],
   scAttach: ['Tracking einrichten', 'Set up tracking'],
   scConfirm: ['Verbinden und abrufen', 'Connect and fetch'],
-  scContinue: ['Weiter', 'Continue'],
-  scBack: ['Zurück', 'Back'],
   scLocal: ['Nur für lokale Tests', 'Local testing only'],
   scLocalDesc: [
     'Die Adresse 127.0.0.1 ist nur auf diesem Rechner erreichbar. Für öffentliche Websites braucht die Installation eine öffentliche HTTPS-Adresse.',

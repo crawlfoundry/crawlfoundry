@@ -39,7 +39,7 @@ await test('checker pages through saved explorer results without ordering or fal
  import {createRoot} from 'react-dom/client'
  import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
  import {PageContext} from './context.ts'
- import {VisibilityChecker} from './visibility-checker.tsx'
+ import {SavedCitations} from './visibility-checker.tsx'
  const site={workspaceId:'w',domain:'a.example',canStart:true,modules:['visibility']}
  const run={workspaceId:'w',id:'r',createdAt:1000,text:'First answer',results:[{provider:'m',label:'M',state:'completed',citations:['https://a.example/']}]}
  const client={
@@ -48,7 +48,7 @@ await test('checker pages through saved explorer results without ordering or fal
  console.log(JSON.stringify(input))
  return {workspaceId:'w',exploration:run,explorations:input.page===1?[run]:[],explorationTotal:41}
  }}
- createRoot(document.body).render(<QueryClientProvider client={new QueryClient()}><PageContext.Provider value={{site,client,locale:'en',t:(key,args)=>key==='kwPageNumber'?'Page '+args.page:key}}><VisibilityChecker/></PageContext.Provider></QueryClientProvider>)`
+ createRoot(document.body).render(<QueryClientProvider client={new QueryClient()}><PageContext.Provider value={{site,client,locale:'en',t:(key,args)=>key==='kwPageNumber'?'Page '+args.page:key}}><SavedCitations sites={[site]}/></PageContext.Provider></QueryClientProvider>)`
   await withComponent(component, async (page, mount) => {
     page.setDefaultTimeout(20_000)
     const calls: string[] = []
@@ -57,7 +57,7 @@ await test('checker pages through saved explorer results without ordering or fal
     })
     await page.setContent('<!doctype html><body></body>')
     await mount()
-    await page.getByText('Explorer', { exact: true }).click()
+    await page.getByText('Earlier questions', { exact: true }).click()
     await page.locator('article').getByText('First answer', { exact: true }).waitFor()
     for (const n of [2, 3]) {
       await page.getByLabel('next', { exact: true }).click()
@@ -70,20 +70,21 @@ await test('checker pages through saved explorer results without ordering or fal
       await page.getByText('Page ' + n, { exact: true }).waitFor()
     }
     await page.locator('article').getByText('First answer', { exact: true }).waitFor()
-    await page.getByText('Comparison', { exact: true }).click()
-    await page.getByLabel('Domain', { exact: true }).fill('A.example')
-    await page.getByText('Add domain', { exact: true }).click()
+    const add = page.getByRole('button', { name: 'Add domain', exact: true })
+    const other = page.getByLabel('Compare with a domain', { exact: true })
+    await other.fill('A.example')
+    await add.click()
     // The own domain in another spelling, then an address that names no website.
     const known = page.getByText('This domain is already in the comparison.', { exact: true })
     await known.waitFor()
     assert.equal(await page.locator('article').count(), 1)
-    await page.getByLabel('Domain', { exact: true }).fill('nota')
+    await other.fill('nota')
     await known.waitFor({ state: 'detached' })
-    await page.getByText('Add domain', { exact: true }).click()
+    await add.click()
     await page.getByRole('status').getByText('diIncomplete', { exact: true }).waitFor()
     assert.equal(await page.locator('article').count(), 1)
-    await page.getByLabel('Domain', { exact: true }).fill('b.example')
-    await page.getByText('Add domain', { exact: true }).click()
+    await other.fill('b.example')
+    await add.click()
     const pair = page.locator('.vc-pair')
     await pair.waitFor()
     assert.deepEqual(await pair.locator('.vc-score b').allTextContents(), [

@@ -10,7 +10,7 @@ import { sql } from 'drizzle-orm'
 import { local } from '../../tools/local.ts'
 import { connect, expectProblem, modern } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
-import { account, confirmed, inspect, add, submit, finish } from '../site-transfer.ts'
+import { account, add, finish, inspect, move, submit } from '../site-transfer.ts'
 await test('received HTML findings retain their identity and provenance without exposing old jobs, credentials or purchases', async () => {
   await using t = await local({ worker: false })
   await using probe = await inspect(t)
@@ -19,42 +19,35 @@ await test('received HTML findings retain their identity and provenance without 
   cleanup.defer(() => worker.close())
   const source = await account(t, 'owner'),
     target = await account(t, 'other')
-  const site = await add(source, 'transfer.example')
+  const old = await add(source, 'transfer.example')
   const author = await featureClient(t, 'owner')
-  const ticket = await target.issue()
-  const previousJob = await submit(author, site)
-  const pending = await source.preview(ticket.code, site)
-  assert.ok(pending.blockers.includes('jobs'))
-  assert.ok(pending.blockers.includes('audits'))
-  const before = await finish(worker, author, site, previousJob)
-  const recentJob = await submit(author, site, '<title>Garten</title>')
-  const after = await finish(worker, author, site, recentJob)
+  const previousJob = await submit(author, old)
+  // An audit in progress stays behind, it never holds the website back.
+  const early = await source.check(old)
+  assert.deepEqual(early.blockers, [])
+  assert.ok(early.scope.stays.includes('audits'))
+  const first = await finish(worker, author, old, previousJob)
+  const recentJob = await submit(author, old, '<title>Garten</title>')
+  await finish(worker, author, old, recentJob)
   const report = AuditDetails.parse(
-    await ok(await author.call('audits/' + before + '/details', undefined, site)),
+    await ok(await author.call('audits/' + first + '/details', undefined, old)),
   )
-  const sourceHistory = WebsiteContext.parse(await ok(await author.call('context', undefined, site)))
+  const sourceHistory = WebsiteContext.parse(await ok(await author.call('context', undefined, old)))
   const run = /^\/o\/studio-nord\/w\/[a-z0-9-]+\/audit\/runs\/(\d+)$/.exec(
     sourceHistory.recent[0]?.view ?? '',
   )
   assert.ok(run, sourceHistory.recent[0]?.view)
-  const preview = await source.preview(ticket.code, site)
-  assert.deepEqual(preview.blockers, [])
-  assert.equal(preview.inventory.audits, 2)
-  assert.equal(preview.inventory.pages, 4)
-  const proposed = confirmed(preview, ticket.code)
-  await expectProblem(await source.request({ ...proposed, approved: [] }), 409)
-  await source.act(proposed)
-  const incoming = (await target.list()).transfers[0]
-  assert.ok(incoming)
-  const acceptance = confirmed(incoming)
-  await expectProblem(await target.request({ ...acceptance, approved: [] }), 409)
-  await target.act(acceptance)
+  await expectProblem(await source.request({ action: 'create', scope: early.scope }), 409)
+  const { site, scope } = await move(source, target, old)
+  assert.equal(scope.inventory.audits, 2)
+  assert.equal(scope.inventory.pages, 4)
 
   const receiver = await featureClient(t, 'other')
   const current = receiver.data.sites.find((s) => s.workspaceId === site)
   assert.ok(current)
+  const [after, before] = current.receivedAudits ?? []
+  assert.ok(after && before)
   assert.equal(current.latest?.auditId, after)
-  assert.deepEqual(current.receivedAudits, [after, before])
   assert.deepEqual(current.operations, [])
   const direct = (path: string) => receiver.call(path, undefined, site)
   const read = async (path: string) => ok(await direct(path))
@@ -67,7 +60,7 @@ await test('received HTML findings retain their identity and provenance without 
   )
   const history = 'audits/' + before
   const outcome = AuditDetails.parse(await read(history + '/details'))
-  assert.deepEqual(outcome, report)
+  assert.deepEqual(outcome.pages, report.pages)
   const overview = await read(history + '/insights?part=overview')
   const links = await read(history + '/insights?part=links')
   const findings = await read(history + '/findings')
@@ -81,6 +74,8 @@ await test('received HTML findings retain their identity and provenance without 
   for (const secret of [
     previousJob,
     recentJob,
+    first,
+    old,
     t.fixture.owner.subject,
     t.fixture.org,
     'do_not_copy',
@@ -90,6 +85,8 @@ await test('received HTML findings retain their identity and provenance without 
   await expectProblem(await direct('operations/' + previousJob), 404)
   await expectProblem(await direct(history + '/insights?part=runs&ids=' + before), 404)
   await expectProblem(await author.call(history + '/details', undefined, site), 404)
+  // The former owner keeps the originals.
+  await ok(await author.call('audits/' + first + '/details', undefined, old))
   const issue = async (kind: 'api' | 'mcp') =>
     Issued.parse(
       await ok(
@@ -120,15 +117,14 @@ await test('received HTML findings retain their identity and provenance without 
   assert.equal(receipt.rows[0]?.n, '2')
   const jobs = await probe.pg.query<{ n: string }>(
     'SELECT count(*) n FROM jobs.operation WHERE workspace_id=$1 AND organization_id=$2',
-    [site, t.fixture.org],
+    [old, t.fixture.org],
   )
   assert.equal(jobs.rows[0]?.n, '2')
   const permissions = await probe.pg.query<{ hidden: boolean }>(
     "SELECT NOT has_column_privilege('cf_app','data.audit','operation_id','SELECT') AND NOT has_column_privilege('cf_app','data.audit','internal_trace','SELECT') AS hidden",
   )
   assert.equal(permissions.rows[0]?.hidden, true)
-  const reversal = await source.issue()
-  assert.ok((await target.preview(reversal.code, site)).blockers.includes('audits'))
+  assert.ok((await target.check(site)).scope.stays.includes('audits'))
   const finding = report.pages[0]?.findings.find((f) => f.rule === 'title_missing')
   assert.ok(finding)
   const request = { auditId: before, urlId: finding.urlId, rule: finding.rule }
@@ -232,32 +228,37 @@ await test('another author, an earlier customer or unavailable pages prevent sta
     permission: { role: 'member', scope: 'site', level: 'edit', targets: [teamSite], billing: false },
   })
   const member = await featureClient(t, 'editor')
-  const ticket = await target.issue()
+  const left = async (id: string) => {
+    const { scope, blockers } = await source.check(id)
+    assert.deepEqual(blockers, [])
+    assert.equal(scope.stays.includes('audits'), scope.inventory.audits === 0)
+    return scope
+  }
   await finish(worker, member, teamSite, await submit(member, teamSite))
-  assert.deepEqual((await source.preview(ticket.code, teamSite)).blockers, ['audits'])
+  assert.equal((await left(teamSite)).inventory.audits, 0)
   const group = await change({ action: 'addCustomer', name: 'Andere Firma' })
   await finish(worker, owner, site, await submit(owner, site))
-  const before = await source.preview(ticket.code, site)
-  assert.deepEqual(before.blockers, [])
+  const before = await left(site)
+  assert.equal(before.inventory.audits, 1)
   await change({ action: 'assign', workspaceId: site, customerId: group.customerId })
-  assert.deepEqual((await source.preview(ticket.code, site)).blockers, ['audits'])
-  await expectProblem(await source.request(confirmed(before, ticket.code)), 409)
+  assert.equal((await left(site)).inventory.audits, 0)
+  await expectProblem(await source.request({ action: 'create', scope: before }), 409)
   const report = await finish(worker, owner, unavailable, await submit(owner, unavailable))
-  const eligible = await source.preview(ticket.code, unavailable)
-  assert.deepEqual(eligible.blockers, [])
+  const eligible = await left(unavailable)
+  assert.equal(eligible.inventory.audits, 1)
   await probe.pg.query(
     'UPDATE data.audit_page SET facts=facts||\'{"statusChanged":true}\'::jsonb WHERE workspace_id=$1 AND audit_id=$2 AND ordinal=0',
     [unavailable, report],
   )
-  const changed = await source.preview(ticket.code, unavailable)
-  assert.deepEqual(changed.blockers, [])
+  const changed = await left(unavailable)
   assert.notEqual(changed.inventory.fingerprint, eligible.inventory.fingerprint)
-  await expectProblem(await source.request(confirmed(eligible, ticket.code)), 409)
+  await expectProblem(await source.request({ action: 'create', scope: eligible }), 409)
   await probe.pg.query('UPDATE data.audit SET checked_at=1 WHERE workspace_id=$1 AND id=$2', [
     unavailable,
     report,
   ])
-  assert.deepEqual((await source.preview(ticket.code, unavailable)).blockers, ['audits'])
-  assert.deepEqual((await target.list()).transfers, [])
+  assert.equal((await left(unavailable)).inventory.audits, 0)
+  // A website without them still moves, and nothing pretends to be a received audit.
+  await move(source, target, unavailable)
   assert.equal((await probe.pg.query('SELECT FROM data.transferred_audit')).rowCount, 0)
 })

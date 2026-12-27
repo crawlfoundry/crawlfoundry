@@ -13,6 +13,7 @@ import {
   roleSpecs,
   runAgent,
   schedulePass,
+  StaleLease,
   toolsFor,
   type SchedulerStore,
 } from '@crawlfoundry/core/agent-loop'
@@ -77,6 +78,149 @@ await test('one offline tool per authorized maker run, with no host fallback and
         /<untrusted source="sandbox_python">\n"5\\u003c/,
       )
   }
+})
+
+await test('a pause between writes keeps only the first proposal and ignores closing tools', async () => {
+  const maker = agentCard('maker', 'content_maker')
+  const t = task(brief(maker))
+  const { store, state, runId } = fakeStore({
+    agent: maker,
+    team: [maker],
+    tasks: [t],
+    info: { priceVersion: 1, maximumCents: 500 },
+  })
+  const proposal = (n: number) =>
+    call(
+      'propose_instruction',
+      {
+        packageId: t.packageId,
+        summary: 'Shorten the title',
+        steps: ['Open the page', 'Replace the title'],
+        pages: [],
+      },
+      n,
+    )
+  store.pauseDeadline = () =>
+    Promise.resolve(state.writes.some((w) => w.op === 'propose') ? at + 30_000 : null)
+  store.authorizeClose = () => Promise.resolve(true)
+  const last: Parameters<NonNullable<typeof store.closeStep>>[1][] = []
+  store.closeStep = (_lease, step) => Promise.resolve(last.push(step))
+  const { deps, requests, meter } = fakeModels(() => reply([proposal(1), proposal(2)]))
+  const result = await runAgent(runId, { store, ...deps })
+  assert.partialDeepStrictEqual(result, { state: 'cancelled', failure: 'stopped' })
+  // The saved proposal keeps its step in the history, with the cost of the run.
+  assert.ok(result.status === 'settled' && result.chargedCents > 0)
+  assert.partialDeepStrictEqual(last, [{ kind: 'worked', costCents: result.chargedCents }])
+  assert.ok(!state.writes.some((w) => w.op === 'step'))
+  assert.equal(state.writes.filter((w) => w.op === 'propose').length, 1)
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[1]!.tools, [])
+  assert.deepEqual(requests[1]!.messages.at(-1), {
+    role: 'system',
+    content: 'Bring your work to a clean end immediately. Start nothing new.',
+  })
+  assert.equal(state.settles.length, 1)
+  assert.equal(meter.refs.size, 0)
+})
+
+await test('a repeated transaction starts from the same steps and a refused one leaves none', async () => {
+  const maker = agentCard('maker', 'content_maker')
+  const t = task(brief(maker))
+  const { store, state, runId } = fakeStore({
+    agent: maker,
+    team: [maker],
+    tasks: [t],
+    info: { priceVersion: 1, maximumCents: 500 },
+  })
+  const proposal = call('propose_instruction', {
+    packageId: t.packageId,
+    summary: 'Shorten the title',
+    steps: ['Replace the title'],
+    pages: [],
+  })
+  let paused = false
+  let tools = 0
+  store.atomicTool = async (work) => {
+    tools++
+    // The database repeats a transaction after a deadlock.
+    if (tools === 1) await work()
+    const result = await work()
+    if (tools < 3) return result
+    // The pause arrives before the third one can be saved.
+    paused = true
+    throw new StaleLease()
+  }
+  store.pauseDeadline = () => Promise.resolve(paused ? at + 30_000 : null)
+  const last: Parameters<NonNullable<typeof store.closeStep>>[1][] = []
+  store.closeStep = (_lease, step) => Promise.resolve(last.push(step))
+  const { deps, requests } = fakeModels(() => reply([proposal, proposal, proposal]))
+  const result = await runAgent(runId, { store, ...deps })
+  assert.partialDeepStrictEqual(result, { state: 'cancelled', failure: 'stopped' })
+  assert.equal(requests.length, 1)
+  assert.equal(tools, 3)
+  const ids = state.writes.filter((w) => w.op === 'propose').map((w) => w.args[1])
+  assert.equal(ids.length, 4)
+  assert.equal(ids[0], ids[1], 'the repeated attempt proposes the same again')
+  assert.equal(new Set(ids).size, 3)
+  assert.equal(last.length, 1)
+  assert.equal(last[0]!.kind, 'worked')
+  assert.equal(state.settles.length, 1)
+})
+
+await test('a response at the pause deadline cannot start a tool or another round', async () => {
+  const maker = agentCard('maker', 'content_maker')
+  const t = task(brief(maker))
+  const { store, state, runId } = fakeStore({
+    agent: maker,
+    team: [maker],
+    tasks: [t],
+    info: { priceVersion: 1, maximumCents: 500 },
+  })
+  let paused = false
+  store.pauseDeadline = () => Promise.resolve(paused ? at : null)
+  store.authorizeClose = () => Promise.resolve(true)
+  const { deps, requests } = fakeModels(() => {
+    paused = true
+    return reply([call('read_task', { packageId: t.packageId })])
+  })
+  const result = await runAgent(runId, { store, ...deps })
+  assert.partialDeepStrictEqual(result, { state: 'cancelled', failure: 'stopped' })
+  assert.equal(requests.length, 1)
+  assert.equal(state.writes.filter((w) => w.op === 'event' && w.args[0] === 'tool').length, 0)
+  assert.equal(state.settles.length, 1)
+})
+
+await test('a pause discards a file change in the disposable guest', async () => {
+  const maker = agentCard('maker', 'content_maker')
+  const t = task(brief(maker))
+  const info = { priceVersion: 1, maximumCents: 500, wakeId: WakeId.parse(randomUUID()) }
+  const { store, state, runId } = fakeStore({ agent: maker, team: [maker], tasks: [t], info })
+  const { deps, requests } = fakeModels(() =>
+    reply([call('sandbox_python', { program: 'open("draft", "w").write("partial")' })]),
+  )
+  let paused = false
+  let aborted = false
+  store.pauseDeadline = () => Promise.resolve(paused ? at + 30_000 : null)
+  const result = await runAgent(runId, {
+    ...deps,
+    store,
+    sandbox: {
+      authorize: () => Promise.resolve(!paused),
+      async execute(_lease, _program, signal) {
+        paused = true
+        await new Promise<void>((resolve) =>
+          signal.addEventListener('abort', () => resolve(), { once: true }),
+        )
+        aborted = signal.aborted
+        return { status: 'ok', output: 'partial' }
+      },
+    },
+  })
+  assert.ok(aborted)
+  assert.partialDeepStrictEqual(result, { state: 'cancelled', failure: 'stopped' })
+  assert.equal(requests.length, 1)
+  assert.ok(!state.writes.some((w) => w.op === 'propose' || w.op === 'step'))
+  assert.equal(state.settles.length, 1)
 })
 
 await test('injected text changes neither goal nor tools', async () => {

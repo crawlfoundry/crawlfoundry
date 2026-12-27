@@ -82,7 +82,7 @@ export function decide(
 // The paid call for the text about a company (company_brief_money.sql). Every
 // limit, the balance in the Cloud and the operator's account count it together.
 // review: the answer to a review of Google Maps (review_answers.sql).
-export type TextSource = 'stored' | 'address' | 'document' | 'review'
+export type TextSource = 'stored' | 'address' | 'document' | 'review' | 'analysis'
 export function briefRoom(tx: Tx, s: Scope, maximumCents: number, source: TextSource) {
   return value(
     tx,

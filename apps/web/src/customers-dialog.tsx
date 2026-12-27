@@ -4,7 +4,7 @@ import { Button, Dialog, Field, Notice, Select } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { SiteDialog } from './new-site.tsx'
 import type { OrganizationPage } from './organization-context.ts'
-import { AssignmentPreview, PendingAssignmentJobs } from './customers-access.tsx'
+import { AssignmentReview } from './customers-access.tsx'
 import { assignmentPaused, customerLabels, type Customer, type Website } from './customers-data.ts'
 
 type Edit =
@@ -240,36 +240,15 @@ function Editor({
           )}
         </div>
         {changed ? (
-          <Notice
-            tone="amber"
-            icon="warning"
-            title={t('cuWarning')}
-            description={
-              <div className="stack compact">
-                <span>{t('cuSameOrg', { name: organization.name })}</span>
-                <span>{t('cuRevokeAccess')}</span>
-                {selected.site.receivedAudits && <strong>{t('stReceiptChange')}</strong>}
-                <details>
-                  <summary>{t('cuConsequences')}</summary>
-                  <p>{t('cuBindings')}</p>
-                  <p>{t('cuDocuments')}</p>
-                </details>
-                {targetId !== undefined && <span>{t('cuReload')}</span>}
-              </div>
-            }
+          <AssignmentReview
+            page={page}
+            selected={selected}
+            next={customerId || null}
+            note={targetId === undefined ? undefined : t('cuReload')}
           />
         ) : selected && selected.customer ? (
           <p className="sub">{t('cuNoChange')}</p>
         ) : null}
-        {paused && <PendingAssignmentJobs page={page} site={selected.site} />}
-        {changed && !paused && (
-          <AssignmentPreview
-            key={siteId + customerId}
-            page={page}
-            selected={selected}
-            next={customerId || null}
-          />
-        )}
       </div>
     )
   }

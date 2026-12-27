@@ -203,8 +203,13 @@ export function useRepositoryCommands(place?: Place, from?: 'settings') {
       return url
     },
     // GitHub takes the description of the app only as a form of the browser.
-    register: async (account?: string) => {
-      const body = { workspaceId: site.workspaceId, ...(account && { account }), ...(from && { from }) }
+    register: async (account?: string, customer = false) => {
+      const body = {
+        workspaceId: site.workspaceId,
+        ...(account && { account }),
+        ...(from && { from }),
+        ...(customer && { customer }),
+      }
       const prepared = await read(send('/operator/github', { method: 'POST', body }), GithubManifest)
       const form = document.createElement('form')
       form.method = 'post'

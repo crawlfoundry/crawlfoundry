@@ -7,23 +7,25 @@ import { Client } from 'pg'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
+const operator = [
+  'Übersicht',
+  'Nutzer',
+  'Organisationen',
+  'Registrierung',
+  'Anbieter',
+  'Zahlungen',
+  'System',
+]
 const organization = [
   'Allgemein',
   'Module',
   'Verbindungen',
-  'Verbundene Agenten',
+  'Agenten und API',
   'GitHub',
   'Exporte',
   'Archiv und Papierkorb',
 ]
-const website = [
-  'Allgemein',
-  'Crawler',
-  'Verbindungen',
-  'Zugriff',
-  'Agenten und Freigaben',
-  'Benachrichtigungen',
-]
+const website = ['Allgemein', 'Crawler', 'Verbindungen', 'Zugriff']
 const personal = ['Profil', 'Sicherheit']
 
 await test('all settings share one place, keep former addresses and follow the role', async () => {
@@ -56,17 +58,23 @@ await test('all settings share one place, keep former addresses and follow the r
   assert.deepEqual(await entries('Organisation Studio Nord'), organization)
   assert.deepEqual(await entries('Website garten.example'), website)
   assert.deepEqual(await entries('Persönlich'), personal)
-  assert.deepEqual(await nav.getByRole('link').allInnerTexts(), [
-    ...organization,
-    ...website,
-    ...personal,
-  ])
+  // This person also runs the installation, the others below never see that group. It comes
+  // first and like every other group it is always open.
+  const names = (await nav.getByRole('link').allInnerTexts()).map((text) => text.split('\n')[0])
+  assert.deepEqual(names, [...operator, ...organization, ...website, ...personal])
   assert.equal(await page.locator('main nav.tabs').count(), 0)
   const points = [
+    ['Betreiber Ganze Installation', 'Übersicht', '/admin', 'operator'],
+    ['Betreiber Ganze Installation', 'Nutzer', '/admin/users', 'operator-users'],
+    ['Betreiber Ganze Installation', 'Organisationen', '/admin/organizations', 'operator-orgs'],
+    ['Betreiber Ganze Installation', 'Registrierung', '/admin/registration', 'operator-signup'],
+    ['Betreiber Ganze Installation', 'Anbieter', '/admin/providers', 'operator-providers'],
+    ['Betreiber Ganze Installation', 'Zahlungen', '/admin/payments', 'operator-payments'],
+    ['Betreiber Ganze Installation', 'System', '/admin/system', 'operator-system'],
     ['Organisation Studio Nord', 'Allgemein', root, 'org-general'],
     ['Organisation Studio Nord', 'Module', root + '/modules', 'org-modules'],
     ['Organisation Studio Nord', 'Verbindungen', root + '/connections', 'org-connections'],
-    ['Organisation Studio Nord', 'Verbundene Agenten', root + '/agents', 'org-agents'],
+    ['Organisation Studio Nord', 'Agenten und API', root + '/agents', 'org-agents'],
     ['Organisation Studio Nord', 'GitHub', root + '/github', 'org-github'],
     ['Organisation Studio Nord', 'Exporte', root + '/exports', 'org-exports'],
     ['Organisation Studio Nord', 'Archiv und Papierkorb', root + '/archive', 'org-archive'],
@@ -74,8 +82,6 @@ await test('all settings share one place, keep former addresses and follow the r
     ['Website garten.example', 'Crawler', site1 + '/crawler', 'site-crawler'],
     ['Website garten.example', 'Verbindungen', site1 + '/connections', 'site-connections'],
     ['Website garten.example', 'Zugriff', site1 + '/access', 'site-access'],
-    ['Website garten.example', 'Agenten und Freigaben', site1 + '/agents', 'site-agents'],
-    ['Website garten.example', 'Benachrichtigungen', site1 + '/notifications', 'site-notices'],
     ['Persönlich', 'Profil', '/account', 'profile'],
     ['Persönlich', 'Sicherheit', '/account/security', 'security'],
   ] as const
@@ -84,13 +90,19 @@ await test('all settings share one place, keep former addresses and follow the r
     [1920, 1080],
     [375, 812],
   ] as const
+  const tall = () => nav.evaluate((element) => Math.round(element.getBoundingClientRect().height))
   async function pictures(theme: string) {
+    const height = await tall()
     for (const [title, name, path, file] of points) {
       await page.setViewportSize({ width: 1440, height: 940 })
-      await group(title).getByRole('link', { name, exact: true }).click()
+      // The first entry also carries the number of open tasks.
+      await group(title)
+        .getByRole('link', { name: new RegExp('^' + name + '( \\d+ offen)?$') })
+        .click()
       await page.waitForURL((url) => url.pathname === path)
       await ready(name)
       assert.equal(await current().count(), 1, name + ' is the only marked entry')
+      assert.equal(await tall(), height, name + ' moves no other entry')
       assert.equal(
         await page.locator('aside .btn.row.active').innerText(),
         'Einstellungen',
@@ -119,6 +131,9 @@ await test('all settings share one place, keep former addresses and follow the r
     ['/#/org/einstellungen?org=' + org, root, 'Allgemein'],
     ['/#/konto', '/account', 'Profil'],
     [site1 + '/modules', root + '/modules', 'Module'],
+    ['/#/einstellungen?site=' + a + '&s=agenten', site1 + '/access', 'Zugriff'],
+    [site1 + '/agents', site1 + '/access', 'Zugriff'],
+    [site1 + '/notifications', site1 + '/crawler', 'Crawler'],
   ] as const
   for (const [from, path, name] of former) {
     const opened = async () => {
@@ -127,14 +142,14 @@ await test('all settings share one place, keep former addresses and follow the r
       assert.equal(await current().count(), 1, from + ' marks one entry')
     }
     await page.goto(site.origin + '/o/studio-nord/team')
-    await page.getByRole('heading', { name: 'Team', level: 1 }).waitFor()
+    await page.getByRole('heading', { name: 'Team und Guthaben', level: 1 }).waitFor()
     await page.goto(site.origin + from)
     await opened()
     await page.reload()
     await opened()
     await page.goBack()
     await page.waitForURL((url) => url.pathname === '/o/studio-nord/team')
-    await page.getByRole('heading', { name: 'Team', level: 1 }).waitFor()
+    await page.getByRole('heading', { name: 'Team und Guthaben', level: 1 }).waitFor()
     await page.goForward()
     await opened()
   }
@@ -164,7 +179,6 @@ await test('all settings share one place, keep former addresses and follow the r
   const dialogs = [
     [root, 'Name ändern', 'org-name'],
     [root, 'Adresse ändern', 'org-address'],
-    [site1, 'Angaben ändern', 'site-details'],
     [site1 + '/crawler', 'Seiten je Crawl: Ändern', 'site-limit'],
     ['/account', 'Name ändern', 'name'],
   ] as const
@@ -184,6 +198,25 @@ await test('all settings share one place, keep former addresses and follow the r
     await dialog.waitFor({ state: 'detached' })
     await page.setViewportSize({ width: 1440, height: 940 })
   }
+
+  // The details of a website change in their own line.
+  await page.goto(site.origin + site1)
+  for (const name of ['Name', 'Markt', 'Adresse', 'Übersicht']) {
+    await click(name + ' ändern')
+    const line = page.getByRole('form', { name, exact: true })
+    for (const width of [1440, 375]) {
+      await page.setViewportSize({ width, height: 900 })
+      await verifyLayout(page, 'open line ' + name + ' ' + width)
+      await page.screenshot({
+        path: `.agent-work/staging/browser/settings-light-line-${name}-${width}.png`,
+        fullPage: true,
+      })
+    }
+    await accessibility(page)
+    await line.getByRole('button', { name: 'Abbrechen' }).click()
+    await line.waitFor({ state: 'detached' })
+  }
+  await page.setViewportSize({ width: 1440, height: 940 })
 
   await page.goto(site.origin + root)
   await ready('Allgemein')
@@ -214,34 +247,25 @@ await test('all settings share one place, keep former addresses and follow the r
   assert.equal(await github(), 200)
 
   // Editors and readers get their own entries only, by link and by address.
-  const denied = [
-    root,
-    root + '/modules',
-    root + '/github',
-    root + '/exports',
-    '/admin',
-    site1 + '/access',
-  ] as const
+  const denied = [root, root + '/modules', root + '/github', root + '/exports', '/admin'] as const
   for (const profile of ['editor', 'reader'] as const) {
     await signIn(profile)
     assert.equal(await github(), 403, profile + ' reads no GitHub accounts')
     await page.goto(site.origin + site1)
     await ready('Allgemein')
-    await visible('Name der Website')
+    await page.getByRole('group', { name: 'Name', exact: true }).waitFor()
     const names = await nav.getByRole('link').allInnerTexts()
-    for (const name of ['Module', 'GitHub', 'Zugriff'])
+    for (const name of ['Nutzer', 'Registrierung', 'Module', 'GitHub', 'Zugriff'])
       assert.ok(!names.includes(name), profile + ' does not see ' + name)
     assert.deepEqual(await entries('Persönlich'), personal)
     assert.equal(await page.getByRole('button', { name: 'Adresse ändern' }).count(), 0)
     assert.equal(
-      await page.getByRole('button', { name: 'Angaben ändern' }).count(),
+      await page.getByRole('button', { name: 'Name ändern' }).count(),
       profile === 'editor' && names.filter((name) => name === 'Verbindungen').length ? 1 : 0,
     )
     for (const path of denied) {
       await page.goto(site.origin + path)
-      const refused = page.getByText(
-        /^(Dieses Ziel ist nicht verfügbar|Verbindungen nach Website|Noch keine Website)/,
-      )
+      const refused = page.getByText(/^(Dieses Ziel ist nicht verfügbar|Dienste|Noch keine Website)/)
       await refused.first().waitFor()
       for (const name of [
         'Name ändern',
@@ -251,6 +275,7 @@ await test('all settings share one place, keep former addresses and follow the r
         'Schlüssel erstellen',
       ])
         assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, profile + path)
+      assert.equal(await page.getByRole('switch').count(), 0, profile + path)
     }
     // The other areas of the organization stay where they were.
     await page.goto(site.origin + '/o/studio-nord/team')

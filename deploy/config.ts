@@ -185,7 +185,10 @@ export function checkProviderFiles(
   // The market worker of the installation account opens the provider
   // settings with a derived key. Older installations receive it here.
   const providerKey = join(i.home, 'secrets', 'providers-key')
-  if (providerTemplates(i.providers).includes('market-installation.yaml') && !existsSync(providerKey)) {
+  if (
+    (i.providers?.cloudMetrics || providerTemplates(i.providers).includes('market-installation.yaml')) &&
+    !existsSync(providerKey)
+  ) {
     if (mode === 'inspect' || mode === 'staged')
       throw new Error('Review the missing provider key before continuing')
     localFile(

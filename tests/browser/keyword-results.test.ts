@@ -60,6 +60,7 @@ await test('saved quote and history open the same older results and Escape retur
   await dialog.getByRole('button', { name: 'Testabruf bestätigen' }).waitFor()
   assert.equal(await link.count(), 0)
   await page.keyboard.press('Escape')
+  await click('Verwerfen')
   await dialog.waitFor({ state: 'hidden' })
   await page
     .getByRole('table', { name: 'Positionsverlauf' })

@@ -6,16 +6,21 @@ export const addressMessages = {
     'Erscheint in jeder Adresse dieser Organisation, zum Beispiel /o/{slug}. Alte Adressen leiten Mitglieder weiter.',
     'Appears in every address of this organization, for example /o/{slug}. Old addresses redirect members.',
   ],
-  adSlugSiteHint: [
-    'Erscheint in jeder Adresse dieser Website, zum Beispiel …/w/{slug}. Alte Adressen leiten Mitglieder weiter.',
-    'Appears in every address of this website, for example …/w/{slug}. Old addresses redirect members.',
-  ],
   adSlugFormat: [
     'Kleinbuchstaben, Ziffern und einzelne Bindestriche.',
     'Lowercase letters, digits and single hyphens.',
   ],
   adSlugTaken: ['Diese Adresse ist schon vergeben.', 'This address is already taken.'],
   adSlugSaved: ['Adresse geändert', 'Address changed'],
+  adSlugRule: [
+    'Du kannst die Adresse alle 30 Tage ändern und sie innerhalb von 60 Minuten einmal korrigieren.',
+    'You can change the address every 30 days and correct it once within 60 minutes.',
+  ],
+  adSlugCorrection: [
+    'Du kannst die Adresse bis {date} einmal korrigieren.',
+    'You can correct the address once until {date}.',
+  ],
+  adSlugNext: ['Wieder möglich ab {date}.', 'Available again from {date}.'],
   plTitle: ['Öffentlicher Link', 'Public link'],
   plOpen: ['Öffentliche Links', 'Public links'],
   plIntro: [

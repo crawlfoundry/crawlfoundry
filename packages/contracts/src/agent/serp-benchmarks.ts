@@ -146,7 +146,15 @@ export const BenchmarkPage = z.strictObject({
   missingTopics: figure,
   outline: PageProfile.shape.outline.optional(),
 })
+export const TopicCoverage = z.array(
+  z.strictObject({
+    word: text,
+    own: z.boolean().nullable(),
+    positions: z.array(count),
+  }),
+)
 export const BenchmarkView = benchmark.extend({
+  coverage: TopicCoverage,
   own: BenchmarkPage.nullable(),
   pages: z.array(BenchmarkPage),
   basis: BenchmarkBasis,

@@ -694,10 +694,6 @@
   font-weight: 420;
   font-variant-numeric: tabular-nums;
 }
-.auto-field-short {
-  display: block;
-  width: 110px;
-}
 .auto-field-tiny {
   display: block;
   width: 86px;

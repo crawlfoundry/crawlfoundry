@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from 'pg'
+import { BacklinkOffer, BacklinkPurchased } from '@crawlfoundry/contracts/agent/market-data'
+import { BacklinkPrices } from '@crawlfoundry/contracts/backlinks'
+import { LinkMarksChanged } from '@crawlfoundry/contracts/link-insights'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { MarketOrder, MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { local } from '../../tools/local.ts'
@@ -13,6 +16,16 @@ const consent = ({ id, priceVersion, maximumCents }: MarketQuote) => ({
   priceVersion,
   maximumCents,
   confirmed: true,
+})
+
+await test('backlink orders, marks and tasks reject missing inputs', async () => {
+  await using site = await local({ worker: false })
+  const { call } = await featureClient(site, 'owner')
+  for (const route of ['preview', 'buy', 'mark', 'tasks/gaps', 'tasks/lost']) {
+    const response = await call('backlinks/' + route, {})
+    assert.equal(response.status, 400, route)
+    await expectProblem(response, 400, 'invalid_request')
+  }
 })
 
 // One backlink fetch is a dozen small orders. A hanging job of the website, such as a
@@ -129,4 +142,95 @@ await test('a backlink fetch buys every part while another job of the website ho
   await assert.rejects(
     db.query(`UPDATE jobs.market_order SET failure='timeout: {"raw": 1}' WHERE id=$1`, [failedId]),
   )
+})
+
+await test('one maximum authorizes the selected packages exactly once', async () => {
+  await using site = await local({ worker: false, marketPurchases: { manual: true } })
+  await using resources = new AsyncDisposableStack()
+  const db = new Client({ connectionString: site.urls.migrate })
+  await db.connect()
+  resources.defer(() => db.end())
+  const { call } = await featureClient(site, 'owner')
+  const domain = 'linkpaket.example'
+  const prices = BacklinkPrices.parse(await ok(await call('backlinks/prices', { domain })))
+  const selected = prices.packages?.filter((p) => p.selected)
+  assert.deepEqual(
+    selected?.map((p) => p.id),
+    ['overview', 'links'],
+  )
+  const quote = BacklinkOffer.parse(
+    await ok(
+      await call('backlinks/preview', {
+        domain,
+        packages: ['overview', 'links', 'overview'],
+      }),
+    ),
+  )
+  assert.equal(quote.state, 'ready')
+  assert.equal(quote.orders.length, 10)
+  assert.equal(
+    quote.maximumCents,
+    selected?.reduce((sum, p) => sum + (p.maximumCents ?? 0), 0),
+  )
+  assert.equal(quote.items.filter((item) => item.item === 'link_figures').length, 1)
+  assert.ok(quote.items.some((item) => item.item === 'lost_links'))
+  assert.equal(quote.items.filter((item) => item.item === 'best_links').length, 1)
+  const { orders, maximumCents } = quote
+  const confirm = { orders, maximumCents, confirmed: true }
+  await expectProblem(
+    await call('backlinks/buy', { ...confirm, maximumCents: maximumCents + 1 }),
+    400,
+    'invalid_request',
+  )
+  const buy = async () => BacklinkPurchased.parse(await ok(await call('backlinks/buy', confirm)))
+  const bought = await buy()
+  assert.deepEqual(await buy(), bought)
+  const saved = await db.query(
+    `SELECT count(*)::integer AS booked, sum(price)::integer AS cents,
+       count(*) FILTER (WHERE plan->>'lost'='true')::integer AS lost
+     FROM jobs.market_order WHERE workspace_id=$1 AND id=ANY($2::uuid[]) AND state='queued'`,
+    [site.fixture.a, bought.orders],
+  )
+  assert.deepEqual(saved.rows, [{ booked: 10, cents: maximumCents, lost: 1 }])
+  const again = BacklinkOffer.parse(
+    await ok(await call('backlinks/preview', { domain, packages: ['overview'] })),
+  )
+  assert.equal(again.maximumCents, 0)
+  assert.equal(again.state, 'nothing_to_buy')
+})
+
+await test('link checks, marks and tasks use the website rights in the app', async () => {
+  await using site = await local({ worker: false })
+  const { call } = await featureClient(site, 'owner')
+  const reader = await featureClient(site, 'reader')
+  const mark = { domains: ['magazin.example'], flag: 'important' }
+  assert.equal(LinkMarksChanged.parse(await ok(await call('backlinks/mark', mark))).changed, 1)
+  await expectProblem(await reader.call('backlinks/mark', mark), 403, 'forbidden')
+  await expectProblem(await reader.call('backlinks/verify', {}), 403, 'forbidden')
+  await expectProblem(await call('backlinks/verify', { domain: 'ohne-liste.example' }), 404, 'not_found')
+  for (const kind of ['lost', 'gaps']) {
+    await expectProblem(
+      await call('backlinks/tasks/' + kind, {
+        domains: ['nicht-gespeichert.example'],
+      }),
+      400,
+      'invalid_request',
+    )
+  }
+})
+
+await test('one referring domain requires a capped preview and explicit consent', async () => {
+  await using site = await local({ worker: false, marketPurchases: { manual: true } })
+  const { call } = await featureClient(site, 'owner')
+  const ask = { domain: 'garten.example', packages: ['links'], referrer: 'magazin.example' }
+  await expectProblem(await call('backlinks/preview', { ...ask, rows: 1001 }), 400, 'invalid_request')
+  const offer = BacklinkOffer.parse(await ok(await call('backlinks/preview', ask)))
+  assert.equal(offer.orders.length, 1)
+  assert.equal(offer.items[0]?.item, 'referrer_links')
+  assert.equal(offer.maximumCents, offer.items[0]?.cents)
+  assert.ok(offer.maximumCents > 0)
+  const consent = { orders: offer.orders, maximumCents: offer.maximumCents }
+  await expectProblem(await call('backlinks/buy', consent), 400, 'invalid_request')
+  const bought = await ok(await call('backlinks/buy', { ...consent, confirmed: true }))
+  assert.equal(BacklinkPurchased.parse(bought).orders.length, 1)
 })

@@ -116,170 +116,14 @@
   flex: none;
 }
 
-/* The sentence with three places to change */
-.va-sentence {
-  container-type: inline-size;
-  font-size: 21px;
-  font-weight: 560;
-  letter-spacing: -0.025em;
-}
-.va-sentence > p {
-  display: flex;
-  align-items: center;
-  gap: 0.28em;
-  height: 38px;
-  margin: 0;
-  line-height: 1.3;
-  white-space: nowrap;
-}
-.va-sentence > p > span,
-.va-sentence strong {
-  font-weight: inherit;
-}
-.va-sentence > p > * {
-  flex: none;
-}
-.va-sentence .va-keep {
-  display: flex;
-  align-items: center;
-  gap: 0.28em;
-}
-.va-cut,
-.va-sentence .va-cut {
-  flex: 0 1 auto;
-  min-width: 3ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.va-slot {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  color: var(--teal);
-  border-bottom: 2px solid currentColor;
-  border-radius: 2px;
-  cursor: pointer;
-}
-/* A long website gives way. The list beside it shows it in full. */
-.va-sentence [data-line='site'] > .va-cut:first-child {
-  flex: none;
-  max-width: 62%;
-}
-.va-sentence [data-line='site'] > .va-slot {
-  flex: 0 1 auto;
-}
-.va-sentence .va-slot > span {
-  flex: 0 1 auto;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.va-slot > svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  stroke-width: 2.4;
-}
-.va-slot:hover {
-  background: var(--teal-bg);
-}
-.va-slot.missing {
-  color: var(--viz-warn-text);
-  border-color: var(--viz-warn);
-}
-.va-slot select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-  font-size: 16px;
-  letter-spacing: 0;
-}
-.va-slot:focus-within {
-  outline: 3px solid var(--teal);
-  outline-offset: 2px;
-}
-.va-sentence .va-own .field {
-  font: inherit;
-}
-.va-sentence .va-own input {
-  width: 4.4em;
-  min-height: 0;
-  height: 32px;
-  padding: 0 8px;
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-  text-align: end;
-}
-@container (max-width: 490px) {
-  .va-sentence > p {
-    font-size: 20px;
-  }
-}
-/* On a phone the same words take five lines, again in every state. */
-@container (max-width: 430px) {
-  .va-sentence > p {
-    height: 34px;
-    font-size: 19px;
-  }
-  .va-sentence > :is([data-line='site'], [data-line='level']) {
-    display: grid;
-    grid-auto-rows: 34px;
-    grid-template-columns: minmax(0, 1fr);
-    align-items: center;
-    justify-items: start;
-    gap: 0;
-    height: 68px;
-  }
-  .va-sentence > p[data-line] > :is(.va-cut:first-child, .va-cut, .va-slot) {
-    max-width: 100%;
-  }
-  .va-sentence .va-own input {
-    width: 3.7em;
-  }
-}
+/* Steps and values to hand over */
 
-/* Dialogs */
-.dialog-content > .va-dialog {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-}
-.va-dialog p {
-  margin: 0;
-  line-height: 1.55;
-}
-.va-dialog h3 {
-  margin: 0;
-  font-size: 14.5px;
-}
-.va-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-}
-.dialog-content .va-foot {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
-  margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad));
-  padding: 12px var(--pad);
-  border-top: 1px solid var(--line);
-  background: var(--surface);
-}
 .va-steps {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 14px;
+  gap: 12px;
 }
 .va-steps > li {
   display: grid;
@@ -304,21 +148,10 @@
   font-size: 12.5px;
   font-weight: 600;
 }
-.va-steps > .va-command {
-  grid-template-columns: minmax(0, 1fr);
-}
-.va-command code,
 .va-give code {
   font-size: 12.5px;
   line-height: 1.6;
   overflow-wrap: anywhere;
-}
-.va-command code {
-  display: block;
-  padding: 11px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--control);
-  background: var(--inset);
 }
 .va-give {
   display: flex;
@@ -340,6 +173,20 @@
   padding: 0 10px;
   font-size: 13px;
 }
+/* An instruction with its value beside it, below it on phones. */
+.va-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+.va-line > span:first-child {
+  flex: 1 1 200px;
+}
+.va-line > .va-give {
+  flex: 2 1 300px;
+  margin-top: 0;
+}
 .va-wait {
   display: flex;
   gap: 12px;
@@ -354,16 +201,6 @@
   display: block;
   color: var(--fg);
   font-size: 14px;
-}
-.va-say {
-  margin: 0;
-  padding: 16px 18px;
-  border-radius: 14px 14px 14px 4px;
-  background: var(--teal-bg);
-  color: var(--fg);
-  font-size: 17px;
-  line-height: 1.45;
-  font-weight: 520;
 }
 /* Rights */
 .va-may {
@@ -387,30 +224,20 @@
 .va-may li[data-no] svg {
   color: var(--sub);
 }
-.va-levels {
-  display: grid;
-  gap: 8px;
-}
-.va-levels .choice-card:has(:disabled) {
-  background: var(--inset);
-  cursor: default;
-}
-.va-levels .choice-card-text {
-  gap: 2px;
-}
-.va-levels .choice-card-text .sub {
-  font-size: 13px;
-  line-height: 1.5;
-}
 .va-budget {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.va-budget:disabled {
+  opacity: 0.5;
 }
 /* Its name shows as the placeholder. */
-.va-budget .field > span,
-.va-own .field > span {
+.va-budget .field > span {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -420,21 +247,20 @@
 .va-budget .segment {
   display: grid;
   grid-auto-flow: column;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  flex: 2 1 240px;
+  grid-template-columns: auto repeat(3, minmax(0, 1fr));
 }
 .va-budget .segment .btn {
   font-size: 14px;
   padding-inline: 4px;
   white-space: nowrap;
 }
-.va-budget .segment .btn.active {
+:is(.va-budget, .va-block) .segment .btn.active {
   background: var(--teal-bg);
   color: var(--teal);
 }
 .va-budget .field {
   position: relative;
-  flex: 1 1 130px;
+  min-width: 0;
 }
 .va-budget .field input {
   width: 100%;
@@ -442,8 +268,18 @@
 }
 .va-block {
   display: grid;
-  gap: 10px;
+  align-content: start;
+  gap: 8px;
   min-width: 0;
+}
+.va-block > .segment {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.va-block > .segment .btn {
+  padding-inline: 4px;
+  white-space: nowrap;
 }
 .va-areas {
   display: grid;
@@ -486,10 +322,6 @@
 }
 .va-rows > .va-row + .va-row {
   border-top: 1px solid var(--line);
-}
-.va-stage > .va-row {
-  border: 1px solid var(--line);
-  border-radius: var(--control);
 }
 .va-row {
   position: relative;
@@ -547,76 +379,41 @@
   font-size: 13px;
 }
 
-/* Fine-tune: sections on the left, one of them on the right */
+/* Fine-tune: sections on the left, one of them on the right. All lie on one place, so the
+   window keeps the height of its tallest section. */
 dialog:has(> .dialog-content > .va-finer) {
-  width: min(860px, calc(100vw - 28px));
-}
-.dialog-content:has(> .va-finer) {
-  padding: 0;
-}
-.dialog-content:has(> .va-finer) > .va-foot {
-  position: static;
-  margin: 0;
-}
-.va-foot > .btn.link {
-  margin-inline-end: auto;
+  width: min(760px, calc(100vw - 28px));
 }
 .va-finer {
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr);
-  height: min(560px, 62dvh);
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 20px;
 }
 .va-finer > nav {
   display: grid;
   align-content: start;
-  gap: 4px;
-  padding: 10px;
-  border-inline-end: 1px solid var(--line);
-  background: var(--inset);
+  gap: 2px;
 }
 .va-finer > nav > .btn {
-  display: grid;
-  justify-items: start;
-  justify-content: stretch;
-  gap: 1px;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: var(--control);
-  background: none;
-  color: var(--fg);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
+  justify-content: flex-start;
+  min-height: 38px;
 }
-.va-finer > nav > .btn:hover {
-  background: var(--hover);
-}
-.va-finer > nav > .btn[aria-current] {
-  background: var(--teal-bg);
-}
-.va-finer > nav strong {
-  font-size: 13.5px;
-  font-weight: 560;
-}
-.va-finer > nav > .btn[aria-current] strong {
-  color: var(--teal);
-}
-.va-finer > nav span {
-  color: var(--sub);
-  font-size: 12.5px;
+.va-finer > nav + * {
+  display: none;
 }
 .va-finer-body {
+  display: grid;
   min-width: 0;
-  padding: 18px 20px;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
 }
 .va-finer-body > section {
   display: grid;
+  grid-area: 1 / 1;
+  align-content: start;
   gap: 12px;
+  min-width: 0;
 }
-.va-finer-body > section:not([data-on]) {
-  display: none;
+.va-finer-body > section[inert] {
+  visibility: hidden;
 }
 .va-finer-body :is(h3, p) {
   margin: 0;
@@ -628,54 +425,8 @@ dialog:has(> .dialog-content > .va-finer) {
   margin-top: -8px;
 }
 
-/* Table */
-.va-table {
-  overflow: hidden;
-  container-type: inline-size;
-  container-name: va-table;
-}
-.va-table table {
-  margin: 0;
-}
-.va-table :is(th, td):first-child {
-  padding-inline-start: var(--pad);
-}
-.va-table :is(th, td):last-child {
-  padding-inline-end: var(--pad);
-}
-.va-table th:first-child .btn {
-  margin-inline-start: 0;
-  padding-inline-start: 0;
-}
-.va-table .va-app {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 12px;
-  width: 100%;
-  color: inherit;
-  font-weight: inherit;
-  text-align: start;
-  text-decoration: none;
-}
-.va-app .cell-label {
-  flex: 1;
-  gap: 1px;
-}
-.va-app:hover strong {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.va-app > svg,
-.va-narrow {
-  display: none;
-}
-.va-spent {
-  display: grid;
-  gap: 6px;
-  min-width: 120px;
-  font-variant-numeric: tabular-nums;
-}
+/* How much of a budget is used */
+
 .va-bar {
   display: block;
   width: auto;
@@ -720,69 +471,24 @@ dialog:has(> .dialog-content > .va-finer) {
     grid-area: 1 / 2 / 3 / 3;
   }
 }
-@media (max-width: 560px) {
-  /* Here all sections stand below each other. */
+@media (max-width: 690px) {
   .va-finer {
-    display: block;
-    height: 62dvh;
-    overflow-y: auto;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
   }
   .va-finer > nav {
     display: none;
   }
-  .va-finer-body {
-    padding: 0 16px;
-    overflow: visible;
-  }
-  .va-finer-body > section,
-  .va-finer-body > section:not([data-on]) {
-    display: grid;
-    padding-block: 18px;
-  }
-  .va-finer-body > section + section {
-    border-top: 1px solid var(--line);
+  .va-finer > nav + * {
+    display: block;
   }
 }
 @media (max-width: 480px) {
-  .va-foot > .btn {
-    flex: 1 1 auto;
-  }
-  /* The words of the main button change with the amount and may need a second line. */
-  form > .va-foot {
-    flex-wrap: nowrap;
-  }
-  form > .va-foot > .btn {
-    flex: none;
-    min-height: 56px;
-  }
-  form > .va-foot > .btn.primary {
-    flex: 1 1 0;
-    min-width: 0;
-  }
   .va-give {
     flex-wrap: wrap;
     padding: 10px 12px;
   }
   .va-give > :is(code, .btn) {
     flex: 1 1 100%;
-  }
-}
-@container va-table (max-width: 760px) {
-  .va-table :is(.col-client, .col-level, .col-money, .col-used) {
-    display: none;
-  }
-  .va-narrow {
-    display: block;
-  }
-  .va-app {
-    padding-block: 6px;
-  }
-  .va-app .cell-label {
-    white-space: normal;
-  }
-  .va-app > svg {
-    display: block;
-    width: 16px;
-    color: var(--sub);
   }
 }

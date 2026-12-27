@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { Client } from 'pg'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { importKeywords, keywordOrderService, policy, quoteMarket } from '@crawlfoundry/core'
 import { providerHub, providerKey, providerSettingsService } from '@crawlfoundry/core/provider-settings'
@@ -112,4 +113,28 @@ await test('no price is shown while the market service is down, and it waits for
   } finally {
     await Promise.all([app.close(), older.close()])
   }
+})
+
+await test('a lost database connection ends the wait for the account with an error', async () => {
+  await using t = await setup()
+  const second = new Client({ connectionString: t.urls.worker })
+  await second.connect()
+  let waiting!: () => void
+  const ready = new Promise<void>((resolve) => (waiting = resolve))
+  const account = marketAccount(
+    { url: t.urls.worker, epoch: t.epoch, policy },
+    () => {
+      waiting()
+      return Promise.resolve()
+    },
+    500,
+  )
+  const ended = assert.rejects(account)
+  await ready
+  const { rowCount } = await second.query(
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND application_name='cf-market'",
+  )
+  await second.end()
+  assert.equal(rowCount, 1)
+  await ended
 })

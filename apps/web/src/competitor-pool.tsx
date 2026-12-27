@@ -79,12 +79,15 @@ function usePoolPage(state: PoolState) {
 export function CompetitorPool({
   source,
   className = '',
+  window: inWindow = false,
   compare,
   changed,
 }: {
   // Where a host taken in here counts as named.
   source: Extract<PoolSource, 'tracking' | 'analysis'>
   className?: string
+  // The window around it has the title already.
+  window?: boolean
   // Opens a confirmed host in the comparison of the competitor analysis.
   compare?: ((host: string) => void) | undefined
   // Called after every change, to refresh the views that read the pool.
@@ -170,7 +173,7 @@ export function CompetitorPool({
               title={t(full ? 'cpFull' : 'cpTake', { host, limit: pool?.limit ?? 10 })}
               onClick={() => put(host, 'confirmed')}
             >
-              {t('cpTakeShort')}
+              <span className="cp-take">{t('cpTakeShort')}</span>
             </Button>
             {icon('close', 'cpHide', () => put(host, 'hidden'))}
           </>
@@ -179,21 +182,31 @@ export function CompetitorPool({
       </span>
     )
   }
+  const add = canManage && !full && (
+    <Button
+      variant="ghost"
+      icon="plus"
+      className="icon-only"
+      aria-label={t('cpAdd')}
+      title={t('cpAdd')}
+      onClick={() => setAdding(true)}
+    />
+  )
+  // A column without a single value says nothing.
+  const proven = !!pool?.items.some((row) => row.evidence)
+  // A window with a long list keeps its height from tab to tab.
+  const long = !!pool && Math.max(...Object.values(pool.counts)) > poolPageSize / 2
   return (
-    <section className={'panel cp-pool ' + className}>
-      <header className="panel-title">
-        <h2>{t('cpTitle')}</h2>
-        {canManage && !full && (
-          <Button
-            variant="ghost"
-            icon="plus"
-            className="icon-only"
-            aria-label={t('cpAdd')}
-            title={t('cpAdd')}
-            onClick={() => setAdding(true)}
-          />
-        )}
-      </header>
+    <section
+      className={(inWindow ? 'cp-pool cp-window ' : 'panel cp-pool ') + className}
+      data-long={long}
+    >
+      {!inWindow && (
+        <header className="panel-title">
+          <h2>{t('cpTitle')}</h2>
+          {add}
+        </header>
+      )}
       <div className="cp-tabs">
         <Segments
           label={t('cpTitle')}
@@ -204,6 +217,7 @@ export function CompetitorPool({
             setPosition({ state: next, page: 1 })
           }}
         />
+        {inWindow && add}
       </div>
       {problem !== undefined && (
         <Notice
@@ -233,15 +247,19 @@ export function CompetitorPool({
             <thead>
               <tr>
                 <th scope="col">{t('cpHost')}</th>
-                <th scope="col" className="number" title={t('cpSharedHint')}>
-                  {t('cpShared')}
-                </th>
-                <th scope="col" className="number" title={t('cpOverlapHint')}>
-                  {t('cpOverlap')}
-                </th>
-                <th scope="col" className="number" title={t('cpVisibilityHint')}>
-                  {t('cpVisibility')}
-                </th>
+                {proven && (
+                  <>
+                    <th scope="col" className="number" title={t('cpSharedHint')}>
+                      {t('cpShared')}
+                    </th>
+                    <th scope="col" className="number" title={t('cpOverlapHint')}>
+                      {t('cpOverlap')}
+                    </th>
+                    <th scope="col" className="number" title={t('cpVisibilityHint')}>
+                      {t('cpVisibility')}
+                    </th>
+                  </>
+                )}
                 <th scope="col">
                   <span className="sr">{t('cpActions')}</span>
                 </th>
@@ -255,15 +273,16 @@ export function CompetitorPool({
                       {row.label ? row.label + ' · ' + row.host : row.host}
                     </bdi>
                   </th>
-                  <td className="number">
-                    {row.evidence ? n(row.evidence.shared) : <span className="rk-nil">–</span>}
-                  </td>
-                  <td className="number">
-                    {row.evidence ? percent(row.evidence.overlap) : <span className="rk-nil">–</span>}
-                  </td>
-                  <td className="number">
-                    {row.evidence ? percent(row.evidence.visibility) : <span className="rk-nil">–</span>}
-                  </td>
+                  {proven &&
+                    [
+                      row.evidence && n(row.evidence.shared),
+                      row.evidence && percent(row.evidence.overlap),
+                      row.evidence && percent(row.evidence.visibility),
+                    ].map((value, column) => (
+                      <td className="number" key={column}>
+                        {value ?? <span className="rk-nil">–</span>}
+                      </td>
+                    ))}
                   <td className="number">{actions(row)}</td>
                 </tr>
               ))}

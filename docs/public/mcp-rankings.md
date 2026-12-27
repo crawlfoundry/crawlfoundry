@@ -29,6 +29,8 @@ If clicks are missing, the answer says why. Search Console is not connected, hol
 
 Wherever one keyword is meant, its text works as well as its ID. If the text fits several keywords, for example on mobile and desktop, the error names each of them with its ID.
 
+`volumeMeasured` stands beside a search volume and `cpcMeasured` beside a click price. `by` says who measured it: `dataforseo`, `seranking`, `entered` for figures somebody typed in or imported, or `research` for figures from a keyword research, which keeps no supplier. `at` is the time. Both are left out if the source is not known. In `table`, ask for it with `fields`.
+
 Changes compare with the state when the period began. A keyword first measured later counts as new. For `7d`, or with `baseline=previous`, they compare with the measurement before the newest. If measuring only began within the period, `movers` does the same. `movers` and the table name the baseline they used. The sentence of `summary` counts winners and losers with `sinceStart`. `sinceLast` counts them against the measurement before the newest and names its day.
 
 All of these views count watched keywords only. A single measurement of another keyword changes none of the figures. `filter` with `tracked: false` reads the others.

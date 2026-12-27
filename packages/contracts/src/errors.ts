@@ -133,12 +133,13 @@ export const Problem = z.strictObject({
   retryAfter: z.int().min(1).max(3600).optional(),
   // The tool to call instead when a compact caller has the wrong kind.
   callWith: z.string().max(40).optional(),
-  // Only with invalid_request, with not_found for a website the connection does not reach and with
-  // not_shared for the second supplier.
+  // Only with invalid_request, with not_found for a website the connection does not reach, with
+  // duplicate for new questions that exist already and with not_shared for the second supplier.
   fields: z.array(FieldIssue).min(1).max(20).optional(),
   // Only with conflict and detail_expired, consent_missing only with not_shared and
   // insufficient_funds only with limit_reached.
   reason: ConflictReason.optional(),
+  newMaximumCents: z.int().nonnegative().optional(),
   // Only with forbidden and limit_reached.
   watching: WatchingIssue.optional(),
 })
@@ -152,6 +153,7 @@ export function problemBody(
     fields?: FieldIssue[]
     callWith?: string
     reason?: ConflictReason
+    newMaximumCents?: number
     watching?: WatchingIssue
   } = {},
 ): Problem {
@@ -161,6 +163,7 @@ export function problemBody(
   const named =
     code === 'invalid_request' ||
     code === 'not_found' ||
+    code === 'duplicate' ||
     code === 'not_configured' ||
     code === 'not_shared'
   const fields = named && extra.fields?.length ? extra.fields : undefined
@@ -178,6 +181,10 @@ export function problemBody(
     ...(fields ? { fields } : {}),
     ...(code === 'invalid_request' && extra.callWith && { callWith: extra.callWith }),
     ...(reason ? { reason } : {}),
+    ...(reason === 'preview_outdated' &&
+      extra.newMaximumCents !== undefined && {
+        newMaximumCents: extra.newMaximumCents,
+      }),
     ...(watching ? { watching } : {}),
   }
 }

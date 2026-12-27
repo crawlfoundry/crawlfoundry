@@ -17,7 +17,21 @@ import { DecimalAmount } from './order-money.ts'
 const count = z.int().nonnegative()
 const instant = z.int().positive()
 
-export const AskAreaNow = z.strictObject({ document: DocumentId })
+export const AskAreaNow = z.union([
+  z.strictObject({ document: DocumentId }),
+  z.strictObject({ grid: AreaScheduleId }),
+])
+export type AskAreaNow = z.infer<typeof AskAreaNow>
+
+export const AreaProgressPoint = z.strictObject({
+  // Zero-based indices in the run's keywords, devices and grid.
+  keyword: count,
+  device: count,
+  index: count,
+  state: z.enum(['pending', 'found', 'outside', 'gap']),
+  checked: count.nullable(),
+  rank: z.int().positive().nullable(),
+})
 export const AreaRunNow = AreaRunReport.extend({
   // Measured right away, outside the schedule.
   once: z.boolean(),
@@ -27,6 +41,11 @@ export const AreaRunNow = AreaRunReport.extend({
   devices: AreaDeviceList,
   units: count,
   done: count,
+  // Only while open. Null if the supplier does not allow sharing.
+  points: z
+    .array(AreaProgressPoint)
+    .max(areaMaxKeywords * 2 * 225)
+    .nullable(),
   startsAt: instant.nullable(),
   finishedAt: instant.nullable(),
   // The most it may cost, as confirmed.
@@ -59,3 +78,10 @@ export const MeasureShown = z.strictObject({
   confirmed: z.literal(true),
 })
 export type MeasureShown = z.infer<typeof MeasureShown>
+export const PreviewShown = MeasureShown.pick({
+  id: true,
+  version: true,
+  keywords: true,
+  devices: true,
+}).extend({ centerConfirmed: z.literal(true) })
+export type PreviewShown = z.infer<typeof PreviewShown>

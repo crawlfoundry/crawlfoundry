@@ -16,6 +16,7 @@ export const resultPagesMessages = {
   srpNotFound: ['Nicht unter den ersten {depth} Treffern', 'Not among the first {depth} results'],
   srpOnWay: ['Unterwegs', 'On its way'],
   srpBack: ['Alle Phrasen', 'All phrases'],
+  srpToHits: ['Zurück zu den Treffern', 'Back to the results'],
   srpHits: [
     '{count, plural, one {Der erste Treffer} other {Die ersten # Treffer}}',
     '{count, plural, one {The first result} other {The first # results}}',

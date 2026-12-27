@@ -156,7 +156,7 @@ export function structureChecks(data: Readable | undefined) {
 }
 
 // Imprint, privacy and terms are written for lawyers, not for search.
-const legalPath =
+export const legalPath =
   /\/(impressum|imprint|legal(-notice)?|datenschutz[\w-]*|privacy([-_]policy)?|agb|terms[\w-]*|widerruf[\w-]*)(\.\w+)?\/?$/i
 // Every week moves a little. Work begins where a fifth of the clicks or a whole position is gone.
 export function searchDrop({ row, previous, declining, losingPosition }: PageSearch) {
@@ -210,7 +210,7 @@ export function previousRank(
 }
 
 // Suggestions use only literal terms already present in observed titles and paths.
-const stop = new Set([
+export const stop = new Set([
   'und',
   'mit',
   'für',

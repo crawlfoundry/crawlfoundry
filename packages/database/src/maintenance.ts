@@ -234,6 +234,7 @@ async function executeMaintenance(
 }
 
 const salesActions = [
+  'probe-seranking',
   'record-agreement',
   'end-agreement',
   'open-sales',
@@ -248,6 +249,43 @@ const managesSales = (cmd: Command): cmd is Extract<Command, { action: SalesActi
 // monthly purchase limit.
 async function manageSales(db: Client, epoch: string, cmd: Extract<Command, { action: SalesAction }>) {
   switch (cmd.action) {
+    case 'probe-seranking': {
+      if (cmd.epoch !== epoch) throw new Error('Supplier probe epoch mismatch')
+      const result = await db.query<{ price_version: number }>(
+        `INSERT INTO billing.ranking_probe AS p
+         (channel,epoch,account_hash,key_hash,sealed,basis,credits,eur,consumed,proof,checked_at)
+         SELECT $1,epoch,$3,$4,$5,$6,$7,$8,$9,$10,billing.now_ms() FROM app.installation
+         WHERE epoch=$2 AND (service_mode='cloud' OR (service_mode='connect-cloud' AND $1='connect'))
+         ON CONFLICT(channel) DO UPDATE SET epoch=excluded.epoch,account_hash=excluded.account_hash,
+          key_hash=excluded.key_hash,sealed=excluded.sealed,basis=excluded.basis,credits=excluded.credits,
+          eur=excluded.eur,consumed=excluded.consumed,proof=excluded.proof,checked_at=excluded.checked_at,
+          price_version=p.price_version+1,grant_id=gen_random_uuid() RETURNING price_version`,
+        [
+          cmd.channel,
+          epoch,
+          cmd.accountHash,
+          cmd.keyHash,
+          cmd.sealed,
+          cmd.basis,
+          cmd.credits,
+          cmd.eurPer1000Units,
+          cmd.consumed,
+          cmd.proof,
+        ],
+      )
+      if (!result.rowCount) throw new Error('Supplier probe unavailable')
+      await setPurchaseChannel(db, {
+        channel: cmd.channel,
+        supplier: 'seranking',
+        open: false,
+        by: 'operator',
+      })
+      return {
+        accountHash: cmd.accountHash,
+        consumed: cmd.consumed,
+        priceVersion: result.rows[0]!.price_version,
+      }
+    }
     case 'record-agreement': {
       if (cmd.agreement.epoch !== epoch) throw new Error('Supplier agreement epoch mismatch')
       const id = await recordAgreement(db, cmd.agreement, cmd.evidenceHash)

@@ -52,11 +52,31 @@ export async function prepare({ admin, app, owner, site }: Prepared) {
         audit,
         id,
         ordinal,
-        JSON.stringify({ title, titles: 1, noindex: false, canonicals: 1 }),
+        JSON.stringify({
+          title,
+          titles: 1,
+          noindex: false,
+          canonicals: 1,
+          headings: 1,
+          content: {
+            words: 420,
+            sentences: 30,
+            paragraphs: 9,
+            longestParagraph: 70,
+            subheadings: 3,
+            lists: 1,
+          },
+        }),
         issues,
       ],
     )
   }
+  // What the crawl read from the text of one page: figures without a source, so it has a next step.
+  await admin.query(`UPDATE data.audit_page SET content_score=$3 WHERE audit_id=$1 AND url_id=$2`, [
+    audit,
+    sample.page,
+    JSON.stringify(['0123456789abcdef', 'de', 40, 4, 1, 'rosen pflegen', null, 1]),
+  ])
   for (const name of tables) await admin.query(`ALTER TABLE ${name} ENABLE TRIGGER USER`)
   for (const id of [sample.brief, sample.deleted])
     await createBrief(app, owner, site, { keyword: 'rosen pflegen' }, BriefId.parse(id))

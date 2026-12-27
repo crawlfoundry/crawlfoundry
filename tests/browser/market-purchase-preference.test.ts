@@ -4,9 +4,9 @@ import { test } from 'node:test'
 import { withComponent } from './component-page.ts'
 import { ConfirmMarket } from '@crawlfoundry/contracts/market-orders'
 
-// Both paths can buy these two modules. Update the account cache at the quote
-// or receipt boundary to exercise a change between the click and the next order.
-await test('small competitor and backlink purchases honor the current account preference', async (t) => {
+// Update the account cache at the quote or receipt boundary to exercise a change between the
+// click and the next order. Backlinks buy in one order (backlinks-purchase.test.ts).
+await test('small competitor purchases honor the current account preference', async (t) => {
   const workspaceId = randomUUID()
   const domain = 'shop.example'
   const component = `
@@ -17,7 +17,6 @@ await test('small competitor and backlink purchases honor the current account pr
         import {accountKey} from './purchase-preference.ts'
         import {sideOf} from './competitors-data.ts'
         import {useBuy} from './competitors-buy.tsx'
-        import {useFetch,FetchButton,ReviewDialog} from './backlinks-purchase.tsx'
         const root = createRoot(document.body)
         const workspaceId = '${workspaceId}', domain = '${domain}'
         const site = {workspaceId,domain,accessRevision:'one',organization:'Test'}
@@ -31,16 +30,7 @@ await test('small competitor and backlink purchases honor the current account pr
             <button onClick={()=>buyer.start(parts)}>Buy</button>{buyer.notice}{buyer.dialog}
           </main>
         }
-        function Backlinks({parts}) {
-          const maximumCents=parts.reduce((sum,p)=>sum+p.maximumCents,0)
-          const prices={workspaceId,market,domain,canBuy:true,direct:false,withheld:[],
-            sources:[{id:'profile',parts,maximumCents,rows:null,detail:[]}]}
-          const fetch=useFetch({domain},prices,()=>{})
-          return <main data-busy={fetch.pending}>
-            <FetchButton fetch={fetch}/>{fetch.problem}<ReviewDialog fetch={fetch}/>
-          </main>
-        }
-        window.addEventListener('scenario',({detail:{path,reason,index}})=>{
+        window.addEventListener('scenario',({detail:{reason,index}})=>{
           sessionStorage.clear()
           const cache=new QueryClient()
           const key=accountKey('test',1)
@@ -69,10 +59,9 @@ await test('small competitor and backlink purchases honor the current account pr
               return {...quote,state:'queued',chargedCents:null,acceptedAt:Date.now()}
             },
           }
-          const page={client,feed,generation:1,data:{identity:{session:'test'}},site,locale:'de',t:translator('de'),path,search:{}}
-          const Controls=path==='competitors'?Competitors:Backlinks
+          const page={client,feed,generation:1,data:{identity:{session:'test'}},site,locale:'de',t:translator('de'),path:'competitors',search:{}}
           root.render(<QueryClientProvider client={cache} key={index}><PageContext.Provider value={page}>
-            <div data-index={index}><Controls parts={parts}/></div>
+            <div data-index={index}><Competitors parts={parts}/></div>
           </PageContext.Provider></QueryClientProvider>)
         })
   `
@@ -105,46 +94,40 @@ await test('small competitor and backlink purchases honor the current account pr
     await page.goto('http://127.0.0.1/')
     await mount()
     let index = 0
-    for (const path of ['competitors', 'backlinks']) {
-      for (const reason of ['off', 'pending', 'limit', 'cap', 'offer', 'receipt', 'allowed']) {
-        await t.test(path + ' / ' + reason, async () => {
-          bought.length = 0
-          await page.evaluate(
-            (detail) => {
-              window.dispatchEvent(new CustomEvent('scenario', { detail }))
-            },
-            { path, reason, index: ++index },
-          )
-          const main = page.locator('[data-index="' + index + '"] main')
-          await main.getByRole('button', { name: /^(Buy|Abrufen ·)/ }).click()
-          const dialog = page.getByRole('dialog')
-          if (reason !== 'allowed') {
-            await dialog.waitFor()
-            const partial = reason === 'receipt'
-            assert.deepEqual(
-              bought.map((o) => o.order.maximumCents),
-              partial ? [3] : [],
-            )
-            const name = partial ? /^Für 0,03\s*€ (abrufen|kaufen)$/ : /^Für .* (abrufen|kaufen)$/
-            await dialog.getByRole('button', { name }).click()
-          }
-          await page.locator('[data-index="' + index + '"] main[data-busy="false"]').waitFor()
-          assert.equal(await dialog.count(), 0)
-          assert.deepEqual(bought.map((o) => o.module).sort(), ['linkHistory', 'linkTotals'])
+    for (const reason of ['off', 'pending', 'limit', 'cap', 'offer', 'receipt', 'allowed']) {
+      await t.test('competitors / ' + reason, async () => {
+        bought.length = 0
+        await page.evaluate(
+          (detail) => {
+            window.dispatchEvent(new CustomEvent('scenario', { detail }))
+          },
+          { reason, index: ++index },
+        )
+        const main = page.locator('[data-index="' + index + '"] main')
+        await main.getByRole('button', { name: 'Buy' }).click()
+        const dialog = page.getByRole('dialog')
+        if (reason !== 'allowed') {
+          await dialog.waitFor()
+          const partial = reason === 'receipt'
           assert.deepEqual(
             bought.map((o) => o.order.maximumCents),
-            reason === 'cap' ? [5, 5] : [3, 3],
+            partial ? [3] : [],
           )
-          assert.deepEqual(
-            bought.map((o) => o.quietCents),
-            reason === 'allowed'
-              ? [6, 6]
-              : reason === 'receipt'
-                ? [6, undefined]
-                : [undefined, undefined],
-          )
-        })
-      }
+          const name = partial ? /^Für 0,03\s*€ (abrufen|kaufen)$/ : /^Für .* (abrufen|kaufen)$/
+          await dialog.getByRole('button', { name }).click()
+        }
+        await page.locator('[data-index="' + index + '"] main[data-busy="false"]').waitFor()
+        assert.equal(await dialog.count(), 0)
+        assert.deepEqual(bought.map((o) => o.module).sort(), ['linkHistory', 'linkTotals'])
+        assert.deepEqual(
+          bought.map((o) => o.order.maximumCents),
+          reason === 'cap' ? [5, 5] : [3, 3],
+        )
+        assert.deepEqual(
+          bought.map((o) => o.quietCents),
+          reason === 'allowed' ? [6, 6] : reason === 'receipt' ? [6, undefined] : [undefined, undefined],
+        )
+      })
     }
   })
 })

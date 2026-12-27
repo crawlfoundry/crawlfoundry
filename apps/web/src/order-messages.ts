@@ -7,6 +7,7 @@ export const orderMessages = {
   odQuery: ['KI-Abfrage', 'AI request'],
   odBrief: ['Text über die Firma', 'Text about the company'],
   odReviewAnswer: ['Antwort auf eine Rezension', 'Answer to a review'],
+  odWebsiteAnalysis: ['Auswertung der Website', 'Website analysis'],
   odReview: ['Rezension', 'Review'],
   odReviewAnswerLittle: [
     'Es kam kein Text heraus, der zu den bestätigten Angaben passt.',

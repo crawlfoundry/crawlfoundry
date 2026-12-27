@@ -10,6 +10,7 @@ import {
   importKeywords,
   scheduleService,
 } from '@crawlfoundry/core'
+import { rankingService } from '@crawlfoundry/core/rankings'
 import { startTask } from '@crawlfoundry/core/tasks'
 import { agents, purchaseCover, type Principal } from '@crawlfoundry/database'
 import { moduleCommand } from '../../packages/core/src/modules.ts'
@@ -87,6 +88,11 @@ await test('previews show a manager without billing the price and whether it fit
       cadence: 'weekly',
       maximumRuns: 2,
     } as never)
+  // The window for new keywords asks by count, before any quote exists.
+  const measure = async (who: Principal) =>
+    (await rankingService(t.app, rates).measurePrice(who, a, { count: 2, depth: 100 })).offer
+  assert.partialDeepStrictEqual(await measure(owner), { availableCents: 5000, blocked: null })
+  assert.partialDeepStrictEqual(await measure(editor), { availableCents: null, blocked: null })
   const paid = await area(owner)
   assert.equal(paid.availability?.availableCents, 5000)
   const own = await area(editor)
@@ -99,6 +105,7 @@ await test('previews show a manager without billing the price and whether it fit
     reason: 'balance',
     availability: { availableCents: null, reason: 'balance' },
   })
+  assert.partialDeepStrictEqual(await measure(editor), { availableCents: null, blocked: 'balance' })
 })
 
 await test('a task offer names a round amount instead of the balance', async () => {

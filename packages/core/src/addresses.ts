@@ -57,9 +57,12 @@ export async function renameOrganization(
   session(actor)
   const team = OrganizationId.parse(organization)
   const { slug } = RenameSlug.parse(input)
-  const result = await db.write(actor, (tx) => addresses.renameOrganization(tx, team, slug))
-  if (result !== 'ok') throw new Fault(result)
-  return RenamedOrganization.parse({ organizationId: team, slug })
+  return db.write(actor, async (tx) => {
+    const result = await addresses.renameOrganization(tx, team, slug)
+    if (result !== 'ok') throw new Fault(result)
+    const slugWindow = (await addresses.slugs(tx)).organizationWindows[team]
+    return RenamedOrganization.parse({ organizationId: team, slug, slugWindow })
+  })
 }
 
 export function renameWorkspace(db: Database, actor: Principal, id: WorkspaceId, input: RenameSlug) {
@@ -68,7 +71,8 @@ export function renameWorkspace(db: Database, actor: Principal, id: WorkspaceId,
   return workspaceCommand(db, actor, WorkspaceId.parse(id), async (tx, s) => {
     const result = await addresses.renameWorkspace(tx, s, slug)
     if (result !== 'ok') throw new Fault(result)
-    return RenamedWorkspace.parse({ workspaceId: s.site, slug })
+    const slugWindow = (await addresses.slugs(tx)).siteWindows[s.site]
+    return RenamedWorkspace.parse({ workspaceId: s.site, slug, slugWindow })
   })
 }
 
@@ -82,6 +86,7 @@ export function appUrl(origin: string, path: string) {
 }
 export const appPaths = {
   dashboard: () => '/',
+  handover: (code: string) => '/#handover=' + code,
   invitation: (token: string) => '/invite#' + token,
   // A customer shares a GitHub project. The secret stays behind the #.
   githubInvite: (secret?: string) => '/github/share' + (secret ? '#' + secret : ''),

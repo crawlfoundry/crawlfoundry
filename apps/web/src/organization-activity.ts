@@ -193,6 +193,9 @@ function changeTarget({ sites }: Words['view'], { target, workspaceId }: Activit
   return target === sites.find((s) => s.workspaceId === workspaceId)?.domain ? null : target
 }
 
+const refusedArea = (t: Words['t'], area: string | null) =>
+  area === 'market' ? t('actvMarketData') : area === 'visibility' ? t('actvAiAnswers') : ''
+
 // Whom it concerns, before and after in one line.
 export function changeText(page: Words, change: ActivityChange) {
   const { t, locale, view } = page
@@ -258,7 +261,7 @@ export function changeText(page: Words, change: ActivityChange) {
     case 'withdrawReport':
       return join(target, t('actvUnshared'))
     case 'operatorIssue':
-      return after === 'market' ? t('actvMarketData') : ''
+      return refusedArea(t, after)
     case 'shareGithub':
       return join(target, after)
     case 'created':
@@ -299,6 +302,7 @@ export const jobLook = {
   visibility: ['actvQuery', 'bot'],
   companyBrief: ['odBrief', 'bot'],
   reviewAnswer: ['odReviewAnswer', 'edit'],
+  websiteAnalysis: ['odWebsiteAnalysis', 'bot'],
   domainCheck: ['actvCheck', 'tools'],
   localVolume: ['actvVolume', 'place'],
   discovery: ['actvDiscovery', 'search'],

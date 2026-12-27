@@ -60,14 +60,15 @@ export async function around(tx: Tx, s: Scope) {
   return z.object({ competition: z.boolean(), keywords: z.boolean() }).parse(rows[0])
 }
 
+export const watched = (r: Reader) =>
+  sql`(SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(r.questions.map((q) => q.id))}::jsonb))`
 // A run that is not settled does not count yet, and only watched questions do.
-const inside = (s: Scope, r: Reader) => sql`a.workspace_id=${s.site}
-  AND a.prompt IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(r.questions.map((q) => q.id))}::jsonb))
+export const inside = (s: Scope, r: Reader) => sql`a.workspace_id=${s.site} AND a.prompt IN ${watched(r)}
   AND (a.run IS NULL OR a.run NOT IN (SELECT value::uuid
     FROM jsonb_array_elements_text(${JSON.stringify(r.runs.filter((run) => !run.settled).map((run) => run.id))}::jsonb)))`
 
 // A changed model stays the same assistant. Without a known provider the model is all there is.
-const assistant = sql`CASE WHEN a.provider IS NULL OR a.provider IN ('openrouter','local')
+export const assistant = sql`CASE WHEN a.provider IS NULL OR a.provider IN ('openrouter','local')
   THEN lower(btrim(a.model)) ELSE a.provider END`
 
 // The answers of one origin in both periods. An unreadable or not yet counted one is left out.

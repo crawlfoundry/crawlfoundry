@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { Client } from 'pg'
 import { SaveSchedule, SchedulePreview } from '@crawlfoundry/contracts/schedules'
 import { featureClient, ok } from '../features.ts'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, stepsFit, verifyLayout, windowEverywhere } from './checks.ts'
 import { product } from './product.ts'
 
 // Written only with CF_SHOTS.
@@ -27,14 +27,6 @@ await test('the total is suggested, agreed to, shown as left and missing for a s
       await page.setViewportSize({ width, height })
       await verifyLayout(page, name + ' ' + width)
       await page.screenshot({ path: `${folder}${name}-${width}.png` })
-      const costs = dialog.locator('.auto-modal-cost, .vs-receipt')
-      if (!(await costs.count()) || width > 390) continue
-      await costs.scrollIntoViewIfNeeded()
-      await dialog
-        .getByLabel(/insgesamt|in total/i)
-        .first()
-        .scrollIntoViewIfNeeded()
-      await page.screenshot({ path: `${folder}${name}-${width}-kosten.png` })
     }
     await page.setViewportSize({ width: 1440, height: 940 })
   }
@@ -51,20 +43,31 @@ await test('the total is suggested, agreed to, shown as left and missing for a s
   const total = field('Max. insgesamt (EUR)')
   const end = field('Endet am')
   const euro = (cents: number) => (cents / 100).toFixed(2).replace('.', ',')
-  const save = dialog.locator('.auto-modal-foot .primary').and(page.locator(':enabled'))
+  // The main button of the step in view.
+  const save = dialog.locator('.step-form .actions [type=submit]').and(page.locator(':enabled'))
+  const toCosts = async () => {
+    await accept('Weiter')
+    await accept('Weiter')
+    await save.waitFor()
+  }
 
   // Nobody has to type anything. An earlier end lowers the total.
   await page.goto(site.origin + '/#/backlinks?site=' + site.fixture.a)
   await page.locator('.auto-ctl').click()
   await save.waitFor()
+  await dialog.locator('.auto-numbers', { hasText: /\d/ }).waitFor()
   assert.ok(shown?.limits.totalCents && shown.rhythm?.endDate)
-  assert.equal(await total.inputValue(), euro(shown.limits.totalCents))
   assert.equal(await end.inputValue(), shown.rhythm.endDate)
+  await accessibility(page)
+  await stepsFit(page, 'gesamt-neu')
+  assert.equal(await total.inputValue(), euro(shown.limits.totalCents))
   await dialog.getByText(new RegExp(`^${shown.runs} Läufe bis `)).waitFor()
   await accessibility(page)
-  await pictures('gesamt-neu')
   const long = shown.limits.totalCents
+  await accept('Zurück')
+  await accept('Zurück')
   await end.fill(ymd(Date.now() + 28 * day))
+  await toCosts()
   await dialog.getByText(/^[345] Läufe bis /).waitFor()
   await save.waitFor()
   const short = shown.limits.totalCents
@@ -83,13 +86,14 @@ await test('the total is suggested, agreed to, shown as left and missing for a s
 
   // Another name costs nothing more. A higher total is a new consent.
   await edit()
-  await dialog.getByText(`noch ${euro(short)} € übrig`).waitFor()
-  await pictures('gesamt-aendern')
   await field('Name des Zeitplans').fill('Links im Blick')
+  await stepsFit(page, 'gesamt-aendern')
+  await dialog.getByText(`noch ${euro(short)} € übrig`).waitFor()
   await dialog.getByRole('button', { name: 'Änderungen speichern' }).click()
   await dialog.waitFor({ state: 'detached' })
   assert.ok(sent && 'scheduleId' in sent && sent.name === 'Links im Blick')
   await edit()
+  await toCosts()
   await total.fill('90')
   await dialog.getByText('zählt ab dem Speichern neu').waitFor()
   await accept('Kostenpflichtig speichern · max. 90,00 € insgesamt')
@@ -112,10 +116,11 @@ await test('the total is suggested, agreed to, shown as left and missing for a s
   await page.getByText('keine Gesamtgrenze').waitFor()
   await pictures('gesamt-alt-bestand')
   await edit()
-  await dialog.getByText('keine Gesamtgrenze').waitFor()
-  assert.deepEqual([await total.inputValue(), await end.inputValue()], ['', ''])
-  await pictures('gesamt-alt')
+  assert.equal(await end.inputValue(), '')
   await field('Name des Zeitplans').fill('Wie bisher')
+  await stepsFit(page, 'gesamt-alt')
+  await dialog.getByText('keine Gesamtgrenze').waitFor()
+  assert.equal(await total.inputValue(), '')
   await dialog.getByRole('button', { name: 'Änderungen speichern' }).click()
   await dialog.waitFor({ state: 'detached' })
   await page.getByText('Wie bisher').first().waitFor()
@@ -137,11 +142,15 @@ await test('the total is suggested, agreed to, shown as left and missing for a s
   await page.getByText('no total limit').waitFor()
   await pictures('gesamt-planer-en')
   await p.click('New schedule')
-  await accept('Rank tracking')
+  await dialog
+    .getByRole('combobox', { name: 'Tool', exact: true })
+    .selectOption({ label: 'Rank tracking' })
+  await accept('Next')
+  await accept('Next')
   await dialog.getByText(/^\d+ runs until /).waitFor()
   await dialog.getByRole('button', { name: /^Activate with charges · max\. .+ in total$/ }).waitFor()
   assert.ok(await field('Max in total (EUR)').inputValue())
-  await pictures('gesamt-rankings-en')
+  await windowEverywhere(page, 'gesamt-rankings-en')
   clean()
 
   async function edit() {

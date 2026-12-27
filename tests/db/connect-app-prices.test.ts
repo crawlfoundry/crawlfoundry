@@ -146,6 +146,13 @@ await test('a purchase through Connect names euros from the price to the receipt
     assert.ok(price.maximumCents > 0)
     assert.deepEqual(price.maximumCents, offer.maximumCents)
     assert.deepEqual([dollars(price), dollars(offer)], [[], []])
+    // The same for keywords that are not saved yet.
+    const fresh = await app.post(MeasurePrice, '/rankings/measure/price', { count: 3, depth: 10 })
+    assert.equal(
+      fresh.offer?.lines.reduce((sum, line) => sum + (line.cents ?? 0), 0),
+      fresh.maximumCents,
+    )
+    assert.deepEqual([fresh.offer?.eurPerUsd, dollars(fresh)], [null, []])
   })
   await suite.test('a domain, once and as a series', async () => {
     const selection = market()
@@ -172,6 +179,7 @@ await test('a purchase through Connect names euros from the price to the receipt
   })
   await suite.test('local rankings', async () => {
     const request = {
+      centerConfirmed: true,
       config: {
         ...{ location: 'Berlin Mitte', market: 'DE', language: 'de', engine: 'google' },
         ...{ center: { lat: 52.51, lon: 13.4 }, radiusM: 2000, grid: 'ring9', keywords: ['garden'] },

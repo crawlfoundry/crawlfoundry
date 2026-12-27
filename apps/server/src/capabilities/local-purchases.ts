@@ -7,7 +7,7 @@ import {
   type AreaGridConfig,
   type AreaSchedule,
 } from '@crawlfoundry/contracts/documents'
-import { Fault } from '@crawlfoundry/core'
+import { Fault, gridChoice } from '@crawlfoundry/core'
 import { townOf } from '@crawlfoundry/core/market-places'
 import { programInput } from '../transport.ts'
 import { wrong } from './execute.ts'
@@ -47,9 +47,7 @@ async function chosen(call: Call, { gridId, keywords, devices, ...asked }: Wante
   const grid = grids.find(({ id }) => id === gridId)
   if (!grid) throw new Fault('not_found')
   spoken(keywords)
-  if (keywords && !within(keywords, grid.config.keywords)) throw wrong('keywords', 'invalid_value')
-  if (devices && !within(devices, grid.config.devices)) throw wrong('devices', 'invalid_value')
-  const config = { ...grid.config, ...(keywords && { keywords }), ...(devices && { devices }) }
+  const config = gridChoice(grid.config, { keywords, devices })
   return { grid: known(grid), config }
 }
 
@@ -122,8 +120,8 @@ export const localPurchases = [
       name: 'local_preview',
       title: { de: 'Preise lokaler Daten', en: 'Prices of local data' },
       text: {
-        de: 'Zeigt vor dem Kauf, was lokale Daten kosten. grid: ein Raster über einem Ort einmal messen, gespeichert (gridId) oder neu mit businessId oder center. search: ein Unternehmen nach Namen in einem Ort finden. profiles: Kategorien, Öffnungszeiten, Kontakt und Bewertung gespeicherter Unternehmen, eigener wie fremder. reviews: ihre neuesten Rezensionen mit Antwort. Messungen und Suchen, die jünger als ein Tag sind, und Profile und Rezensionen der letzten sieben Tage kosten nichts. maxCents findet das größte Raster für einen Betrag. Kauft nichts. Danach purchases_confirm. Lesen mit local_get oder local_businesses.',
-        en: 'Shows before buying what local data costs. grid: measure a grid over a town once, a saved one (gridId) or a new place with businessId for Google Maps or center for web results. 5x5 points if left out, a new place is saved as a grid when bought. search: find a business by name in a town, when it is not saved yet. profiles: categories, opening hours, contact and rating of saved businesses on Google Maps, own ones and rivals. reviews: their newest reviews with the answers, ready after a few minutes. Measurements and searches less than a day old, profiles and reviews younger than seven days are reused for free. maxCents finds the largest grid for a given amount. Buys nothing. Then purchases_confirm with previewId within five minutes. The run appears in runs_get once it starts, a large grid may wait until midnight UTC. Read a grid with local_get, everything else with local_businesses.',
+        de: 'Zeigt vor dem Kauf, was lokale Daten kosten. grid: ein Raster über einem Ort einmal messen, gespeichert (gridId) oder neu mit center und für Google Maps zusätzlich businessId. search: ein Unternehmen nach Namen in einem Ort finden. profiles: Kategorien, Öffnungszeiten, Kontakt und Bewertung gespeicherter Unternehmen, eigener wie fremder. reviews: ihre neuesten Rezensionen mit Antwort. Messungen und Suchen, die jünger als ein Tag sind, und Profile und Rezensionen der letzten sieben Tage kosten nichts. maxCents findet das größte Raster für einen Betrag. Kauft nichts. Danach purchases_confirm. Lesen mit local_get oder local_businesses.',
+        en: 'Shows before buying what local data costs. grid: measure a grid over a town once, a saved one (gridId) or a new place with center and, for Google Maps, businessId. 5x5 points if left out, a new place is saved as a grid when bought. search: find a business by name in a town, when it is not saved yet. profiles: categories, opening hours, contact and rating of saved businesses on Google Maps, own ones and rivals. reviews: their newest reviews with the answers, ready after a few minutes. Measurements and searches less than a day old, profiles and reviews younger than seven days are reused for free. maxCents finds the largest grid for a given amount. Buys nothing. Then purchases_confirm with previewId within five minutes. The run appears in runs_get once it starts, a large grid may wait until midnight UTC. Read a grid with local_get, everything else with local_businesses.',
       },
     },
     {

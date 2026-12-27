@@ -54,6 +54,7 @@ async function saveGoal(
   if (result === 'not_found' || result === 'conflict') throw new Fault(result)
 }
 export function decideCompany(db: Database, actor: Principal, site: WorkspaceId, input: DecideCompany) {
+  if (actor.kind !== 'session') throw new Fault('forbidden')
   const choice = DecideCompany.parse(input)
   return moduleCommand('knowledge', db, actor, site, async (tx, s) => {
     if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')

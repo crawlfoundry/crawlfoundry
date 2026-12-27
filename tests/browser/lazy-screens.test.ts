@@ -83,9 +83,9 @@ await test('a page loads its own screen and language, others on demand, and the 
     await area('/knowledge').hover()
     await arrived('knowledge')
     assert.deepEqual(code(), ['knowledge', 'settings'])
-    await area('/ai/explorer').focus()
-    await arrived('visibility-explorer')
-    assert.deepEqual(code(), ['knowledge', 'settings', 'visibility-explorer'])
+    await area('/ai/tracking').focus()
+    await arrived('visibility')
+    assert.deepEqual(code(), ['knowledge', 'settings', 'visibility'])
 
     // Waits longer than a click waits for the code of its screen (main.tsx).
     const after = (path: string, back: boolean) =>

@@ -18,7 +18,7 @@ import {
   type KeywordDataQuoteRequest,
 } from '@crawlfoundry/contracts/data-suppliers'
 import type { KeywordApi } from '@crawlfoundry/server/keywords'
-import { read } from './api-response.ts'
+import { bare, read } from './api-response.ts'
 
 type Terms = ReturnType<typeof hc<KeywordApi>>['api']['v1']['workspaces'][':workspaceId']['keywords']
 
@@ -29,7 +29,7 @@ export function keywordOrderClient(terms: Terms, param: { workspaceId: Workspace
       read(terms.orders.$get({ param }, { init: { signal } }), KeywordOrders),
     // Stops a keyword or ranking order before its request went to the supplier.
     cancelKeywordOrder: (orderId: string) =>
-      read(terms.orders[':orderId'].cancel.$post({ param: { ...param, orderId } }), Cancellation),
+      read(terms.orders[':orderId'].cancel.$post({ param: { ...param, orderId } }, bare), Cancellation),
     keywordQuote: (json: QuoteRequest) => read(terms.quotes.$post({ param, json }), KeywordQuote),
     keywordQuoteBatch: (json: BatchQuoteRequest) =>
       read(terms.quotes.batch.$post({ param, json }), BatchQuote),
@@ -49,6 +49,9 @@ export function keywordOrderClient(terms: Terms, param: { workspaceId: Workspace
     keywordDataOrders: (signal: AbortSignal) =>
       read(terms.orders.data.$get({ param }, { init: { signal } }), SupplierOrders),
     cancelKeywordData: (orderId: string) =>
-      read(terms.orders.data[':orderId'].cancel.$post({ param: { ...param, orderId } }), Cancellation),
+      read(
+        terms.orders.data[':orderId'].cancel.$post({ param: { ...param, orderId } }, bare),
+        Cancellation,
+      ),
   }
 }

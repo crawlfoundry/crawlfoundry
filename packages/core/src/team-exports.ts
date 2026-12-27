@@ -33,6 +33,7 @@ const tools = {
   agent: ['Agenten', 'Agents'],
   companyBrief: ['Text über die Firma', 'Text about the company'],
   reviewAnswer: ['Antwort auf eine Rezension', 'Answer to a review'],
+  websiteAnalysis: ['Auswertung der Website', 'Website analysis'],
   localVolume: ['Suchvolumen je Ort', 'Search volume by place'],
   connect: ['Connect', 'Connect'],
 } as const satisfies Record<SpendTool, Words>

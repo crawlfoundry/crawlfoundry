@@ -19,6 +19,7 @@ import { RenderFailure } from '@crawlfoundry/contracts/render'
 import { LabFailure } from '@crawlfoundry/contracts/audit-performance'
 import { DiscoveryIssue, SourceIssue } from '@crawlfoundry/contracts/keyword-discovery'
 import { KeywordFailure } from '@crawlfoundry/contracts/keyword-orders'
+import { AnalysisReason } from '@crawlfoundry/contracts/website-knowledge'
 import { VisibilityFailure } from '@crawlfoundry/contracts/orders'
 import { BlockedReason } from '@crawlfoundry/contracts/cancellation'
 import {
@@ -36,6 +37,7 @@ import { logged, RetryLater, runJob } from '../../apps/worker/src/job.ts'
 const enums = {
   market: MarketFailure,
   keyword: KeywordFailure,
+  knowledge: AnalysisReason,
   module: ModuleReason,
   source: SourceFailure,
   mail: MailFailure,

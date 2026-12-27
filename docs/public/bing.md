@@ -75,6 +75,6 @@ The access is free and covers all websites of the installation.
 
 1. Open [Bing Webmaster Tools](https://www.bing.com/webmasters), then **Settings → API Access → OAuth Client**. Read the terms of Microsoft there before you accept them.
 2. Create a client with the redirect address `https://YOUR-ADDRESS/api/v1/bing/callback`.
-3. Enter client ID and client secret under **Admin area → Providers → Bing Webmaster Tools**.
+3. Enter client ID and client secret under **Settings → Operator → Providers → Bing Webmaster Tools**.
 
 Bing offers no free connection test for it. The first sign-in shows whether the client is right. If Bing refuses it later, you receive one mail a day. If you remove it, stored values stay readable and new requests end. Microsoft describes the flow in [OAuth for Bing Webmaster](https://learn.microsoft.com/en-us/bingwebmaster/oauth2).

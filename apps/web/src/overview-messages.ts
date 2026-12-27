@@ -67,17 +67,11 @@ export const overviewMessages = {
     'The overview then only shows areas with data. This applies to everyone who can see this website. You can bring back each area in the website settings.',
   ],
   ovAllHidden: ['Alle Bereiche sind ausgeblendet', 'All areas are hidden'],
-  ovHidden: ['Ausgeblendete Bereiche', 'Hidden areas'],
-  ovHiddenNone: ['Keine', 'None'],
   ovAreasHelp: [
     'Bereiche ohne Daten erinnern in der Übersicht ans Einrichten. Was ihr nicht nutzt, lässt sich ausblenden.',
     'Areas without data ask to be set up on the overview. Hide the ones you do not use.',
   ],
   ovChooseAreas: ['Bereiche auswählen', 'Choose areas'],
-  ovChooseHelp: [
-    'Die Auswahl gilt für alle, die diese Website sehen. Ein Bereich mit Daten erscheint immer.',
-    'The choice applies to everyone who can see this website. An area with data is always shown.',
-  ],
   ovLocked: ['Noch keine Daten', 'No data yet'],
   ovWhyAudit: [
     'Findet Fehler, langsame Seiten und fehlende Titel. Braucht keinen Zugang.',

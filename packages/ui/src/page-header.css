@@ -118,8 +118,8 @@
 }
 
 /* The page head of every area. One 48 px row: title, tabs, context, actions.
-   PageHeader picks data-fit so nothing is cut: full, then without the visible
-   title (compact), then with a page's short forms (tight), then tabs in a second row. Pages never style their head. */
+   The title always stays. Without room tabs fold behind "More". Without the side bar
+   the tabs have a row of their own (data-fit, head-fit.ts). Pages never style their head. */
 /* The only place that sets the space between the head line and the first content.
    A head inside a stack cancels the stack gap, so every area keeps the same 12 px
    as the dashboard. Areas never add their own space below the head. */
@@ -143,7 +143,8 @@
   border-bottom: 1px solid var(--line);
 }
 /* A ruler as wide as the head row and without height (PageHeader). */
-.page-measure {
+.page-measure,
+.tabs-measure {
   position: absolute;
   inset-inline: 0;
   top: 0;
@@ -177,12 +178,14 @@
   color: var(--sub);
 }
 .page-bar > .tabs {
-  flex: 1 1 auto;
+  position: relative;
+  flex: 1 1 0;
   align-self: stretch;
   flex-wrap: nowrap;
   gap: 0 14px;
   min-width: 0;
   margin: 0;
+  overflow: hidden;
   border-bottom: 0;
 }
 .page-bar > .tabs .btn.ghost {
@@ -210,11 +213,31 @@
 .page-actions .select select {
   white-space: nowrap;
 }
+/* A button leads on one tab and stays quiet on another. Both looks have one size, so
+   nothing beside it moves. */
+.page-actions .btn.primary {
+  border: 1px solid transparent;
+  font-weight: 520;
+}
+.page-actions .btn.primary svg {
+  width: 17px;
+}
 .page-actions .select {
   flex: none;
   /* A long option (a website name) never widens the head: the choice keeps a
      calm width and shortens its text with an ellipsis. */
   max-width: 15rem;
+}
+/* A control another tab of the area needs (HeadRoom): the place stays, so nothing beside
+   it moves. Below the tabs nothing has to stand still, so no gap is left there. */
+.head-room {
+  display: contents;
+}
+.head-room[data-on='false'] {
+  visibility: hidden;
+}
+[data-fit='stack'] .head-room[data-on='false'] > [data-below] {
+  display: none;
 }
 .btn.icon-only {
   width: var(--control-height);
@@ -247,17 +270,8 @@
 }
 /* Folding tabs: what fits stays, the rest waits behind "More". The row is clipped
    only until the fit is known, the menu is placed on the viewport. */
-.page-bar > .tabs[data-more] {
-  position: relative;
-  flex: 1 1 0;
-  overflow: hidden;
-}
-.page-bar > .tabs[data-more] > .btn {
+.page-bar > .tabs > .btn {
   flex: none;
-}
-.page-bar[data-fit='wrap'] > .tabs[data-more] {
-  flex: 1 1 100%;
-  flex-wrap: nowrap;
 }
 .tabs-over {
   position: absolute;
@@ -295,24 +309,6 @@
   margin-left: auto;
   padding-left: 16px;
 }
-/* A page marks the long and the short form of a note or link in its head. The
-   long form stays the name for assistive technology when the short one shows. */
-.page-bar .head-short {
-  display: none;
-}
-.page-bar[data-fit='tight'] .head-long,
-.page-bar[data-fit='wrap'] .head-long {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-.page-bar[data-fit='tight'] .head-short,
-.page-bar[data-fit='wrap'] .head-short {
-  display: inline;
-}
 /* Dialogs opened from the head and notices in it keep normal text flow. */
 .page-bar :is(dialog, .notice) {
   white-space: normal;
@@ -326,18 +322,6 @@
 }
 .page-status > * {
   flex: 1;
-}
-.page-bar[data-fit='compact'] > h1,
-.page-bar[data-fit='tight'] > h1 {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-}
-.page-bar[data-fit='compact'] > .tabs,
-.page-bar[data-fit='tight'] > .tabs {
-  gap: 0 12px;
 }
 .page-bar[data-fit='wrap'] {
   flex-wrap: wrap;
@@ -357,29 +341,92 @@
   min-height: 48px;
   padding-block: 7px;
 }
-/* On a phone the actions take their own row: the choices share the full width,
-   flush with the content, and wrap instead of running out of the window.
-   Buttons keep their size. Wider heads keep the choices at their own width, the
-   period picker measures it to decide when to fold. */
-@media (max-width: 760px) {
-  .page-bar[data-fit='wrap'] > .page-actions > :is(.select, .period-picker[data-narrow='true']) {
-    flex: 1 1 auto;
-    min-width: 0;
-    max-width: none;
-  }
-  .page-bar[data-fit='wrap'] > .page-actions .period-picker > .select {
-    flex: 1 1 auto;
-    max-width: none;
-  }
-}
 .page-bar[data-fit='wrap'] > .tabs {
   order: 3;
   flex: 1 1 100%;
-  flex-wrap: wrap;
   border-top: 1px solid var(--line);
 }
 .page-bar[data-fit='wrap'] > .tabs .btn.ghost {
   min-height: 42px;
+}
+/* Without the side bar: the title with the tools that fit beside it, then the tabs. Neither
+   moves, whatever a tab or a state brings. What finds no room follows below them. */
+.page-bar[data-fit='stack'] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 8px;
+  & > h1 {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 48px;
+    align-content: center;
+    white-space: normal;
+  }
+  & > .page-lead {
+    margin-right: 0;
+  }
+  & > .page-actions {
+    display: contents;
+  }
+  & > .page-actions > .btn.page-tool {
+    margin-inline: 0;
+  }
+  & > .tabs {
+    order: 1;
+    flex: 1 1 100%;
+    border-block: 1px solid var(--line);
+    & .btn.ghost {
+      min-height: 42px;
+    }
+  }
+  &:has(> .tabs) {
+    border-bottom: 0;
+  }
+  & [data-below] {
+    order: 2;
+    margin-block: 8px 0;
+  }
+  /* Without tabs an empty line ends the row of the title. */
+  &:not(:has(> .tabs)) {
+    &::after {
+      content: '';
+      order: 1;
+      flex: 1 1 100%;
+    }
+    & [data-below] {
+      margin-block: 0 8px;
+    }
+  }
+}
+/* On a phone icons stand closer, so more of them find room beside the title. What stands below
+   the tabs shares the full width and never runs out of the window. */
+@media (max-width: 760px) {
+  .page-bar > .page-actions {
+    gap: 4px;
+    & .btn.icon-only:not(.page-tool) {
+      width: 36px;
+    }
+  }
+  .page-bar[data-fit='stack'] {
+    gap: 0 4px;
+    & [data-below]:is(.btn:not(.link), .select, .period-picker[data-narrow='true']) {
+      flex: 1 1 auto;
+      min-width: 0;
+      max-width: none;
+    }
+    & [data-below].period-picker > .select {
+      flex: 1 1 auto;
+      max-width: none;
+    }
+    /* A button with its price or its tooltip around it. */
+    & [data-below]:not(.segment):has(> .btn:not(.link, .icon-only)) {
+      flex: 1 1 auto;
+      & > .btn {
+        flex: 1 1 auto;
+        width: 100%;
+      }
+    }
+  }
 }
 .page-tools {
   flex-wrap: wrap;

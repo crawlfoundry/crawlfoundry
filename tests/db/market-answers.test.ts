@@ -184,6 +184,9 @@ await test('one keyword has one set of figures, and saved lists count as saved d
       assert.partialDeepStrictEqual(items[0], { phrase: 'gartenbank', ...figures })
       assert.match(note ?? '', /research_metrics/)
     }
+    // The volume comes from the newer list.
+    const { by, at } = (gaps.items[0]?.volumeMeasured ?? {}) as { by?: string; at?: string }
+    assert.deepEqual([by, at?.slice(0, 10)], ['dataforseo', date(2)])
     // Nobody estimated visits, which is not the same as none.
     assert.equal(gaps.items[0]?.traffic, null)
   })

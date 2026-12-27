@@ -52,9 +52,21 @@ export function shortPrice(value: string, locale: Locale, currency: 'EUR' | 'USD
     (/^[5-9]/.test(fraction.slice(places)) ? 1n : 0n)
   const digits = String(scaled).padStart(places + 1, '0')
   const rest = digits.slice(-places).replace(/0+$/, '').padEnd(2, '0')
-  const text = decimal(digits.slice(0, -places) + '.' + rest, locale)
-  if (currency === 'USD') return text + '\u00a0USD'
-  return locale === 'de' ? text + '\u00a0€' : '€' + text
+  return priced(decimal(digits.slice(0, -places) + '.' + rest, locale), locale, currency)
+}
+const priced = (text: string, locale: Locale, currency: 'EUR' | 'USD') =>
+  currency === 'USD' ? text + '\u00a0USD' : locale === 'de' ? text + '\u00a0€' : '€' + text
+
+// A price per unit below one cent reads per 1,000. Never less than can be charged.
+export function thousandPrice(value: string, locale: Locale, currency: 'EUR' | 'USD') {
+  const [whole = '0', fraction = ''] = value.split('.')
+  if (/[1-9]/.test(whole + fraction.slice(0, 2)) || !/[1-9]/.test(fraction)) return null
+  const digits = fraction.padEnd(3, '0')
+  return priced(
+    centText(Number(digits.slice(0, 3)) + '.' + digits.slice(3), locale, 'up'),
+    locale,
+    currency,
+  )
 }
 
 export function euro(cents: number, locale: Locale) {
@@ -67,3 +79,7 @@ export function euro(cents: number, locale: Locale) {
     .map((part) => (part.type === 'fraction' ? String(size % 100n).padStart(2, '0') : part.value))
     .join('')
 }
+
+// Provider cost on the operator's own access: nothing spent shows a dash, not 0,00 €.
+export const cost = (cents: number | null | undefined, locale: Locale) =>
+  cents ? euro(cents, locale) : '–'

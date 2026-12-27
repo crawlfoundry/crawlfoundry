@@ -1,4 +1,4 @@
-// People, organizations and credit in the admin area, and the page behind a mailed password link.
+// People, organizations and credit on the operator's pages, and the page behind a mailed password link.
 export const adminPeopleMessages = {
   adUsers: ['Nutzer', 'Users'],
   adOrganizations: ['Organisationen', 'Organizations'],

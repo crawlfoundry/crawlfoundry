@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { SaveSchedule } from '@crawlfoundry/contracts/schedules'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, stepsFit, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
 // Written only with CF_SHOTS.
@@ -33,16 +33,22 @@ await test('watching is set up with its limits and costs nothing', async () => {
   })
   const row = (name: string) => dialog.getByRole('checkbox', { name, exact: true })
   const clicks = dialog.getByLabel(/^Weniger Klicks bei Google, Prozent ab ./)
-  const save = dialog.locator('.auto-modal-foot .primary').and(page.locator(':enabled'))
+  const save = dialog.getByRole('button', {
+    name: /^(Zeitplan aktivieren · 0,00\s€|Änderungen speichern)$/,
+    disabled: false,
+  })
 
   await page.goto(site.origin + '/jobs/schedules')
   await click('Neuer Zeitplan')
-  await accept('Beobachtung')
-  await dialog.getByText('Sie kostet nichts und ruft nichts neu ab.', { exact: false }).waitFor()
-  assert.ok(await row('Weniger Klicks bei Google, Prozent ab').isChecked())
-  assert.ok(await row('Weniger Besuche, Prozent ab').isChecked())
+  await dialog
+    .getByRole('combobox', { name: 'Werkzeug', exact: true })
+    .selectOption({ label: 'Beobachtung' })
+  await dialog.getByText('Kostenlos, aus gespeicherten Daten', { exact: true }).waitFor()
   // A silent source is noticed on the day somebody looks.
   await dialog.getByRole('button', { name: 'Täglich', exact: true, pressed: true }).waitFor()
+  await accept('Weiter')
+  assert.ok(await row('Weniger Klicks bei Google, Prozent ab').isChecked())
+  assert.ok(await row('Weniger Besuche, Prozent ab').isChecked())
   assert.ok(await row('Tage ohne neue Messwerte ab').isChecked())
   const tasks = row('Aufgaben, die auf dich warten ab')
   assert.ok(!(await tasks.isChecked()))
@@ -51,7 +57,10 @@ await test('watching is set up with its limits and costs nothing', async () => {
   // Nothing is bought, so nothing about money is asked.
   assert.equal(await dialog.getByLabel('Max. pro Monat (EUR)', { exact: true }).count(), 0)
   await accessibility(page)
-  await pictures('beobachtung-neu')
+  // Going back and forth keeps every limit.
+  await accept('Zurück')
+  await stepsFit(page, 'beobachtung-neu')
+  assert.equal(await clicks.inputValue(), '30')
   await save.click()
   await dialog.waitFor({ state: 'detached' })
   assert.ok(sent && 'tool' in sent)
@@ -73,10 +82,10 @@ await test('watching is set up with its limits and costs nothing', async () => {
   await pictures('beobachtung-bestand')
   previews = 0
   await page.getByRole('button', { name: 'Bearbeiten' }).first().click()
+  await stepsFit(page, 'beobachtung-aendern')
   await save.waitFor()
   assert.equal(await clicks.inputValue(), '30')
   assert.ok(await tasks.isChecked())
-  await pictures('beobachtung-aendern')
   // An open dialog asks once and not over and over.
   assert.ok(previews < 3, `${previews} previews`)
   clean()

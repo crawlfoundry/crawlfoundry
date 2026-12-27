@@ -114,6 +114,7 @@ export const AgentRecords = z.strictObject({
   agents: z.array(
     Agent.extend({
       monthUsedCents: z.int().nonnegative().nullable(),
+      stopping: z.boolean().optional(),
       lastRunAt: z.int().positive().nullable(),
     }),
   ),

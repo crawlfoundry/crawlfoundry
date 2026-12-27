@@ -120,7 +120,10 @@ async function selected(tx: Tx, s: Reading, market: Market, filter: KeywordGapFi
   return {
     compared: [...lists].map(([domain, { day, whole }]) => ({ domain, day, whole })),
     missing: [own, ...rivals].filter((domain) => !lists.has(domain)),
-    rows: sharedGaps(lists.get(own)?.rows ?? [], shared, filter.kind).filter(matches),
+    // The volume of a shared keyword stands in the own list.
+    rows: sharedGaps(lists.get(own)?.rows ?? [], shared, filter.kind)
+      .filter(matches)
+      .map((row) => (row.volume === null ? row : { ...row, volumeDay: lists.get(own)?.day })),
   }
 }
 const Selection = z.strictObject({ market: Market, phrases: z.array(z.string()) })

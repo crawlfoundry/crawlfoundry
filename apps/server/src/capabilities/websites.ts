@@ -1,12 +1,13 @@
-import { Fault, ownBudget } from '@crawlfoundry/core'
+import { agentConnections, Fault, ownBudget } from '@crawlfoundry/core'
 import type { Call } from './registry.ts'
 
 // Names in the tools of the organization: websites by domain, people without their address.
 type Organization = Pick<Call<'organization'>, 'connection'>
 export function websiteOf({ connection }: Organization, name: string) {
-  const wanted = name.toLowerCase()
-  const site = connection.sites.find(({ id, domain }) => id === wanted || domain === wanted)
+  const site = agentConnections.resolveSite(connection.sites, name)
   if (!site) throw new Fault('not_found')
+  if (site === 'ambiguous')
+    throw new Fault('invalid_request', { fields: [{ path: 'website', issue: 'ambiguous' }] })
   return site
 }
 export const domainOf = ({ connection }: Organization, id: string | null) =>

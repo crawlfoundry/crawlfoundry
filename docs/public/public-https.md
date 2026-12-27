@@ -75,7 +75,7 @@ Regular crawls repeat with **Automate** in Site Audit. A series with proof of ow
 | `--repeat daily`  | 1450–10080  | 2–7    |
 | `--repeat weekly` | 10090–40320 | 2–4    |
 
-Transfer the new profile to the browser and open **Site Audit → Schedule HTTPS audits**. Choose the first date in UTC, the number of dates and the **Page limit per audit** of up to 25 pages. The last date must be at least five minutes before expiry. The settings cannot be changed after saving. A series reads HTML without JavaScript.
+Transfer the new profile to the browser and open **Site Audit → Schedule audits**. Choose the first date in UTC, the number of dates and the **Page limit per audit** of up to 25 pages. The last date must be at least five minutes before expiry. The settings cannot be changed after saving. A series reads HTML without JavaScript.
 
 Every date checks access, approval and ownership again. A missed date expires after five minutes and is not repeated. **HTTPS schedule** lists the dates. **Stop schedule** and then **Revoke** ends the approval.
 
@@ -104,7 +104,7 @@ List all reviewed addresses of the website, up to 16 with at least one IPv4 addr
 
 ## Stop access
 
-Open the dialog of the public audit and choose **Revoke HTTPS approval**, then **Revoke**. The operator can also revoke the ID on the server.
+Open the dialog of the public audit and choose **Revoke approval**, then **Revoke**. The operator can also revoke the ID on the server.
 
 ```sh
 node dist/cf.mjs revoke-public-https --home "$HOME/crawl/instance" \

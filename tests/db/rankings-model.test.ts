@@ -544,6 +544,24 @@ await test('rankings model', async (suite) => {
     const shallow = await service.measurePrice(owner, a, { count: 150, depth: 10 })
     assert.ok(shallow.maximumCents < fresh.maximumCents)
     assert.equal(await code(() => service.measurePrice(reader, a, { count: 1 })), 'forbidden')
+    // A person sees every item before new keywords are saved, and what is left to spend: the own
+    // limit of the month is below the balance.
+    assert.equal(preview.offer, undefined)
+    assert.deepEqual(fresh.offer, {
+      lines: fresh.offer?.lines,
+      eurPerUsd: null,
+      availableCents: 5000,
+      blocked: null,
+    })
+    assert.equal(
+      fresh.offer?.lines.reduce((sum, line) => sum + (line.cents ?? 0), 0),
+      fresh.maximumCents,
+    )
+    assert.equal(fresh.offer?.lines[0]?.quantity, 150)
+    await t.admin.query('UPDATE billing.wallet SET balance=0 WHERE organization_id=$1', [org])
+    const short = await service.measurePrice(owner, a, { count: 150, depth: 100 })
+    assert.equal(short.offer?.blocked, 'balance')
+    await t.admin.query('UPDATE billing.wallet SET balance=100000 WHERE organization_id=$1', [org])
     await assert.rejects(service.measurePrice(owner, a, {}), /Either a selection or a count/)
     const flagged = await service.measureQuotes(owner, a, {
       selection: { query: { period, filter: {}, flag: 'any', baseline: 'previous', sort: 'phrase' } },

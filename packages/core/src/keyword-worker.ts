@@ -258,7 +258,15 @@ async function runOrder(
   // 45 + 40 = 85 seconds, below the lease of 90.
   let limit = signal
   const save = (value: KeywordDataBatch | null, at = claim.sentAt) =>
-    work.save(db, job, generation, update(claim, at, value), undefined, undefined, recheckFor(plan))
+    work.save(
+      db,
+      job,
+      generation,
+      update(claim, at, value),
+      undefined,
+      allowed ? undefined : 'revoked',
+      recheckFor(plan),
+    )
   if (
     provider?.connect &&
     plan.rates.connectTest &&
@@ -278,7 +286,14 @@ async function runOrder(
       if (receipt) {
         const result = update(claim, claim.sentAt, receipt)
         if (result.action === 'ready')
-          return work.save(db, job, generation, { ...result, action: 'blocked', readings: [] })
+          return work.save(
+            db,
+            job,
+            generation,
+            { ...result, action: 'blocked', readings: [] },
+            undefined,
+            'revoked',
+          )
       }
     }
     return save(null)

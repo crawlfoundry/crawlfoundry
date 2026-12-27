@@ -5,23 +5,21 @@ import type { AgentArea, AgentRight } from '@crawlfoundry/contracts/agent/common
 import {
   Connection,
   ConnectionActivity,
-  ConnectionSpending,
+  ConnectionList,
   ConnectRequest,
   ConnectionTarget,
   type ConnectionPreset,
-  type ConnectionRights,
+  type ChangeConnection,
+  type ConnectionScope,
 } from '@crawlfoundry/contracts/agent/connections'
+import { OrgSlug, WorkspaceSlug } from '@crawlfoundry/contracts/slugs'
 import type { Tx } from './connection.ts'
 
 // Connections of programs (agent_connections.sql). Every function checks the
 // owner, the customer and the websites again.
 const Refused = z.strictObject({ error: z.enum(['not_found', 'conflict', 'limit_reached', 'expired']) })
 const Written = z.union([Refused, Connection])
-export type ConnectionRequest = {
-  label: string
-  customerId: string
-  sites: WorkspaceId[]
-  rights: ConnectionRights
+export type ConnectionRequest = ConnectionScope & {
   preset: ConnectionPreset
   lifetimeDays: number | null
 }
@@ -32,14 +30,11 @@ const RecordedActivity = ConnectionActivity.extend({
 const value = async (tx: Tx, query: ReturnType<typeof sql>): Promise<unknown> =>
   (await tx.execute(query)).rows[0]?.value
 
+const Overview = ConnectionList.omit({ organizationId: true }).extend({
+  customers: ConnectionTarget.shape.customers,
+})
 export async function list(tx: Tx, team: OrganizationId) {
-  return z.array(Connection).parse(await value(tx, sql`SELECT app.connections(${team}) AS value`))
-}
-// The open budget and the waiting questions of each connection, for the list.
-export async function spending(tx: Tx, team: OrganizationId) {
-  return z
-    .array(ConnectionSpending)
-    .parse(await value(tx, sql`SELECT app.connection_spending(${team}) AS value`))
+  return Overview.parse(await value(tx, sql`SELECT app.connection_overview(${team}) AS value`))
 }
 export async function targets(tx: Tx) {
   return z.array(ConnectionTarget).parse(await value(tx, sql`SELECT app.connection_targets() AS value`))
@@ -67,7 +62,7 @@ export async function change(
   tx: Tx,
   team: OrganizationId,
   id: string,
-  input: Partial<Pick<ConnectionRequest, 'label' | 'sites' | 'rights' | 'preset'>>,
+  input: ChangeConnection & { preset?: ConnectionPreset },
 ) {
   return Written.parse(
     await value(
@@ -88,8 +83,16 @@ export async function activity(tx: Tx, team: OrganizationId, id: string, since: 
 export async function reachesTeam(tx: Tx, team: OrganizationId) {
   return (await value(tx, sql`SELECT app.grant_opens_team(${team},NULL) AS value`)) === true
 }
-export async function current(tx: Tx) {
-  return Connection.nullable().parse(await value(tx, sql`SELECT app.current_connection() AS value`))
+const Opened = z.strictObject({
+  connection: Connection,
+  organization: OrgSlug,
+  sites: z.record(z.string(), WorkspaceSlug),
+})
+// The connection of this call. wanted: the only website it asks for, by ID or domain.
+export async function open(tx: Tx, wanted?: string) {
+  return Opened.nullable().parse(
+    await value(tx, sql`SELECT app.open_connection(${wanted ?? null}) AS value`),
+  )
 }
 export async function note(
   tx: Tx,

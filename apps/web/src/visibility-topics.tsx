@@ -1,63 +1,38 @@
 import { useState } from 'react'
-import {
-  Button,
-  CardEmpty,
-  EmptyState,
-  FillBar,
-  GhostChart,
-  GhostGrid,
-  GhostTable,
-  Loading,
-  Panel,
-  Select,
-  SelectionBar,
-  TimeChart,
-} from '@crawlfoundry/ui'
-import type { TopicFigures, VoiceCourse } from '@crawlfoundry/contracts/visibility-export'
-import { formatDay } from './analytics-labels.ts'
-import { shownOrigins, useRivalStep } from './citations-parts.tsx'
+import { Button, CardEmpty, EmptyState, Panel, Select, SelectionBar } from '@crawlfoundry/ui'
+import type { MeasuredTopics } from '@crawlfoundry/contracts/visibility-measured'
+import type { Measurements } from '@crawlfoundry/contracts/visibility-summary'
 import { usePage } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
 import { ResultPanel, useCommand } from './feature-state.tsx'
-import { Delta } from './overview-ai-parts.tsx'
-import { Spellings, type SpellingTab } from './visibility-spellings.tsx'
+import { BrandCourse } from './visibility-course.tsx'
+import { brandOf, byShare } from './visibility-figures.ts'
+import { useTopics } from './visibility-measured.ts'
+import { Meters } from './visibility-parts.tsx'
+import { Backdrop } from './visibility-backdrop.tsx'
 import { AssignQuestions, JoinTopics, TopicNote, type Note } from './visibility-topics-dialogs.tsx'
-import {
-  sameTopic,
-  useMarks,
-  useReload,
-  useTopicFigures,
-  useVoice,
-  type Chosen,
-} from './visibility-topics-query.ts'
+import { sameTopic, useMarks, useReload, type Chosen } from './visibility-topics-query.ts'
 import { TopicTable } from './visibility-topics-table.tsx'
 import './visibility-topics.css'
 
-export function Topics({
-  spelling,
-  spell,
-}: {
-  spelling: SpellingTab | undefined
-  spell: (tab: SpellingTab | undefined) => void
-}) {
-  const query = useTopicFigures()
-  return (
-    <ResultPanel query={query}>
-      {(data) => <Report data={data} spelling={spelling} spell={spell} />}
-    </ResultPanel>
-  )
+type Props = {
+  measured: Measurements
+  // Names and spellings, beside the brands that have none.
+  spell: () => void
+  add: () => void
 }
 
-function Report({
-  data,
-  spelling,
-  spell,
-}: {
-  data: TopicFigures
-  spelling: SpellingTab | undefined
-  spell: (tab: SpellingTab | undefined) => void
-}) {
-  const { t, locale, path, search, go, client, site } = usePage()
+// How often the own brand is named for each topic, and who leads there.
+export function Topics(props: Props) {
+  const { search } = usePage()
+  const query = useTopics(
+    search.kiWithout ? { topic: null } : search.kiTopic ? { topic: search.kiTopic } : {},
+  )
+  return <ResultPanel query={query}>{(data) => <Report {...props} data={data} />}</ResultPanel>
+}
+
+function Report({ data, measured, spell, add }: Props & { data: MeasuredTopics }) {
+  const { t, path, search, go, client, site } = usePage()
   const { run, pending, problem, clear } = useCommand('topics')
   const reload = useReload()
   const [picked, pick] = useState<ReadonlySet<string>>(new Set())
@@ -76,9 +51,9 @@ function Report({
         marks: { topics: changed, important: !important },
       })
   })
-  // A topic of an old address that is gone falls back to all of them.
+  // Without a choice, or when it is gone, the first topic is shown.
   const wanted = search.kiWithout ? null : search.kiTopic
-  const chosen = data.topics.find((row) => sameTopic(row.topic, wanted))?.topic
+  const chosen = data.topics.find((row) => sameTopic(row.topic, wanted))?.topic ?? data.chosen?.topic
   const show = (topic: Chosen) =>
     go(
       path,
@@ -127,18 +102,11 @@ function Report({
         say({ text: t('ktUndone', { count: questions }) })
       },
     )
-  const time = data.asOf && {
-    time: new Intl.DateTimeFormat(locale, {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-      timeZone: data.zone,
-    }).format(data.asOf),
-  }
   return (
     <>
       {data.names.length ? (
         <>
-          <Cards data={data} chosen={chosen} show={show} spell={() => spell('rivals')} />
+          <Cards data={data} measured={measured} chosen={chosen} show={show} spell={spell} />
           <TopicTable
             data={data}
             chosen={chosen}
@@ -156,14 +124,11 @@ function Report({
             problem={joining ? null : (problem ?? marks.problem)}
             marks={marks}
             assign={() => assign(true)}
+            names={measured.names}
           />
-          <p className="sub kt-stand">
-            {time && t('ktStand', time) + ' '}
-            {t('ktStandNote')}
-          </p>
         </>
       ) : (
-        <NoTopics start={() => assign(true)} />
+        <NoTopics many={measured.points.at(-1)?.questions ?? 0} start={() => assign(true)} add={add} />
       )}
       {!!selected.length && (
         <SelectionBar
@@ -241,18 +206,6 @@ function Report({
           }}
         />
       )}
-      {spelling && (
-        <Spellings
-          tab={spelling}
-          change={spell}
-          data={data}
-          close={() => spell(undefined)}
-          done={(text) => {
-            spell(undefined)
-            say({ text })
-          }}
-        />
-      )}
       {note && (
         <TopicNote
           note={note}
@@ -266,207 +219,113 @@ function Report({
   )
 }
 
-// The two cards keep their size with every topic, origin and number of brands.
+// The two cards keep their size with every topic and number of brands.
 function Cards({
   data,
+  measured,
   chosen,
   show,
   spell,
 }: {
-  data: TopicFigures
+  data: MeasuredTopics
+  measured: Measurements
   chosen: Chosen
   show: (topic: Chosen) => void
   spell: () => void
 }) {
-  const { t, path, search, go } = usePage()
-  const step = useRivalStep(data)
-  const voice = useVoice(chosen, !data.reason)
-  const origins = shownOrigins(data)
-  const name = chosen === undefined ? t('ktAll') : (chosen ?? t('ktWithout'))
-  const pickers = (
-    <div className="kt-pickers">
-      {origins.length > 1 && data.origin && (
-        <Select
-          label={t('ktOrigin')}
-          value={data.origin}
-          options={origins.map((origin) => ({ value: origin, label: t(`ktFrom_${origin}`) }))}
-          change={(ztOrigin) => go(path, { ...search, ztOrigin }, true)}
-        />
-      )}
-      <Select
-        label={t('ktTopic')}
-        value={chosen === undefined ? 'all' : chosen === null ? 'without' : 'topic:' + chosen}
-        options={[
-          { value: 'all', label: t('ktAll') },
-          ...data.topics.map(({ topic }) =>
-            topic === null
-              ? { value: 'without', label: t('ktWithout') }
-              : { value: 'topic:' + topic, label: topic },
-          ),
-        ]}
-        change={(value) =>
-          show(value === 'all' ? undefined : value === 'without' ? null : value.slice(6))
-        }
-      />
-    </div>
-  )
-  if (step.kind)
-    return (
-      <Panel className="kt-card" title={t('ktVoice')}>
-        <CardEmpty
-          shape="line"
-          text={
-            step.kind === 'adopt'
-              ? t('ztAdopt', { count: step.domains.length })
-              : t(step.kind === 'module' ? 'ztNoModule' : 'ztNoRival')
-          }
-          note={
-            step.kind === 'adopt'
-              ? step.domains.join(', ')
-              : t(step.kind === 'module' ? 'ztNoModuleNote' : 'ztNoRivalNote')
-          }
-          action={step.action}
-        />
-        {step.problem}
-        {step.dialog}
-      </Panel>
-    )
+  const { t } = usePage()
+  const { chosen: course } = data
+  const { names } = measured
+  // A topic may be younger than the measurements.
+  const asked = course?.points.filter((point) => point.answers).length ?? 0
   return (
-    <div className="kt-cards">
-      <Panel className="kt-card" title={t('ktVoice')} tools={pickers}>
-        <ResultPanel query={voice}>{(course) => <Course course={course} />}</ResultPanel>
-      </Panel>
+    <div className="kv-row trail">
       <Panel
-        className="kt-card kt-now-card"
-        title={t('ktNow')}
+        className="kv-card"
+        title={t('kvCourse')}
         tools={
-          <span className="sub kt-chosen" title={name}>
-            <bdi>{name}</bdi>
-          </span>
+          <Select
+            label={t('ktTopic')}
+            value={chosen === null ? 'without' : 'topic:' + (chosen ?? '')}
+            options={data.topics.map(({ topic }) =>
+              topic === null
+                ? { value: 'without', label: t('ktWithout') }
+                : { value: 'topic:' + topic, label: topic },
+            )}
+            change={(value) => show(value === 'without' ? null : value.slice(6))}
+          />
         }
       >
-        {voice.data ? (
-          <Now course={voice.data} spell={spell} />
+        {course && asked > 1 ? (
+          <BrandCourse
+            title={t('kvCourseTitle')}
+            names={names}
+            points={course.points}
+            brands={course.brands}
+          />
         ) : (
-          !voice.isError && <Loading label={t('loading')} />
+          <CardEmpty shape="line" text={t(asked ? 'ktOneRun' : 'kvNoTopicAnswers')} />
         )}
       </Panel>
-      {step.dialog}
+      <Panel
+        className="kv-card"
+        title={t('kvNow')}
+        tools={
+          names.some((row) => !row.name) && (
+            <Button variant="link" onClick={spell}>
+              {t('kvAddNames')}
+            </Button>
+          )
+        }
+      >
+        {course?.brands.length ? (
+          <Meters
+            label={t('kvBrands')}
+            rows={byShare(course.brands)
+              .slice(0, 6)
+              .map((row) => {
+                const { name, look, known } = brandOf(names, row.domain, row.own)
+                return {
+                  ...{ id: row.domain, look, own: row.own },
+                  name: row.own ? <strong>{name}</strong> : <bdi>{name}</bdi>,
+                  percent: known || row.own ? row.mentionedPercent : null,
+                  change: row.change,
+                  tip: {
+                    title: name,
+                    rows: [{ name: t('kvAnswers'), value: String(row.mentioned) }],
+                    note: known || row.own ? undefined : t('kvNoName'),
+                  },
+                }
+              })}
+          />
+        ) : (
+          <CardEmpty text={t('kvNoTopicAnswers')} />
+        )}
+      </Panel>
     </div>
   )
 }
 
-const brandName = (row: VoiceCourse['share']['brands'][number]) => row.brand ?? row.domain
-
-function Course({ course }: { course: VoiceCourse }) {
-  const { t, locale } = usePage()
-  const { points, share } = course
-  // The own brand first. Its place gives every brand its colour, whatever topic is shown.
-  const [own, ...rivals] = share.brands
-  const line = (row: typeof own) => ({
-    label: row ? brandName(row) : '',
-    points: points.map((point) => ({
-      date: point.from,
-      value: point.brands.find((brand) => brand.domain === row?.domain)?.share ?? null,
-    })),
-  })
-  const heard = share.brands.some((row) => row.mentioned)
-  if (points.length < 2 || !heard)
-    return (
-      <CardEmpty
-        shape="line"
-        text={t(!points.length ? 'ktNoAnswers' : !heard ? 'ktNoShare' : 'ktOneRun')}
-      />
-    )
-  return (
-    <div className="kt-course">
-      <TimeChart
-        title={t('ktVoice')}
-        source="ai"
-        height={250}
-        legend={false}
-        series={line(own)}
-        others={rivals.map(line)}
-        display={(value) => (value / 100).toLocaleString(locale, { style: 'percent' })}
-        tick={(day) => formatDay(day, locale, false)}
-        date={(day) => formatDay(day, locale)}
-      />
-    </div>
-  )
-}
-
-function Now({ course, spell }: { course: VoiceCourse; spell: () => void }) {
-  const { t, locale, site } = usePage()
-  const { brands } = course.share
-  const top = Math.max(1, ...brands.map((row) => row.share ?? 0))
-  const rows = brands
-    .map((row, at) => ({ ...row, at, own: at === 0 }))
-    .sort((a, b) => (b.share ?? -1) - (a.share ?? -1) || a.at - b.at)
-  return (
-    <ul className="kt-now">
-      {rows.map((row) => (
-        <li key={row.domain} className={'kt-tone-' + row.at + (row.own ? ' own' : '')}>
-          <i aria-hidden="true" />
-          <span className="kt-brand" title={row.domain}>
-            <bdi>{brandName(row)}</bdi>
-          </span>
-          {row.mentioned === null ? (
-            site.canStart ? (
-              <Button variant="link" onClick={spell}>
-                {t('ktNoName')}
-              </Button>
-            ) : (
-              <span className="sub">–</span>
-            )
-          ) : (
-            <>
-              <strong>
-                {row.share === null
-                  ? '–'
-                  : (row.share / 100).toLocaleString(locale, { style: 'percent' })}
-              </strong>
-              <span className="kt-move">
-                <Delta
-                  value={course.moves.find((move) => move.domain === row.domain)?.points ?? null}
-                  unit={t('ovaPointsShort')}
-                  title={t('ktChange')}
-                  flat={!row.own}
-                />
-              </span>
-            </>
-          )}
-          <FillBar ratio={(row.share ?? 0) / top} />
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-function NoTopics({ start }: { start: () => void }) {
+// One question is no topic yet. From the second one on, grouping shows where the brand is missing.
+function NoTopics({ many, start, add }: { many: number; start: () => void; add: () => void }) {
   const { t, site } = usePage()
   const lock = useLocked(!site.canStart)
+  const single = many < 2
   return (
     <EmptyState
       state={site.canStart ? 'start' : 'locked'}
-      backdrop={
-        <>
-          <GhostGrid columns="1.95fr 1fr">
-            <GhostChart label={t('ktVoice')} />
-            <GhostTable label={t('ktNow')} columns={['', '']} rows={5} />
-          </GhostGrid>
-          <GhostTable
-            label={t('ktTopics')}
-            columns={[t('ktTopic'), t('ktWeight'), t('ktSearches'), t('ktVoice')]}
-            rows={5}
-          />
-        </>
-      }
-      title={t('ktEmpty')}
+      backdrop={<Backdrop tab="topics" />}
+      title={t('kvNoTopics')}
+      note={site.canStart ? t(single ? 'kvTopicsFromTwo' : 'kvNoTopicsNote') : undefined}
       ask={lock.ask}
       action={
         site.canStart ? (
-          <Button variant="primary" icon="tag" onClick={start}>
-            {t('ktAssign')}
+          <Button
+            variant="primary"
+            icon={single ? 'plus' : 'tag'}
+            onClick={() => (single ? add() : start())}
+          >
+            {t(single ? 'kvAddQuestion' : 'ktAssign')}
           </Button>
         ) : undefined
       }

@@ -57,6 +57,12 @@ export async function marketRunning(tx: Tx) {
     WHERE datname=current_database() AND application_name=${marketApplication}) AS running`)
   return rows[0]?.running === true
 }
+export function operatorAccess(db: Database, actor: Principal) {
+  return db.read(actor, async (tx) => {
+    const result = await tx.execute(sql`SELECT app.directory()->'operator' AS allowed`)
+    return result.rows[0]?.allowed === true
+  })
+}
 export function operatorStatus(db: Database, actor: Principal, release?: string) {
   const details = release ? sql`app.operator_status(${release}::text)` : sql`app.operator_status()`
   return db.read(

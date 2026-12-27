@@ -1,5 +1,5 @@
 import { hc } from 'hono/client'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   Connection,
   ConnectionActivity,
@@ -17,7 +17,6 @@ import { OAuthDecisionResult } from '@crawlfoundry/contracts/oauth'
 import type { ConnectionApi } from '@crawlfoundry/server/agent-connections'
 import { read } from './api.ts'
 import { useSessionPage } from './context.ts'
-import { useCommand } from './feature-state.tsx'
 
 const endpoint = hc<ConnectionApi>('/').api.v1
 const signed = (session: string) => ({ 'X-Crawl-Session': session })
@@ -87,30 +86,4 @@ export function useTargets(organization: Organization) {
     gcTime: 0,
     retry: false,
   })
-}
-// A command about connections. List, page and budget show the change at once, also after a
-// command that stopped halfway.
-export function useProgramCommand(scope: string) {
-  const cache = useQueryClient()
-  const command = useCommand(scope)
-  return {
-    ...command,
-    run: <T>(send: () => Promise<T>, finished?: (value: T) => void) => {
-      const refresh = () => {
-        cache.invalidateQueries({ queryKey: ['programs'] }).catch(() => undefined)
-      }
-      command.run(
-        () =>
-          send().catch((error: unknown) => {
-            refresh()
-            throw error
-          }),
-        // First the caller, who may leave the page of a connection that just ended.
-        (value) => {
-          finished?.(value)
-          refresh()
-        },
-      )
-    },
-  }
 }

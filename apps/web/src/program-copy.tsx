@@ -1,3 +1,4 @@
+import './programs.css'
 import { useEffect, useState } from 'react'
 import { Button } from '@crawlfoundry/ui'
 import type { Label, Translate } from './messages.ts'
@@ -16,6 +17,7 @@ export function CopyButton({
   label = 'vaCopy',
   about,
   variant = 'plain',
+  done,
   t,
 }: {
   text: string
@@ -23,6 +25,8 @@ export function CopyButton({
   // What is copied, for a button that only says "Copy".
   about?: string
   variant?: 'plain' | 'primary'
+  // Also without a clipboard: then the person copies it by hand.
+  done?: () => void
   t: Translate
 }) {
   const [state, setState] = useState<Label>()
@@ -40,6 +44,7 @@ export function CopyButton({
         copyText(text)
           .then((ok) => setState(ok ? 'vaCopied' : 'vaCopyFailed'))
           .catch(() => setState('vaCopyFailed'))
+          .finally(done)
       }}
     >
       <span aria-live="polite">{t(state ?? label)}</span>
@@ -50,12 +55,12 @@ export function CopyButton({
 // One value to hand over to another program, with its instruction above it.
 export function CopyLine({ what, text, t }: { what: string; text: string; t: Translate }) {
   return (
-    <>
-      {what}
+    <div className="va-line">
+      <span>{what}</span>
       <span className="va-give">
         <code>{text}</code>
         <CopyButton text={text} about={what} t={t} />
       </span>
-    </>
+    </div>
   )
 }

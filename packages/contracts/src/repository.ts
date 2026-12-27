@@ -151,8 +151,8 @@ export const GithubGuest = z.strictObject({
   organization: z.string(),
   domain: z.string(),
   // open: nothing shared yet. all: every project was shared. empty: none was.
-  // taken: the account already works with another organization.
-  state: z.enum(['open', 'shared', 'all', 'empty', 'taken']),
+  // taken: the account already works with another organization. failed: nothing changed.
+  state: z.enum(['open', 'shared', 'all', 'empty', 'taken', 'failed']),
   account: z.string().nullable(),
 })
 export type GithubGuest = z.infer<typeof GithubGuest>
@@ -163,6 +163,8 @@ export const RepositoryProbe = z.strictObject({
 // Without an account the app belongs to the person who confirms it on GitHub.
 export const GithubRegistration = z.strictObject({
   account: binding.shape.owner.optional(),
+  // The project belongs to a customer, who gets a link once the app exists.
+  customer: z.boolean().optional(),
   // The page to return to.
   workspaceId: WorkspaceId.optional(),
   from: z.literal('settings').optional(),

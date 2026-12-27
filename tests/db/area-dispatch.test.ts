@@ -739,20 +739,16 @@ await test('one authorized area slot saves partial evidence, resumes receipts an
     await activate()
     await run()
     assert.equal((await service.list(owner, a, 1)).items[0]?.reason, 'budget')
-    await activate()
+    const waiting = await activate()
     await t.admin.query("UPDATE app.organization SET disabled_modules=ARRAY['keywords'] WHERE id=$1", [
       org,
     ])
     await run()
     assert.equal(posts, 6)
-    assert.equal(
-      (
-        await t.admin.query<{ count: string }>(
-          "SELECT count(*) FROM jobs.area_schedule WHERE reason='permission'",
-        )
-      ).rows[0]?.count,
-      '1',
-    )
+    const plan = await t.admin.query('SELECT state,reason FROM jobs.area_schedule WHERE id=$1', [
+      waiting,
+    ])
+    assert.deepEqual(plan.rows, [{ state: 'active', reason: null }])
   } finally {
     await worker.close()
   }

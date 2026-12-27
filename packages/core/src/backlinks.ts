@@ -1,5 +1,4 @@
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { strongFrom } from '@crawlfoundry/contracts/backlink-check'
 import {
   BacklinkCheckRemoval,
   BacklinkCheckRemoved,
@@ -8,7 +7,10 @@ import {
   BacklinkMergedQuery,
   BacklinkModule,
   MarketFailure,
+  BacklinkPackagePrice,
   BacklinkPrices,
+  ReferrerPriceQuery,
+  ReferrerPrices,
   SearchLinkImport,
   SearchLinkReceipt,
   domainKey,
@@ -19,15 +21,12 @@ import {
   BacklinkView,
   type BacklinkPart,
   type BacklinkSource,
-  type LinkFlag,
-  type LinkState,
 } from '@crawlfoundry/contracts/backlinks'
-import { belongsTo, type MarketLink } from '@crawlfoundry/contracts/documents'
+import { belongsTo } from '@crawlfoundry/contracts/documents'
 import { TargetLinkReportDocument } from '@crawlfoundry/contracts/market-reports'
-import type { TargetLink, TargetLinkReportType } from '@crawlfoundry/contracts/target-report'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
-import { inTarget, targetKey, type MarketTarget } from '@crawlfoundry/contracts/market-target'
+import { targetKey, type MarketTarget } from '@crawlfoundry/contracts/market-target'
 import { windowEnding } from '@crawlfoundry/contracts/monitoring'
 import { platformHosts } from '@crawlfoundry/contracts/competitors'
 import {
@@ -63,19 +62,19 @@ import type { SupplierSource } from './providers/market-supplier.ts'
 import {
   dayMs,
   today,
-  shift,
   authorityOf,
-  thresholds,
-  type Report,
   sort,
   group,
   newest,
   before,
-  anchorKind,
+  monthLine,
   type Read,
   readView,
 } from './backlinks-analysis.ts'
-import { paged } from './backlinks-paging.ts'
+import { packageLists, packagePrices, referrerPrices } from './purchases/market.ts'
+import { BacklinkPackageQuery, MarketDataOrder } from '@crawlfoundry/contracts/agent/market-data'
+import { exactQuery } from './backlinks-paging.ts'
+import { readTable, type FetchedLinks, type OtherSources } from './backlinks-table.ts'
 
 export {
   thresholds,
@@ -85,6 +84,7 @@ export {
   pageKey,
   readView,
 } from './backlinks-analysis.ts'
+export { readTable, type FetchedLinks } from './backlinks-table.ts'
 
 // Rivals compared besides the own website: the most visible confirmed ones of the pool.
 // More lines make the comparison unreadable and each one costs a history.
@@ -93,336 +93,9 @@ const rivalLimit = 4
 export const historyMonths = 24
 // Days of a daily series: the longest period and the one before it.
 export const seriesDays = 960
-
-// ---------------------------------------------------------------- tables
-
 // Pages of a thousand rows a view reads of one list. More stays saved and leaves with an
 // export, page by page.
 const readPages = 10
-
-// A list fetched for the asked part of the domain alone.
-export type FetchedLinks = {
-  id: string
-  type: TargetLinkReportType
-  date: string
-  partial: boolean
-  total?: number | undefined
-  rows: TargetLink[]
-}
-type TableRead = Read & {
-  query: z.output<typeof BacklinkTableQuery>
-  workspaceId: WorkspaceId
-  fetched?: FetchedLinks[]
-  marks?: ReadonlyMap<string, { flag: LinkFlag | null; note: string | null }>
-}
-function linkRow(link: MarketLink | TargetLink, state: LinkState) {
-  return {
-    from: link.from,
-    to: link.to,
-    ...('fromCut' in link && link.fromCut && { fromCut: link.fromCut }),
-    ...('toCut' in link && link.toCut && { toCut: link.toCut }),
-    anchor: link.anchor,
-    follow: link.follow,
-    attributes: link.attributes ?? [],
-    type: link.type ?? null,
-    position: link.position ?? null,
-    authority: link.authority ? Math.round((link.authority.value / link.authority.max) * 100) : null,
-    domainAuthority: authorityOf(link.domainRank),
-    first: link.first,
-    seen: link.seen ?? null,
-    state,
-    status: link.status ?? null,
-    spam: link.spam ?? null,
-    title: link.title ?? null,
-    before: link.before ?? null,
-    after: link.after ?? null,
-    outbound: link.outbound ?? null,
-    country: link.country ?? null,
-  }
-}
-
-type LinkRow = ReturnType<typeof linkRow>
-// Referring domains and anchor texts of one folder or page. The supplier's own lists
-// count the whole domain, so these are counted from the saved links of the target.
-// A list with one link per domain cannot say how many there are.
-function targetDomains(links: LinkRow[], counted: boolean) {
-  return [...group(links, (link) => domainKey(link.from) ?? '')].flatMap(([domain, list]) =>
-    domain
-      ? [
-          {
-            domain,
-            authority: list.reduce<number | null>(
-              (best, { domainAuthority: value }) => (value === null ? best : Math.max(best ?? 0, value)),
-              null,
-            ),
-            links: counted ? list.length : null,
-            nofollow: counted ? list.filter((link) => link.follow === false).length : null,
-            first: firstOf(list),
-            state: 'active' as const,
-            spam: null,
-            broken: null,
-          },
-        ]
-      : [],
-  )
-}
-function targetAnchors(links: LinkRow[], domain: string) {
-  return [...group(links, (link) => link.anchor ?? '')].map(([anchor, list]) => ({
-    anchor: anchor || null,
-    kind: anchorKind(anchor || null, domain),
-    links: list.length,
-    domains: new Set(list.map((link) => domainKey(link.from))).size,
-    nofollow: list.filter((link) => link.follow === false).length,
-    first: firstOf(list),
-  }))
-}
-const firstOf = (links: LinkRow[]) =>
-  links.flatMap(({ first }) => (first ? [first] : [])).toSorted()[0] ?? null
-
-export function readTable(read: TableRead): BacklinkTable {
-  const { data, at, window, query } = read
-  const { target } = query
-  const isNew = (first: string | null | undefined) => !!first && first >= window.current.from
-  const strongEnough = (authority: number | null) =>
-    query.minAuthority === undefined || (authority !== null && authority >= query.minAuthority)
-  const head = (
-    saved:
-      | {
-          date: string
-          partial: boolean
-          total?: number | undefined
-          excerpt?: { parts: number; rows: number }
-        }
-      | undefined,
-  ) => ({
-    workspaceId: read.workspaceId,
-    domain: read.domain,
-    date: saved?.date ?? null,
-    reported: saved?.partial && saved.total !== undefined ? saved.total : null,
-    ...(saved?.excerpt && { excerpt: saved.excerpt }),
-  })
-  // The list fetched for this part, in the wanted order. A complete list of the domain that
-  // is at least as new already holds every row of it.
-  const fetchedLinks = (...types: TargetLinkReportType[]) => {
-    const list = types.flatMap((type) => read.fetched?.find((item) => item.type === type) ?? [])[0]
-    const whole = newest(data.links, at)
-    if (!list || (whole && !whole.partial && whole.date >= list.date)) return undefined
-    return {
-      type: list.type,
-      about: {
-        ...head({ date: list.date, partial: list.partial, total: list.total }),
-        loaded: list.rows.length,
-        partial: list.partial,
-        fetched: { id: list.id, type: list.type },
-      },
-      rows: list.rows.map((link) => linkRow(link, isNew(link.first) ? 'new' : 'active')),
-    }
-  }
-  // Lost links are named by the list itself or missing from a newer whole one. The target applies
-  // after that comparison.
-  const savedLinks = () => {
-    const current = newest(data.links, at)
-    const previous = current && before(data.links, current.date)
-    const key = (link: MarketLink) => link.from + '\n' + link.to
-    const gone = current?.gone ?? []
-    const named = new Set([...(current?.links ?? []), ...gone].map(key))
-    const rows = [
-      ...(current?.links.map((link) => linkRow(link, isNew(link.first) ? 'new' : 'active')) ?? []),
-      ...gone.map((link) => linkRow(link, 'lost')),
-      ...(previous && !previous.partial && !current?.partial
-        ? previous.links.filter((link) => !named.has(key(link))).map((link) => linkRow(link, 'lost'))
-        : []),
-    ]
-    return {
-      about: {
-        ...head(current),
-        ...(target && { loaded: current?.links.length ?? 0, partial: !!current?.partial }),
-      },
-      rows: target ? rows.filter((row) => inTarget(row.to, read.domain, target)) : rows,
-    }
-  }
-  const liveLinks = () => {
-    const { about, rows } = savedLinks()
-    // An entry counts links of several saved pages, so its list never leaves in parts.
-    const { excerpt, ...counted } = about
-    return {
-      about: { ...counted, reported: about.reported ?? excerpt?.rows ?? null },
-      rows: rows.filter((row) => row.state !== 'lost'),
-    }
-  }
-  if (query.table === 'domains') {
-    const current = newest(data.reports.referrers, at)
-    const previous = current && before(data.reports.referrers, current.date)
-    const live = new Set(current?.report.rows.map((row) => row.domain))
-    const toRow = (row: Report<'referrers'>['rows'][number], state: LinkState) => ({
-      domain: row.domain,
-      authority: authorityOf(row.rank),
-      links: row.links,
-      nofollow: row.nofollow ?? null,
-      first: row.first ?? null,
-      state,
-      spam: row.spam ?? null,
-      broken: row.broken ?? null,
-    })
-    const whole = [
-      ...(current?.report.rows.map((row) => toRow(row, isNew(row.first) ? 'new' : 'active')) ?? []),
-      ...(previous && !previous.partial && !current?.partial
-        ? previous.report.rows.filter((row) => !live.has(row.domain)).map((row) => toRow(row, 'lost'))
-        : []),
-    ]
-    // One link per domain leaves the number of links open.
-    type Row = Omit<(typeof whole)[number], 'links'> & {
-      links: number | null
-      mark?: { flag: LinkFlag | null; note: string | null }
-    }
-    const own = target && fetchedLinks('targetReferrers', 'targetLinks')
-    const links = own ?? (target && liveLinks())
-    const rows = (links ? targetDomains(links.rows, own?.type !== 'targetReferrers') : (whole as Row[]))
-      .map((row): Row => {
-        const mark = read.marks?.get(row.domain)
-        return mark ? { ...row, mark: { flag: mark.flag, note: mark.note } } : row
-      })
-      .filter(
-        (row) =>
-          strongEnough(row.authority) &&
-          (query.maxSpam === undefined || (row.spam !== null && row.spam <= query.maxSpam)) &&
-          (query.mark === undefined ||
-            (row.mark?.flag ?? null) === (query.mark === 'open' ? null : query.mark)),
-      )
-    return {
-      table: 'domains',
-      ...(links ? links.about : head(current)),
-      ...paged<Row>(
-        rows,
-        query,
-        {
-          all: () => true,
-          new: (row) => row.state === 'new',
-          lost: (row) => row.state === 'lost',
-          // The domains the authority card counts: a lost one is no longer a strong source.
-          strong: (row) => row.state !== 'lost' && (row.authority ?? 0) >= strongFrom,
-          spam: (row) => (row.spam ?? 0) >= thresholds.spam,
-        },
-        {
-          domain: (row) => row.domain,
-          authority: (row) => row.authority,
-          links: (row) => row.links,
-          first: (row) => row.first,
-          spam: (row) => row.spam,
-        },
-        (row) => [row.domain],
-        'links',
-      ),
-    }
-  }
-  if (query.table === 'links') {
-    const own = target && fetchedLinks('targetLinks', 'targetReferrers')
-    const { about, rows: all } = own ?? savedLinks()
-    const rows = all.filter((row) => strongEnough(row.authority))
-    type Row = (typeof rows)[number]
-    return {
-      table: 'links',
-      ...about,
-      ...paged<Row>(
-        rows,
-        query,
-        {
-          all: () => true,
-          new: (row) => row.state === 'new',
-          // A list fetched for a part names no lost link, so a bookmark of them shows all.
-          ...(!own && { lost: (row: Row) => row.state === 'lost' }),
-          follow: (row) => row.follow === true,
-          broken: (row) => (row.status ?? 0) >= 400,
-        },
-        {
-          from: (row) => row.from,
-          anchor: (row) => row.anchor,
-          to: (row) => row.to,
-          authority: (row) => row.authority,
-          first: (row) => row.first,
-          status: (row) => row.status,
-        },
-        (row) => [row.from, row.to, row.anchor, row.title],
-        'authority',
-      ),
-    }
-  }
-  if (query.table === 'anchors') {
-    const current = newest(data.reports.anchors, at)
-    const whole =
-      current?.report.rows.map((row) => ({
-        anchor: row.anchor,
-        kind: anchorKind(row.anchor, read.domain),
-        links: row.links,
-        domains: row.domains ?? null,
-        nofollow: row.nofollow ?? null,
-        first: row.first ?? null,
-      })) ?? []
-    type Row = (typeof whole)[number]
-    // The strongest link per domain does not count anchor texts.
-    const links = target && (fetchedLinks('targetLinks') ?? liveLinks())
-    const rows: Row[] = links ? targetAnchors(links.rows, read.domain) : whole
-    return {
-      table: 'anchors',
-      ...(links ? links.about : head(current)),
-      ...paged<Row>(
-        rows,
-        query,
-        {
-          all: () => true,
-          ...Object.fromEntries(
-            (['brand', 'topic', 'url', 'generic', 'empty'] as const).map((kind) => [
-              kind,
-              (row: Row) => row.kind === kind,
-            ]),
-          ),
-        },
-        {
-          anchor: (row) => row.anchor,
-          links: (row) => row.links,
-          domains: (row) => row.domains,
-          first: (row) => row.first,
-        },
-        (row) => [row.anchor],
-        'links',
-      ),
-    }
-  }
-  const current = newest(data.reports.linkPages, at)
-  const whole =
-    current?.report.rows.map((row) => ({
-      url: row.url,
-      links: row.links,
-      domains: row.domains ?? null,
-      nofollow: row.nofollow ?? null,
-      first: row.first ?? null,
-      status: row.status ?? null,
-    })) ?? []
-  type Row = (typeof whole)[number]
-  const rows = target ? whole.filter((row) => inTarget(row.url, read.domain, target)) : whole
-  return {
-    table: 'pages',
-    ...head(current),
-    ...(target && { loaded: whole.length, partial: !!current?.partial }),
-    ...paged<Row>(
-      rows,
-      query,
-      {
-        all: () => true,
-        broken: (row) => (row.status ?? 0) >= 400,
-        redirect: (row) => (row.status ?? 0) >= 300 && (row.status ?? 0) < 400,
-      },
-      {
-        url: (row) => row.url,
-        links: (row) => row.links,
-        domains: (row) => row.domains,
-        status: (row) => row.status,
-      },
-      (row) => [row.url],
-      'links',
-    ),
-  }
-}
 
 // ---------------------------------------------------------------- service
 
@@ -434,26 +107,57 @@ async function marketOf(tx: Tx, s: Scope): Promise<Market> {
 // The website itself as a target of link data.
 const ownTarget = (s: Scope) => marketDomain(s.domain)
 
+type Exact = 'table' | 'target' | 'referrer' | 'anchor' | 'to' | 'part' | 'rest'
 async function load(
   tx: Tx,
   s: Scope,
-  query: BacklinkQuery,
+  query: BacklinkQuery & Partial<Pick<BacklinkTableQuery, Exact>>,
   extra: readonly string[] = [],
-  part?: number,
 ) {
   const at = query.at && query.at < today() ? query.at : today()
-  const rows = [
-    ...(await backlinks.linkDocuments(tx, s, [query.domain], at, 4, { depth: readPages, part })),
-    ...(await backlinks.linkDocuments(tx, s, extra, at, 4)),
-  ]
+  const { domain, referrer, anchor, to, table } = query
+  // What comes after the parts needs the head of the long list only.
+  const part = query.part ?? (query.rest && 1)
+  // Domains of a target count the list of all links alone.
+  const single = table === 'links' || (table === 'domains' && !query.target)
+  // With a referring domain all of its links come, so they can be counted against the supplier's.
+  const rows = exactQuery(query)
+    ? await backlinks.matchingLinks(
+        ...[tx, s, domain, at],
+        referrer
+          ? { referrer: domainKey(referrer) ?? referrer }
+          : { anchor, to: to && new URL(to).href },
+      )
+    : [
+        ...(await backlinks.linkDocuments(tx, s, [domain], at, 4, { depth: readPages, part })),
+        ...(await backlinks.linkDocuments(tx, s, extra, at, 4)),
+        ...(single && !part ? await backlinks.linkSelections(tx, s, domain, at) : []),
+      ]
+  const data = sort(rows, domain)
+  // A part of the domains names their saved links as the view does.
+  if (table === 'domains' && part) {
+    const { links, lost, selected } = sort(
+      [
+        ...(await backlinks.linkDocuments(tx, s, [domain], at, 4, { depth: readPages })),
+        ...(await backlinks.linkSelections(tx, s, domain, at)),
+      ].filter(({ kind }) => kind === 'marketLinks'),
+      domain,
+    )
+    Object.assign(data, { links, lost, selected })
+  }
   const read: Read = {
     domain: query.domain,
     own: query.domain === ownTarget(s),
     at,
     window: windowEnding(Date.parse(at) - dayMs, query.span),
-    data: sort(rows, query.domain),
+    data,
   }
-  return { read, rows }
+  // A part of the links leaves out what a newer list knows better. That list comes after the parts.
+  const apart =
+    table === 'links' && part
+      ? sort(await backlinks.linksBeside(tx, s, domain, at, !query.rest), domain)
+      : undefined
+  return { read, rows, apart }
 }
 
 async function fetchedFor(
@@ -501,6 +205,9 @@ const sourceOf: Record<string, BacklinkSource> = {
   linkHistory: 'profile',
   referrers: 'domains',
   links: 'links',
+  lostLinks: 'links',
+  bestLinks: 'links',
+  sourceLinks: 'links',
   anchors: 'anchors',
   linkPages: 'anchors',
 }
@@ -515,10 +222,21 @@ const SavedImport = z.object({
 })
 
 type Visits = Awaited<ReturnType<typeof backlinks.visitorReferrers>>
-// The own website's three sources, each keyed by registrable domain. A part of an export has
-// its own rows of the links, so the same part is read here.
-async function ownSources(tx: Tx, s: Scope, part?: number, visits?: Visits) {
-  const { read } = await load(tx, s, { domain: ownTarget(s), span: 30 }, [], part)
+// What Search Console and the visitors know of the own website, by registrable domain.
+async function otherSources(tx: Tx, s: Scope, visits?: Visits) {
+  const imports = (await backlinks.searchImports(tx, s, importLimit)).flatMap((row) => {
+    const body = SavedImport.safeParse(row.body)
+    return body.success ? [{ day: row.day, at: row.created_at, ...body.data }] : []
+  })
+  const visitor = visits === undefined ? await backlinks.visitorReferrers(tx, s) : visits
+  return {
+    ...{ imports, visitor, search: searchSource(imports) },
+    visits: visitSource(visitor?.rows ?? [], s.domain, visitor?.period.to ?? null),
+  }
+}
+// The own website's three sources, each keyed by registrable domain.
+async function ownSources(tx: Tx, s: Scope, visits?: Visits) {
+  const { read } = await load(tx, s, { domain: ownTarget(s), span: 30 })
   const current = newest(read.data.reports.referrers, read.at)
   const previous = current && before(read.data.reports.referrers, current.date)
   const entries: LinkEntry[] = []
@@ -548,21 +266,12 @@ async function ownSources(tx: Tx, s: Scope, part?: number, visits?: Visits) {
             lostAt: current.date,
           })
   }
-  const saved = (await backlinks.searchImports(tx, s, importLimit)).flatMap((row) => {
-    const body = SavedImport.safeParse(row.body)
-    return body.success ? [{ day: row.day, at: row.created_at, ...body.data }] : []
-  })
-  const visitor = visits === undefined ? await backlinks.visitorReferrers(tx, s) : visits
-  const searchConnected = await backlinks.sourceConnected(tx, s, 'googleSearch')
   return {
-    searchConnected,
+    searchConnected: await backlinks.sourceConnected(tx, s, 'googleSearch'),
     linkDate: current?.date ?? null,
     excerpt: current?.excerpt,
     links: linkSource(entries),
-    imports: saved,
-    search: searchSource(saved),
-    visitor,
-    visits: visitSource(visitor?.rows ?? [], s.domain, visitor?.period.to ?? null),
+    ...(await otherSources(tx, s, visits)),
   }
 }
 type OwnSources = Awaited<ReturnType<typeof ownSources>>
@@ -571,6 +280,16 @@ const originsOf = (own: OwnSources, key: string): BacklinkOrigin[] => [
   ...(own.search.has(key) ? (['search'] as const) : []),
   ...(own.visits.has(key) ? (['visits'] as const) : []),
 ]
+
+// A program reads the hosts visitors came from with its right to the visitors.
+const visitorsFor = async (db: Database, actor: Principal, id: WorkspaceId) =>
+  actor.kind === 'session'
+    ? undefined
+    : await across(actor, 'visitors', (reader) =>
+        moduleQuery('monitoring', db, reader, id, z.custom<Visits>(), (tx, s) =>
+          backlinks.visitorReferrers(tx, s),
+        ),
+      )
 
 export function backlinkService(db: Database, supplier?: SupplierSource) {
   return {
@@ -581,19 +300,10 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
         const { read, rows } = await load(tx, s, query, rivals)
         const market = await marketOf(tx, s)
         const view = readView(read, market, s.site)
-        const since = shift(read.at, -Math.max(query.span, 180))
-        const line = (domain: string) => {
-          const history = sort(rows, domain).reports.linkHistory[0]
-          return {
-            domain,
-            own: domain === ownTarget(s),
-            date: history?.date ?? null,
-            points: (history?.report.rows ?? [])
-              .filter((row) => row.date >= since)
-              .slice(-40)
-              .map((row) => ({ date: row.date, domains: row.domains ?? null })),
-          }
-        }
+        const line = (domain: string) => ({
+          ...{ domain, own: domain === ownTarget(s) },
+          ...monthLine(sort(rows, domain), read.at),
+        })
         const states = await backlinks.linkDays(tx, s, query.domain)
         // A failed part counts while nothing newer of it was saved.
         const failed = []
@@ -624,11 +334,10 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
             (await domainProfile.opened(tx, s, query.domain)).find((o) => o.surface === 'backlinks')
               ?.first_at ?? null,
           failed: failed.slice(0, 60),
-          states: states.flatMap(({ date, modules }) =>
-            date <= today()
-              ? [{ date, modules: modules.flatMap((m) => BacklinkModule.safeParse(m).data ?? []) }]
-              : [],
-          ),
+          states: states.flatMap(({ date, modules }) => {
+            const known = modules.flatMap((m) => BacklinkModule.safeParse(m).data ?? [])
+            return date <= today() && known.length ? [{ date, modules: known }] : []
+          }),
           rivals: query.domain === ownTarget(s) ? [line(query.domain), ...rivals.map(line)] : [],
         }
       })
@@ -717,15 +426,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
     // The own website's referring domains across its sources, each exactly once.
     async merged(actor: Principal, id: WorkspaceId, input: BacklinkMergedQuery) {
       const query = BacklinkMergedQuery.parse(input)
-      // A program reads the hosts visitors came from with its right to the visitors.
-      const visits =
-        actor.kind === 'session'
-          ? undefined
-          : await across(actor, 'visitors', (reader) =>
-              moduleQuery('monitoring', db, reader, id, z.custom<Visits>(), (tx, s) =>
-                backlinks.visitorReferrers(tx, s),
-              ),
-            )
+      const visits = await visitorsFor(db, actor, id)
       return moduleQuery(
         'backlinks',
         db,
@@ -733,7 +434,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
         WorkspaceId.parse(id),
         BacklinkMerged,
         async (tx, s) => {
-          const own = await ownSources(tx, s, undefined, visits === 'no_right' ? null : visits)
+          const own = await ownSources(tx, s, visits === 'no_right' ? null : visits)
           const rows = mergeSources(own.links, own.search, own.visits)
           const newestImport = own.imports[0]
           return {
@@ -775,7 +476,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
         rows: { domain: string; links: number | null }[]
       }>()
       return moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), Linking, async (tx, s) => {
-        const known = await ownSources(tx, s, undefined, null)
+        const known = await ownSources(tx, s, null)
         const rows = mergeSources(known.links, known.search, new Map())
           .filter(({ state }) => state !== 'lost')
           .toSorted((a, b) => (b.links ?? 0) - (a.links ?? 0) || a.domain.localeCompare(b.domain))
@@ -830,22 +531,40 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
         ? moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), SearchLinkReceipt, run)
         : moduleCommand('backlinks', db, actor, WorkspaceId.parse(id), run)
     },
-    table(actor: Principal, id: WorkspaceId, input: BacklinkTableQuery) {
+    async table(actor: Principal, id: WorkspaceId, input: BacklinkTableQuery) {
       const query = BacklinkTableQuery.parse(input)
+      const { target } = query
+      const listed = query.table === 'domains' && !target
+      const visits = listed ? await visitorsFor(db, actor, id) : null
       return moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), BacklinkTable, async (tx, s) => {
-        const { read } = await load(tx, s, query, [], query.part)
-        const { target } = query
+        const { read, apart } = await load(tx, s, query)
+        // Source marks of the own website: which other sources know the domain too.
+        const own = listed && query.domain === ownTarget(s)
+        if (!own && (query.origin || query.others)) throw new Fault('invalid_request')
+        const sources = own && (await otherSources(tx, s, visits === 'no_right' ? null : visits))
+        const others: OtherSources | false = sources && {
+          search: sources.search,
+          visits: sources.visits,
+        }
+        // A page the view does not read can name a domain too.
+        if (others && query.others && newest(read.data.reports.referrers, read.at)?.excerpt) {
+          const hosts = [...others.search.keys(), ...others.visits.keys()]
+          others.beyond = await backlinks.namedDomains(tx, s, query.domain, read.at, hosts)
+        }
         const fetched = target && (await fetchedFor(tx, s, { ...query, target }, read.at))
         const totals = target ? undefined : newest(read.data.reports.linkTotals, read.at)
         const all = totals?.report.rows[0]
-        const table = {
+        return {
           ...readTable({
             ...read,
             query,
             workspaceId: s.site,
             ...(fetched && { fetched }),
             ...(query.table === 'domains' && { marks: await linkMarksOf(tx, s) }),
+            ...(others && { others }),
+            ...(apart && { apart }),
           }),
+          ...(own && visits === 'no_right' && { denied: true as const }),
           ...(all && {
             overview: {
               ...{ date: totals.date, domains: all.domains ?? null, links: all.links },
@@ -853,17 +572,46 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
             },
           }),
         }
-        if (table.table !== 'domains' || query.domain !== ownTarget(s)) return table
-        // Source marks of the own website: which other sources know the domain too.
-        const own = await ownSources(tx, s, query.part)
-        return {
-          ...table,
-          rows: table.rows.map((row) => {
-            const key = domainKey(row.domain)
-            return key ? { ...row, origins: originsOf(own, key) } : row
-          }),
-        }
       })
+    },
+    packages(actor: Principal, id: WorkspaceId, input: BacklinkPackageQuery) {
+      const { domain, packages, rows, referrer } = BacklinkPackageQuery.parse(input)
+      return moduleQuery('backlinks', db, actor, id, MarketDataOrder, async (tx, s) => {
+        // A list of one source always covers the whole registrable domain.
+        const source = referrer && domainKey(referrer)
+        if (referrer && (!source || source === domainKey(domain))) throw new Fault('invalid_request')
+        const rivals =
+          packages.includes('competition') && domain === ownTarget(s) ? await rivalsOf(tx, s) : []
+        if (packages.includes('competition') && !rivals.length) throw new Fault('not_found')
+        const lists = packageLists(domain, rivals, packages, source)
+        return { market: await marketOf(tx, s), lists, rows: rows ?? null, fresh: false }
+      })
+    },
+    // What each package holds and would cost, for people and programs.
+    packageStates(actor: Principal, id: WorkspaceId, input: { domain: string }) {
+      const { domain } = BacklinkQuery.pick({ domain: true }).parse(input)
+      const States = z.array(BacklinkPackagePrice)
+      return moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), States, async (tx, s) => {
+        const rivals = domain === ownTarget(s) ? await rivalsOf(tx, s) : []
+        return packagePrices(tx, s, domain, rivals, await marketOf(tx, s), supplier)
+      })
+    },
+    // What the single links of some linking domains would cost, as the page offers them by row.
+    linkPrices(actor: Principal, id: WorkspaceId, input: ReferrerPriceQuery) {
+      const { domain, referrers } = ReferrerPriceQuery.parse(input)
+      const wanted = new Set(referrers.flatMap((referrer) => domainKey(referrer) ?? []))
+      wanted.delete(domainKey(domain) ?? domain)
+      return moduleQuery(
+        'backlinks',
+        db,
+        actor,
+        WorkspaceId.parse(id),
+        ReferrerPrices,
+        async (tx, s) => ({
+          ...{ workspaceId: s.site, domain, canBuy: (await settings.preferences(tx, s)).canBuy },
+          rows: await referrerPrices(tx, s, domain, [...wanted], await marketOf(tx, s), supplier),
+        }),
+      )
     },
     prices(actor: Principal, id: WorkspaceId, input: { domain: string }, includePreview = false) {
       const { domain } = BacklinkQuery.pick({ domain: true }).parse(input)
@@ -956,8 +704,9 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
             market,
             canBuy,
             direct,
-            withheld: (await backlinks.linksWithheld(tx, s, domain)).map(({ module }) =>
-              BacklinkModule.parse(module),
+            packages: await packagePrices(tx, s, domain, rivals, market, supplier),
+            withheld: (await backlinks.linksWithheld(tx, s, domain)).flatMap(
+              ({ module }) => BacklinkModule.safeParse(module).data ?? [],
             ),
             sources: groups
               .filter(([, parts]) => parts.length > 0)

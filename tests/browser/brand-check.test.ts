@@ -80,7 +80,7 @@ await test('a check of a brand shows its price first and starts only after the c
   p.clean()
 })
 
-await test('the free evaluation never borrows counts, buys or writes a prompt until the user explicitly saves', async () => {
+await test('the free evaluation never borrows counts, buys or writes a question until the user explicitly saves', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, visible, click, screens, dialog, accept } = p
   const reads: string[] = []
@@ -88,8 +88,10 @@ await test('the free evaluation never borrows counts, buys or writes a prompt un
   const bought: string[] = []
   page.on('request', (req) => {
     if (req.url().endsWith('/documents/visibility-brand-report')) reads.push(req.url())
-    if (req.url().endsWith('/documents/save')) writes.push(req.url())
+    if (/\/documents\/(save|visibility-questions)$/.test(req.url())) writes.push(req.url())
     if (/\/checks\/(quote|buy)$/.test(new URL(req.url()).pathname)) bought.push(req.url())
+    // The same address also reads what was measured. Only a confirmed request buys.
+    if (req.postData()?.includes('"confirmed":true')) bought.push(req.url())
   })
   await page.goto(site.origin + '/#/tools')
   await click('Markencheck')
@@ -119,10 +121,10 @@ await test('the free evaluation never borrows counts, buys or writes a prompt un
   await visible('Keine passenden Antworten')
   assert.equal(reads.length, 1)
   assert.equal(await dialog.count(), 0)
-  await page.getByRole('button', { name: 'Zu den Prompts der Website', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Zu den Fragen der Website', exact: true }).waitFor()
   await screens('brand-empty')
-  await click('Prompt entwerfen')
-  const question = dialog.getByRole('textbox', { name: 'Prompt', exact: true })
+  await click('Neue Frage')
+  const question = dialog.getByRole('textbox', { name: 'Deine Fragen', exact: true })
   const name = dialog.getByRole('textbox', { name: 'Markenname' })
   assert.equal(await name.inputValue(), 'Nordlicht Studio')
   assert.equal(await question.inputValue(), '')
@@ -131,10 +133,11 @@ await test('the free evaluation never borrows counts, buys or writes a prompt un
   assert.equal(writes.length, 0)
   await target.selectOption(site.fixture.b)
   assert.equal(await page.locator('.bc-report').count(), 0)
-  await click('Prompt entwerfen')
+  await click('Neue Frage')
   await question.fill('Wer gestaltet unseren neuen Garten?')
-  await accept('Prompt speichern')
-  await visible('Noch keine Antwort erfasst')
+  await accept('Weiter')
+  await accept('Speichern')
+  await visible('Noch nicht gemessen')
   assert.equal(writes.length, 1)
   assert.ok(writes[0]?.includes(site.fixture.b))
   // Readable addresses name the website by its slug (paths.ts).
@@ -196,7 +199,7 @@ await test('the site reader sees only exact brand measurements and can inspect t
   const target = page.getByRole('combobox', { name: 'Website auswählen' })
   await brand.fill('garten')
   await target.selectOption(site.fixture.a)
-  assert.equal(await page.getByRole('button', { name: 'Prompt entwerfen' }).count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Neue Frage' }).count(), 0)
   await click(check)
   await visible('Alpha')
   await visible('Beta')

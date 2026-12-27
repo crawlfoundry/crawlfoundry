@@ -27,8 +27,8 @@ function LockedAsk({ scope, action }: { scope: AccessScope; action: LockedAction
   const [open, setOpen] = useState(false)
   const name = request.contact?.name
   if (request.role === 'owner' || request.role === 'admin') {
-    // A transfer pauses the website for everybody.
-    if (!site.canStart) return <p className="es-note">{t('stPaused')}</p>
+    // An archived website is closed for everybody.
+    if (!site.canStart) return <p className="es-note">{t('arcReadOnly')}</p>
     return request.role === 'admin' ? <p className="es-note">{t('esAskOwner')}</p> : null
   }
   return (

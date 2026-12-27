@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Library, MutationResult } from '@crawlfoundry/contracts/keywords'
-import { transferGroups } from '@crawlfoundry/contracts/site-transfer'
 import { local } from '../../tools/local.ts'
 import { expectProblem, readHeaders } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
-import { account, confirmed, inspect } from '../site-transfer.ts'
+import { account, add, claimed, inspect, move } from '../site-transfer.ts'
+
+const preferences = {
+  revision: 0,
+  name: 'Private customer label',
+  market: 'DE',
+  language: 'de',
+  pageLimit: 20,
+  crawl: { rendering: 'auto', maxDepth: null, exclude: [] },
+}
 
 await test('both owners confirm the same site, and the cutover only removes access to that site', async () => {
   await using t = await local({ worker: false })
@@ -28,60 +36,47 @@ await test('both owners confirm the same site, and the cutover only removes acce
   const source = await account(t, 'owner'),
     target = await account(t, 'other'),
     editor = await account(t, 'editor')
-  await expectProblem(await editor.read(), 403)
-  await expectProblem(await editor.request({ action: 'issue', replace: null }), 403)
-  await expectProblem(await fetch(source.path, { headers: readHeaders(apiKey) }), 403)
-  await expectProblem(
-    await fetch(source.path + '?code=x', { headers: (await source.current()).headers }),
-    400,
-  )
+  await expectProblem(await editor.request({ action: 'list' }), 403)
+  await expectProblem(await editor.request({ action: 'check', workspaceId: a }), 403)
+  const body = JSON.stringify({ revision: 0, change: { action: 'list' } })
+  const asKey = { ...readHeaders(apiKey), 'content-type': 'application/json' }
+  await expectProblem(await fetch(source.path, { method: 'POST', headers: asKey, body }), 403)
+  const { headers } = await source.current()
+  await expectProblem(await fetch(source.path + '?code=x', { method: 'POST', headers, body }), 400)
+  // The codes a receiving owner used to issue are gone with their address.
+  const former = source.path.replace('/site-handovers', '/site-transfers')
+  await expectProblem(await fetch(former, { headers }), 404)
   const owner = await featureClient(t, 'owner')
-  const update = {
-    revision: 0,
-    name: 'Private customer label',
-    market: 'DE',
-    language: 'de',
-    pageLimit: 20,
-    crawl: { rendering: 'auto', maxDepth: null, exclude: [] },
-  }
-  const ticket = await target.issue()
-  assert.ok(!(await (await target.read()).text()).includes(ticket.code))
-  assert.equal((await target.list()).ticket?.id, ticket.id)
+  await expectProblem(await source.request({ action: 'check', workspaceId: c }), 404)
+  const { scope } = await source.check()
+  assert.equal(scope.domain, 'garten.example')
   await expectProblem(
-    await source.request({ action: 'preview', workspaceId: c, code: ticket.code }),
-    404,
+    await source.request({ action: 'create', scope: { ...scope, sourceName: 'Somebody else' } }),
+    409,
   )
+  const { code } = await source.create()
+  assert.ok(!JSON.stringify([await source.list(), await target.list()]).includes(code))
+  await expectProblem(await source.request({ action: 'inspect', code }), 404)
+  const accept = await claimed(target, code)
+  assert.equal(accept.recipient.organizationId, foreignOrg)
+  assert.equal(accept.recipient.organization, 'Atelier West')
+  await expectProblem(await source.request({ ...accept, confirmed: false }), 400)
   await expectProblem(
-    await target.request({ action: 'preview', workspaceId: c, code: ticket.code }),
-    404,
+    await source.request({
+      ...accept,
+      recipient: { ...accept.recipient, organization: 'Another organization' },
+    }),
+    409,
   )
-  const preview = await source.preview(ticket.code)
-  assert.equal(preview.source, org)
-  assert.equal(preview.target, foreignOrg)
-  assert.equal(preview.domain, 'garten.example')
-  assert.equal(preview.targetName, 'Atelier West')
-  const offer = confirmed(preview, ticket.code)
-  await expectProblem(await source.request({ ...offer, confirmed: false }), 400)
-  await expectProblem(await source.request({ ...offer, targetName: 'Another organization' }), 409)
-  assert.equal((await source.act(offer)).action, 'offer')
-  await expectProblem(await source.request(offer), 404)
-  const proposed = (await target.list()).transfers.at(0)
-  assert.ok(proposed)
-  assert.equal(proposed.workspaceId, a)
-  assert.equal((await source.dashboard()).sites.find((s) => s.workspaceId === a)?.canStart, false)
-  assert.equal((await source.dashboard()).sites.find((s) => s.workspaceId === b)?.canStart, true)
-  await expectProblem(await owner.call('settings', update), 403)
-  await ok(await owner.call('settings', update, b))
+  await expectProblem(await target.request(accept), 404)
+  // Until then both websites work as before, and the new organization sees none of them.
+  for (const id of [a, b])
+    assert.equal((await source.dashboard()).sites.find((s) => s.workspaceId === id)?.canStart, true)
+  await ok(await owner.call('settings', preferences, b))
   await ok(await owner.call('settings'))
-  assert.equal(
-    (await target.dashboard()).sites.some((s) => s.workspaceId === a),
-    false,
-  )
-  const accept = confirmed(proposed)
-  await expectProblem(await source.request(accept), 404)
-  await expectProblem(await target.request({ ...accept, source: foreignOrg }), 409)
-  const attempt = await target.current()
-  // Both requests must see the live offer before one of them can consume it.
+  assert.ok(!(await target.dashboard()).sites.some((s) => s.domain === 'garten.example'))
+  const attempt = await source.current()
+  // Both requests must see the live handover before one of them can consume it.
   await probe.pg.query('BEGIN')
   let pending: Promise<Response[]>
   try {
@@ -95,17 +90,16 @@ await test('both owners confirm the same site, and the cutover only removes acce
     await probe.pg.query('ROLLBACK')
   }
   const responses = await pending
-  assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409])
-  const destination = (await target.dashboard()).sites.find((s) => s.workspaceId === a)
+  assert.deepEqual(responses.map((r) => r.status).sort(), [200, 404])
+  const destination = (await target.dashboard()).sites.find((s) => s.domain === 'garten.example')
   assert.ok(destination?.canStart)
+  assert.notEqual(destination.workspaceId, a)
   assert.equal(destination.organizationId, foreignOrg)
-  assert.equal(destination.domain, 'garten.example')
-  assert.equal(
-    (await source.dashboard()).sites.some((s) => s.workspaceId === a),
-    false,
-  )
-  assert.equal((await source.list()).transfers.length, 0)
-  assert.equal((await target.list()).transfers.length, 0)
+  const site = destination.workspaceId
+  const earlier = (await source.dashboard()).sites.find((s) => s.workspaceId === a)
+  assert.ok(earlier?.archived)
+  assert.equal(earlier.canStart, false)
+  assert.deepEqual([await source.list(), await target.list()], [[], []])
   const grants = await probe.pg.query<{ id: string; revoked: boolean }>(
     'SELECT id,revoked FROM app.access_grant WHERE id IN ($1,$2)',
     [apiKey.id, grantB.id],
@@ -114,113 +108,100 @@ await test('both owners confirm the same site, and the cutover only removes acce
   assert.equal(grants.rows.find((r) => r.id === grantB.id)?.revoked, false)
   assert.deepEqual(await rights(), before)
   assert.deepEqual(
-    (await neighbor.dashboard()).sites.map((s) => s.workspaceId),
+    (await neighbor.dashboard()).sites.filter((s) => !s.archived).map((s) => s.workspaceId),
     [b],
   )
   assert.equal(
-    (await neighbor.dashboard()).sites[0]?.accessRevision,
+    (await neighbor.dashboard()).sites.find((s) => s.workspaceId === b)?.accessRevision,
     neighbor.data.sites.find((s) => s.workspaceId === b)?.accessRevision,
   )
-  assert.equal((await probe.pg.query('SELECT 1 FROM app.assignment WHERE target=$1', [a])).rowCount, 0)
   assert.equal(
+    (await probe.pg.query('SELECT 1 FROM app.assignment WHERE target=$1', [site])).rowCount,
+    0,
+  )
+  assert.deepEqual(
     (
       await probe.pg.query(
-        "SELECT 1 FROM app.organization_event WHERE action IN ('transferSite','receiveSite') AND subject=$1",
-        [a],
+        `SELECT action,subject FROM app.organization_event
+         WHERE action IN ('transferSite','receiveSite') ORDER BY action`,
       )
-    ).rowCount,
-    2,
+    ).rows,
+    [
+      { action: 'receiveSite', subject: site },
+      { action: 'transferSite', subject: a },
+    ],
   )
-  assert.equal((await owner.dashboard()).sites.length, 1)
-  await expectProblem(await owner.call('settings'), 404)
-  await expectProblem(await owner.call('settings', update), 404)
+  await expectProblem(await owner.call('settings', undefined, site), 404)
+  await expectProblem(await owner.call('settings', preferences), 403)
   await ok(await owner.call('settings', undefined, b))
   const recipient = await featureClient(t, 'other')
-  await ok(await recipient.call('settings'))
-  await expectProblem(await target.request(accept), 404)
+  await ok(await recipient.call('settings', undefined, site))
+  await expectProblem(await recipient.call('settings', undefined, a), 404)
+  await expectProblem(await source.request(accept), 404)
 })
 
-await test('withdrawal, expiry, restore and owner changes restore writes without reusing a ticket', async () => {
+await test('withdrawal, expiry, restore and owner changes end a handover without reusing a code', async () => {
   await using t = await local({ worker: false })
   await using probe = await inspect(t)
-  const { a, org, apiKey, owner } = t.fixture
+  const { a, org, foreignOrg, apiKey, owner, other } = t.fixture
   const source = await account(t, 'owner'),
     target = await account(t, 'other')
-  const issue = await target.issue()
-  await expectProblem(await target.request({ action: 'issue', replace: null }), 409)
-  const next = await target.issue(issue.id)
-  await expectProblem(await source.request({ action: 'preview', workspaceId: a, code: issue.code }), 404)
-  await expectProblem(await source.request({ action: 'cancel', id: next.id }), 404)
-  const initial = await source.preview(next.code)
-  await source.act(confirmed(initial, next.code))
-  const update = {
-    revision: 0,
-    name: 'Private customer label',
-    market: 'DE',
-    language: 'de',
-    pageLimit: 20,
-    crawl: { rendering: 'auto', maxDepth: null, exclude: [] },
-  }
-  const current = await featureClient(t, 'owner')
-  const active = async () => (await source.dashboard()).sites.find((s) => s.workspaceId === a)?.canStart
-  const assertRestored = async () => {
-    assert.equal(await active(), true)
-    assert.equal((await target.list()).transfers.length, 0)
-    assert.equal(
-      (
-        await probe.pg.query<{ revoked: boolean }>('SELECT revoked FROM app.access_grant WHERE id=$1', [
-          apiKey.id,
-        ])
-      ).rows[0]?.revoked,
-      false,
+  const first = await source.create()
+  // A new code ends the previous one.
+  const next = await source.create()
+  await expectProblem(await target.request({ action: 'inspect', code: first.code }), 404)
+  await expectProblem(await target.request({ action: 'withdraw', id: next.id }), 404)
+  assert.equal((await source.list()).length, 1)
+  const untouched = async () => {
+    assert.equal((await source.dashboard()).sites.find((s) => s.workspaceId === a)?.canStart, true)
+    const { rows } = await probe.pg.query<{ revoked: boolean }>(
+      'SELECT revoked FROM app.access_grant WHERE id=$1',
+      [apiKey.id],
     )
+    assert.equal(rows[0]?.revoked, false)
   }
-  const offer = async () => {
-    const ticket = await target.issue()
-    await source.act(confirmed(await source.preview(ticket.code), ticket.code))
-    assert.equal(await active(), false)
-    const transfer = (await target.list()).transfers[0]
-    assert.ok(transfer)
-    return transfer
-  }
-  await target.act({ action: 'cancel', id: next.id })
-  await assertRestored()
-  await ok(await current.call('settings', update))
-  const resumed = await offer()
-  await source.act({ action: 'cancel', id: resumed.id })
-  await assertRestored()
-  await expectProblem(await target.request(confirmed(resumed)), 404)
+  const accepted = await claimed(target, next.code)
+  // Somebody accepted, so this one has to be declined before another code.
+  const { scope } = await source.check()
+  await expectProblem(await source.request({ action: 'create', scope }), 409)
+  assert.equal((await target.act({ action: 'withdraw', id: accepted.id })).action, 'withdraw')
+  await expectProblem(await source.request(accepted), 404)
+  await untouched()
+  const offer = async () => claimed(target, (await source.create()).code)
+  const declined = await offer()
+  assert.equal((await source.act({ action: 'withdraw', id: declined.id })).action, 'withdraw')
+  await expectProblem(await source.request(declined), 404)
   const expired = await offer()
-  await probe.pg.query(
-    'UPDATE app.site_transfer SET created_at=1,offered_at=2,expires_at=3 WHERE id=$1',
-    [expired.id],
-  )
-  await expectProblem(await target.request(confirmed(expired)), 404)
-  await assertRestored()
+  await probe.pg.query('UPDATE app.site_handover SET expires_at=3 WHERE id=$1', [expired.id])
+  await expectProblem(await source.request(expired), 404)
+  assert.deepEqual([await source.list(), await target.list()], [[], []])
   const restored = await offer()
-  await probe.pg.query('UPDATE app.site_transfer SET epoch=gen_random_uuid() WHERE id=$1', [restored.id])
-  await expectProblem(await target.request(confirmed(restored)), 404)
-  await assertRestored()
-  const stale = await offer()
-  await probe.pg.query(
-    'UPDATE app.membership SET revision=revision+1 WHERE organization_id=$1 AND user_id=$2',
-    [org, owner.subject],
-  )
-  assert.deepEqual((await target.list()).transfers[0]?.blockers, ['changed'])
-  await expectProblem(await target.request(confirmed(stale)), 409)
-  await source.act({ action: 'cancel', id: stale.id })
-  await assertRestored()
+  await probe.pg.query('UPDATE app.site_handover SET epoch=gen_random_uuid() WHERE id=$1', [restored.id])
+  await expectProblem(await source.request(restored), 404)
+  await untouched()
+  for (const [team, person] of [
+    [org, owner],
+    [foreignOrg, other],
+  ] as const) {
+    const stale = await offer()
+    await probe.pg.query(
+      'UPDATE app.membership SET revision=revision+1 WHERE organization_id=$1 AND user_id=$2',
+      [team, person.subject],
+    )
+    assert.deepEqual((await source.list())[0]?.blockers, ['changed'])
+    await expectProblem(await source.request(stale), 404)
+    await source.act({ action: 'withdraw', id: stale.id })
+    await untouched()
+  }
 })
 
-await test('sensitive and conflicting sites stay at the source, checked at preview, offer and acceptance', async () => {
+await test('private notes stay at the source, a known domain names the way out at every step', async () => {
   await using t = await local({ worker: false })
   await using probe = await inspect(t)
   const { a, b } = t.fixture
   const source = await account(t, 'owner'),
     target = await account(t, 'other')
   const owner = await featureClient(t, 'owner')
-  const ticket = await target.issue()
-  const initial = await source.preview(ticket.code)
   const doc = {
     id: crypto.randomUUID(),
     title: 'Private report',
@@ -234,33 +215,34 @@ await test('sensitive and conflicting sites stay at the source, checked at previ
     },
   }
   await ok(await owner.call('documents/save', doc))
-  await expectProblem(await source.request(confirmed(initial, ticket.code)), 409)
-  assert.deepEqual((await source.preview(ticket.code)).blockers, ['documents'])
-  assert.deepEqual((await target.list()).transfers, [])
-  const second = await source.preview(ticket.code, b)
-  await source.act(confirmed(second, ticket.code))
-  const offer = (await target.list()).transfers[0]
-  assert.ok(offer)
-  await probe.pg.query(
-    "INSERT INTO billing.budget(id,kind,subject,unit,period,maximum) VALUES(gen_random_uuid(),'workspace',$1,'jobs','parallel',5)",
-    [b],
-  )
-  assert.deepEqual(await target.act(confirmed(offer)), { action: 'blocked', blockers: ['funds'] })
-  await ok(
-    await (
-      await target.current()
-    ).request({ action: 'addSite', domain: 'radhaus.example', confirmed: true }, '/change'),
-  )
-  assert.deepEqual((await target.list()).transfers[0]?.blockers, ['domain', 'funds'])
-  await target.act({ action: 'cancel', id: ticket.id })
-  assert.equal((await source.dashboard()).sites.filter((s) => s.canStart).length, 2)
-  assert.equal(
-    (await target.dashboard()).sites.some((s) => s.workspaceId === a || s.workspaceId === b),
-    false,
-  )
+  const { site } = await move(source, target, a)
+  const rows = (table: string, id: string) =>
+    probe.pg.query(`SELECT FROM ${table} WHERE workspace_id=$1`, [id])
+  assert.equal((await rows('data.document', a)).rowCount, 1)
+  assert.equal((await rows('data.document', site)).rowCount, 0)
+
+  // Back to the former organization: its archive still holds the domain.
+  const back = await target.create(site)
+  const { blockers, ...seen } = await source.open(back.code)
+  assert.deepEqual(blockers, ['archived'])
+  assert.deepEqual(await source.act({ ...seen, action: 'claim', code: back.code, customerId: null }), {
+    action: 'blocked',
+    blockers: ['archived'],
+  })
+
+  // The other way round the domain is in use, already before and also after the claim.
+  const second = await source.create(b)
+  const proof = await claimed(target, second.code)
+  await add(target, 'radhaus.example')
+  assert.deepEqual((await source.list())[0]?.blockers, ['domain'])
+  assert.deepEqual(await source.act(proof), { action: 'blocked', blockers: ['domain'] })
+  await source.act({ action: 'withdraw', id: second.id })
+  const third = await source.create(b)
+  assert.deepEqual((await target.open(third.code)).blockers, ['domain'])
+  assert.equal((await source.dashboard()).sites.find((s) => s.workspaceId === b)?.canStart, true)
 })
 
-await test('both sides approve exactly the manual keyword history, including same-count changes', async () => {
+await test('the current owner confirms exactly the manual keyword history, including same-count changes', async () => {
   await using t = await local({ worker: false })
   await using probe = await inspect(t)
   const { a } = t.fixture
@@ -310,35 +292,29 @@ await test('both sides approve exactly the manual keyword history, including sam
   )
   const changed = async (topic: string) =>
     probe.pg.query('UPDATE data.keyword SET topic=$2 WHERE workspace_id=$1', [a, topic])
-  const ticket = await target.issue()
-  const original = await source.preview(ticket.code)
-  assert.deepEqual(
-    transferGroups.map((g) => original.inventory[g]),
-    [1, 1, 1, 0],
-  )
-  const originalProof = confirmed(original, ticket.code)
-  assert.ok(!JSON.stringify(originalProof).includes('Blumensamen'))
-  await expectProblem(await source.request({ ...originalProof, approved: ['keywords'] }), 409)
+  const { scope: original } = await source.check()
+  assert.partialDeepStrictEqual(original.inventory, { keywords: 1, metrics: 1, rankings: 1, audits: 0 })
+  assert.ok(!JSON.stringify(original).includes('Blumensamen'))
   await changed('Freiland')
-  await expectProblem(await source.request(originalProof), 409)
-  const snapshot = await source.preview(ticket.code)
-  assert.notEqual(snapshot.inventory.fingerprint, original.inventory.fingerprint)
-  await source.act(confirmed(snapshot, ticket.code))
-  const incoming = (await target.list()).transfers[0]
-  assert.ok(incoming)
-  assert.deepEqual(incoming.inventory, snapshot.inventory)
+  await expectProblem(await source.request({ action: 'create', scope: original }), 409)
+  const { code } = await source.create()
+  const proof = await claimed(target, code)
+  assert.notEqual(proof.scope.inventory.fingerprint, original.inventory.fingerprint)
+  const [incoming] = await target.list()
+  assert.deepEqual(incoming?.scope, proof.scope)
   assert.ok(!JSON.stringify(incoming).includes('Freiland'))
-  const accept = confirmed(incoming)
-  await expectProblem(await target.request({ ...accept, approved: [] }), 409)
+  const fewer = { ...proof.scope, inventory: { ...proof.scope.inventory, keywords: 0 } }
+  await expectProblem(await source.request({ ...proof, scope: fewer }), 409)
   await changed('Unerwartet')
-  await expectProblem(await target.request(accept), 409)
+  await expectProblem(await source.request(proof), 409)
   await changed('Freiland')
   const filter = { page: 1, order: 'phrase', desc: false, tracked: true }
   const before = Library.parse(await ok(await user.call('keywords/search', filter)))
-  await target.act(accept)
+  const done = await source.act(proof)
+  assert.ok(done.action === 'confirm')
   const receiver = await featureClient(t, 'other')
-  const after = Library.parse(await ok(await receiver.call('keywords/search', filter)))
+  const after = Library.parse(await ok(await receiver.call('keywords/search', filter, done.workspaceId)))
   assert.deepEqual(after.items, before.items)
   assert.equal(after.items[0]?.id, ids[0])
-  await expectProblem(await user.call('keywords/search', filter), 404)
+  await expectProblem(await user.call('keywords/search', filter, done.workspaceId), 404)
 })

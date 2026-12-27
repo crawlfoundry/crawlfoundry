@@ -6,8 +6,7 @@ import { ArchivePage } from './closure-archive.tsx'
 import { ArchivedNotice, CloseCard } from './closure-card.tsx'
 import { ConnectedPanel } from './connect-installations.tsx'
 import { useSessionPage, type Search } from './context.ts'
-import { WebsiteConnections } from './organization-connections.tsx'
-import { ConnectionPanel } from './connections.tsx'
+import { OrganizationConnections } from './organization-connections.tsx'
 import { ExportStyle } from './export-style.tsx'
 import { GithubSettings } from './github-settings.tsx'
 import { ResultPanel } from './feature-state.tsx'
@@ -17,8 +16,8 @@ import { ModuleSettings } from './module-settings.tsx'
 import { screenModule } from './screen-module.tsx'
 import { SettingsFrame } from './site-settings-frame.tsx'
 import { SettingDialog, SettingRow, SettingsSection } from './site-settings-form.tsx'
+import { CopyIcon } from './site-settings-rows.tsx'
 import { useSiteOptions } from './site-options.ts'
-import { TransferPanel } from './site-transfer.tsx'
 import { slugApi } from './address-book.ts'
 import { SlugPanel } from './slug-dialog.tsx'
 
@@ -51,7 +50,11 @@ function General({ page }: { page: OrganizationPage }) {
     }
   }
   return (
-    <SettingsSection title={t('organization')} subtitle={t('orgSettingsNameHint')}>
+    <SettingsSection
+      title={t('organization')}
+      subtitle={t('orgSettingsNameHint')}
+      tools={<CopyIcon text={o.organizationId} label={t('ssOrgIdCopy')} />}
+    >
       <SettingRow
         label={t('orgSettingsName')}
         value={o.name}
@@ -111,17 +114,14 @@ function General({ page }: { page: OrganizationPage }) {
   )
 }
 
-function OrganizationConnections({ page }: { page: OrganizationPage }) {
+function ConnectionSection({ page }: { page: OrganizationPage }) {
   const prefs = useSiteOptions()
   const { t } = page
   return (
     <ResultPanel query={prefs}>
       {(settings) =>
         settings.canManage ? (
-          <>
-            <ConnectionPanel organization owner={settings.owner} />
-            <WebsiteConnections page={page} />
-          </>
+          <OrganizationConnections page={page} owner={settings.owner} />
         ) : (
           <Notice title={t('notAvailable')} />
         )
@@ -194,23 +194,21 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
   if (section === 'github') return <GithubSettings page={page} />
   if (section !== 'general') {
     if (!hasSite) return <Notice title={t('noSites')} />
-    return section === 'modules' ? <ModuleSettings /> : <OrganizationConnections page={page} />
+    return section === 'modules' ? <ModuleSettings /> : <ConnectionSection page={page} />
   }
   return (
     <>
       <General page={page} />
       <SlugPanel
-        kind="organization"
+        slugWindow={member?.slugWindow ?? o.slugWindow}
         slug={
           // The organization view carries no slug, the session directory does.
           member?.slug ?? o.slug
         }
-        canManage
         save={(value) =>
           slugApi(data.identity.session).renameOrganization(o.organizationId, o.accessRevision, value)
         }
       />
-      {o.role === 'owner' && <TransferPanel org={o} />}
       <CloseCard org={o} target={target} />
     </>
   )

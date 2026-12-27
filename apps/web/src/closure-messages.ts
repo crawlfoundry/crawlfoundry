@@ -152,16 +152,10 @@ export const closureMessages = {
     'Es bleibt erhalten. Nach dem Zurückholen kannst du es weiter nutzen.',
     'It is kept. You can use it again after restoring.',
   ],
-  arcTransfer: ['Eine Übertragung ist offen', 'A transfer is open'],
-  arcTransferText: [
-    '{domain} ist {name} angeboten. Zieh das Angebot zuerst zurück.',
-    '{domain} is offered to {name}. Withdraw the offer first.',
-  ],
   arcTransferAsk: [
     'Der Inhaber muss das Angebot zuerst zurückziehen.',
     'The owner has to withdraw the offer first.',
   ],
-  arcWithdraw: ['Zurückziehen', 'Withdraw'],
   arcTypeDomain: ['Gib zur Bestätigung die Domain {name} ein.', 'Enter the domain {name} to confirm.'],
   arcTypeName: ['Gib zur Bestätigung den Namen {name} ein.', 'Enter the name {name} to confirm.'],
   arcTypeEmail: [

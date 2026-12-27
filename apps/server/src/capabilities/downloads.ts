@@ -5,7 +5,7 @@ import { agentConnections, exportService, exportSources, Fault } from '@crawlfou
 import { logContext, logged } from '@crawlfoundry/core/log'
 import type { Services } from '../services.ts'
 import { codeFor, programInput, respondDownload } from '../transport.ts'
-import { openCaller, type Caller } from './execute.ts'
+import { chooseSite, enterSite, openCaller, type Caller } from './execute.ts'
 import { areaOfSource, filePaths } from './exports.ts'
 
 // The files behind exports_create. They open for the connection that asked, with its key, and
@@ -25,13 +25,17 @@ export function downloadRoutes(
     const actor = await services.actor(c.req.raw)
     const id = programInput(Id, c.req.param('id'))
     if (actor.kind === 'session') return respondDownload(c, (await open(actor, id)).file)
-    const caller = await openCaller(bound, actor, origin)
+    const wanted = site ?? c.req.query('site')
+    let caller = await openCaller(bound, actor, origin, wanted)
     if (!caller) throw new Fault('forbidden')
+    // The file belongs to the grant of its customer.
+    if (caller.connection.selection) caller = await enterSite(caller, chooseSite(caller, wanted).id)
+    const opener: Actor = { ...caller.actor, area: 'any', right: 'read' }
     const started = performance.now()
     let area: ReturnType<typeof areaOfSource> = 'sites'
     const note = (outcome: string) =>
       agentConnections
-        .noteCall(db, caller.actor, {
+        .noteCall(db, opener, {
           site,
           area,
           right: 'read',
@@ -42,7 +46,7 @@ export function downloadRoutes(
         })
         .catch(logged('connection.note_failed'))
     try {
-      const { file, kind } = await open({ ...caller.actor, area: 'any', right: 'read' }, id)
+      const { file, kind } = await open(opener, id)
       area = areaOfSource(kind)
       await note('ok')
       return respondDownload(c, file)

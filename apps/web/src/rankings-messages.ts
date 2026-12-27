@@ -217,6 +217,10 @@ export const rankingsMessages = {
     'Das Guthaben reicht für diese Messung nicht.',
     'The balance does not cover this measurement.',
   ],
+  rkPriceChanged: [
+    'Der Preis hat sich geändert. Die Keywords sind gespeichert, gemessen wird erst nach deiner Zustimmung.',
+    'The price changed. The keywords are saved and will only be measured once you agree.',
+  ],
   rkMeasureFor: ['Für {price} messen', 'Measure for {price}'],
   rkMeasureStarted: [
     'Messung gestartet · {count, plural, one {ein Keyword} other {# Keywords}} · höchstens {price}',
@@ -284,26 +288,28 @@ export const rankingsMessages = {
     '{count, plural, one {# recognized} other {# recognized}}',
   ],
   rkAddLine: [
-    '{count, plural, =0 {Noch kein Keyword} one {Ein Keyword beobachten} other {# Keywords beobachten}}',
-    '{count, plural, =0 {No keyword yet} one {Track one keyword} other {Track # keywords}}',
+    '{count, plural, one {Ein Keyword speichern und messen} other {# Keywords speichern und messen}}',
+    '{count, plural, one {Save and measure one keyword} other {Save and measure # keywords}}',
+  ],
+  rkAddReused: ['Kostenlos wiederverwendet', 'Reused for free'],
+  rkAddReusedCount: [
+    '{count, plural, one {# Keyword} other {# Keywords}}',
+    '{count, plural, one {# keyword} other {# keywords}}',
   ],
   rkAddRuns: [
     '{count, plural, one {# Messung je Lauf} other {# Messungen je Lauf}}',
     '{count, plural, one {# measurement per run} other {# measurements per run}}',
   ],
-  rkPerMeasurement: ['je Messung', 'per measurement'],
-  rkTrackOnly: [
-    '{count, plural, =0 {Nichts Neues zu beobachten} one {Ein neues Keyword nur beobachten} other {# neue Keywords nur beobachten}}',
-    '{count, plural, =0 {Nothing new to track} one {Track one new keyword only} other {Track # new keywords only}}',
+  rkTrackOnly: ['Nur speichern', 'Save only'],
+  rkMeasureChanged: [
+    'Die Messung hat sich geändert. Prüfe deine Aufträge, bevor du sie erneut startest.',
+    'The measurement changed. Check your orders before starting it again.',
   ],
-  rkTrackMeasure: [
-    '{count, plural, =0 {Nichts Neues zu messen} one {Ein neues Keyword beobachten und messen} other {# neue Keywords beobachten und messen}}',
-    '{count, plural, =0 {Nothing new to measure} one {Track and measure one new keyword} other {Track and measure # new keywords}}',
+  rkMeasureWait: [
+    'Die vorige Messung startet noch. Warte kurz, bis du die nächste starten kannst.',
+    'The previous measurement is starting. Wait a moment before starting the next one.',
   ],
-  rkTrackMeasureFor: [
-    '{count, plural, one {Ein neues Keyword für {price} beobachten und messen} other {# neue Keywords für {price} beobachten und messen}}',
-    '{count, plural, one {Track and measure one new keyword for {price}} other {Track and measure # new keywords for {price}}}',
-  ],
+  rkTrackMeasureFor: ['Messen · {price}', 'Measure · {price}'],
 
   rkWeighted: ['nach Suchvolumen', 'by search volume'],
   rkUnweighted: ['ohne Suchvolumen', 'without search volume'],
@@ -411,10 +417,6 @@ export const rankingsMessages = {
   rkLossShallowText: [
     'Am {date} nur bis Position {depth} gemessen. Darum gilt weiter die Position {position} vom {before}.',
     'Measured only to position {depth} on {date}. Position {position} from {before} therefore still applies.',
-  ],
-  rkOperatorPerMeasurement: [
-    'Anbieterkosten je Messung, eigener Zugang',
-    'Provider cost per measurement, own access',
   ],
   rkOperatorCost: ['Anbieterkosten, eigener Zugang', 'Provider cost, own access'],
   rkDepth: ['Suchtiefe', 'Search depth'],

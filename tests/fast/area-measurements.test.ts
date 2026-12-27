@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { AreaMeasurement, areaInfo, projectPoint } from '@crawlfoundry/contracts/documents'
-import { areaStats, pairedArea, fraction } from '../../apps/web/src/area-data.ts'
+import {
+  AreaMeasurement,
+  areaInfo,
+  areaStats,
+  fraction,
+  pairedArea,
+  projectPoint,
+} from '@crawlfoundry/contracts/documents'
 import { areaFixture } from '../area-fixture.ts'
 
 await test('area shares use only eligible locations and recalculate after domain and distance filters', () => {

@@ -5,12 +5,7 @@ import { Dashboard, Accepted, Operation } from '@crawlfoundry/contracts/audit'
 import { OrganizationResult } from '@crawlfoundry/contracts/organization'
 import { processAudit } from '@crawlfoundry/core/worker'
 import type { Database } from '@crawlfoundry/database'
-import {
-  SiteTransferResult,
-  SiteTransfers,
-  transferGroups,
-  type SiteTransfer,
-} from '@crawlfoundry/contracts/site-transfer'
+import { HandoverResult } from '@crawlfoundry/contracts/site-transfer'
 import type { Local } from '../tools/local.ts'
 import { login } from './client.ts'
 import { ok, type featureClient } from './features.ts'
@@ -19,7 +14,7 @@ export async function account(t: Local, profile: string) {
   const cookie = await login(t, profile)
   const root = t.origin + '/api/v1/'
   const team = profile === 'other' ? t.fixture.foreignOrg : t.fixture.org
-  const path = root + 'organizations/' + team + '/site-transfers'
+  const path = root + 'organizations/' + team + '/site-handovers'
   const dashboard = async () =>
     Dashboard.parse(await ok(await fetch(root + 'dashboard', { headers: { cookie } })))
   async function current() {
@@ -33,7 +28,7 @@ export async function account(t: Local, profile: string) {
       'X-Crawl-Session': data.identity.session,
       'X-Crawl-Access': org.accessRevision,
     }
-    const request = (change: unknown, suffix = '/site-transfers') =>
+    const request = (change: unknown, suffix = '/site-handovers') =>
       fetch(root + 'organizations/' + team + suffix, {
         method: 'POST',
         headers,
@@ -41,32 +36,50 @@ export async function account(t: Local, profile: string) {
       })
     return { headers, org, request }
   }
-  async function request(change: unknown) {
-    return (await current()).request(change)
+  const request = async (change: unknown) => (await current()).request(change)
+  const act = async (change: unknown) => HandoverResult.parse(await ok(await request(change)))
+  async function list() {
+    const result = await act({ action: 'list' })
+    assert.ok(result.action === 'list')
+    return result.items
   }
-  const act = async (change: unknown) => SiteTransferResult.parse(await ok(await request(change)))
-  const read = async () => fetch(path, { headers: (await current()).headers })
-  const list = async () => SiteTransfers.parse(await ok(await read()))
-  async function issue(replace: string | null = null) {
-    const result = await act({ action: 'issue', replace })
-    assert.equal(result.action, 'issue')
+  async function check(workspaceId: string = t.fixture.a) {
+    const result = await act({ action: 'check', workspaceId })
+    assert.ok(result.action === 'check')
     return result
   }
-  async function preview(code: string, workspaceId = t.fixture.a) {
-    const result = await act({ action: 'preview', workspaceId, code })
-    assert.equal(result.action, 'preview')
-    return result.transfer
+  async function create(workspaceId?: string) {
+    const { scope, blockers } = await check(workspaceId)
+    assert.deepEqual(blockers, [])
+    const result = await act({ action: 'create', scope })
+    assert.ok(result.action === 'create')
+    return result
   }
-  return { dashboard, path, read, list, act, request, current, issue, preview }
+  async function open(code: string) {
+    const result = await act({ action: 'inspect', code })
+    assert.ok(result.action === 'inspect')
+    return result
+  }
+  return { dashboard, path, list, act, request, current, check, create, open }
+}
+export type Party = Awaited<ReturnType<typeof account>>
+
+// The receiving owner enters the code and chooses a client. Returns what the current owner confirms.
+export async function claimed(to: Party, code: string, customerId: string | null = null) {
+  const { blockers, ...seen } = await to.open(code)
+  assert.deepEqual(blockers, [])
+  const reply = await to.act({ ...seen, action: 'claim', code, customerId })
+  assert.ok(reply.action === 'claim')
+  return { ...seen, action: 'confirm' as const, confirmed: true, recipient: reply.recipient }
+}
+export async function move(from: Party, to: Party, workspaceId?: string) {
+  const { code } = await from.create(workspaceId)
+  const proof = await claimed(to, code)
+  const done = await from.act(proof)
+  assert.ok(done.action === 'confirm')
+  return { site: done.workspaceId, scope: proof.scope }
 }
 
-export function confirmed({ blockers, ...proof }: SiteTransfer, code?: string) {
-  assert.deepEqual(blockers, [])
-  const approved = transferGroups.filter((group) => proof.inventory[group] > 0)
-  return code
-    ? { ...proof, approved, action: 'offer', code, confirmed: true }
-    : { ...proof, approved, action: 'accept', confirmed: true }
-}
 export async function inspect(t: Local) {
   const pg = new Client({ connectionString: t.urls.migrate })
   await pg.connect()
@@ -93,9 +106,8 @@ export async function inspect(t: Local) {
   return { pg, pin, [Symbol.asyncDispose]: () => pg.end() }
 }
 
-type User = Awaited<ReturnType<typeof account>>
 type Website = Awaited<ReturnType<typeof featureClient>>
-export async function add(source: User, domain: string) {
+export async function add(source: Party, domain: string) {
   const result = OrganizationResult.parse(
     await ok(
       await (await source.current()).request({ action: 'addSite', domain, confirmed: true }, '/change'),

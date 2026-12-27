@@ -8,15 +8,10 @@ export const researchMessages = {
   keywords: ['Keywords und Rankings', 'Keywords and rankings'],
   keyword: ['Keyword', 'Keyword'],
   modules: ['Module', 'Modules'],
-  moduleSettings: [
-    'Lege fest, welche Werkzeuge in dieser Organisation verfügbar sind. Beim Ausschalten bleiben die Daten erhalten. Zugriff und Änderungen sind gesperrt.',
-    'Choose the tools available to this organization. Switching a tool off keeps the data and blocks access and changes.',
-  ],
   moduleGlobal: [
     'Diese Auswahl betrifft alle Organisationen der Installation.',
     'These controls affect every organization on this installation.',
   ],
-  moduleLocal: ['Module der Organisation', 'Organization modules'],
   moduleGlobalName: ['Module der Installation', 'Installation modules'],
   moduleBlocked: ['Vom Betreiber ausgeschaltet', 'Disabled by the operator'],
   enableModule: ['Aktivieren', 'Enable'],

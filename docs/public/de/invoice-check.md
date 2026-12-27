@@ -30,7 +30,7 @@ Lege eine UTF-8-Datei mit allen Zeilen des Anbieters für den Zeitraum an, auch 
 - `fromMs` zählt mit, `untilMs` nicht mehr, beides in UTC-Millisekunden. Entscheidend ist der Zeitpunkt des Auftrags, nicht der des Belegs.
 - Beträge sind genaue Dezimalzahlen einschließlich Grundpreis. Gib `baseFeeUsd` nur an, wenn der Anbieter ihn einzeln ausweist. Lass Einzahlungen weg.
 - Prüfungen unter [Werkzeuge](tools.md), die zu keiner Website gehören, brauchen eine eigene Datei. Ergänze `"checks": true` und nenne als `workspace` eine beliebige Website der Organisation. Die Datei enthält dann nur die Zeilen dieser Prüfungen.
-- Käufe aus deinem [Guthaben bei Crawl Foundry](connect.md) erscheinen nicht. Dafür stellt dir kein Anbieter eine Rechnung, du findest sie im Admin-Bereich unter **Connect**.
+- Käufe aus deinem [Guthaben bei Crawl Foundry](connect.md) erscheinen nicht. Dafür stellt dir kein Anbieter eine Rechnung, du findest sie unter **Einstellungen** → **Betreiber** → **Anbieter** → **Connect**.
 - Eine Prüfung umfasst höchstens 31 Tage, 500 Aufträge, 5.000 Zeilen und 2 MiB.
 
 ## Prüfung ausführen

@@ -133,6 +133,13 @@ function SectionEnds({
   )
 }
 
+// Positions start at 1 and get whole numbers on their scale.
+function scaleOf(lines: readonly Series[], low: number, reverse: boolean, fractional: boolean) {
+  const peak = Math.max(0, ...lines.flatMap((s) => s.points.map((p) => p.value ?? 0)))
+  const ranks = reverse && low === 1
+  return { ranks, max: ranks ? 1 + chartCeiling(peak - 1, false) : chartCeiling(peak, fractional) }
+}
+
 export function TimeChart({
   title,
   series,
@@ -147,7 +154,7 @@ export function TimeChart({
   events,
   others = [],
   height = 208,
-  floor,
+  floor: low = 0,
   hover: shared,
   legend = true,
   source,
@@ -199,11 +206,7 @@ export function TimeChart({
   const part = useSection(section, length)
   const lines = previous && previous.points.length === length ? [series, previous] : [series]
   const extra = others.filter((s) => s.points.length === length)
-  const max = chartCeiling(
-    Math.max(0, ...[...lines, ...extra].flatMap((s) => s.points.map((p) => p.value ?? 0))),
-    fractional,
-  )
-  const low = floor ?? 0
+  const { max, ranks } = scaleOf([...lines, ...extra], low, reverse, fractional)
   const interval = Math.max(1, Math.round(length / 7))
   const room = Math.max(2, Math.floor(width / 62))
   const step = interval * Math.max(1, Math.ceil(length / interval / room))
@@ -255,7 +258,7 @@ export function TimeChart({
     <div className={'daily-plot monitor-chart' + (extra.length ? ' versus' : '')} data-viz={source}>
       <div className="daily-scale" aria-hidden="true">
         {ticks.map((v) => (
-          <span key={v}>{display(v)}</span>
+          <span key={v}>{ranks ? v : display(v)}</span>
         ))}
       </div>
       <div className="daily-frame" ref={frame}>

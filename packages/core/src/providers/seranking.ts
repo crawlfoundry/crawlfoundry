@@ -50,8 +50,8 @@ export function seRankingPace({ now, wait }: typeof clock) {
 }
 // One pace for all purchases and checks of this process.
 const paced = seRankingPace(clock)
-export const seRankingHttp = (timeout?: number, maximumBytes?: number) =>
-  paced(() => providerHttp(undefined, timeout, true, undefined, maximumBytes))
+export const seRankingHttp = (timeout?: number, maximumBytes?: number, ready?: () => Promise<boolean>) =>
+  paced(() => providerHttp(undefined, timeout, true, ready, maximumBytes))
 
 const Subscription = z.object({
   subscription_info: z.object({

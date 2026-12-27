@@ -35,7 +35,7 @@ import {
   type WriteAnswer,
 } from '@crawlfoundry/contracts/evaluations'
 import type { EvaluationApi } from '@crawlfoundry/server/evaluations'
-import { read } from './api.ts'
+import { bare, read } from './api-response.ts'
 import { usePage } from './context.ts'
 import type { Locale } from './messages.ts'
 
@@ -57,7 +57,10 @@ export function evaluationsApi(session: string, { workspaceId, accessRevision }:
     orders: (signal: AbortSignal) =>
       read(route.orders.$get({ param }, { init: { signal } }), EvaluationOrders),
     cancel: (orderId: string) =>
-      read(route.orders[':orderId'].cancel.$post({ param: { workspaceId, orderId } }), Cancellation),
+      read(
+        route.orders[':orderId'].cancel.$post({ param: { workspaceId, orderId } }, bare),
+        Cancellation,
+      ),
     trash: (json: EvaluationTrash) => read(route.trash.$post({ param, json }), EvaluationTrashed),
     restore: (ids: string[]) =>
       read(route.trash.restore.$post({ param, json: { ids } }), EvaluationRestored),

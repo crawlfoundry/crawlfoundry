@@ -169,7 +169,7 @@ async function rewrite(
 export function editNote(db: Database, actor: Principal, workspace: WorkspaceId, input: KnowledgeEdit) {
   const { documentId, version, title, ...change } = KnowledgeEdit.parse(input)
   return moduleCommand('knowledge', db, actor, workspace, async (tx, s) => {
-    const [row] = await knowledge.byId(tx, s, [documentId])
+    const [row] = await knowledge.byId(tx, s, [documentId], true)
     if (!row) throw new Fault('not_found')
     if (version !== undefined && version !== row.version) throw new Fault('conflict')
     return saved(s, [await rewrite(tx, s, row, change, title)])
@@ -184,7 +184,7 @@ export function changeNotes(
   const { ids, addTags = [], removeTags, ...change } = KnowledgeChange.parse(input)
   const names = [...new Set(ids)]
   return moduleCommand('knowledge', db, actor, workspace, async (tx, s) => {
-    const rows = new Map((await knowledge.byId(tx, s, names)).map((row) => [row.id, row]))
+    const rows = new Map((await knowledge.byId(tx, s, names, true)).map((row) => [row.id, row]))
     const stored = []
     for (const id of names) {
       const row = rows.get(id)
@@ -374,8 +374,14 @@ export const knowledgeExports = (db: Database): ExportSource[] => [
   }),
 ]
 
+function visibleProfile(actor: Principal, view: KnowledgeProfile): KnowledgeProfile {
+  if (actor.kind === 'session') return view
+  return { ...view, canManage: false, goals: view.goals.filter((g) => g.reviewed), proposal: null }
+}
 export function knowledgeProfile(db: Database, actor: Principal, workspace: WorkspaceId) {
-  return moduleQuery('knowledge', db, actor, workspace, KnowledgeProfile, knowledge.profile)
+  return moduleQuery('knowledge', db, actor, workspace, KnowledgeProfile, async (tx, s) =>
+    visibleProfile(actor, await knowledge.profile(tx, s)),
+  )
 }
 // A statement of a proposal is one line of at most 600 characters.
 function statements(field: CompanyField, value: string) {
@@ -417,7 +423,7 @@ export function saveProfile(db: Database, actor: Principal, workspace: Workspace
   return moduleCommand('knowledge', db, actor, workspace, async (tx, s) => {
     const known = await knowledge.profile(tx, s)
     const { profile, proposal, goals } = known
-    if (!profile && !proposal) {
+    if (actor.kind === 'session' && !profile && !proposal) {
       if (!(await settings.manages(tx, s))) throw new Fault('forbidden')
       await createProfile(tx, s, change)
       return ProfileSaved.parse({ ...(await knowledge.profile(tx, s)), result: 'created' })
@@ -427,8 +433,9 @@ export function saveProfile(db: Database, actor: Principal, workspace: Workspace
     const changed = (['brand', 'audience', 'offer', 'tone'] as const).filter(
       (name) => fields[name] !== undefined && fields[name] !== profile?.[name],
     )
-    const wish = goals.some(({ content }) => content === goal) ? undefined : goal
-    if (!changed.length && !wish) return ProfileSaved.parse({ ...known, result: 'same' })
+    const wish = goals.some(({ content, reviewed }) => reviewed && content === goal) ? undefined : goal
+    if (!changed.length && !wish)
+      return ProfileSaved.parse({ ...visibleProfile(actor, known), result: 'same' })
     if (!sources)
       throw new Fault('invalid_request', { fields: [{ path: 'sources', issue: 'required' }] })
     const rows = [
@@ -438,6 +445,9 @@ export function saveProfile(db: Database, actor: Principal, workspace: Workspace
     if (rows.length > 20) throw new Fault('too_large')
     const body: CompanyProposal = { statements: rows, questions: [] }
     if ((await knowledge.propose(tx, s, randomUUID(), body)) === 'conflict') throw new Fault('conflict')
-    return ProfileSaved.parse({ ...(await knowledge.profile(tx, s)), result: 'proposed' })
+    return ProfileSaved.parse({
+      ...visibleProfile(actor, await knowledge.profile(tx, s)),
+      result: 'proposed',
+    })
   })
 }

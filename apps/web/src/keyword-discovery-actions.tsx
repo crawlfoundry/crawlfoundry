@@ -14,7 +14,7 @@ import { useMarketExport } from './market-export.tsx'
 import { useModels, usePrice, withoutModels, type Discovery } from './keyword-discovery-data.ts'
 import type { ResearchTown } from './keyword-discovery-local.tsx'
 import type { Purchases } from './keyword-discovery-buy.tsx'
-import type { Selection } from './keyword-discovery-table.tsx'
+import { chosenCount, noSelection, type Selection } from './keyword-discovery-table.tsx'
 import { filterOf, type Row } from './keyword-discovery-view.ts'
 import { euro } from './order-money.tsx'
 
@@ -26,7 +26,7 @@ export function ActionBar({
   run,
   known,
   total,
-  query,
+  query: filters,
   selection,
   select,
   purchases,
@@ -50,7 +50,8 @@ export function ActionBar({
   save: (tracked: boolean) => void
 }) {
   const { t, locale, site } = usePage()
-  const count = selection.all ? total : selection.keys.length
+  const count = chosenCount(selection, total)
+  const query = withExceptions(filters, selection)
   const chosen = selection.keys.map((key) => known.get(key)).filter((row) => row !== undefined)
   const open = selection.all ? [] : chosen.filter((row) => !row.metrics).map((row) => row.key)
   const picked = selection.keys
@@ -168,7 +169,7 @@ export function ActionBar({
       label: t('kdLoadSelected', {
         count:
           metricsPrice.data?.purchased ??
-          (selection.all ? Math.min(total, runLimits.metricsPerOrder) : settled.open.length),
+          (selection.all ? Math.min(count, runLimits.metricsPerOrder) : settled.open.length),
       }),
       short: t('kdBarMetrics'),
       icon: 'chart',
@@ -288,23 +289,23 @@ export function ActionBar({
         extra={
           !selection.all &&
           total > selection.keys.length && (
-            <Button
-              variant="link"
-              title={t('kdSelectAll', { count: total.toLocaleString(locale) })}
-              onClick={() => select({ all: true, keys: [] })}
-            >
-              {t('kdSelectAllShort', { count: total.toLocaleString(locale) })}
+            <Button variant="link" onClick={() => select({ ...noSelection, all: true })}>
+              {t('kdSelectAll', { count: total.toLocaleString(locale) })}
             </Button>
           )
         }
         actions={actions}
-        close={() => select({ all: false, keys: [] })}
+        close={() => select(noSelection)}
         closeLabel={t('kdUnselect')}
         moreLabel={t('kdMoreActions')}
       />
     </>
   )
 }
+
+// The filters of a whole result without the rows that were unticked.
+export const withExceptions = (query: CandidateQuery, { all, except }: Selection): CandidateQuery =>
+  all && except.length ? { ...query, except } : query
 
 // Rows of a CSV text without its head, quoted cells kept together.
 function csvRows(text: string) {

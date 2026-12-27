@@ -3,13 +3,14 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { encode } from 'uqr'
 import type { FactorChange, FactorResult } from '@crawlfoundry/contracts/factor'
-import { Button, Dialog, Field, PageHeader, Panel } from '@crawlfoundry/ui'
+import { Button, Dialog, Field } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
 import { useSessionPage } from './context.ts'
 import { CodeField, EntryForm } from './entry.tsx'
 import { factorApi } from './factor-api.ts'
 import type { Label } from './messages.ts'
 import { Problem, Submit } from './signup.tsx'
+import { SettingsSection } from './site-settings-form.tsx'
 import { spareCodes } from './spare-codes.tsx'
 
 const issues = { password: 'acWrong', code: 'suCodeWrong', conflict: 'acConflict' } as const
@@ -221,16 +222,14 @@ export function FactorSetting() {
   )
 }
 
-// In front of the admin area while the server still refuses it.
+// In front of the operator's pages while the server still refuses it.
 export function FactorGate() {
   const { t } = useSessionPage()
   return (
-    <>
-      <PageHeader title={t('sfGateTitle')} />
-      <Panel className="factor-form factor-gate">
-        <p>{t('sfGateText')}</p>
+    <SettingsSection title={t('sfGateTitle')} subtitle={t('sfGateText')}>
+      <div className="factor-form factor-gate">
         <FactorSetup />
-      </Panel>
-    </>
+      </div>
+    </SettingsSection>
   )
 }

@@ -9,7 +9,10 @@ import { keywordDataMessages } from './keyword-data-messages.ts'
 import { organizationMessages } from './organization-messages.ts'
 import { activityMessages } from './activity-messages.ts'
 import { siteSettingsMessages } from './site-settings-messages.ts'
-import { siteTransferMessages } from './site-transfer-messages.ts'
+import { siteGeneralMessages } from './site-general-messages.ts'
+import { moduleMessages } from './module-messages.ts'
+import { connectionMessages } from './connection-messages.ts'
+import { siteHandoverMessages } from './site-handover-messages.ts'
 import { teamMessages } from './team-messages.ts'
 import { customerMessages } from './customers-messages.ts'
 import { customerInvoiceMessages } from './customer-invoice-messages.ts'
@@ -43,7 +46,10 @@ export const organizationCatalog = {
   ...organizationMessages,
   ...activityMessages,
   ...siteSettingsMessages,
-  ...siteTransferMessages,
+  ...siteGeneralMessages,
+  ...siteHandoverMessages,
+  ...moduleMessages,
+  ...connectionMessages,
   ...teamMessages,
   ...customerMessages,
   ...customerInvoiceMessages,

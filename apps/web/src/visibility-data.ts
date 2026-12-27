@@ -7,7 +7,6 @@ import {
   type Question,
 } from '@crawlfoundry/contracts/visibility'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
-import { historyDayLimit, type AnswerHistory } from '@crawlfoundry/contracts/visibility-export'
 
 export { latestAnswers, summary }
 export type Campaign = Pick<Prompt, 'market' | 'language' | 'brand'>
@@ -77,16 +76,4 @@ function hasLinks(entry: Observation) {
     (entry.citationUrls?.length ?? 0) === entry.citations &&
     (entry.sourceUrls?.length ?? 0) === entry.sources
   )
-}
-
-// Use the last measured day as the right edge. A missing day is a gap and a measured day with no
-// mention is zero.
-export function dailyMentions(measured: AnswerHistory['days']) {
-  const times = measured.map((row) => utcDay(Date.parse(row.day)))
-  const last = Math.max(...times)
-  const first = Math.max(Math.min(...times), last - historyDayLimit + 1)
-  return Array.from({ length: last - first + 1 }, (_, offset) => ({
-    date: new Date((offset + first) * day).toISOString().slice(0, 10),
-    value: measured[times.indexOf(offset + first)]?.mentioned ?? null,
-  }))
 }

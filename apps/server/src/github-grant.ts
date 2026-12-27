@@ -8,7 +8,7 @@ import { RepositoryChange } from '@crawlfoundry/contracts/repository'
 import { addresses, Fault } from '@crawlfoundry/core'
 import { createGithubState } from '@crawlfoundry/core/github-forge'
 import { repositoryService, type RepositoryIntegration } from '@crawlfoundry/core/repository'
-import { callback } from './github-runtime-http.ts'
+import { authorizationCode, callback } from './github-runtime-http.ts'
 import { repositorySession } from './routes/repository.ts'
 import type { Services } from './services.ts'
 import { input, respond } from './transport.ts'
@@ -92,9 +92,8 @@ export function createGithubGrants(config: Config) {
     const p = pending.get(id)
     if (args.getAll('state').length !== 1 || !p || id !== key(p, actor)) throw new Fault('forbidden')
     pending.delete(id)
-    const code = args.get('code')
-    if (expired(p, now()) || args.size !== 2 || !code || !/^[a-zA-Z0-9_-]{1,512}$/.test(code))
-      throw new Fault('forbidden')
+    const code = authorizationCode(args)
+    if (expired(p, now())) throw new Fault('forbidden')
     // The repository service checks current access, the original stamp and
     // revision before calling this closure. The forge verifies the user,
     // installation and repository with GitHub before the final compare-and-set.

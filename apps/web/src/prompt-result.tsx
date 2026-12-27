@@ -4,6 +4,7 @@ import type { ShownAnswer } from '@crawlfoundry/contracts/ai-tools'
 import { answerSources, brandTable, citedSites } from '@crawlfoundry/contracts/ai-tools-report'
 import { belongsTo } from '@crawlfoundry/contracts/documents'
 import { useSessionPage } from './context.ts'
+import type { Label } from './messages.ts'
 import { AnswerText, Card, Emphasis, Sites, useEngineName } from './tools-parts.tsx'
 
 function Place({ place }: { place: number }) {
@@ -17,11 +18,14 @@ function Place({ place }: { place: number }) {
 
 export function PromptResult({
   answers,
+  failures,
   brand,
   domain,
   track,
 }: {
   answers: ShownAnswer[]
+  // Why an answer is missing, in the order of the answers. Without one the general text applies.
+  failures?: (Label | undefined)[]
   // The brand and website the visitor asked about. Both are optional.
   brand: string | null
   domain: string | null
@@ -174,7 +178,7 @@ export function PromptResult({
               <p className="sub">
                 {t(
                   answer.failed
-                    ? 'tlFailed'
+                    ? (failures?.[answers.indexOf(answer)] ?? 'tlFailed')
                     : answer.engine === 'aiOverview'
                       ? 'tlNoOverview'
                       : 'tlNoAnswer',

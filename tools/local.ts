@@ -243,7 +243,7 @@ export async function developer(home: string, port: number) {
   // DataForSEO comes only from the provider settings. The former file is not read.
   if (await stat(join(home, '..', 'dataforseo.json')).catch(() => undefined))
     console.warn(
-      'dataforseo.json is no longer read. Enter the account under Admin area → Providers or use corepack pnpm providers:import.',
+      'dataforseo.json is no longer read. Enter the account under Settings → Operator → Providers or use corepack pnpm providers:import.',
     )
   const autocomplete = await optionalConfig('autocomplete', AutocompleteConfig)
   const visibility = await optionalConfig('visibility', LocalVisibility)
@@ -331,9 +331,12 @@ async function start<T>(
   options: StartOptions,
   demo: boolean,
   prepare: (url: string, epoch: string, origin: string) => Promise<T>,
-  database: (
-    resources: AsyncDisposableStack,
-  ) => Promise<{ urls: Connections; epoch: string; signing: string }>,
+  database: (resources: AsyncDisposableStack) => Promise<{
+    urls: Connections
+    epoch: string
+    signing: string
+    pruneCheckpoints?: () => Promise<void>
+  }>,
   prefix: 'cf' | 'cfdev' = 'cf',
 ) {
   const password = demo ? demoAccount().password : secret()
@@ -360,7 +363,7 @@ async function start<T>(
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('No loopback port available')
     const origin = 'http://127.0.0.1:' + address.port
-    const { urls, epoch, signing } = await database(resources)
+    const { urls, epoch, signing, pruneCheckpoints } = await database(resources)
     const fixture = await prepare(urls.migrate, epoch, origin)
     const db = await openDatabase({ url: urls.app, role: 'app', epoch, policy })
     resources.defer(() => db.close())
@@ -513,6 +516,7 @@ async function start<T>(
     // Requests end before the services they use are closed.
     resources.defer(closeServer)
     const dispose = () => resources.disposeAsync()
+    await pruneCheckpoints?.().catch(() => console.warn('Local checkpoint cleanup incomplete.'))
     return {
       origin,
       password,

@@ -2,9 +2,18 @@
 
 Every purchase is one dated document. The pages read stored days only and never contact a supplier. The schemas live in `@crawlfoundry/contracts/backlinks`, the routes under `/api/v1/workspaces/{id}/backlinks`.
 
+## Page
+
+The page has three tabs: the overview, all links and the chances of the own website. The address holds the domain, its part, the list, its filters and the opened row. A closed list fills the page. An opened row stands beside it, on a phone in its place, and closing it brings back page, filters, order and scroll position.
+
+- The four lists come from one query, `readTable`. `groups` counts how many rows each further filter leaves, with all other filters applied.
+- A domain without a saved single link has `saved: null`. `/prices/links` prices up to 100 of them at once and creates no order.
+- A list longer than one document is read in parts. `excerpt.rest` counts the extra pages with what the strongest link per domain and single fetches add. A file reads those pages too.
+- The head exports the shown list: the four lists, missing domains, lost domains and own pages. Every file and every copy passes the check in `checkExport` first. Missing domains need the release of the newest comparison with every competitor they are compared with (`data.link_gap_export`). Programs read them as `competitors.link_gaps`.
+
 ## One list from three sources
 
-The entry page shows each referring domain once, keyed by its registrable domain in lower case and without `www.`.
+For the own website the list of domains shows each referring domain once, keyed by its registrable domain in lower case and without `www.`.
 
 | Source   | Origin                                                            | Supplies                                       |
 | -------- | ----------------------------------------------------------------- | ---------------------------------------------- |
@@ -13,7 +22,7 @@ The entry page shows each referring domain once, keyed by its registrable domain
 | `visits` | Referrers of the connected analytics source                       | Visits                                         |
 
 - Counts of different sources are never added. The row names the source of its link count and of both dates.
-- `lost` comes only from `links`. A later sighting in another source makes the row a `conflict`.
+- `lost` comes only from `links`. A later sighting in another source makes the row a `conflict`, in the list of domains `unclear`.
 - Search engines, social networks, mail and assistants bring visits but are no backlinks and stay out of `visits`.
 - Search Console has no interface for link lists. Each import is one dated state of the own website. A second import on the same day replaces the first.
 

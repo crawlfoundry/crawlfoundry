@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   StaleLease,
@@ -17,6 +18,7 @@ import {
   company,
   computers,
   type Database,
+  type Tx,
   enqueueAgentRun,
   StorageError,
 } from '@crawlfoundry/database'
@@ -44,12 +46,22 @@ export function agentMeter(db: Database): AgentMeter {
 }
 
 export function runStore(db: Database): RunStore {
+  // A tool can write a brief, a step and a wake under the same run lock.
+  const current = new AsyncLocalStorage<Tx>()
+  const write: Database['process'] = (work) => {
+    const tx = current.getStore()
+    return tx ? work(tx) : db.process(work)
+  }
   return {
+    atomicTool: (work) => leased(() => db.process((tx) => current.run(tx, work))),
     claim: (runId, at) => db.process((tx) => agents.claimRun(tx, runId, at)),
     hold: (lease) => leased(() => db.process((tx) => agents.holdRun(tx, lease))),
     openRemote: (lease) => leased(() => db.process((tx) => agents.openConnectRun(tx, lease))),
     receipt: (lease, receipt) =>
       leased(() => db.process((tx) => agents.recordConnectReceipt(tx, lease, receipt))),
+    pauseDeadline: (lease) => leased(() => db.process((tx) => agents.pauseDeadline(tx, lease))),
+    authorizeClose: (lease, ref) =>
+      leased(() => db.process((tx) => agents.authorizeClose(tx, lease, ref))),
     renew: (lease, at) => leased(() => db.process((tx) => agents.renewRun(tx, lease, at))),
     event: (lease, kind, detail, at) =>
       leased(() => db.process((tx) => agents.runEvent(tx, lease, kind, detail, at))),
@@ -70,20 +82,20 @@ export function runStore(db: Database): RunStore {
       note: (id, part) => leased(() => db.process((tx) => company.note(tx, lease, id, part))),
       pages: (query, limit) => leased(() => db.process((tx) => company.pages(tx, lease, query, limit))),
       propose: (id, body) =>
-        leased(() => db.process((tx) => company.propose(tx, lease, id, body, Date.now()))),
+        leased(() => write((tx) => company.propose(tx, lease, id, body, Date.now()))),
     }),
     createTask: (lease, input, at) =>
-      leased(() => db.process((tx) => agents.createTask(tx, lease, input, at))),
+      leased(() => write((tx) => agents.createTask(tx, lease, input, at))),
     brief: (lease, task, reason, body, expected, at) =>
-      leased(() => db.process((tx) => agents.writeBrief(tx, lease, task, reason, body, expected, at))),
+      leased(() => write((tx) => agents.writeBrief(tx, lease, task, reason, body, expected, at))),
     step: (lease, task, step, at) =>
-      leased(() => db.process((tx) => agents.writeStep(tx, lease, task, step, at))),
+      leased(() => write((tx) => agents.writeStep(tx, lease, task, step, at))),
+    closeStep: (lease, step, at) =>
+      leased(() => db.process((tx) => agents.writeClosingStep(tx, lease, step, at))),
     wake: (lease, task, target, reason, note, at) =>
-      leased(() => db.process((tx) => agents.wakeAgent(tx, lease, task, target, reason, note, at))),
+      leased(() => write((tx) => agents.wakeAgent(tx, lease, task, target, reason, note, at))),
     propose: (lease, task, proposal, summary, instruction, at) =>
-      leased(() =>
-        db.process((tx) => agents.propose(tx, lease, task, proposal, summary, instruction, at)),
-      ),
+      leased(() => write((tx) => agents.propose(tx, lease, task, proposal, summary, instruction, at))),
     settle: (lease, outcome, at) =>
       leased(() => db.process((tx) => agents.settleRun(tx, lease, outcome, at))),
   }

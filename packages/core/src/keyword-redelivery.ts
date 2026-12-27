@@ -31,7 +31,18 @@ function originalTickets(claim: keywordWork.Redelivery, job: KeywordDelivery, so
   return { request, tickets, all: receipt.tickets }
 }
 
-// This one-shot operator command accepts only the original, already-settled
+export async function redeliverBlockedOrder(
+  db: Database,
+  source: KeywordSource,
+  current: () => Promise<boolean>,
+  stop?: AbortSignal,
+) {
+  if (!source.rates.direct || stop?.aborted || keywordAccount(source)?.repeats) return null
+  const job = await keywordWork.dueRedelivery(db, rateScope(source.rates), source.rates)
+  return job ? redeliverKeywordOrder(db, job, source, current, stop) : null
+}
+
+// This one-shot recovery accepts only the original, already-settled
 // direct order. No submission transport, balance mutation or paid fallback.
 export async function redeliverKeywordOrder(
   db: Database,

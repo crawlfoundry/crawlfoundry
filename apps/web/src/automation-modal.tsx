@@ -16,14 +16,14 @@ import {
 } from '@crawlfoundry/contracts/automation'
 import { RankDepth, rankDepths } from '@crawlfoundry/contracts/keyword-orders'
 import { type AlertInput, NewTool } from '@crawlfoundry/contracts/schedules'
-import { Button, Check, Dialog, Field, Icon, Notice, Segments, Select } from '@crawlfoundry/ui'
+import { Button, Check, CheckMenu, Field, Notice, Segments, Select, StepDialog } from '@crawlfoundry/ui'
 import { auditPageLimit } from '@crawlfoundry/contracts/fetch'
 import { RequestError, errorLabel } from './api.ts'
 import { alertMetrics, metricHints, metricLabels, usualValues } from './automation-alert-text.ts'
 import { automationApi, managesSite, plansTool, useAutomationMembers } from './automation-api.ts'
-import { ScheduleCosts, useScheduleCosts } from './automation-costs.tsx'
-import { formatRhythm, toolLabel } from './automation-helpers.tsx'
-import { displayDate, usePage } from './context.ts'
+import { AuditQuota, FreeOfCharge, NextDates, PriceGrid, useScheduleCosts } from './automation-costs.tsx'
+import { toolLabel } from './automation-helpers.tsx'
+import { usePage } from './context.ts'
 
 type Props = {
   workspaceId: WorkspaceId
@@ -230,6 +230,7 @@ export function AutomationModal({
   const isWatch = effectiveTool === 'watch'
   const hasBudget = !isReport && !isIndex && !isWatch
   const isFree = !hasBudget || effectiveTool === 'audit'
+  const hasPrice = !isFree
   const scheduledReport =
     existing?.scope.kind === 'reports' && 'reportId' in existing.scope
       ? existing.scope.reportId
@@ -275,7 +276,6 @@ export function AutomationModal({
     () => ({ ...initialNotifications.limits, ...changed }),
     [initialNotifications, changed],
   )
-  const metrics = alertMetrics(effectiveTool)
   const { others } = initialNotifications
   const [chInApp, setChInApp] = useState(initialNotifications.chInApp)
   const [chEmail, setChEmail] = useState(initialNotifications.chEmail)
@@ -422,7 +422,7 @@ export function AutomationModal({
     existing,
     preset?.capPerRunCents,
   )
-  const { access, nextRun, shown } = costs
+  const { access, shown } = costs
   const consent = () => (saving || !name.trim() ? undefined : costs.consent())
 
   async function handleSubmit() {
@@ -458,103 +458,39 @@ export function AutomationModal({
     )
   }
 
-  const toggleRecipient = (id: string) => {
-    setRecipients((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
-  }
-
-  const ruleStates = [
-    ...(isWatch ? [] : [evFinished]),
-    evFailed,
-    ...metrics.map((metric) => limits[metric]?.on ?? false),
-    ...(hasBudget ? [evBudgetLow] : []),
-  ]
-  const activeRules = ruleStates.filter(Boolean).length
-  const ruleRow = (label: string, on: boolean, change: (v: boolean) => void, extra?: ReactNode) => (
-    <div className="auto-toggle-row">
+  const row = (label: string, field: ReactNode, look = '') => (
+    <div className={'auto-form-row' + look}>
+      <span>{label}</span>
+      {field}
+    </div>
+  )
+  // The hint says what a limit means and what it is compared with.
+  const ruleRow = (
+    label: string,
+    on: boolean,
+    change: (v: boolean) => void,
+    hint?: string,
+    extra?: ReactNode,
+  ) => (
+    <div className="auto-toggle-row" title={hint}>
       <Check label={label} checked={on} change={change} />
       {extra}
     </div>
   )
 
-  function deliveryFields() {
+  function alertFields() {
+    const compares = !isIndex && !isWatch ? ' ' + t('autoThresholdCompares') : ''
+    const [only] = recipients
+    const receivers =
+      recipients.length > 1
+        ? t('autoRecipientsCount', { count: recipients.length })
+        : (members.find((m) => m.userId === only)?.name ?? '–')
     return (
       <>
-        <div className="auto-field-block">
-          <span className="sub">{t('autoChannels')}</span>
-          <div className="auto-channels">
-            <Button
-              variant="ghost"
-              icon="monitor"
-              aria-pressed={chInApp}
-              className={'auto-chip' + (chInApp ? ' is-on' : '')}
-              onClick={() => setChInApp((v) => !v)}
-            >
-              {t('autoChannelInApp')}
-            </Button>
-            <Button
-              variant="ghost"
-              icon="mail"
-              aria-pressed={chEmail}
-              className={'auto-chip' + (chEmail ? ' is-on' : '')}
-              onClick={() => setChEmail((v) => !v)}
-            >
-              {t('autoChannelEmail')}
-            </Button>
-            <span className="auto-chip is-disabled" aria-disabled="true">
-              {t('autoChannelWebhook')} · {t('autoSoonBadge')}
-            </span>
-          </div>
-        </div>
-        <div className="auto-field-block">
-          <span className="sub">{t('autoRecipients')}</span>
-          <div className="auto-channels">
-            {members.map((m) => {
-              const on = recipients.includes(m.userId)
-              return (
-                <Button
-                  key={m.userId}
-                  variant="ghost"
-                  aria-pressed={on}
-                  className={'auto-chip' + (on ? ' is-on' : '')}
-                  onClick={() => toggleRecipient(m.userId)}
-                >
-                  {m.name}
-                </Button>
-              )
-            })}
-          </div>
-        </div>
-        <div className="auto-field-block">
-          <span className="sub">{t('autoBundling')}</span>
-          <Segments<NotificationBundling>
-            label={t('autoBundling')}
-            value={bundling}
-            options={[
-              { value: 'immediate', label: t('autoBundlingImmediate') },
-              { value: 'daily_08', label: t('autoBundlingDaily08') },
-              { value: 'weekly', label: t('autoBundlingWeekly') },
-            ]}
-            change={setBundling}
-          />
-        </div>
-      </>
-    )
-  }
-
-  function notificationFields() {
-    return (
-      <section className="auto-modal-sec">
-        <h3>
-          <Icon name="mail" />
-          {t('autoSectionNotify')}
-          <small className="sub">
-            {t('autoRulesActive', { count: activeRules, total: ruleStates.length })}
-          </small>
-        </h3>
         <div className="auto-toggles">
           {!isWatch && ruleRow(t('autoEventFinished'), evFinished, setEvFinished)}
           {ruleRow(t('autoEventFailed'), evFailed, setEvFailed)}
-          {metrics.map((metric) => {
+          {alertMetrics(effectiveTool).map((metric) => {
             const { on = false, value = '' } = limits[metric] ?? {}
             const set = (next: Partial<{ on: boolean; value: string }>) =>
               setChanged((before) => ({ ...before, [metric]: { on, value, ...next } }))
@@ -564,6 +500,7 @@ export function AutomationModal({
                   t(metricLabels[metric]),
                   on,
                   (next) => set({ on: next }),
+                  t(metricHints[metric]) + compares,
                   on && (
                     <span className="auto-field-tiny">
                       <Field
@@ -571,71 +508,231 @@ export function AutomationModal({
                         label={`${t(metricLabels[metric])} ${t('autoThresholdValue')}`}
                         value={value}
                         maxLength={5}
+                        inputMode="numeric"
                         change={(next) => set({ value: next.replace(/\D/g, '') })}
                       />
                     </span>
                   ),
                 )}
-                {on && <small className="sub">{t(metricHints[metric])}</small>}
               </Fragment>
             )
           })}
-          {!isIndex && !isWatch && metrics.some((metric) => limits[metric]?.on) && (
-            <small className="sub">{t('autoThresholdCompares')}</small>
-          )}
           {hasBudget && ruleRow(t('autoEventBudgetLow'), evBudgetLow, setEvBudgetLow)}
         </div>
-        {!isWatch && deliveryFields()}
-      </section>
+        <div className="auto-fields">
+          {row(
+            t('autoChannels'),
+            <div className="auto-form-pair">
+              <Check label={t('autoChannelInApp')} checked={chInApp} change={setChInApp} />
+              <Check label={t('autoChannelEmail')} checked={chEmail} change={setChEmail} />
+            </div>,
+          )}
+          {row(
+            t('autoRecipients'),
+            <div className="auto-form-pair is-recipients">
+              <CheckMenu<string>
+                label={t('autoRecipients')}
+                face={receivers}
+                options={members.map((m) => ({ value: m.userId, label: m.name }))}
+                selected={recipients}
+                change={setRecipients}
+                texts={{ all: t('autoRecipientsAll'), none: t('autoRecipientsNone') }}
+                disabled={!members.length}
+              />
+              <Select<NotificationBundling>
+                label={t('autoBundling')}
+                value={bundling}
+                options={[
+                  { value: 'immediate', label: t('autoBundlingImmediate') },
+                  { value: 'daily_08', label: t('autoBundlingDaily08') },
+                  { value: 'weekly', label: t('autoBundlingWeekly') },
+                ]}
+                change={setBundling}
+              />
+            </div>,
+          )}
+        </div>
+      </>
+    )
+  }
+
+  function targetFields() {
+    if (!choices || existing) return null
+    return (
+      <>
+        {row(
+          t('autoFilterWebsite'),
+          <Select<string>
+            label={t('autoFilterWebsite')}
+            value={targetId}
+            options={choices.map((c) => ({ value: c.workspaceId, label: c.label }))}
+            change={(v) => {
+              const next = choices.find((c) => c.workspaceId === v)
+              if (next) {
+                setTargetId(next.workspaceId)
+                setRecipients([])
+              }
+            }}
+          />,
+        )}
+        {row(
+          t('autoFilterTool'),
+          <Select<AutomationToolKind>
+            label={t('autoFilterTool')}
+            value={effectiveTool}
+            options={(['audit', 'tracking', 'metrics', 'watch'] as const)
+              .filter((kind) => kind === 'audit' || kind === 'watch' || plans(kind))
+              .map((kind) => ({ value: kind, label: toolLabel(kind, t) }))}
+            change={setTool}
+          />,
+        )}
+      </>
+    )
+  }
+
+  // One place for the day, whatever the rhythm: nothing below it moves.
+  function dayFields() {
+    if (frequency === 'monthly')
+      return (
+        <Select<string>
+          label={t('autoMonthDay')}
+          value={String(monthDay)}
+          options={Array.from({ length: evenRhythm(effectiveTool) ? 28 : 31 }, (_, i) => ({
+            value: String(i + 1),
+            label: t('autoOnDay', { day: i + 1 }),
+          }))}
+          change={(v) => setMonthDay(Number(v))}
+        />
+      )
+    const start = new Date(startDate).getUTCDay() || 7
+    const runs = (day: WeekdayNumber) =>
+      frequency === 'daily' || (frequency === 'once' ? day === start : weekdays.includes(day))
+    return (
+      <div className="auto-weekdays" role="group" aria-label={t('autoWeekdays')}>
+        {WEEKDAYS.map((w) => (
+          <Button
+            key={w.n}
+            variant="ghost"
+            aria-pressed={runs(w.n)}
+            disabled={frequency !== 'weekly'}
+            className={'auto-day-chip' + (runs(w.n) ? ' is-on' : '')}
+            onClick={() => toggleWeekday(w.n)}
+          >
+            {locale === 'de' ? w.de : w.en}
+          </Button>
+        ))}
+      </div>
+    )
+  }
+
+  function scopeFields() {
+    if (effectiveTool === 'audit')
+      return (
+        <>
+          {row(
+            t('autoMaxPages'),
+            <Field
+              type="text"
+              label={t('autoMaxPages')}
+              value={String(maxPages)}
+              maxLength={4}
+              inputMode="numeric"
+              change={(v) =>
+                setMaxPages(Math.max(1, Math.min(auditPageLimit, Number.parseInt(v || '1', 10) || 1)))
+              }
+            />,
+          )}
+          {row(t('autoAuditMode'), <span>{t('autoAuditModeSite')}</span>)}
+        </>
+      )
+    if (isReport)
+      return row(
+        t('autoReportEdition'),
+        <span>{t(frequency === 'monthly' ? 'autoReportMonthly' : 'autoReportWeekly')}</span>,
+      )
+    if (isIndex) return row(t('autoIndexScope'), <span>{t('autoIndexScopeAll')}</span>)
+    if (effectiveTool === 'links')
+      return row(
+        t('autoLinksScope'),
+        <span>{t('autoLinksScopeAll', { domain: domain ?? site.domain })}</span>,
+        ' is-wide',
+      )
+    if (effectiveTool === 'metrics')
+      return (
+        <>
+          {row(t('autoTrackingTarget'), <span>{t('autoMetricsScope')}</span>)}
+          {row(
+            t('autoMetricsAge'),
+            <Select
+              label={t('autoMetricsAge')}
+              value={String(metricsAge)}
+              options={[...new Set([...metricsAges, initialScope.metricsAge])]
+                .sort((a, b) => a - b)
+                .map((days) => ({
+                  value: String(days),
+                  label: metricsAges.includes(days)
+                    ? t('autoMonthsCount', { count: Math.round(days / 30) })
+                    : t('autoDaysCount', { count: days }),
+                }))}
+              change={(days) => setMetricsAge(Number(days))}
+            />,
+          )}
+        </>
+      )
+    if (effectiveTool !== 'tracking') return null
+    return (
+      <>
+        {row(
+          t('autoTrackingTarget'),
+          <div className="auto-form-pair">
+            <Select<'all' | 'starred' | 'tag' | 'selected'>
+              label={t('autoTrackingTarget')}
+              value={trackingFilter}
+              options={[
+                { value: 'all', label: t('autoTrackingAll') },
+                { value: 'starred', label: t('autoTrackingStarred') },
+                { value: 'tag', label: t('autoTrackingTag') },
+                ...(chosenKeywords?.length
+                  ? [
+                      {
+                        value: 'selected' as const,
+                        label: t('autoTrackingSelected', { count: chosenKeywords.length }),
+                      },
+                    ]
+                  : []),
+              ]}
+              change={setTrackingFilter}
+            />
+            {trackingFilter === 'tag' && (
+              <Field
+                type="text"
+                label={t('autoTrackingTag')}
+                value={trackingTag}
+                placeholder={t('autoTrackingTagPlaceholder')}
+                change={setTrackingTag}
+              />
+            )}
+          </div>,
+        )}
+        {row(
+          t('autoTrackingDepth'),
+          <Select
+            label={t('autoTrackingDepth')}
+            value={String(trackingDepth)}
+            options={rankDepths.map((n) => ({ value: String(n), label: 'Top ' + n }))}
+            change={(v) => setTrackingDepth(RankDepth.parse(Number(v)))}
+          />,
+        )}
+      </>
     )
   }
 
   function scheduleFields() {
     return (
-      <section className="auto-modal-sec">
-        <h3>
-          <Icon name="clock" />
-          {t('autoSchedule')}
-        </h3>
-        {choices && !existing && (
-          <>
-            <div className="auto-form-row">
-              <span>{t('autoFilterWebsite')}</span>
-              <Select<string>
-                label={t('autoFilterWebsite')}
-                value={targetId}
-                options={choices.map((c) => ({ value: c.workspaceId, label: c.label }))}
-                change={(v) => {
-                  const next = choices.find((c) => c.workspaceId === v)
-                  if (next) {
-                    setTargetId(next.workspaceId)
-                    setRecipients([])
-                  }
-                }}
-              />
-            </div>
-            <div className="auto-form-row">
-              <span>{t('autoFilterTool')}</span>
-              <Segments<AutomationToolKind>
-                label={t('autoFilterTool')}
-                value={effectiveTool}
-                options={[
-                  { value: 'audit', label: t('autoToolAudit') },
-                  ...(plans('tracking')
-                    ? [{ value: 'tracking' as const, label: t('autoToolTracking') }]
-                    : []),
-                  ...(plans('metrics')
-                    ? [{ value: 'metrics' as const, label: t('autoToolMetrics') }]
-                    : []),
-                  { value: 'watch', label: t('autoToolWatch') },
-                ]}
-                change={setTool}
-              />
-            </div>
-          </>
-        )}
-        <div className="auto-form-row">
-          <span>{t('autoNameLabel')}</span>
+      <div className="auto-fields">
+        {targetFields()}
+        {row(
+          t('autoNameLabel'),
           <Field
             type="text"
             optional
@@ -644,64 +741,34 @@ export function AutomationModal({
             maxLength={120}
             placeholder={t('autoNamePlaceholder')}
             change={setName}
-          />
-        </div>
-        <div className="auto-form-row">
-          <span>{t('autoFrequency')}</span>
-          <Segments<ScheduleFrequency>
-            label={t('autoFrequency')}
-            value={frequency}
-            options={
-              evenRhythm(effectiveTool)
-                ? [
-                    { value: 'weekly', label: t('autoFreqWeekly') },
-                    { value: 'monthly', label: t('autoFreqMonthly') },
-                  ]
-                : [
-                    { value: 'once', label: t('autoFreqOnce') },
-                    { value: 'daily', label: t('autoFreqDaily') },
-                    { value: 'weekly', label: t('autoFreqWeekly') },
-                    { value: 'monthly', label: t('autoFreqMonthly') },
-                  ]
-            }
-            change={setFrequency}
-          />
-        </div>
-        {frequency === 'weekly' && (
-          <div className="auto-form-row">
-            <span>{t('autoWeekdays')}</span>
-            <div className="auto-weekdays">
-              {WEEKDAYS.map((w) => (
-                <Button
-                  key={w.n}
-                  variant="ghost"
-                  aria-pressed={weekdays.includes(w.n)}
-                  className={'auto-day-chip' + (weekdays.includes(w.n) ? ' is-on' : '')}
-                  onClick={() => toggleWeekday(w.n)}
-                >
-                  {locale === 'de' ? w.de : w.en}
-                </Button>
-              ))}
-            </div>
-          </div>
+          />,
+          ' is-wide',
         )}
-        {frequency === 'monthly' && (
-          <div className="auto-form-row">
-            <span>{t('autoMonthDay')}</span>
-            <Select<string>
-              label={t('autoMonthDay')}
-              value={String(monthDay)}
-              options={Array.from({ length: evenRhythm(effectiveTool) ? 28 : 31 }, (_, i) => ({
-                value: String(i + 1),
-                label: `${i + 1}.`,
-              }))}
-              change={(v) => setMonthDay(Number(v))}
+        {row(
+          t('autoFrequency'),
+          <div className="auto-rhythm">
+            <Segments<ScheduleFrequency>
+              label={t('autoFrequency')}
+              value={frequency}
+              options={[
+                ...(evenRhythm(effectiveTool)
+                  ? []
+                  : [
+                      { value: 'once' as const, label: t('autoFreqOnce') },
+                      { value: 'daily' as const, label: t('autoFreqDaily') },
+                    ]),
+                { value: 'weekly', label: t('autoFreqWeekly') },
+                { value: 'monthly', label: t('autoFreqMonthly') },
+              ]}
+              change={setFrequency}
             />
-          </div>
+            {dayFields()}
+          </div>,
+          ' is-wide is-rhythm',
         )}
-        <div className="auto-form-row">
-          <span>{t('autoTimeOfDay')}</span>
-          <div className="auto-form-pair">
+        {row(
+          t('autoTimeOfDay'),
+          <div className="auto-form-pair is-time">
             <Select<string>
               label={t('autoTimeOfDay')}
               value={timeOfDay}
@@ -714,208 +781,89 @@ export function AutomationModal({
               options={TIMEZONES.map((z) => ({ value: z, label: z }))}
               change={setTimezone}
             />
-          </div>
-        </div>
-        <div className="auto-form-row">
-          <span>{t('autoRuntime')}</span>
+          </div>,
+        )}
+        {row(
+          t('autoRuntime'),
           <div className="auto-form-pair">
             <Field type="date" label={t('autoStartDate')} value={startDate} change={setStartDate} />
+            {/* A paid schedule gets its end from the preview, one from before may have none. */}
             <Field
               type="date"
-              optional={isFree}
+              optional
               label={t('autoEndDate')}
               value={endDate ?? (shown?.rhythm ?? existing?.rhythm)?.endDate ?? ''}
               change={(day) => setEndDate(day || (isFree ? '' : null))}
             />
-          </div>
-        </div>
-
-        {/* It looks at everything that is stored, so there is nothing to choose. */}
-        {isWatch ? (
-          <>
-            <h3 className="auto-sec-split">
-              <Icon name="mail" />
-              {t('autoSectionDelivery')}
-            </h3>
-            {deliveryFields()}
-          </>
-        ) : (
-          <h3 className="auto-sec-split">
-            <Icon
-              name={
-                effectiveTool === 'audit'
-                  ? 'audit'
-                  : isReport
-                    ? 'chart'
-                    : effectiveTool === 'links'
-                      ? 'link'
-                      : isIndex
-                        ? 'search'
-                        : 'trend'
-              }
-            />
-            {t('autoSectionScope')}
-          </h3>
+          </div>,
         )}
-        {effectiveTool === 'audit' && (
-          <>
-            <div className="auto-form-row">
-              <span>{t('autoMaxPages')}</span>
-              <span className="auto-field-short">
-                <Field
-                  type="text"
-                  label={t('autoMaxPages')}
-                  value={String(maxPages)}
-                  maxLength={4}
-                  change={(v) =>
-                    setMaxPages(
-                      Math.max(1, Math.min(auditPageLimit, Number.parseInt(v || '1', 10) || 1)),
-                    )
-                  }
-                />
-              </span>
-            </div>
-            <div className="auto-form-row">
-              <span>{t('autoAuditMode')}</span>
-              <span>{t('autoAuditModeSite')}</span>
-            </div>
-          </>
-        )}
-        {isReport && (
-          <div className="auto-form-row">
-            <span>{t('autoReportEdition')}</span>
-            <span>{t(frequency === 'monthly' ? 'autoReportMonthly' : 'autoReportWeekly')}</span>
-          </div>
-        )}
-        {isIndex && (
-          <div className="auto-form-row">
-            <span>{t('autoIndexScope')}</span>
-            <span>{t('autoIndexScopeAll')}</span>
-          </div>
-        )}
-        {effectiveTool === 'links' && (
-          <div className="auto-form-row">
-            <span>{t('autoLinksScope')}</span>
-            <span>{t('autoLinksScopeAll', { domain: domain ?? site.domain })}</span>
-          </div>
-        )}
-        {effectiveTool === 'metrics' && (
-          <>
-            <div className="auto-form-row">
-              <span>{t('autoTrackingTarget')}</span>
-              <span>{t('autoMetricsScope')}</span>
-            </div>
-            <div className="auto-form-row">
-              <span>{t('autoMetricsAge')}</span>
-              <Select
-                label={t('autoMetricsAge')}
-                value={String(metricsAge)}
-                options={[...new Set([...metricsAges, initialScope.metricsAge])]
-                  .sort((a, b) => a - b)
-                  .map((days) => ({
-                    value: String(days),
-                    label: metricsAges.includes(days)
-                      ? t('autoMonthsCount', { count: Math.round(days / 30) })
-                      : t('autoDaysCount', { count: days }),
-                  }))}
-                change={(days) => setMetricsAge(Number(days))}
-              />
-            </div>
-          </>
-        )}
-        {effectiveTool === 'tracking' && (
-          <>
-            <div className="auto-form-row">
-              <span>{t('autoTrackingTarget')}</span>
-              <Select<'all' | 'starred' | 'tag' | 'selected'>
-                label={t('autoTrackingTarget')}
-                value={trackingFilter}
-                options={[
-                  { value: 'all', label: t('autoTrackingAll') },
-                  { value: 'starred', label: t('autoTrackingStarred') },
-                  { value: 'tag', label: t('autoTrackingTag') },
-                  ...(chosenKeywords?.length
-                    ? [
-                        {
-                          value: 'selected' as const,
-                          label: t('autoTrackingSelected', { count: chosenKeywords.length }),
-                        },
-                      ]
-                    : []),
-                ]}
-                change={setTrackingFilter}
-              />
-            </div>
-            {trackingFilter === 'tag' && (
-              <div className="auto-form-row">
-                <span>{t('autoTrackingTag')}</span>
-                <Field
-                  type="text"
-                  label={t('autoTrackingTag')}
-                  value={trackingTag}
-                  placeholder={t('autoTrackingTagPlaceholder')}
-                  change={setTrackingTag}
-                />
-              </div>
-            )}
-            <div className="auto-form-row">
-              <span>{t('autoTrackingDepth')}</span>
-              <Select
-                label={t('autoTrackingDepth')}
-                value={String(trackingDepth)}
-                options={rankDepths.map((n) => ({ value: String(n), label: 'Top ' + n }))}
-                change={(v) => setTrackingDepth(RankDepth.parse(Number(v)))}
-              />
-            </div>
-          </>
-        )}
-      </section>
+        {scopeFields()}
+        <FreeOfCharge tool={effectiveTool} />
+        {row(t('autoNextDates'), <NextDates costs={costs} zone={timezone} />, ' is-wide')}
+      </div>
     )
   }
 
+  // As many steps as the tool has something to ask. What costs money ends with its price and
+  // its limits, right where it is agreed to.
+  const problem = saveError ? <Notice tone="red" icon="error" title={saveError} alert /> : null
+  const alertStep = {
+    id: 'alerts',
+    label: t('autoNotificationsBell'),
+    content: (
+      <>
+        {alertFields()}
+        {effectiveTool === 'audit' && <AuditQuota costs={costs} />}
+        {!hasPrice && problem}
+      </>
+    ),
+  }
+  const scheduleStep = {
+    id: 'schedule',
+    label: t('autoSchedule'),
+    ready: !!name.trim() && !costs.stopped,
+    content: scheduleFields(),
+  }
+  const priceStep = {
+    id: 'costs',
+    label: t('autoCosts'),
+    content: (
+      <>
+        <PriceGrid costs={costs} />
+        {problem}
+      </>
+    ),
+  }
+  const together = {
+    ...scheduleStep,
+    content: (
+      <>
+        {scheduleStep.content}
+        <h3 className="auto-part">{t('autoSectionNotify')}</h3>
+        {alertStep.content}
+      </>
+    ),
+  }
+  const steps =
+    isReport || isIndex ? [together] : [scheduleStep, alertStep, ...(hasPrice ? [priceStep] : [])]
+
   // Opened from a page head too, whose compact controls would squeeze the fields.
   return createPortal(
-    <Dialog
+    <StepDialog
+      wide
       title={`${t('autoTitle')} · ${toolLabel(effectiveTool, t)}`}
       close={close}
       closeLabel={t('close')}
-      dismissible
-    >
-      <div className="auto-modal-shell">
-        {saveError && <Notice tone="red" icon="error" title={saveError} />}
-        <div className="auto-modal-grid">
-          {scheduleFields()}
-
-          {notificationFields()}
-        </div>
-
-        <ScheduleCosts costs={costs} domain={domain ?? site.domain} maxPages={maxPages} />
-
-        <footer className="auto-modal-foot">
-          <span className="sub auto-inline-gap">
-            <Icon name="clock" />
-            {formatRhythm(rhythm, locale)}
-            {nextRun !== null && (
-              <> · {t('autoNextShort', { date: displayDate(nextRun, locale, timezone) })}</>
-            )}
-          </span>
-          <div className="actions">
-            <Button variant="plain" onClick={close}>
-              {t('cancel')}
-            </Button>
-            <Button
-              variant="primary"
-              disabled={!consent()}
-              onClick={() => {
-                handleSubmit().catch(() => undefined)
-              }}
-            >
-              {costs.submitLabel}
-            </Button>
-          </div>
-        </footer>
-      </div>
-    </Dialog>,
+      busy={saving}
+      steps={steps}
+      finish={{
+        label: costs.submitLabel,
+        ready: !!consent(),
+        run: () => {
+          handleSubmit().catch(() => undefined)
+        },
+      }}
+    />,
     document.body,
   )
 }

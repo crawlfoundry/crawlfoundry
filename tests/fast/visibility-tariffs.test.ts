@@ -139,3 +139,58 @@ await test('only allowlisted diagnostics survive failed POSTs, timeout and confl
   error = { code: 'unsupported_parameter', message: secret.repeat(500) }
   assert.deepEqual((await run()).receipt, { httpStatus: 400 })
 })
+
+await test('provider diagnostics ignore malformed details and recognize an invalid key', async () => {
+  const { ProviderResponse } = await import('../../packages/core/src/providers/provider-http.ts')
+  const details: unknown[] = [null, 1, 'private', {}, { reason: ['API_KEY_INVALID'] }]
+  const reply = () => new ProviderResponse(400, JSON.stringify({ error: { details } }))
+  assert.deepEqual(reply().diagnostic, {})
+  details.push({ reason: 'API_KEY_INVALID' })
+  assert.deepEqual(reply().diagnostic, { errorCode: 'API_KEY_INVALID' })
+  // The code names an empty account, the type of OpenAI covers every billing error.
+  const named = (error: object) => new ProviderResponse(429, JSON.stringify({ error })).diagnostic
+  const type = 'insufficient_quota'
+  assert.deepEqual(named({ type, code: 'credit_balance_exhausted' }), {
+    errorCode: 'credit_balance_exhausted',
+  })
+  assert.deepEqual(named({ type, code: null }), { errorCode: type })
+  // Gemini has one code for a used-up prepaid balance and for too many requests.
+  const gemini = (message: string) => named({ code: 429, status: 'RESOURCE_EXHAUSTED', message })
+  assert.deepEqual(gemini('Your prepayment credits are depleted. Please go to AI Studio.'), {
+    errorCode: 'credit_balance_exhausted',
+  })
+  assert.deepEqual(gemini('You exceeded your current quota.'), {})
+  const limit = 'enforced_spend_limit_reached'
+  assert.deepEqual(named({ type: 'rate_limit_error', details: { error_code: limit } }), {
+    errorCode: limit,
+  })
+})
+
+await test('direct AI distinguishes exhausted credit, a refused key and temporary throttling', async () => {
+  const { ProviderResponse } = await import('../../packages/core/src/providers/provider-http.ts')
+  for (const [status, code, issue] of [
+    [429, 'credit_balance_exhausted', 'balance'],
+    [429, 'insufficient_quota', 'provider_limit'],
+    [429, 'project_spend_limit_exceeded', 'provider_limit'],
+    [402, 'insufficient_credits', 'balance'],
+    [402, 402, 'balance'],
+    [402, 'billing_error', 'access'],
+    [401, 'invalid_api_key', 'access'],
+    [403, 'permission_denied', 'access'],
+    [429, 'rate_limit_exceeded', 'busy'],
+  ] as const) {
+    const error = new ProviderResponse(status, JSON.stringify({ error: { code, message: 'private' } }))
+    const result = await dispatchJsonPost({
+      directAi: true,
+      url: 'https://example.test/answers',
+      headers: {},
+      body: {},
+      authorize: allow,
+      send: () => Promise.reject(error),
+    })
+    assert.equal(result.ok, false)
+    assert.equal(result.issue, issue)
+    assert.equal(result.confirmedUnbilled, true)
+    assert.equal(JSON.stringify(result).includes('private'), false)
+  }
+})

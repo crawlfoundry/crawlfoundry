@@ -370,7 +370,7 @@ function competitorExports(db: Database): ExportSource[] {
 
 type TableRow<T extends BacklinkTableName> = Extract<BacklinkTable, { table: T }>['rows'][number]
 // Every row of one backlink table, as the file of the page has them. A list longer than the view
-// comes part by part, and an entry two parts share leaves once.
+// comes part by part, then what other saved lists add to it. An entry two of them share leaves once.
 async function* tableRows<T extends BacklinkTableName>(
   db: Database,
   actor: Principal,
@@ -379,7 +379,7 @@ async function* tableRows<T extends BacklinkTableName>(
   key: (row: TableRow<T>) => string,
 ) {
   const release = releaseTo(db, actor, site)
-  const read = async (paging: { part: number } | { page: number }) => {
+  const read = async (paging: { part: number } | { rest: number } | { page: number }) => {
     const table = await backlinkService(db).table(actor, site, { ...query, size: 100, ...paging })
     const { domain, date, fetched, target = query.target } = { ...table, target: query.target }
     // Domains and anchor texts of a target are counted from links.
@@ -393,7 +393,7 @@ async function* tableRows<T extends BacklinkTableName>(
     return table
   }
   const first = await read({ page: 1 })
-  const parts = first.excerpt?.parts ?? 0
+  const { parts = 0, rest = 0 } = first.excerpt ?? {}
   const seen = new Set<string>()
   const fresh = (rows: BacklinkTable['rows']) =>
     (rows as TableRow<T>[]).filter((row) => {
@@ -402,8 +402,10 @@ async function* tableRows<T extends BacklinkTableName>(
       seen.add(name)
       return true
     })
-  if (parts) for (let part = 1; part <= parts; part++) yield fresh((await read({ part })).rows)
-  else {
+  if (parts) {
+    for (let part = 1; part <= parts; part++) yield fresh((await read({ part })).rows)
+    for (let more = 1; more <= rest; more++) yield fresh((await read({ rest: more })).rows)
+  } else {
     yield fresh(first.rows)
     for (let page = 2; (page - 1) * 100 < first.total; page++) yield fresh((await read({ page })).rows)
   }
@@ -417,7 +419,7 @@ const releaseTo = (db: Database, actor: Principal, site: WorkspaceId) => async (
 }
 const tableFilter = z
   .strictObject(BacklinkTableQuery.shape)
-  .omit({ table: true, page: true, size: true, part: true })
+  .omit({ table: true, page: true, size: true, part: true, rest: true })
 const first = <R extends { first: string | null }>() =>
   is.date<R>('first', ['Zuerst gesehen', 'First seen'], (r) => r.first)
 const count = <R extends { links: number | null }>() =>
@@ -480,6 +482,15 @@ function backlinkExports(db: Database): ExportSource[] {
             nofollow(),
             is.number('spam', ['Spam', 'Spam'], (r) => r.spam),
             first(),
+            is.plain(
+              'target',
+              ['Beispiel-Zielseite', 'Example target page'],
+              (r) => r.saved?.target,
+              60,
+            ),
+            is.number('targets', ['Zielseiten', 'Target pages'], (r) => r.saved?.targets),
+            is.plain('origins', ['Quellen', 'Sources'], (r) => r.origins?.join(', '), 30),
+            is.number('visits', ['Besuche', 'Visits'], (r) => r.visits),
             is.code('flag', ['Markierung', 'Mark'], states, (r) => r.mark?.flag),
             is.plain('note', ['Notiz', 'Note'], (r) => r.mark?.note, 50),
           ],

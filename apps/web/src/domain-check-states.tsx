@@ -141,7 +141,7 @@ export function Earlier({
                 <td>
                   <Button
                     variant="link"
-                    href={href(area.route, area.query(entry.number))}
+                    href={href('/tools', area.query(entry.number))}
                     onClick={() => area.open(entry.number)}
                   >
                     {leadOf(entry)}

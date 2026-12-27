@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { policy } from '@crawlfoundry/core'
-import { logError } from '@crawlfoundry/core/log'
+import { logError, traceLocalWork } from '@crawlfoundry/core/log'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { openDatabase } from '@crawlfoundry/database'
 import { AutocompleteConfig } from '@crawlfoundry/core/providers'
@@ -17,6 +17,7 @@ const message = z.strictObject({
   site: z.boolean().optional(),
 })
 async function main(data: unknown) {
+  traceLocalWork('worker')
   const { url, epoch, autocomplete, suggestionSet, simulatedRates, site } = message.parse(data)
   const db = await openDatabase({ url, epoch, policy, role: 'worker' })
   if (autocomplete) await suggestionWorker(db, autocomplete, z.uuid().parse(suggestionSet), true)

@@ -15,9 +15,20 @@ export async function verifyLayout(page: Page, name: string) {
     const actions = view.querySelectorAll('.btn.primary').length
     const mobile = document.querySelector('.bottom')
     const bounds = mobile?.getBoundingClientRect()
+    // The closing buttons of a window stand in one row. A phone may need two.
+    const closing =
+      innerWidth < 720 || view === document ? [] : [...view.querySelectorAll('.actions.end')]
+    const rows = closing.map((group) => {
+      const middles = [...group.children]
+        .map((child) => child.getBoundingClientRect())
+        .filter((box) => box.height)
+        .map((box) => box.top + box.height / 2)
+      return middles.length ? Math.max(...middles) - Math.min(...middles) : 0
+    })
     return {
       overflow: root.scrollWidth - root.clientWidth,
       actions,
+      broken: Math.max(0, ...rows),
       bottom: bounds?.height ? Math.abs(bounds.bottom - window.innerHeight) : 0,
     }
   })
@@ -40,6 +51,7 @@ export async function verifyLayout(page: Page, name: string) {
   }
   assert.ok(metrics.overflow <= 1, name + ' overflows by ' + metrics.overflow)
   assert.ok(metrics.actions <= 1, name + ' has multiple primary actions')
+  assert.ok(metrics.broken < 12, name + ' breaks the closing buttons of its window into rows')
   assert.ok(metrics.bottom <= 1, name + ' bottom navigation is off-screen')
 }
 
@@ -88,4 +100,74 @@ export async function accessibility(page: Pick<Page, 'evaluate'>, within?: strin
     }))
   }, within)
   assert.deepEqual(violations, [])
+}
+
+// The sizes every window has to fit into.
+export const windowSizes = [
+  [1440, 900],
+  [1280, 720],
+  [390, 844],
+] as const
+// A window never scrolls, neither as a whole nor a part of it, and lies within the screen.
+export async function windowFits(page: Page, name: string) {
+  const problems = await page.evaluate(() => {
+    const box = [...document.querySelectorAll('dialog[open]')].at(-1)
+    if (!box) return ['no window']
+    const { top, bottom, left, right } = box.getBoundingClientRect()
+    const outside = top < 0 || left < 0 || bottom > innerHeight + 1 || right > innerWidth + 1
+    const scrolling = [box, ...box.querySelectorAll('*')].filter((part) => {
+      const { overflowY, overflowX } = getComputedStyle(part)
+      const free = (overflow: string) => overflow === 'auto' || overflow === 'scroll'
+      return (
+        part.localName !== 'textarea' &&
+        ((free(overflowY) && part.scrollHeight > part.clientHeight + 1) ||
+          (free(overflowX) && part.scrollWidth > part.clientWidth + 1) ||
+          (part === box && part.scrollHeight > part.clientHeight + 1))
+      )
+    })
+    return [
+      ...(outside ? ['leaves the screen'] : []),
+      ...scrolling.map(
+        (part) =>
+          `${part.localName}.${part.className} scrolls by ${part.scrollHeight - part.clientHeight}/${part.scrollWidth - part.clientWidth}`,
+      ),
+    ]
+  })
+  assert.deepEqual(problems, [], name)
+}
+
+// The open window in every size. Pictures are for people and taken only on request.
+export async function windowEverywhere(page: Page, name: string) {
+  const before = page.viewportSize() ?? { width: 1440, height: 940 }
+  for (const [width, height] of windowSizes) {
+    await page.setViewportSize({ width, height })
+    await verifyLayout(page, name + ' ' + width)
+    await windowFits(page, name + ' ' + width)
+    if (!process.env.CF_SHOTS) continue
+    for (const theme of ['dunkel', 'hell']) {
+      await page.evaluate((dark) => {
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+      }, theme === 'dunkel')
+      await page.screenshot({
+        path: `.agent-work/staging/browser/fenster-${name}-${width}-${theme}.png`,
+        animations: 'disabled',
+      })
+    }
+  }
+  await page.setViewportSize(before)
+}
+
+// Goes through a window step by step and ends on its last one.
+export async function stepsFit(page: Page, name: string) {
+  const form = page.locator('dialog[open] .step-form').last()
+  const steps = form.locator('.step-stage > section')
+  const count = await steps.count()
+  for (let at = 1; at <= count; at++) {
+    await steps
+      .nth(at - 1)
+      .and(page.locator(':not([inert])'))
+      .waitFor()
+    await windowEverywhere(page, count > 1 ? `${name}-${at}` : name)
+    if (at < count) await form.locator('.actions [type=submit]').click()
+  }
 }

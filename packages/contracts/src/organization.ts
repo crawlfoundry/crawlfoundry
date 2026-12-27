@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { OrganizationId, WorkspaceId, Identity, Site, Revision } from './access.ts'
 import { Setup } from './session.ts'
 import { WebsiteDomain } from './settings.ts'
-import { OrgSlug } from './slugs.ts'
+import { OrgSlug, SlugWindow } from './slugs.ts'
 
 const Name = Setup.shape.organization.unwrap()
 const Access = Site.shape.accessRevision
@@ -26,6 +26,7 @@ export const Organization = z.strictObject({
   billing: z.boolean(),
   solo: z.boolean(),
   slug: OrgSlug.optional(),
+  slugWindow: SlugWindow.optional(),
   pdfStyle: PdfStyle.optional(),
   // Read only and out of every list (closure.ts).
   archived: z.literal(true).optional(),
@@ -256,7 +257,8 @@ export const activityKinds = [
   'shareGithub',
   'removeGithub',
   // A purchase failed for a reason only the operator can fix. target: the reason
-  // (marketFailureFamily), after: the area. Written by jobs.market_notice.
+  // (marketFailureFamily), after: the area. Written by jobs.market_notice. An AI provider
+  // stands before the reason (jobs.visibility_notices).
   'operatorIssue',
 ] as const
 export const Activity = z.strictObject({

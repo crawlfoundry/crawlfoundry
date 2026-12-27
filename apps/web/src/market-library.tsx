@@ -451,6 +451,7 @@ export function MarketLibrary({ target, saved, stored }: Props) {
       }}
       closeLabel={t('close')}
       dismissible={!pending}
+      settled={active}
     >
       <div className="stack">
         <div>

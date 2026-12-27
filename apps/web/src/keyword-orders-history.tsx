@@ -10,6 +10,7 @@ import { useState, type ReactNode } from 'react'
 import { Badge, Button, Dialog, Icon, Pager, Table, type Tone } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
 import type { Label } from './messages.ts'
+import { useFailureLabel } from './failure-reasons.ts'
 import { BudgetAmounts, decimal, euro, usd, usdCeiling } from './order-money.tsx'
 import { detailPagerText } from './keyword-detail-pager.ts'
 import { CancelOrder } from './order-cancel.tsx'
@@ -60,7 +61,9 @@ export function OrderSummary({ order }: { order: KeywordOrder }) {
     queued: null,
     cancelled: null,
   } as const
-  const hint = followUp[order.state]
+  const failure = useFailureLabel()
+  const hint =
+    order.failure && order.state !== 'unresolved' ? failure(order.failure) : followUp[order.state]
   return (
     <article className="ko-summary">
       <div className="feature-row split">
@@ -293,12 +296,17 @@ function OrderFacts({ order, check }: { order: KeywordOrder; check: () => void }
   )
 }
 
-// What the second supplier delivered and what it cost, billed to the own account there.
+// What the second supplier delivered, what it cost and who paid.
 function SupplyFacts({ order, check }: { order: SupplierOrder; check: () => void }) {
-  const { t, locale, client } = usePage()
+  const { t, locale, client, site } = usePage()
   const running = activeOrder(order)
+  function payer() {
+    if (order.channel === 'connect') return t('cnBalanceAt')
+    if (order.channel === 'cloud') return t('ppBalanceOf', { name: site.organization })
+    return t('kdoAccount', { supplier: supplierNames[order.supplier] })
+  }
   const facts: [string, ReactNode][] = [
-    [t('kdoPaid'), t('kdoAccount', { supplier: supplierNames[order.supplier] })],
+    [t('kdoPaid'), payer()],
     [
       t('kdoWithValues'),
       running ? t('koOpenAmount') : t('kdoOf', { delivered: order.delivered, asked: order.asked }),

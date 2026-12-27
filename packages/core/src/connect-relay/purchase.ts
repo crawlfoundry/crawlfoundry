@@ -1,4 +1,6 @@
 import type { LinkCall, PartReply, RefusalReason } from '@crawlfoundry/contracts/connect-link'
+import { creditCents } from '../ranking-sale.ts'
+import { euroCents } from '../supplier-plan.ts'
 import { decimal, units } from '../amount.ts'
 import { digest } from '../digest.ts'
 import { logError, logEvent } from '../log.ts'
@@ -27,11 +29,34 @@ const lookupMs = 86_400_000
 // What an order costs in the end. Only delivered answers count for the customer.
 // An answer nobody collected before the order ran out is free.
 export function settlement(sale: SaleView, expired: boolean) {
-  const paid = sale.parts.filter((p) => p.state === 'answered' && (!expired || p.served))
+  const rate = sale.offer.supplier === 'seranking' ? sale.offer.ranking : undefined
+  // Credits count only once the installation has collected the answer, also when it gave up early.
+  const paid = sale.parts.filter((p) => p.state === 'answered' && (p.served || !(expired || rate)))
   const chargedUsd = add(paid.map((p) => p.costUsd))
   const lost = sale.parts.some((p) => p.state === 'lost')
   // Without a receipt our own maximum keeps counting against our limit.
   const suppliedUsd = add(sale.parts.map((p) => (p.state === 'lost' ? p.maximumUsd : p.costUsd)))
+  if (rate) {
+    const credits = paid.reduce((sum, p) => sum + (p.usedCredits ?? 0), 0)
+    const supply = sale.parts.reduce(
+      (sum, p) => sum + (p.state === 'lost' ? (p.maximumCredits ?? 0) : (p.usedCredits ?? 0)),
+      0,
+    )
+    const state = paid.length
+      ? ('completed' as const)
+      : lost
+        ? ('unresolved' as const)
+        : ('failed' as const)
+    return {
+      state,
+      chargedUsd: '0',
+      credits,
+      chargedCents: credits
+        ? Math.min(sale.maximumCents, creditCents('connect', credits, rate.eurPer1000Units))
+        : 0,
+      supplierCents: state === 'unresolved' ? null : euroCents(supply, rate.eurPer1000Units),
+    }
+  }
   const { chargedCents } = purchaseCharge(
     { channel: 'connect', eurPerUsd: sale.offer.eurPerUsd, maximumCents: sale.maximumCents as never },
     chargedUsd,
@@ -78,17 +103,31 @@ export function purchases({
     }
   }
 
+  function ranking() {
+    const account = config.accounts.seranking
+    return account && config.seranking ? store.ranking(account, digest(config.seranking.apiKey)) : null
+  }
+
   async function open(caller: Caller, state: LinkState, call: Call<'open'>) {
     const { operation, product, supplier: seller, usd, maximumCents, priceVersion } = call
-    const body = hash([product, seller, usd, maximumCents, priceVersion])
+    const creditSale = seller === 'seranking'
+    const credits = call.credits
+    if (creditSale ? !credits || usd !== '0' : credits !== undefined) return no('invalid')
+    const body = hash([product, seller, credits ?? usd, maximumCents, priceVersion])
     if (state !== 'active') return no('link')
     const account = config.accounts[seller]
-    if (!isSold(product, seller) || !account || config.rateUntil <= Date.now()) return no('blocked')
-    if (!units(usd)) return no('invalid')
+    if (!isSold(product, seller) || !account || (!creditSale && config.rateUntil <= Date.now()))
+      return no('blocked')
+    const rate = creditSale ? await ranking() : null
+    if (creditSale && !rate) return no('blocked')
+    if (!creditSale && !units(usd)) return no('invalid')
     // A repetition after a price change still finds its order.
     const known =
-      priceVersion === config.priceVersion &&
-      maximumCents === channelCents('connect', usd, config.eurPerUsd)
+      rate && credits
+        ? priceVersion === rate.priceVersion &&
+          maximumCents === creditCents('connect', credits, rate.eurPer1000Units)
+        : priceVersion === config.priceVersion &&
+          maximumCents === channelCents('connect', usd, config.eurPerUsd)
     if (!known && !(await store.sale(caller, operation))) return no('price')
     const reply = await store.open(caller, {
       operation,
@@ -97,12 +136,15 @@ export function purchases({
       supplier: seller,
       account,
       price: maximumCents,
-      supply: Math.min(maximumCents, usdCostCents(usd, config.eurPerUsd)),
+      supply:
+        rate && credits
+          ? euroCents(credits, rate.eurPer1000Units)
+          : Math.min(maximumCents, usdCostCents(usd, config.eurPerUsd)),
       offer: {
         channel: 'connect',
         supplier: seller,
         externalUsd: usd,
-        eurPerUsd: config.eurPerUsd,
+        ...(rate ? { ranking: rate, maximumCredits: credits } : { eurPerUsd: config.eurPerUsd }),
         maximumCents,
         priceVersion,
       },
@@ -123,7 +165,11 @@ export function purchases({
           saleId,
           n,
           outcome.state,
-          outcome.state === 'lost' ? null : outcome.costUsd,
+          outcome.state === 'lost'
+            ? null
+            : outcome.state === 'answered' && outcome.credits
+              ? String(outcome.credits)
+              : outcome.costUsd,
           outcome.state === 'lost' ? [] : outcome.receipts,
           outcome.state === 'answered' ? outcome.answer : null,
         )
@@ -165,7 +211,13 @@ export function purchases({
       await store.partOpen(caller, { ...request, tags: [], maximumUsd: '0' })
       return fetch(caller, { operation, part: n })
     }
-    const line = checkRequest(sale.product, sale.offer.supplier, path, body)
+    const rate = sale.offer.ranking
+    if (
+      sale.offer.supplier === 'seranking' &&
+      (!rate || rate.priceVersion !== (await ranking())?.priceVersion)
+    )
+      return no('price')
+    const line = checkRequest(sale.product, sale.offer.supplier, path, body, rate)
     if (!line) return no('invalid')
     const entry = { ...request, tags: line.tags, maximumUsd: line.maximumUsd }
     if (sale.state !== 'sent') return no('closed')
@@ -197,6 +249,7 @@ export function purchases({
             { saleId, n, path, tags: line.tags, supplier: sale.offer.supplier },
             body,
             () => store.ready(saleId),
+            rate,
           )
           if (outcome) await keep(saleId, n, outcome)
           else logEvent('warn', 'connect.answer_missing')
@@ -235,9 +288,11 @@ export function purchases({
   }
 
   async function settle(sale: SaleView, expired: boolean) {
-    const { state, chargedUsd, chargedCents, supplierCents } = settlement(sale, expired)
+    const result = settlement(sale, expired)
+    const { state, chargedUsd, chargedCents, supplierCents } = result
     return store.close(sale.saleId, state, chargedCents, supplierCents, chargedUsd, expired, {
       chargedUsd,
+      ...('credits' in result && { credits: result.credits }),
       parts: sale.parts.length,
       expired,
       settledBy: 'connect-link/v1',
@@ -296,12 +351,15 @@ export function purchases({
   const offers = () =>
     (Object.keys(sold) as Product[]).flatMap((product) =>
       sold[product].flatMap((seller) => {
+        // Older installations know only the USD catalogue. Credits have their own signed reply.
+        if (seller === 'seranking') return []
         const accountHash = config.accounts[seller]
         return accountHash ? [{ product, supplier: seller, accountHash }] : []
       }),
     )
   return {
     price,
+    ranking,
     open,
     send,
     fetch,

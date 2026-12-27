@@ -1,24 +1,24 @@
-// The backlink situation keeps its frame while the parts of a fetch arrive: the
-// notice line, the scale, the gained and lost bars and the competitor chart hold
-// their place, so nothing above or beside them moves (docs/backlinks.md).
+// The backlink overview keeps its frame while the parts of a fetch arrive: the figures, the
+// chart, the gained and lost bars, the line below them and the strength hold their place, so
+// nothing above or beside them moves (docs/backlinks.md).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { BacklinkPrices } from '@crawlfoundry/contracts/backlinks'
 import { product } from './product.ts'
 import { backlinkWorkspace, seedBacklinks } from './backlinks-seed.ts'
 
 const late = (title: string) =>
   title === 'Tagesverlauf' || title === 'Neu und verloren' || title.startsWith('Linkverlauf ')
 const parts = [
-  '.bl3-pair',
-  '.bl3-pair > :first-child',
-  '.bl3-pair > :last-child',
+  '.ln-cols.lead',
+  '.ln-cols.lead > :first-child',
+  '.ln-cols.lead > :last-child',
   '.bl2-chart',
   '.bl2-cells',
   '.bl2-course',
   '.bl2-score',
-  '.bl2-fill-slot',
-  '.bl2-scale',
-  '.bl2-rivals',
+  '.ln-course-foot',
+  '.ln-cols.three',
 ]
 
 await test('backlink situation: parts arriving during a fetch never shift the layout', async () => {
@@ -36,25 +36,26 @@ await test('backlink situation: parts arriving during a fetch never shift the la
   })
   const address = site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + own.domain
   await page.goto(address)
-  await page
-    .getByText(/aus anderen Bereichen vor/)
-    .first()
-    .waitFor()
+  await visible('Wer verlinkt ' + own.domain + '?')
   assert.equal(await page.locator('.bl2-course').count(), 0)
 
-  // The page's own fetch: monthly values first, a running wait polls for the rest.
+  // The page's own fetch: monthly values first. The server names what is still on its way, so
+  // the page asks again until nothing runs any more.
   await seedBacklinks(site.urls.migrate, ws, own.domain, rivals, { only: () => false })
-  await page.evaluate(
-    (domain) =>
-      sessionStorage.setItem(
-        'cf-backlinks-wait:' + domain,
-        JSON.stringify({ since: Date.now(), modules: ['linkDays', 'linkChanges'] }),
-      ),
-    own.domain,
-  )
+  const running = new Set(['overview', 'links', 'competition'])
+  await page.route('**/backlinks/prices', async (route) => {
+    const response = await route.fetch()
+    const prices = BacklinkPrices.parse(await response.json())
+    const packages = prices.packages?.map((pack) => {
+      if (!running.has(pack.id)) return pack
+      const parts = pack.parts.map((part) => ({ ...part, running: true }))
+      return { ...pack, running: true, selected: false, parts }
+    })
+    await route.fulfill({ response, json: { ...prices, packages } }).catch(() => undefined)
+  })
   await page.reload()
-  await visible('Linkkarte')
   await page.locator('.bl2-course').waitFor()
+  await page.locator('.ln-cols.three').waitFor()
   const boxes = () =>
     page.evaluate(
       (list) =>
@@ -106,23 +107,24 @@ await test('backlink situation: parts arriving during a fetch never shift the la
   await seedBacklinks(site.urls.migrate, ws, own.domain, rivals, {
     only: (t) => !late(t) && t !== 'Linkprofil',
   })
-  await page.getByRole('heading', { name: 'Ankertexte' }).waitFor({ timeout: 30000 })
+  running.delete('links')
+  const fresh = page.getByRole('region', { name: 'Neu und verloren' })
+  await fresh.getByRole('listitem').first().waitFor({ timeout: 30000 })
   await seedBacklinks(site.urls.migrate, ws, own.domain, rivals, {
     only: (t) => t === 'Tagesverlauf' || t === 'Neu und verloren',
   })
+  running.delete('overview')
   await page.locator('.bl2-bars-slot:not(.off)').waitFor({ timeout: 30000 })
   await seedBacklinks(site.urls.migrate, ws, own.domain, rivals, {
     only: (t) => t.startsWith('Linkverlauf '),
   })
+  running.delete('competition')
   await page.waitForTimeout(9000)
   sampling = false
   await sampler
-  // Everything above the competitor row stays as it was: no heading
-  // moves there and none appears. Cards further down may join as their parts arrive.
-  const line = Number(first.find((h) => h.startsWith('Linkwachstum'))?.split('@')[1])
-  assert.ok(line > 0, JSON.stringify(first))
-  const top = (frame: string[]) => frame.filter((h) => Number(h.split('@')[1]) < line).join('|')
-  const changed = frames.filter((frame) => top(frame) !== top(first))
+  // No heading moves and none appears, from the top of the page to its last card.
+  assert.ok(first.length > 4, JSON.stringify(first))
+  const changed = frames.filter((frame) => frame.join('|') !== first.join('|'))
   // Sub-pixel rounding may differ by one pixel, nothing more.
   const after = await boxes()
   for (const [i, [name, top, height]] of before.entries()) {
@@ -135,8 +137,8 @@ await test('backlink situation: parts arriving during a fetch never shift the la
   assert.equal(await chart(), empty, 'chart height')
   assert.deepEqual(changed.slice(0, 3), [], 'headings moved or appeared: ' + JSON.stringify(first))
   // Saved daily parts are never offered for sale again.
-  assert.equal(await page.getByRole('button', { name: /Tagesverlauf abrufen/ }).count(), 0)
-  assert.equal(await page.getByText(/Nur Monatswerte/).count(), 0)
+  assert.equal(await page.getByText('Der Verlauf fehlt noch').count(), 0)
+  assert.equal(await page.getByText('Links werden geholt').count(), 0)
   // No rating bubbles: a score speaks through the colour of its number.
   assert.equal(await page.locator('.bl2-status').count(), 0)
 })

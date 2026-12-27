@@ -1,113 +1,126 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import type { z } from 'zod'
 import { withComponent } from './component-page.ts'
+import {
+  BacklinkConsent,
+  BacklinkOffer,
+  BacklinkPackageQuery,
+  BacklinkPurchased,
+} from '@crawlfoundry/contracts/agent/market-data'
 import { BacklinkPrices } from '@crawlfoundry/contracts/backlinks'
-import { QuoteMarket } from '@crawlfoundry/contracts/market-library'
-import { SuppliedData, type DataSources } from '@crawlfoundry/contracts/data-suppliers'
-import { ConfirmMarket, MarketOrder, MarketQuote } from '@crawlfoundry/contracts/market-orders'
 
+type Offer = z.infer<typeof BacklinkOffer>
 const workspaceId = randomUUID()
 const domain = 'rosen.example'
+const referrer = 'garten.example'
 const market = { engine: 'google', market: 'DE', language: 'de', device: 'desktop', location: null }
 
-function preview(cents = [1, 2, 3], direct = true) {
-  const part = (module: string, i: number) => ({
-    module,
-    domain,
-    rows: 100,
-    maximumCents: cents[i],
-    previewId: String(i).repeat(64),
+const pack = (id: string, module: string, maximumCents: number, selected: boolean) => ({
+  ...{ id, date: null, state: 'never', selected, running: false, maximumCents, unavailable: null },
+  parts: [
+    {
+      ...{ domain, rival: null, module, date: null, state: 'never', running: false },
+      ...{ failure: null, rows: 100, maximumCents },
+    },
+  ],
+})
+const prices = BacklinkPrices.parse({
+  ...{ workspaceId, domain, market, canBuy: true, direct: false, withheld: [], sources: [] },
+  packages: [
+    pack('overview', 'linkHistory', 12, true),
+    pack('links', 'links', 9, true),
+    pack('competition', 'linkGap', 27, false),
+  ],
+})
+
+function offer(cents: number[], change: Partial<z.input<typeof BacklinkOffer>> = {}) {
+  const maximumCents = cents.reduce((sum, c) => sum + c, 0)
+  return BacklinkOffer.parse({
+    payer: 'wallet',
+    currency: 'EUR',
+    items: cents.map((c) => ({
+      item: 'links',
+      quantity: 1,
+      unitPrice: String(c / 100),
+      fee: null,
+      cents: c,
+    })),
+    reused: { count: 0, oldestAt: null, newestAt: null },
+    running: [],
+    maximumCents,
+    supplierUsd: null,
+    availableCents: 1000,
+    budgetCents: null,
+    state: 'ready',
+    expiresAt: Date.now() + 300_000,
+    orders: cents.map((c) => ({ id: randomUUID(), priceVersion: 1, maximumCents: c })),
+    ...change,
   })
-  return BacklinkPrices.parse({
-    workspaceId,
-    domain,
-    market,
-    canBuy: true,
-    direct,
-    withheld: [],
-    sources: [
-      {
-        id: 'profile',
-        parts: [part('linkDays', 0), part('linkChanges', 1)],
-        rows: null,
-        maximumCents: cents[0]! + cents[1]!,
-        detail: [],
-      },
-      { id: 'links', parts: [part('links', 2)], rows: 100, maximumCents: cents[2], detail: [] },
-    ],
-  })
-}
-// Only one supplier is connected, so nothing here offers a second one.
-const sources: DataSources = {
-  second: false,
-  kinds: SuppliedData.options.map((kind) => ({ kind, leading: 'dataforseo', own: null })),
-}
-function invoice(cents: number) {
-  const externalUsd = String(cents / 100)
-  return { baseUsd: externalUsd, rowUsd: '0', externalUsd, eurPerUsd: '1' }
 }
 
-// Exercise the actual entry, partial-fetch and confirmation controls. All
-// requests end in local fixtures, including the opened-surface acknowledgement.
-await test('backlink purchases bind every order to the displayed scope and spending limit', async (suite) => {
+// Exercise the actual window and the one-click fetch of a row. All requests end in local
+// fixtures, including the opened-surface acknowledgement.
+await test('backlink purchases bind every order to the displayed offer and spending limit', async (suite) => {
   const component = `
       import {useState} from 'react'
       import {createRoot} from 'react-dom/client'
       import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
+      import {SharedWordsProvider} from '@crawlfoundry/ui'
       import {PageContext} from './context.ts'
       import {translator} from './messages.ts'
       import {workspaceApi} from './api.ts'
-      import {BacklinkEntry} from './backlinks-entry.tsx'
-      import {useFetch,FetchButton,FillLine,ReviewDialog,dailyParts} from './backlinks-purchase.tsx'
+      import {FetchDialog,useReferrerFetch} from './backlinks-fetch.tsx'
       const root=createRoot(document.body)
-      const cache=new QueryClient({defaultOptions:{queries:{staleTime:Infinity}}})
-      cache.setQueryData(['account','test',1],{purchases:{quiet:true,limitCents:10}})
       const site={workspaceId:'${workspaceId}',accessRevision:'one',revision:1,domain:'${domain}',organization:'Test'}
-      const base=['feature',1,site.workspaceId,site.accessRevision,site.revision]
-      for (const key of ['backlinks-view','backlinks-merged'])cache.setQueryDefaults([...base,key],{initialData:null})
-      cache.setQueryDefaults([...base,'backlinks-checks'],{initialData:{checks:[],rivals:[]}})
-      const feed={getSnapshot:()=>({generation:1}),refresh(){},restart(){}}
-      const client={...workspaceApi('test',site),quoteMarket:window.quote}
-      const page={client,feed,generation:1,data:{identity:{session:'test'}},site,locale:'de',t:translator('de'),path:'/backlinks',search:{}}
-      function Controls({prices,round}){
-        const [draft,setDraft]=useState(site.domain)
-        const fetch=useFetch({domain:site.domain,draft},prices,()=>{})
-        const view={domain:site.domain,course:{unit:'month'},modules:{},failed:[]}
-        return <main data-round={round} data-pending={fetch.pending} data-wait={fetch.waiting}>
-          <input value={draft} onChange={event=>setDraft(event.target.value)} />
-          <FetchButton fetch={fetch}/>
-          <FillLine view={view} parts={dailyParts(view,prices)} fetch={fetch} daily/>
-          {!fetch.review && fetch.origin==='page' && fetch.problem}
-          <ReviewDialog fetch={fetch}/>
+      const target={domain:site.domain,own:true,span:30,at:undefined,part:undefined}
+      const feed={getSnapshot:()=>({generation:1}),refresh(){},restart(){document.body.dataset.restarted='yes'}}
+      const page={client:workspaceApi('test',site),feed,generation:1,data:{identity:{session:'test'}},site,
+        locale:'de',t:translator('de'),path:'/backlinks',search:{},go(){}}
+      function Packages({prices,round,first}){
+        const [open,setOpen]=useState(true)
+        const [done,setDone]=useState(0)
+        return <main data-round={round} data-open={open} data-done={done}>
+          {open && <FetchDialog target={target} prices={prices} first={first}
+            close={()=>setOpen(false)} done={()=>setDone(done+1)}/>}
         </main>
       }
-      window.addEventListener('preview',({detail})=>{
-        sessionStorage.clear()
-        if(detail.entry)cache.removeQueries({queryKey:[...base,'backlinks-prices']})
-        root.render(<QueryClientProvider client={cache}><PageContext.Provider value={page}>
-          {detail.entry ? <BacklinkEntry key={detail.round}/> : <Controls key={detail.round} {...detail}/>}
+      function Row({shown,round}){
+        const [done,setDone]=useState(0)
+        const fetch=useReferrerFetch(target,()=>setDone((n)=>n+1))
+        return <main data-round={round} data-pending={fetch.pending??''} data-done={done}>
+          <button onClick={()=>fetch.start('${referrer}',shown)}>Zeile</button>{fetch.dialog}
+        </main>
+      }
+      const words={more:'Mehr',discard:{title:'Eingaben verwerfen?',text:'Weg.',stay:'Weiter bearbeiten',leave:'Verwerfen'},
+        steps:{back:'Zurück',next:'Weiter',cancel:'Abbrechen',at:(at,of)=>'Schritt '+at+' von '+of}}
+      window.addEventListener('play',({detail})=>{
+        const cache=new QueryClient({defaultOptions:{queries:{staleTime:Infinity}}})
+        const key=['account','test',1]
+        // A first read still has no data. The display default must not authorize a purchase.
+        if(detail.preference) cache.setQueryData(key,{purchases:detail.preference})
+        else cache.setQueryDefaults(key,{enabled:false})
+        window.quiet=(quiet)=>cache.setQueryData(key,{purchases:{quiet,limitCents:10}})
+        const View=detail.prices?Packages:Row
+        root.render(<QueryClientProvider client={cache} key={detail.round}><PageContext.Provider value={page}>
+          <SharedWordsProvider value={words}><View {...detail}/></SharedWordsProvider>
         </PageContext.Provider></QueryClientProvider>)
       })
   `
   await withComponent(component, async (page, mount, errors) => {
     page.setDefaultTimeout(20_000)
-    let advertised = preview()
+    let offers: Offer[] = []
+    let replies: (string | undefined)[] = []
+    let delayed: Promise<void> | undefined
+    const asked: BacklinkPackageQuery[] = []
+    const bought: z.infer<typeof BacklinkConsent>[] = []
+    const quiet: (string | undefined)[] = []
     await page.route('**/*', async (route) => {
-      const path = new URL(route.request().url()).pathname
+      const request = route.request()
+      const path = new URL(request.url()).pathname
       if (path === '/')
         return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' })
-      if (path.endsWith('/backlinks/prices')) {
-        const headers = route.request().headers()
-        if (
-          headers['x-crawl-preview'] !== '1' ||
-          headers['x-crawl-session'] !== 'test' ||
-          headers['x-crawl-access'] !== 'one'
-        )
-          errors.push('missing preview or workspace headers')
-        return route.fulfill({ json: advertised })
-      }
-      if (path.endsWith('/data-sources')) return route.fulfill({ json: sources })
       if (path.endsWith('/domain-profile/opened'))
         return route.fulfill({
           json: {
@@ -121,390 +134,235 @@ await test('backlink purchases bind every order to the displayed scope and spend
             },
           },
         })
+      const headers = request.headers()
+      if (headers['x-crawl-session'] !== 'test' || headers['x-crawl-access'] !== 'one')
+        errors.push('missing workspace headers: ' + path)
+      if (path.endsWith('/workspaces/' + workspaceId + '/backlinks/preview')) {
+        const value = offers[Math.min(asked.length, offers.length - 1)]
+        asked.push(BacklinkPackageQuery.parse(request.postDataJSON()))
+        await delayed
+        return route.fulfill({ json: value })
+      }
+      if (path.endsWith('/workspaces/' + workspaceId + '/backlinks/buy')) {
+        const consent = BacklinkConsent.parse(request.postDataJSON())
+        const error = replies[bought.length]
+        quiet.push(headers['x-crawl-quiet-cents'])
+        bought.push(consent)
+        if (error === 'network') return route.abort()
+        if (error) return route.fulfill({ status: 409, json: { error, requestId: randomUUID() } })
+        return route.fulfill({
+          json: BacklinkPurchased.parse({
+            orders: consent.orders.map(({ id }) => id),
+            maximumCents: consent.maximumCents,
+          }),
+        })
+      }
       errors.push(path)
       await route.abort()
-    })
-    let offers: MarketQuote[] = []
-    let replies: string[] = []
-    let delayed: Promise<void> | undefined
-    let renew = 0
-    const requests: QuoteMarket[] = []
-    const bought: ConfirmMarket[] = []
-    const quiet: (string | undefined)[] = []
-    await page.exposeFunction('quote', async (input: unknown) => {
-      const request = QuoteMarket.parse(input)
-      const index =
-        request.report?.type === 'linkDays' ? 0 : request.report?.type === 'linkChanges' ? 1 : 2
-      requests.push(request)
-      await delayed
-      return MarketQuote.parse(offers[index + renew])
-    })
-    await page.route('**/documents/buy-market', (route) => {
-      const consent = ConfirmMarket.parse(route.request().postDataJSON())
-      quiet.push(route.request().headers()['x-crawl-quiet-cents'])
-      bought.push(consent)
-      const q = offers.find((o) => o.id === consent.id)!
-      const error = replies[bought.length - 1]
-      if (error === 'network') return route.abort()
-      if (error) return route.fulfill({ status: 409, json: { error, requestId: randomUUID() } })
-      return route.fulfill({
-        json: MarketOrder.parse({
-          id: q.id,
-          kind: q.kind,
-          domain: q.domain,
-          simulated: q.simulated,
-          state: 'queued',
-          maximumCents: q.maximumCents,
-          chargedCents: null,
-          acceptedAt: Date.now(),
-          report: q.report,
-          documentId: null,
-          externalUsd: q.pricing?.externalUsd,
-        }),
-      })
     })
     // Purchases need crypto.randomUUID, which browsers offer on secure origins only.
     await page.goto('http://backlinks.localhost/')
     await mount()
     let round = 0
-    const setup = async (prices = preview(), entry = false) => {
-      advertised = prices
-      requests.length = 0
-      bought.length = 0
-      quiet.length = 0
+    const play = async (next: Offer[], detail: Record<string, unknown>) => {
+      offers = next
       replies = []
       delayed = undefined
-      renew = 0
-      offers = prices.sources
-        .flatMap((s) => s.parts)
-        .map((p) =>
-          MarketQuote.parse({
-            domain: p.domain,
-            id: randomUUID(),
-            rows: p.rows,
-            priceVersion: 1,
-            matchesPreview: true,
-            maximumCents: p.maximumCents,
-            kind: 'marketLinks',
-            host: 'supplier.example',
-            pending: false,
-            simulated: !prices.direct,
-            documentId: null,
-            expiresAt: Date.now() + 60000,
-            availableCents: 100,
-            ...(prices.direct && { pricing: invoice(p.maximumCents) }),
-            ...(p.module !== 'links' && { report: { type: p.module } }),
-          }),
-        )
+      for (const list of [asked, bought, quiet]) list.length = 0
+      const preference = { quiet: true, limitCents: 10 }
       await page.evaluate(
-        (detail) => {
-          window.dispatchEvent(new CustomEvent('preview', { detail }))
+        (value) => {
+          window.dispatchEvent(new CustomEvent('play', { detail: value }))
         },
-        { prices, entry, round: ++round },
+        { preference, ...detail, round: ++round },
       )
-      if (!entry) await page.locator('main[data-round="' + round + '"]').waitFor()
+      await page.locator('main[data-round="' + round + '"]').waitFor({ state: 'attached' })
     }
-    const start = page.getByRole('button', { name: /^Abrufen ·/ })
-    const partial = page.getByRole('button', { name: /^Tagesverlauf abrufen ·/ })
     const dialog = page.getByRole('dialog')
-    const confirm = dialog.getByRole('button', { name: /^Für .* abrufen$/ })
-    const done = () => page.locator('main[data-pending="false"]').waitFor()
-    const wait = () => page.locator('main[data-wait="true"]').waitFor()
-    const repriced = (index: number, cents: number) =>
-      Object.assign(offers[index]!, { maximumCents: cents, pricing: invoice(cents) })
-    await suite.test('the original 3-cent entry still starts without a dialog', async () => {
-      await setup(preview([1, 1, 1]), true)
-      const check = page.getByRole('button', { name: /^Prüfen · 0,03/ })
-      await check.click()
-      await page.waitForFunction((d) => sessionStorage.getItem('cf-backlinks-wait:' + d), domain)
-      assert.ok(await check.isDisabled())
-      assert.deepEqual(quiet, ['3', '3', '3'])
-      assert.deepEqual(
-        bought.map((o) => o.maximumCents),
-        [1, 1, 1],
-      )
-      assert.equal(await dialog.count(), 0)
+    const row = page.getByRole('button', { name: 'Zeile' })
+    const next = dialog.getByRole('button', { name: 'Weiter', exact: true })
+    const confirm = dialog.getByRole('button', { name: /^Holen · / })
+    // A refused order counts as well, because the page reads its data again.
+    const finished = (times = 1) =>
+      page.locator('main[data-done="' + times + '"]').waitFor({ state: 'attached' })
+    const consentOf = ({ maximumCents, orders }: Offer) => ({
+      confirmed: true,
+      maximumCents,
+      orders,
     })
-    await suite.test(
-      'a quiet refusal offers only unaccepted parts without a second charge',
-      async () => {
-        await setup()
-        replies[1] = 'conflict'
-        await start.click()
-        assert.match(await confirm.innerText(), /0,05/)
-        assert.deepEqual(quiet, ['6', '6'])
-        await confirm.click()
-        await dialog.waitFor({ state: 'hidden' })
-        assert.deepEqual(quiet, ['6', '6', undefined, undefined])
-        assert.deepEqual(
-          bought.map((b) => b.id),
-          [offers[0]!.id, offers[1]!.id, offers[1]!.id, offers[2]!.id],
-        )
-        const saved = await page.evaluate(
-          (d) => sessionStorage.getItem('cf-backlinks-wait:' + d),
-          domain,
-        )
-        assert.match(saved ?? '', /"modules":\["linkDays","linkChanges","links"\]/)
-      },
-    )
-    await suite.test('the same entry cannot silently order 4 cents after displaying 3', async () => {
-      await setup(preview([1, 1, 1]), true)
-      repriced(0, 2)
-      await page.getByRole('button', { name: /^Prüfen · 0,03/ }).click()
-      assert.match(await confirm.innerText(), /0,04/)
+    const openRow = async (value: Offer, detail: Record<string, unknown> = {}) => {
+      await play([value], { shown: 9, ...detail })
+      await row.click()
+      await confirm.waitFor()
       assert.deepEqual(bought, [])
-      await page.keyboard.press('Escape')
-    })
-    await suite.test('unchanged 3-cent partial fetch starts only the displayed modules', async () => {
-      await setup()
-      assert.match(await partial.innerText(), /0,03/)
-      await partial.click()
-      await wait()
-      assert.deepEqual(
-        requests.map((r) => r.report?.type),
-        ['linkDays', 'linkChanges'],
-      )
-      assert.ok(requests.every((r) => r.selection.domain === domain && r.rows === 100))
-      assert.deepEqual(
-        requests.map((r) => r.previewId),
-        ['0'.repeat(64), '1'.repeat(64)],
-      )
-      assert.deepEqual(
-        bought,
-        offers.slice(0, 2).map((q) => ({
-          id: q.id,
-          priceVersion: 1,
-          maximumCents: q.maximumCents,
-          confirmed: true,
-          externalUsd: q.pricing!.externalUsd,
-          // Both parts belong to one purchase.
-          bundle: { id: bought[0]!.bundle!.id, kind: 'links' },
-        })),
-      )
+    }
+
+    await suite.test('the links of one domain start with one click for the shown price', async () => {
+      const value = offer([9])
+      await play([value], { shown: 9 })
+      await row.click()
+      await finished()
+      assert.deepEqual(asked, [{ domain, packages: ['links'], referrer }])
+      assert.deepEqual(bought, [consentOf(value)])
+      assert.deepEqual(quiet, ['9'])
       assert.equal(await dialog.count(), 0)
+      // A lower price than shown needs no question either. The header names what was shown.
+      await play([offer([4])], { shown: 9 })
+      await row.click()
+      await finished()
+      assert.deepEqual(quiet, ['9'])
     })
-    await suite.test(
-      'unchanged EUR cents still require consent for changed terms or legacy previews',
-      async () => {
-        for (const change of ['usd', 'rate', 'version', 'simulation', 'old prices', 'old quote']) {
-          const prices = preview([1, 2, 3], change !== 'simulation')
-          if (change === 'old prices') delete prices.sources[0]!.parts[0]!.previewId
-          await setup(prices)
-          for (const q of offers) {
-            if (change === 'old quote') delete q.matchesPreview
-            else if (change !== 'old prices') q.matchesPreview = false
-            if (change === 'usd') {
-              const usd = q.maximumCents === 1 ? '0.009' : '0.019'
-              q.pricing = { ...q.pricing!, baseUsd: usd, externalUsd: usd }
-            }
-            if (change === 'rate') q.pricing!.eurPerUsd = '0.99'
-            if (change === 'version') q.priceVersion++
-            if (change === 'simulation') q.simulated = false
-          }
-          await partial.click()
-          await dialog.getByText(/Menge oder Preis/).waitFor()
-          assert.equal(bought.length, 0, change)
-          if (change === 'usd') {
-            assert.match(await confirm.innerText(), /0,03 USD/)
-            await confirm.click()
-            await wait()
-            assert.deepEqual(
-              bought.map((b) => b.externalUsd),
-              ['0.009', '0.019'],
-            )
-          } else await page.keyboard.press('Escape')
-        }
-      },
-    )
-    await suite.test('a higher price below the threshold needs the new confirmation', async () => {
-      await setup()
-      repriced(0, 2)
-      await partial.click()
-      await dialog.getByText(/Menge oder Preis/).waitFor()
-      assert.match(await confirm.innerText(), /0,04 USD/)
-      assert.match(await dialog.innerText(), /Reservierung im Tagesbudget 0,04\s*€/)
-      assert.equal(bought.length, 0)
+    await suite.test('a refused quiet start asks once and sends the same orders again', async () => {
+      const value = offer([9])
+      await play([value], { shown: 9 })
+      replies[0] = 'conflict'
+      await row.click()
+      await confirm.waitFor()
+      assert.match(await confirm.innerText(), /0,09\s€/)
       await confirm.click()
-      await wait()
-      assert.deepEqual(
-        bought.map((b) => b.maximumCents),
-        [2, 2],
+      await finished(2)
+      assert.deepEqual(quiet, ['9', undefined])
+      assert.deepEqual(bought, [consentOf(value), consentOf(value)])
+    })
+    await suite.test('a higher price, 10 cents or another preference need a confirmation', async () => {
+      await openRow(offer([10]))
+      assert.match(await confirm.innerText(), /0,10\s€/)
+      await confirm.click()
+      await finished()
+      assert.deepEqual(quiet, [undefined])
+      const wide = { quiet: true, limitCents: 100 }
+      await openRow(offer([10]), { shown: 10, preference: wide })
+      await openRow(offer([9]), { preference: { quiet: false, limitCents: 10 } })
+      await openRow(offer([9]), { preference: { quiet: true, limitCents: 9 } })
+      await openRow(offer([9]), { preference: null })
+      // Switched off between the click and the offer.
+      const pause = Promise.withResolvers<void>()
+      await play([offer([9])], { shown: 9 })
+      delayed = pause.promise
+      await row.click()
+      await page.locator('main[data-pending="' + referrer + '"]').waitFor()
+      await page.evaluate('window.quiet(false)')
+      pause.resolve()
+      await confirm.waitFor()
+      assert.deepEqual(bought, [])
+    })
+    await suite.test('an own supplier account confirms the invoice in dollars', async () => {
+      await openRow(
+        offer([12], { payer: 'supplier', currency: 'EUR', supplierUsd: '0.13', availableCents: null }),
       )
+      assert.match(await confirm.innerText(), /0,13 USD/)
+    })
+    await suite.test('expiry, missing balance or a spent limit disable the purchase', async () => {
+      const fresh = offer([12])
+      await play([offer([12], { expiresAt: 5 }), fresh], { shown: 12 })
+      await row.click()
+      await dialog.getByText('Der Preis ist abgelaufen.').waitFor()
+      assert.ok(await confirm.isDisabled())
+      await dialog.getByRole('button', { name: 'Preis neu berechnen' }).click()
+      await dialog.getByText('Der Preis ist abgelaufen.').waitFor({ state: 'detached' })
+      await confirm.click()
+      await finished()
+      assert.deepEqual(bought, [consentOf(fresh)])
+      await openRow(offer([12], { state: 'insufficient_funds', availableCents: 5, orders: [] }), {
+        shown: 12,
+      })
+      await dialog.getByText(/^Es fehlen 0,07\s€ Guthaben\.$/).waitFor()
+      assert.ok(await confirm.isDisabled())
+      await openRow(offer([12], { state: 'limit_reached', orders: [] }), { shown: 12 })
+      await dialog.getByText('Dein Limit reicht dafür nicht.').waitFor()
+      assert.ok(await confirm.isDisabled())
+    })
+    await suite.test('nothing is ordered when everything is there already', async () => {
+      const nothing = offer([], {
+        ...{ state: 'nothing_to_buy', expiresAt: null },
+        reused: { count: 1, oldestAt: null, newestAt: null },
+      })
+      await play([nothing], { shown: 9 })
+      await row.click()
+      await finished()
+      assert.equal(await dialog.count(), 0)
+      await play([nothing], { prices })
+      await next.click()
+      await dialog.getByText('Alles ist frisch. Es kostet nichts.').waitFor()
+      await dialog.getByRole('button', { name: 'Fertig' }).click()
+      await finished()
+      assert.deepEqual(bought, [])
+    })
+    await suite.test('packages are bought in one order with exactly the displayed offer', async () => {
+      const value = offer([12, 9])
+      await play([value], { prices })
+      assert.match(await dialog.locator('.ln-sum').innerText(), /0,21\s€/)
+      assert.deepEqual(asked, [])
+      await next.click()
+      await confirm.waitFor()
+      assert.match(await confirm.innerText(), /0,21\s€/)
+      await confirm.click()
+      await finished()
+      assert.deepEqual(asked, [{ domain, packages: ['overview', 'links'] }])
+      assert.deepEqual(bought, [consentOf(value)])
+      assert.deepEqual(quiet, [undefined])
+      assert.equal(await page.locator('main').getAttribute('data-open'), 'false')
+      // Below 10 cents the window still asks, because it was opened to choose.
+      await play([offer([9])], { prices, first: 'links' })
+      await next.click()
+      await confirm.waitFor()
+      assert.deepEqual(asked, [{ domain, packages: ['links'] }])
+      assert.deepEqual(bought, [])
+    })
+    await suite.test('a changed choice never buys the offer of the previous one', async () => {
+      const [before, after] = [offer([12, 9]), offer([12])]
+      const pause = Promise.withResolvers<void>()
+      await play([before, after], { prices })
+      delayed = pause.promise
+      await next.click()
+      await dialog.getByText('Preis wird berechnet').waitFor()
+      assert.ok(await dialog.getByRole('button', { name: /^(Daten holen|Holen)/ }).isDisabled())
+      await dialog.getByRole('button', { name: 'Zurück' }).click()
+      await dialog.locator('.ln-pack').filter({ hasText: 'Links' }).last().waitFor()
+      const links = dialog.locator('.ln-pack').nth(1).getByRole('checkbox')
+      assert.ok(await links.isChecked())
+      await links.uncheck()
+      await next.click()
+      pause.resolve()
+      await confirm.waitFor()
+      assert.match(await confirm.innerText(), /0,12\s€/)
+      assert.deepEqual(
+        asked.map((wish) => wish.packages),
+        [['overview', 'links'], ['overview']],
+      )
+      await confirm.click()
+      await finished()
+      assert.deepEqual(bought, [consentOf(after)])
+    })
+    await suite.test('a lost reply repeats the same orders and never asks for new ones', async () => {
+      const value = offer([12, 9])
+      await play([value], { prices })
+      replies[0] = 'network'
+      await next.click()
+      await confirm.click()
+      await dialog.getByRole('alert').first().waitFor()
+      await confirm.click()
+      await page.locator('main[data-open="false"]').waitFor({ state: 'attached' })
+      assert.deepEqual(bought, [consentOf(value), consentOf(value)])
+      assert.equal(asked.length, 1)
     })
     await suite.test(
-      'equal total with new line prices, rows, payer or exactly 10 cents cannot auto-start',
+      'a refusal after the confirmation is explained and orders nothing else',
       async () => {
-        for (const change of ['lines', 'rows', 'payer', 'threshold']) {
-          await setup(change === 'threshold' ? preview([2, 3, 5]) : preview())
-          if (change === 'lines') {
-            repriced(0, 2)
-            repriced(1, 1)
-          }
-          if (change === 'rows') offers[1]!.rows = 50
-          if (change === 'payer')
-            for (const q of offers) {
-              delete q.pricing
-              q.simulated = true
-            }
-          await start.click()
-          await confirm.waitFor()
-          if (change === 'rows') assert.match(await dialog.innerText(), /50 Zeilen/)
-          if (change === 'payer') assert.match(await dialog.innerText(), /Testabruf/)
-          assert.equal(bought.length, 0)
-          await page.keyboard.press('Escape')
-        }
-      },
-    )
-    await suite.test(
-      'expiry or daily budget below the combined hold disables confirmation',
-      async () => {
-        for (const field of ['expiresAt', 'availableCents'] as const) {
-          await setup()
-          offers[1]![field] = 5
-          await start.click()
-          await confirm.waitFor()
-          assert.ok(await confirm.isDisabled())
-          assert.equal(bought.length, 0)
-        }
-      },
-    )
-    await suite.test(
-      'different workspace, report, domain or a new draft invalidate the selection',
-      async () => {
-        await setup({ ...preview(), workspaceId: randomUUID() as BacklinkPrices['workspaceId'] })
-        assert.ok(await start.isDisabled())
-        for (const wrong of ['domain', 'module', 'draft']) {
-          await setup()
-          const pause = Promise.withResolvers<void>()
-          if (wrong === 'domain') offers[0]!.domain = 'foreign.example'
-          if (wrong === 'module') offers[0]!.report = { type: 'anchors' }
-          if (wrong === 'draft') delayed = pause.promise
-          await start.click()
-          if (delayed) {
-            await page.locator('main[data-pending="true"]').waitFor()
-            await page.getByRole('textbox').fill('other.example')
-            pause.resolve()
-          }
-          await done()
-          assert.equal(bought.length, 0)
-          assert.equal(await dialog.count(), 0)
-        }
-      },
-    )
-    await suite.test(
-      'no duplicate purchase for cached or pending parts and no next purchase after a lost reply',
-      async () => {
-        await setup()
-        for (const q of offers) {
-          q.maximumCents = 0
-          delete q.pricing
-          if (q.report) q.pending = true
-          else q.documentId = randomUUID() as MarketQuote['documentId']
-        }
-        await start.click()
-        await wait()
-        assert.equal(bought.length, 0)
-        // The reused and already running parts need no new daily allowance.
-        await setup()
-        for (const q of offers.slice(0, 2)) {
-          q.maximumCents = 0
-          q.availableCents = 0
-          q.pending = true
-          delete q.pricing
-        }
-        await start.click()
-        await confirm.click()
-        await wait()
-        assert.deepEqual(
-          bought.map((o) => o.id),
-          [offers[2]!.id],
-        )
-        for (const issue of ['network', 'limit_reached']) {
-          await setup()
-          replies[1] = issue
-          await start.click()
-          await wait()
-          assert.equal(bought.length, 2)
-          assert.ok(await page.getByRole('button', { name: /Wird abgerufen/ }).isDisabled())
-          assert.match(
-            await page.locator('main').innerText(),
-            issue === 'network' ? /Bestätigung ist unklar/ : /Grenzen unter Guthaben/,
-          )
-        }
-      },
-    )
-    await suite.test(
-      'a refusal after confirmation leaves the previous order intact and prevents replay',
-      async () => {
-        await setup(preview([2, 3, 5]))
-        replies[1] = 'limit_reached'
-        await start.click()
+        const value = offer([12, 9])
+        await play([value], { prices })
+        replies[0] = 'limit_reached'
+        await next.click()
         await confirm.click()
         await dialog.getByRole('button', { name: 'Grenzen unter Guthaben' }).waitFor()
         assert.ok(await confirm.isDisabled())
-        assert.deepEqual(
-          bought.map((o) => o.id),
-          offers.slice(0, 2).map((o) => o.id),
-        )
-        const saved = await page.evaluate(
-          (d) => sessionStorage.getItem('cf-backlinks-wait:' + d),
-          domain,
-        )
-        assert.match(saved ?? '', /"modules":\["linkDays"\]/)
-      },
-    )
-    await suite.test('a right refused after the first part stops the rest with a notice', async () => {
-      await setup(preview([2, 3, 5]))
-      replies[1] = 'forbidden'
-      await start.click()
-      await confirm.click()
-      await page.getByText('Die weiteren Bereiche wurden nicht bestellt').waitFor()
-      assert.deepEqual(
-        bought.map((o) => o.id),
-        offers.slice(0, 2).map((o) => o.id),
-      )
-      // Only the accepted part keeps running, and it stays locked against a second purchase.
-      const saved = await page.evaluate((d) => sessionStorage.getItem('cf-backlinks-wait:' + d), domain)
-      assert.match(saved ?? '', /"modules":\["linkDays"\]/)
-      await wait()
-    })
-    await suite.test(
-      'a price that moves after the first part needs a new confirmation and never buys that part again',
-      async () => {
-        await setup(preview([2, 3, 5]))
-        const [first, ...open] = offers.map((o) => o.id)
-        replies[1] = 'conflict'
-        await start.click()
-        await confirm.waitFor()
-        // The new price list applies from here on. The open review keeps its own prices.
-        const shown = offers
-        offers = offers.map((o, i) => {
-          const cents = i ? o.maximumCents + 1 : o.maximumCents
-          return { ...o, id: randomUUID(), maximumCents: cents, pricing: invoice(cents) }
-        })
-        const renewed = offers
-        offers = [...shown, ...renewed]
-        const answer = requests.length
-        renew = 3
+        await play([value], { prices })
+        replies[0] = 'forbidden'
+        await next.click()
         await confirm.click()
-        await dialog.getByText(/Menge oder Preis/).waitFor()
-        assert.match(await confirm.innerText(), /0,10 USD/)
-        assert.ok(await confirm.isEnabled())
-        assert.deepEqual(
-          bought.map((o) => o.id),
-          [first, open[0]],
-        )
-        assert.deepEqual(
-          requests.slice(answer).map((r) => r.report?.type),
-          ['linkChanges', undefined],
-        )
-        await confirm.click()
-        await dialog.waitFor({ state: 'hidden' })
-        assert.deepEqual(
-          bought.slice(2).map((o) => [o.id, o.maximumCents]),
-          renewed.slice(1).map((o) => [o.id, o.maximumCents]),
-        )
-        assert.ok(quiet.every((q) => q === undefined))
+        // The right is gone, so the whole page reads the access again.
+        await page.locator('body[data-restarted]').waitFor({ state: 'attached' })
+        assert.equal(bought.length, 1)
       },
     )
   })

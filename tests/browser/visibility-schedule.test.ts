@@ -1,5 +1,5 @@
-// The AI schedule of a website in the real app: empty, set up, first run, a failed provider,
-// asking again, new questions beyond the limit and the order list.
+// The AI schedule of a website in the real app: empty, set up in steps, first run, a failed
+// provider, asking again, new questions beyond the limit and the order list.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -19,7 +19,7 @@ await test('one schedule for all questions and providers', async () => {
   const suppliers = simulatedSuppliers()
   const providers: Record<string, unknown> = { visibility: suppliers.config }
   await using p = await product(providers)
-  const { site, page, dialog, click, visible, accept, screens } = p
+  const { site, page, dialog, click, accept, screens } = p
   const { a, org } = site.fixture
   await using cleanup = new AsyncDisposableStack()
   const pg = new Client({ connectionString: site.urls.migrate })
@@ -74,8 +74,12 @@ await test('one schedule for all questions and providers', async () => {
     assert.fail('the run did not end')
   }
 
+  // The missing answers and what they cost at most, where the missing results would stand.
+  const again = page
+    .locator('.kv-foot')
+    .getByRole('button', { name: /^Nachholen\s*höchstens [\d,]+\s€$/u, disabled: false })
   // Between the price and the consent the limit was used up elsewhere. Nothing was ordered, so the
-  // window stays, names the reason and asks for a new price instead of the same order.
+  // reason stands in a window of its own, and the button asks for a new price with the next click.
   async function refused() {
     const address = '**/visibility-runs'
     let last: unknown
@@ -92,20 +96,14 @@ await test('one schedule for all questions and providers', async () => {
       last = await response.json()
       return route.fulfill({ response })
     })
-    // The price in the window comes from before the route, so it is asked for once more.
-    await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'hidden' })
-    await click('3 Antworten nachholen')
-    await dialog.getByRole('button', { name: /Nachholen/u }).click()
+    await again.click()
     await dialog.getByText('Das konfigurierte Tages- oder Monatslimit verhindert diesen Kauf.').waitFor()
     await both('vs-retry-refused')
-    await dialog.getByRole('button', { name: 'Preis neu berechnen' }).click()
-    // The window stays open while it asks for the price, so the button has to be ready first.
-    await dialog.getByRole('button', { name: /Nachholen/u, disabled: false }).waitFor()
     // The page also reads on its own. An answer on its way ends first, or two sides would send it.
     await page.unrouteAll({ behavior: 'wait' })
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'hidden' })
+    await again.waitFor()
   }
 
   for (const text of [
@@ -116,22 +114,36 @@ await test('one schedule for all questions and providers', async () => {
     await ask(text)
 
   await visit()
-  await visible('Alle Fragen regelmäßig messen')
+  await dialog.getByText('Alle Fragen regelmäßig messen').waitFor()
   await both('vs-empty')
-  await click('Zeitplan einrichten')
-  await dialog.getByText('Preis je Lauf').waitFor()
+  await accept('Zeitplan einrichten')
+  // Three short steps: which questions, who answers, when and for how much.
+  await dialog.getByRole('button', { name: 'Alle 3 Fragen', exact: true, pressed: true }).waitFor()
+  await dialog
+    .getByLabel('Neue Fragen automatisch aufnehmen, solange sie in die Grenze passen')
+    .waitFor()
+  await accept('Weiter')
+  assert.equal(
+    await dialog
+      .getByRole('checkbox', { name: /Modelle über die Schnittstelle$/u, checked: true })
+      .count(),
+    2,
+  )
+  await accept('Weiter')
+  await dialog.getByText('Voraussichtlich je Messung').waitFor()
   await both('vs-setup')
-  await dialog.getByLabel('Höchstens je Lauf').fill('0,01')
+  const start = dialog.getByRole('button', { name: /im Monat$/u })
+  await dialog.getByLabel('Höchstens je Messung').fill('0,01')
   await dialog.getByRole('alert').waitFor()
-  assert.equal(await dialog.getByRole('button', { name: /im Monat/u }).isDisabled(), true)
+  assert.equal(await start.isDisabled(), true)
   await screens('vs-setup-limit')
-  await dialog.getByLabel('Höchstens je Lauf').fill('')
+  await dialog.getByLabel('Höchstens je Messung').fill('')
   // The amount for the whole schedule is visible before the approval and needs an end date.
   const total = dialog.getByLabel(/^Insgesamt höchstens bis /u)
   const most = await total.inputValue()
   await total.fill('0,10')
-  await dialog.getByText('Der Betrag insgesamt muss für mindestens einen Lauf reichen.').waitFor()
-  assert.equal(await dialog.getByRole('button', { name: /im Monat/u }).isDisabled(), true)
+  await dialog.getByText('Der Betrag insgesamt muss für mindestens eine Messung reichen.').waitFor()
+  assert.equal(await start.isDisabled(), true)
   await total.fill('')
   assert.equal(await total.inputValue(), most)
   await total.fill('20,00')
@@ -139,43 +151,68 @@ await test('one schedule for all questions and providers', async () => {
   const suggested = await end.inputValue()
   await end.fill('')
   await dialog.getByText('Wähle, wann der Zeitplan endet.').waitFor()
-  assert.equal(await dialog.getByRole('button', { name: /im Monat/u }).isDisabled(), true)
+  assert.equal(await start.isDisabled(), true)
   await end.fill(suggested)
-  await dialog.getByRole('button', { name: /im Monat/u }).click()
-  await dialog.waitFor({ state: 'hidden' })
-  await visible('Nächster Lauf')
-  await page.getByText(/^Insgesamt noch 20,00\s€ von 20,00\s€ bis /u).waitFor()
+  await start.click()
+  // The window goes back to the schedule, which now says when it measures and what is left.
+  await dialog.getByText(/^Läuft, nächste Messung am /u).waitFor()
+  await dialog.getByText(/^noch 20,00\s€ frei$/u).waitFor()
   await screens('vs-planned')
 
+  const runs = async () => {
+    await visit()
+    await accept('Messungen')
+  }
   await run(1)
-  await visit()
-  await visible('6 von 6')
+  await runs()
+  await dialog.getByRole('row').filter({ hasText: 'Zeitplan' }).getByText('6 von 6').waitFor()
   await screens('vs-complete')
 
   suppliers.reply.gemini = () => Promise.reject(new ProviderResponse(400))
   await run(2)
-  await visit()
-  await visible('3 von 6')
-  await page.getByText('Fehlende Antworten kosten nichts.').waitFor()
+  await runs()
+  await dialog.getByText('Ohne Antwort: Gemini', { exact: true }).waitFor()
+  await dialog.locator('.kv-run').getByRole('button').first().click()
+  await dialog.getByText('Fehlende Antworten kosten nichts.').waitFor()
+  await dialog.getByText('Der Anbieter hat die Anfrage abgelehnt.').waitFor()
+  await dialog.getByRole('button', { name: /^Nachholen/u, disabled: false }).waitFor()
   await both('vs-partial')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
   suppliers.reply.gemini = gemini
   await pg.query('UPDATE jobs.supplier_lane SET paused_until=NULL,strikes=0')
-  await click('3 Antworten nachholen')
-  await dialog.getByRole('button', { name: /Nachholen/u }).waitFor()
+  await again.waitFor()
   await both('vs-retry')
   await refused()
-  await click('3 Antworten nachholen')
-  await saleClosed(p, 'run-batch', /Nachholen/u)
-  await click('3 Antworten nachholen')
-  await dialog.getByRole('button', { name: /Nachholen/u }).click()
-  await dialog.waitFor({ state: 'hidden' })
+  // Without enough balance nothing is ordered either, and the window leads to the top-up.
+  await page.route('**/visibility-runs', async (route) => {
+    const response = await route.fetch()
+    const { quote, ...rest } = VisibilityState.parse(await response.json())
+    assert.ok(quote)
+    const json = { ...rest, quote: { ...quote, availableCents: 0, affordable: false } }
+    return route.fulfill({ response, json })
+  })
+  await again.click()
+  await dialog.getByText('Das verfügbare Guthaben reicht für diesen Höchstbetrag nicht aus.').waitFor()
+  await both('vs-retry-balance')
+  await page.unrouteAll({ behavior: 'wait' })
+  await dialog.getByRole('button', { name: 'Guthaben aufladen', exact: true }).click()
+  await page.waitForURL(/\/funds/u)
+  assert.equal((await pg.query("SELECT FROM jobs.visibility_batch WHERE state<>'settled'")).rowCount, 0)
+  await page.goBack()
+  await saleClosed(p, page.locator('.kv-foot').getByRole('button', { name: /^Nachholen/u }))
+  await again.click()
   await settled(3)
-  await visit()
-  await visible('von Hand gestartet')
+  await again.waitFor({ state: 'detached' })
+  await runs()
+  await dialog.getByText('Von Hand', { exact: true }).waitFor()
 
   for (let n = 1; n <= 40; n++) await ask(`Neue Frage ${n} zu Hochbeeten?`)
-  await visit()
-  await click('Grenze anpassen')
+  await page.goto(site.origin + '/#/ki/tracking?site=' + a)
+  await click('Der Zeitplan braucht dich')
+  await dialog.getByText(/^\d+ neue Fragen warten auf deine Zustimmung$/u).waitFor()
+  await accept('Grenze anpassen')
+  await dialog.getByText('Neue Fragen aufnehmen').first().waitFor()
   await screens('vs-raise')
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
@@ -189,18 +226,21 @@ await test('one schedule for all questions and providers', async () => {
     return route.fulfill({ response, json: { ...body.data, offers } })
   })
   await page.reload()
-  await click('Grenze anpassen')
+  await click('Der Zeitplan braucht dich')
+  await accept('Grenze anpassen')
   await dialog.getByText(/^Gerade ohne Preis: Gemini\./u).waitFor()
-  assert.equal(await dialog.getByRole('button', { name: /im Monat/u }).isDisabled(), true)
+  assert.equal(await dialog.getByRole('button', { name: /im Monat$/u }).isDisabled(), true)
   await screens('vs-raise-paused')
   await page.unrouteAll({ behavior: 'wait' })
   await page.keyboard.press('Escape')
   await page.reload()
-  await click('Grenze anpassen')
+  await click('Der Zeitplan braucht dich')
+  await accept('Grenze anpassen')
   await accept('Ohne diese Fragen weiter')
+  await dialog.getByText(/^\d+ neue Fragen warten auf deine Zustimmung$/u).waitFor()
   await both('vs-waiting')
-  await click('Pausieren')
-  await visible('Pausiert')
+  await accept('Pausieren')
+  await dialog.getByText('Pausiert', { exact: true }).waitFor()
 
   await page.goto(site.origin + '/#/dashboard?ansicht=jobs')
   await page.getByText('3 von 6').first().waitFor()

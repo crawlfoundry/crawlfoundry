@@ -49,6 +49,9 @@ export const partOf = {
   targetPages: 'target_pages',
   targetReferrers: 'target_linking_domains',
   targetLinks: 'target_links',
+  lostLinks: 'lost_links',
+  bestLinks: 'best_links',
+  sourceLinks: 'referrer_links',
 } as const satisfies Record<ProfileModule, string>
 export const Part = z.enum(Object.values(partOf))
 export type Part = z.infer<typeof Part>

@@ -133,6 +133,8 @@ const proxy = async (response?: Response): Promise<never> => {
     (await buildChanged(response?.headers.get('X-Crawl-Build'))) ? 'update' : 'proxy',
   )
 }
+// The server accepts POST only as JSON, also for a command without a body.
+export const bare = { headers: { 'Content-Type': 'application/json' } }
 export async function read<S extends z.ZodType>(
   pending: Promise<Response>,
   schema: S,

@@ -435,10 +435,30 @@ await test('visibility counts with the volume the table shows', async () => {
     newest: volume,
   })
   assert.deepEqual(await volumes(), [same(100), same(700)])
+  // Each volume names where it came from. The research keeps no supplier.
+  const sources = async () => {
+    const period = { from: iso(today - 6), to: iso(today) }
+    const { items } = await rankings.table(owner, a, { period, filter: {} })
+    return [both, only].map((id) => {
+      const { volumeSource, cpc, cpcSource } = items.find((row) => row.id === id)!
+      assert.ok(volumeSource && volumeSource.observedAt > at(today - 1))
+      // The second supplier names no click price that rankings show.
+      assert.equal(cpcSource === undefined, cpc === null)
+      return [volumeSource.source, volumeSource.supplier]
+    })
+  }
+  assert.deepEqual(await sources(), [
+    ['research', undefined],
+    ['provider', 'seranking'],
+  ])
   // Another supplier leads: the next measurement counts with its volume, an older one stays.
   await w.lead('keywordMetrics', 'seranking')
   await measure(today - 1)
   assert.deepEqual(await volumes(), [same(900), same(700)])
+  assert.deepEqual(await sources(), [
+    ['provider', 'seranking'],
+    ['provider', 'seranking'],
+  ])
   const { entry, metricsHistory } = await keyword(t.app, owner, a, both)
   assert.partialDeepStrictEqual(entry.metrics, { source: 'provider', supplier: 'seranking' })
   assert.deepEqual(
@@ -474,6 +494,11 @@ await test('programs see nothing of the second supplier before an agreement', as
   }
   const ideas = 'research-runs/1/keywords'
   for (const path of [ideas, 'keywords']) assert.ok(!(await seen(path)).includes('"volume":700'), path)
+  // A figure that stays in the app does not leave its source behind either.
+  for (const path of ['rankings/keywords', 'rankings/movers']) {
+    const text = await seen(path)
+    assert.ok(text.includes('kaffeemaschine leise') && !text.includes('volumeMeasured'), path)
+  }
   // The term itself came from the purchase too.
   assert.ok(!(await seen(ideas)).includes('kaffeemaschine selten'))
 

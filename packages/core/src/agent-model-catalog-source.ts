@@ -307,11 +307,13 @@ export function usableModels(data: CatalogData): Usable[] {
   })
 }
 
-// Newer, not dearer and either the same series or at least as good. A model
-// that stores input never takes the place of one that does not.
+// A newer release still has to pass the probe and the price checks.
+const familyOf = (m: Usable) =>
+  /^(anthropic\/claude-(?:opus|sonnet|haiku)|openai\/gpt|google\/gemini)(?:-|$)/.exec(m.series)?.[1]
 function replaces(next: Usable, old: Usable) {
   if (next.makerId !== old.makerId || next.model === old.model) return false
   if (stores(next) && !stores(old)) return false
+  if (next.series === old.series && familyOf(old)) return next.createdAt > old.createdAt
   if (cost(next.price) > cost(old.price)) return false
   if (old.series === next.series + '-pro' && next.createdAt >= old.createdAt) return true
   return next.createdAt > old.createdAt && (next.series === old.series || next.score >= old.score)
@@ -343,7 +345,8 @@ export function reduceModels(all: readonly Usable[]) {
 // The best of every group of a maker first, then its next best.
 function rank(all: readonly Usable[], best: number) {
   const least = bestScore(all) * catalogRules.minimumScore
-  const current = all.filter((m) => m.score >= least && !all.some((other) => replaces(other, m)))
+  const eligible = all.filter((m) => m.score >= least)
+  const current = eligible.filter((m) => !eligible.some((other) => replaces(other, m)))
   const earned = current.filter(
     (m) =>
       familiar.has(m.makerId) ||
@@ -352,7 +355,14 @@ function rank(all: readonly Usable[], best: number) {
   const tiered = earned.sort(byScore).map((m) => ({ ...m, tier: tierOf(m, best) }))
   return [...Map.groupBy(tiered, (m) => m.makerId).values()].flatMap((models) => {
     const lead = models.filter((m, i) => models.findIndex((o) => o.tier === m.tier) === i)
-    return [...lead, ...models.filter((m) => !lead.includes(m))]
+    const ranked = [...lead, ...models.filter((m) => !lead.includes(m))]
+    if (ranked.length <= catalogRules.perMaker) return ranked
+    // Keep room for the newest release even when its score trails an older variant.
+    const latest = ranked.filter((m) => {
+      const family = familyOf(m)
+      return family && !ranked.some((o) => familyOf(o) === family && o.createdAt > m.createdAt)
+    })
+    return [...latest, ...ranked.filter((m) => !latest.includes(m))]
   })
 }
 
@@ -425,7 +435,9 @@ export function buildCatalog(
     .slice(0, 300)
 
   const held = [...models, ...retired.map((r) => r.entry)].flatMap((m): HeldPrice[] => {
-    const old = before.get(m.model)
+    const old =
+      before.get(m.model) ??
+      previous?.models.find((o) => o.series === m.series && o.createdAt < m.createdAt)
     if (!old) return []
     const waiting = previous?.held.find((h) => h.model === m.model)
     const accepted = waiting?.price ?? old.price

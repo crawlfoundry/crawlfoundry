@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Button } from '@crawlfoundry/ui'
 import type { Admin } from './admin-state.ts'
 import type { Check } from './admin-checks.ts'
-import { displayDate, useSessionPage } from './context.ts'
+import { displayDate, useSessionPage, type Search } from './context.ts'
 
 export function StateText({ check }: { check: Check }) {
   const { t } = useSessionPage()
@@ -59,6 +59,44 @@ export function useEventText() {
 export function Stamp({ at }: { at: number }) {
   const { locale } = useSessionPage()
   return <time dateTime={new Date(at).toISOString()}>{displayDate(at, locale)}</time>
+}
+// The head of a page below an entry, such as one person or Connect.
+export function SubHead({
+  to,
+  back,
+  title,
+  sub,
+  children,
+}: {
+  to: Search
+  back: string
+  title: string
+  sub?: ReactNode
+  children?: ReactNode
+}) {
+  const { go, href } = useSessionPage()
+  return (
+    <section className="panel site-setting">
+      <header className="site-setting-head">
+        <div className="op-back">
+          <Button
+            variant="ghost"
+            icon="left"
+            className="icon-only"
+            aria-label={back}
+            title={back}
+            href={href('/betreiber', to)}
+            onClick={() => go('/betreiber', to)}
+          />
+          <div>
+            <h2>{title}</h2>
+            {sub && <p className="ad-mail">{sub}</p>}
+          </div>
+        </div>
+        {children}
+      </header>
+    </section>
+  )
 }
 export function Refresh({ admin }: { admin: Admin }) {
   const { t } = useSessionPage()

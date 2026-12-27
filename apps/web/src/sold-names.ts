@@ -39,6 +39,8 @@ export const soldItems = [
   'linking_domains',
   'links',
   'lost_links',
+  'best_links',
+  'referrer_links',
   'anchors',
   'linked_pages',
   'link_history',
@@ -60,6 +62,8 @@ export const soldItems = [
   'answers_gemini_app',
   'answers_local',
   'longer_answers',
+  // Ten pages of the own website, read by a model.
+  'website_groups',
 ] as const
 // Areas, and kinds an area sells beside its usual data.
 export const soldKinds = [
@@ -80,6 +84,7 @@ export const soldKinds = [
   'ai_visibility',
   'audit',
   'content',
+  'knowledge',
   'automation',
 ] as const
 export const itemLabels = soldItems.map((item) => `vaItem_${item}` as const)

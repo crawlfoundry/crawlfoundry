@@ -6,6 +6,7 @@ import { SearchExport, VisitorExport, Day, Window } from './analytics.ts'
 import { Market, PublicPage } from './keywords.ts'
 import { contrastOnWhite, textContrast } from './contrast.ts'
 import { DocumentId } from './document-id.ts'
+import type { LinkScope as LinkTargetScope } from './link-list.ts'
 import { DomainSnapshot, SnapshotInfo } from './market-snapshots.ts'
 import { Link, MarketLink, PublicAddress, shortText } from './market-link.ts'
 import { AreaInfo, AreaMeasurement } from './area-measurement.ts'
@@ -30,9 +31,11 @@ export * from './local-business.ts'
 export * from './maps-measurement.ts'
 export * from './maps-figures.ts'
 export * from './local-results.ts'
+export * from './local-overview.ts'
 export * from './area-now.ts'
 export * from './search-operators.ts'
 export * from './link-list.ts'
+export type LinkScope = LinkTargetScope
 
 export const plainText = (max: number) =>
   z
@@ -51,16 +54,25 @@ export const LinkList = z.strictObject({
   links: z.array(Link).min(1).max(2000),
 })
 export type LinkList = z.infer<typeof LinkList>
+export const LinkScope = z.union([z.literal('one_per_domain'), WebsiteDomain])
 export const MarketLinks = SnapshotInfo.omit({ depth: true, order: true })
   .extend({
     kind: z.literal('marketLinks'),
     links: z.array(MarketLink).max(2000),
+    lostOnly: z.literal(true).optional(),
+    linkScope: LinkScope.optional(),
   })
   .refine(
-    ({ links, domain, date, total, partial }) =>
+    ({ links, domain, date, total, partial, lostOnly, linkScope }) =>
+      (!linkScope || (!lostOnly && links.length <= 1000)) &&
+      (!lostOnly || links.every((link) => !!link.lost)) &&
       (links.length > 0 || total === 0) &&
       (total === undefined || (partial ? total >= links.length : total === links.length)) &&
       links.every((link) => {
+        if (linkScope && linkScope !== 'one_per_domain') {
+          const source = new URL(link.from).hostname
+          if (source !== linkScope && !source.endsWith('.' + linkScope)) return false
+        }
         const host = new URL(link.to).hostname
         return (
           (host === domain || host.endsWith('.' + domain)) &&

@@ -1,4 +1,4 @@
-/* Schedule of AI visibility. The color of a number replaces a status badge. */
+/* The answers of one run for each assistant. The color of a number says whether some are missing. */
 .vs-good {
   color: var(--viz-good-text);
 }
@@ -11,175 +11,9 @@
 .vs-info {
   color: var(--viz-info-text);
 }
-.vs-number,
-.vs-lines td {
-  font-variant-numeric: tabular-nums;
-}
-.vs-text {
-  margin: 0;
-  padding: 14px 20px;
-}
-
-.vs-facts {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  align-items: stretch;
-  margin: 0;
-}
-.vs-facts > div {
-  min-width: 0;
-  padding: 14px 20px 16px;
-}
-.vs-facts > div + div {
-  border-left: 1px solid var(--line);
-}
-.vs-facts dt {
-  margin-bottom: 4px;
-  color: var(--sub);
-  font-size: 12.5px;
-}
-.vs-facts dd {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.vs-facts dd.sub {
-  margin-top: 2px;
-  font-size: 12.5px;
-  font-weight: 450;
-}
-
-.vs-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 40px;
-  padding: 4px 0;
-  border-top: 1px solid var(--line);
-  font-size: 13px;
-}
-.vs-row:first-child,
-.vs-new {
-  border-top: 0;
-}
-.vs-origin + .vs-origin {
-  margin-top: 14px;
-}
-.vs-origin > p {
-  margin: 0 0 4px;
-  font-size: 12.5px;
-}
-.vs-origin > p + .vs-row {
-  border-top: 0;
-}
-.vs-row .check-control {
-  flex: 1;
-  min-width: 0;
-}
 .vs-lines small {
   display: block;
 }
-.vs-list {
-  max-height: 250px;
-  margin-top: 10px;
-  padding: 0 12px;
-  overflow-y: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.vs-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 36px;
-  font-size: 13px;
-}
-.vs-item > :first-child {
-  color: var(--sub);
-}
-.vs-choice .auto-form-row + .auto-form-row,
-.vs-item:has(.vs-euro) + .vs-item:has(.vs-euro) {
-  margin-top: 8px;
-}
-.vs-large {
-  margin-block: 4px;
-  padding-block: 4px;
-  border-block: 1px solid var(--line);
-}
-.vs-large strong {
-  font-size: 20px;
-}
-.vs-euro {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.vs-euro .field {
-  display: contents;
-}
-.vs-euro .field > span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.vs-euro input {
-  width: 84px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.vs-receipt p {
-  margin: 8px 0 0;
-  font-size: 12.5px;
-}
-
-dialog:has(.vs-setup) {
-  width: min(980px, calc(100vw - 28px));
-}
-dialog:has(.vs-setup) > .dialog-content {
-  padding: 0;
-}
-dialog:has(.vs-raise) {
-  width: min(600px, calc(100vw - 28px));
-}
-.vs-setup {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-}
-.vs-setup h3 {
-  margin: 0 0 8px;
-  font-size: 13.5px;
-  font-weight: 600;
-}
-.vs-choice > section {
-  padding: 16px 20px;
-}
-.vs-choice > section + section {
-  border-top: 1px solid var(--line);
-}
-.vs-side {
-  display: flex;
-  flex-direction: column;
-  padding: 16px 20px 20px;
-  border-left: 1px solid var(--line);
-  background: var(--inset);
-}
-.vs-side .vs-receipt {
-  margin-bottom: 16px;
-}
-.vs-side > .btn {
-  position: sticky;
-  bottom: 20px;
-  justify-content: center;
-  width: 100%;
-  margin-top: auto;
-  white-space: normal;
-}
-
 .vs-lines table {
   width: 100%;
   border-collapse: collapse;
@@ -193,8 +27,8 @@ dialog:has(.vs-raise) {
   font-weight: 450;
   text-align: right;
 }
-.vs-lines :is(td, thead th),
-.vs-count {
+.vs-lines :is(td, thead th) {
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .vs-lines thead :is(th, td) {
@@ -208,83 +42,8 @@ dialog:has(.vs-raise) {
 .vs-lines .vs-sum :is(th, td) {
   font-weight: 600;
 }
-.vs-detail {
-  padding: 4px 0;
-}
-.vs-reason {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--line);
-  font-size: 13px;
-}
-.vs-reason p {
-  max-width: 68ch;
-  margin: 0;
-}
-.vs-reason .btn {
-  flex: none;
-}
-.vs-waiting {
-  max-height: 220px;
-  margin: 0;
-  padding-left: 18px;
-  overflow-y: auto;
-  font-size: 13px;
-  line-height: 1.8;
-}
-.btn.vs-open {
-  gap: 8px;
-  min-height: 28px;
-  padding: 0;
-  font-weight: 500;
-  text-align: left;
-}
-.btn.vs-open[aria-expanded='true'] svg {
-  rotate: 90deg;
-}
-.vs-manual {
-  display: block;
-  padding-left: 24px;
-}
-table:has(.vs-open) {
-  table-layout: auto;
-}
-table:has(.vs-open) > thead th {
-  white-space: nowrap;
-}
-
 @media (max-width: 760px) {
-  .vs-facts {
-    grid-template-columns: 1fr 1fr;
-  }
-  .vs-facts > div:nth-child(3) {
-    border-left: 0;
-  }
-  .vs-facts > div:nth-child(n + 3) {
-    border-top: 1px solid var(--line);
-  }
-  .vs-setup {
-    grid-template-columns: 1fr;
-  }
-  .vs-side {
-    border-top: 1px solid var(--line);
-    border-left: 0;
-  }
   .vs-lines :is(th, td) {
     padding-inline: 6px;
-  }
-  .vs-reason {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .vs-reason .btn {
-    white-space: normal;
-  }
-  .vs-choice .auto-form-row {
-    grid-template-columns: 1fr;
-    gap: 4px;
   }
 }

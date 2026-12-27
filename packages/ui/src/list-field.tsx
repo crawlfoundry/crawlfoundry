@@ -21,6 +21,7 @@ export function ListField({
       <Icon name="search" />
       <input
         type="search"
+        data-entry=""
         autoComplete="off"
         maxLength={60000}
         disabled={disabled}

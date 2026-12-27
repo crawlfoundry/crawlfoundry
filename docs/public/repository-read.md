@@ -14,7 +14,7 @@ The GitHub service runs as a container of its own that alone holds the keys. The
 
 GitHub returns every sign-in with a one-time code in the address. Neither the application nor the bundled Caddy logs these addresses. For your own Nginx, new installations get the matching rule in `nginx-location.conf`. On an installation from before, the command first writes this rule, leaves GitHub off and names the step: update the file in your HTTPS server, run `nginx -t`, reload Nginx and repeat the command. A file you edited is never replaced. If another proxy or a CDN sits in front, turn off logging for `/api/v1/github/` there as well.
 
-1. The operator opens the Action Center under **Agents** and starts **Set up GitHub once**. GitHub then asks to create an app of its own for this installation. It may read metadata, checks, statuses and deployments and write contents and pull requests.
+1. The operator opens the Action Center under **Agents** and starts **Set up GitHub once**. GitHub then asks to create an app of its own for this installation. It may read metadata, checks, statuses and deployments and write contents and pull requests. From there you go straight on to choosing the projects.
 2. A manager of the website selects **Connect GitHub**, installs the app for selected projects and picks one project. The list contains only projects where GitHub confirms admin rights for this person. An installation for all projects is refused.
 3. Crawl Foundry may now read the files of this website and prepare changes. What happens after your approval depends on the level of the connection.
 
@@ -37,7 +37,7 @@ An organization can work with several GitHub accounts, its own and those of cust
 - **Add account**, **My customer**: you send a link. The customer shares a project on GitHub and needs no account here. The link is valid for seven days and works once. It also ends when you withdraw it or your rights change. Only an administrator can do this.
 - **Remove account** first names every website that loses its project and also ends the access on GitHub. If GitHub does not answer, the account is still locked here at once. Crawl Foundry ends it there as soon as GitHub answers again. **Try again** does it right away.
 
-Administrators choose from all shared projects. People who manage single websites see the projects GitHub confirmed for them. They can also change what happens after an approval for the project already connected to their website, even if a colleague connected it. Before you [hand over a website](site-transfer.md), disconnect its project.
+Administrators choose from all shared projects. People who manage single websites see the projects GitHub confirmed for them. They can also change what happens after an approval for the project already connected to their website, even if a colleague connected it. When you [hand over a website](site-transfer.md), its project disconnects automatically.
 
 Protect the main branch on GitHub. Require current checks and an up-to-date branch, and allow neither exceptions nor direct pushes. A repository without any check is never merged automatically.
 

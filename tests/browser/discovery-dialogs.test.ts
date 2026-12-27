@@ -59,9 +59,10 @@ await test('purchase dialogs name what they cover and purchases report back unti
   const table = main.locator('.kd-table table').first()
   await table.locator('tbody tr').nth(49).waitFor()
   const card = (name: string) => main.locator('button.kd-card').filter({ hasText: name })
-  const closed = async () => {
+  const closed = async (entered = false) => {
     await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'detached' })
+    if (entered) await dialog.getByRole('button', { name: 'Verwerfen' }).click()
+    await dialog.first().waitFor({ state: 'detached' })
   }
 
   // Competitor: the list stands right below the field, in the flow of the dialog.
@@ -105,7 +106,7 @@ await test('purchase dialogs name what they cover and purchases report back unti
   await field.fill('neu.example')
   await dialog.getByText(/Keywords von neu\.example/).waitFor()
   assert.equal(await rivals.count(), 0)
-  await closed()
+  await closed(true)
 
   // AI searches: one question per keyword, the usual cost beside the maximum.
   await card('KI-Suchanfragen').click()

@@ -104,6 +104,7 @@ const Totals = z.strictObject({
   links: count,
   authority: score.nullable(),
   nofollow: count.nullable(),
+  nofollowDomains: count.nullable().optional(),
   broken: count.nullable(),
   brokenPages: count.nullable(),
   spam: score.nullable(),
@@ -169,7 +170,7 @@ export const BacklinkView = z.strictObject({
     .strictObject({ current: Changes, previous: Changes.nullable(), since: Day.nullable() })
     .nullable(),
   course: Course.nullable(),
-  // The twelve months up to the day read from the monthly history, beside a daily course.
+  // Up to 24 monthly observations, including the months before the daily course.
   months: Course.nullable().optional(),
   score: z
     .strictObject({
@@ -266,7 +267,16 @@ export const BacklinkView = z.strictObject({
       domain: WebsiteDomain,
       own: z.boolean(),
       date: Day.nullable(),
-      points: z.array(z.strictObject({ date: Day, domains: count.nullable() })).max(40),
+      points: z
+        .array(
+          z.strictObject({
+            date: Day,
+            domains: count.nullable(),
+            links: count.nullable().optional(),
+            authority: score.nullable().optional(),
+          }),
+        )
+        .max(40),
     }),
   ),
 })
@@ -281,17 +291,49 @@ export const backlinkFilters = {
   pages: ['all', 'broken', 'redirect'],
 } as const
 export const backlinkSorts = {
-  domains: ['domain', 'authority', 'links', 'first', 'spam'],
+  domains: ['domain', 'authority', 'links', 'first', 'spam', 'visits'],
   links: ['from', 'anchor', 'to', 'authority', 'first', 'status'],
-  anchors: ['anchor', 'links', 'domains', 'first'],
-  pages: ['url', 'links', 'domains', 'status'],
+  anchors: ['anchor', 'links', 'domains', 'first', 'nofollow', 'authority'],
+  pages: ['url', 'links', 'domains', 'status', 'authority'],
 } as const
+// What a link says about itself. Paid and user content say more than nofollow alone.
+export const LinkKind = z.enum(['follow', 'nofollow', 'ugc', 'sponsored'])
+export type LinkKind = z.infer<typeof LinkKind>
+export const linkKindOf = ({
+  follow,
+  attributes = [],
+}: {
+  follow: boolean | null
+  attributes?: readonly string[] | undefined
+}): LinkKind | null =>
+  attributes.includes('sponsored')
+    ? 'sponsored'
+    : attributes.includes('ugc')
+      ? 'ugc'
+      : follow === null
+        ? null
+        : follow
+          ? 'follow'
+          : 'nofollow'
+export const LinkPlace = z.enum([...LinkPosition.options, 'unknown'])
+export type LinkPlace = z.infer<typeof LinkPlace>
 // Lists of one folder or page come from the saved links alone. They name no spam value
 // and prove no new or lost domain.
 export const tableFilters = (table: BacklinkTableName, target?: MarketTarget): readonly string[] =>
   target && table === 'domains' ? ['all', 'strong'] : backlinkFilters[table]
+// The text of a link as the lists hold it.
+export const LinkAnchor = z
+  .string()
+  .trim()
+  .max(300)
+  .regex(/^[^\p{Cc}\p{Cs}]*$/u)
 export const BacklinkTableQuery = BacklinkQuery.safeExtend({
   table: BacklinkTableName,
+  // Single links of one referring domain, with one text (null: without any) or to one page.
+  // Every saved link counts, so nothing is cut before the filter.
+  referrer: WebsiteDomain.optional(),
+  anchor: LinkAnchor.nullable().optional(),
+  to: PublicPage.optional(),
   // Only the rows of one part of the domain. Free, from the saved lists.
   target: MarketTarget.optional(),
   filter: z.string().max(20).default('all'),
@@ -303,13 +345,26 @@ export const BacklinkTableQuery = BacklinkQuery.safeExtend({
   // Domains and links from this authority on, domains up to this spam value and domains
   // with a mark. open: without one.
   minAuthority: score.optional(),
+  maxAuthority: score.optional(),
   maxSpam: score.optional(),
   mark: z.enum(['open', ...LinkFlag.options]).optional(),
+  // Links of this kind or at this place of their page. A domain counts with one saved link that fits.
+  kind: LinkKind.optional(),
+  place: LinkPlace.optional(),
+  // The own website: only domains this source knows. others: also those the link data does not name.
+  origin: BacklinkOrigin.optional(),
+  others: z.boolean().default(false),
   // One saved page of a list that is longer than the view, for an export of all rows.
-  // It comes at once, so page and size do not apply.
+  // It comes at once, so page and size do not apply. After the parts, rest holds what
+  // only the other saved lists name, a thousand rows each.
   part: z.int().min(1).max(1000).optional(),
+  rest: z.int().min(1).max(1000).optional(),
 }).refine(
   (q) =>
+    ((!q.referrer && q.anchor === undefined && !q.to) || (q.table === 'links' && !q.part && !q.rest)) &&
+    ((!q.kind && !q.place) || q.table === 'domains' || q.table === 'links') &&
+    ((!q.origin && !q.others) || (q.table === 'domains' && !q.target)) &&
+    (!q.rest || (!q.part && !q.target && (q.table === 'domains' || q.table === 'links'))) &&
     tableFilters(q.table, q.target).includes(q.filter) &&
     // Domains and anchor texts of a target are counted from links. A part would count too few.
     !(q.part && q.target && (q.table === 'domains' || q.table === 'anchors')) &&
@@ -327,8 +382,17 @@ const DomainRow = z.strictObject({
   state: LinkState,
   spam: score.nullable(),
   broken: count.nullable(),
-  // The own website's other sources that know the domain too.
+  // The own website's sources that know the domain. Without links it comes from the others alone,
+  // and the links are those Search Console names.
   origins: z.array(BacklinkOrigin).max(3).optional(),
+  visits: count.optional(),
+  // Lost here, but another source saw it after that.
+  unclear: z.literal(true).optional(),
+  // Its saved single links with the target of the strongest one. Null: none were fetched yet.
+  saved: z
+    .strictObject({ links: count, target: PublicPage, cut: z.literal(true).optional(), targets: count })
+    .nullable()
+    .optional(),
   mark: z.strictObject({ flag: LinkFlag.nullable(), note: LinkNote.nullable() }).optional(),
 })
 const LinkRow = z.strictObject({
@@ -361,6 +425,8 @@ const AnchorRow = z.strictObject({
   links: count,
   domains: count.nullable(),
   nofollow: count.nullable(),
+  authority: score.nullable().optional(),
+  broken: count.nullable().optional(),
   first: Day.nullable(),
 })
 const PageRow = z.strictObject({
@@ -368,6 +434,8 @@ const PageRow = z.strictObject({
   links: count,
   domains: count.nullable(),
   nofollow: count.nullable(),
+  authority: score.nullable().optional(),
+  broken: count.nullable().optional(),
   first: Day.nullable(),
   status: z.int().min(100).max(599).nullable(),
 })
@@ -378,7 +446,30 @@ export type BacklinkPageRow = z.infer<typeof PageRow>
 
 // More rows are saved than the view reads. Its search, order and counts cover only those it
 // read. An export asks for the parts one by one.
-const Excerpt = z.strictObject({ parts: z.int().min(2).max(1000), rows: count })
+const Excerpt = z.strictObject({
+  parts: z.int().min(2).max(1000),
+  rows: count,
+  // Pages of what other saved lists add to it.
+  rest: z.int().min(1).max(1000).optional(),
+})
+// How many rows each further filter leaves, with every other filter applied.
+const Groups = z.strictObject({
+  // Authority in steps of ten, the last one up to 100.
+  bands: z.array(count).length(10),
+  kinds: z.partialRecord(LinkKind, count),
+  places: z.partialRecord(LinkPlace, count),
+  origins: z.partialRecord(BacklinkOrigin, count).optional(),
+  // Single links: the most linked targets and the most used texts.
+  targets: z
+    .array(z.strictObject({ to: PublicPage, links: count }))
+    .max(10)
+    .optional(),
+  anchors: z
+    .array(z.strictObject({ anchor: z.string().max(300).nullable(), links: count }))
+    .max(10)
+    .optional(),
+})
+export type BacklinkGroups = z.infer<typeof Groups>
 const tablePage = {
   workspaceId: WorkspaceId,
   domain: WebsiteDomain,
@@ -398,14 +489,37 @@ const tablePage = {
   // The saved list fetched for this target, when the rows come from it. It names no lost link.
   fetched: z.strictObject({ id: z.uuid(), type: TargetLinkReportType }).optional(),
   excerpt: Excerpt.optional(),
+  groups: Groups.optional(),
+  // The reader may not see where visitors came from, so that source is missing.
+  denied: z.literal(true).optional(),
   // What the overview counts for the whole domain. A saved list can name fewer.
   overview: z
     .strictObject({ date: Day, domains: count.nullable(), links: count, brokenPages: count.nullable() })
     .optional(),
 }
+// How many links of one referring domain the supplier counts and how many of them are saved.
+export const ReferrerCoverage = z.strictObject({
+  // The registrable domain. Its subdomains count too.
+  domain: WebsiteDomain,
+  date: Day.nullable(),
+  reported: count.nullable(),
+  saved: count,
+  // The newest list bought for this domain alone. partial: it has more links than the list.
+  fetched: z
+    .strictObject({ date: Day, rows: count, total: count.nullable(), partial: z.boolean() })
+    .nullable(),
+  positions: z.partialRecord(LinkPlace, count),
+  missing: count.nullable(),
+  reason: z.enum(['no_domain', 'no_links', 'partial', 'different_counts']).nullable(),
+})
 export const BacklinkTable = z.discriminatedUnion('table', [
   z.strictObject({ table: z.literal('domains'), ...tablePage, rows: z.array(DomainRow).max(1000) }),
-  z.strictObject({ table: z.literal('links'), ...tablePage, rows: z.array(LinkRow).max(1000) }),
+  z.strictObject({
+    table: z.literal('links'),
+    ...tablePage,
+    referrer: ReferrerCoverage.optional(),
+    rows: z.array(LinkRow).max(1000),
+  }),
   z.strictObject({ table: z.literal('anchors'), ...tablePage, rows: z.array(AnchorRow).max(1000) }),
   z.strictObject({ table: z.literal('pages'), ...tablePage, rows: z.array(PageRow).max(1000) }),
 ])
@@ -422,7 +536,54 @@ export const BacklinkPart = z.strictObject({
   previewId: MarketPreviewId.optional(),
 })
 export type BacklinkPart = z.infer<typeof BacklinkPart>
+export const BacklinkPackage = z.enum(['overview', 'links', 'competition'])
+export type BacklinkPackage = z.infer<typeof BacklinkPackage>
+export const BacklinkPackages = z.array(BacklinkPackage).min(1).max(3)
+const PackageModule = z.enum([...BacklinkModule.options, 'lostLinks', 'bestLinks', 'linkGap'])
+// Withheld: a current list is saved that may not be shown on this way. A new order would find it.
+const ListState = z.enum(['fresh', 'stale', 'never', 'withheld'])
+const listPrice = {
+  date: Day.nullable(),
+  state: ListState,
+  running: z.boolean(),
+  // Its newest order failed and nothing newer was saved.
+  failure: z.strictObject({ reason: MarketFailure.nullable(), at: z.int().positive() }).nullable(),
+  rows: count.nullable(),
+  maximumCents: count.nullable(),
+}
+export const BacklinkPackagePrice = z.strictObject({
+  id: BacklinkPackage,
+  date: Day.nullable(),
+  state: ListState,
+  selected: z.boolean(),
+  running: z.boolean(),
+  maximumCents: count.nullable(),
+  unavailable: z.enum(['no_rivals', 'not_configured']).nullable(),
+  parts: z.array(
+    z.strictObject({
+      domain: WebsiteDomain,
+      rival: WebsiteDomain.nullable(),
+      module: PackageModule,
+      ...listPrice,
+    }),
+  ),
+})
+export type BacklinkPackagePrice = z.infer<typeof BacklinkPackagePrice>
+// What fetching the single links of some linking domains would cost. Nothing is offered yet.
+export const ReferrerPriceQuery = z.strictObject({
+  domain: MarketDomain,
+  referrers: z.array(WebsiteDomain).min(1).max(100),
+})
+export type ReferrerPriceQuery = z.infer<typeof ReferrerPriceQuery>
+export const ReferrerPrices = z.strictObject({
+  workspaceId: WorkspaceId,
+  domain: WebsiteDomain,
+  canBuy: z.boolean(),
+  rows: z.array(z.strictObject({ referrer: WebsiteDomain, ...listPrice })).max(100),
+})
+export type ReferrerPrices = z.infer<typeof ReferrerPrices>
 export const BacklinkPrices = z.strictObject({
+  packages: z.array(BacklinkPackagePrice).max(3).optional(),
   workspaceId: WorkspaceId,
   domain: WebsiteDomain,
   market: Market,

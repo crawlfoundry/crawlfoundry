@@ -290,7 +290,7 @@ export async function duel(
         FROM sel r JOIN data.rank_point p ON p.workspace_id=${s.site} AND p.keyword_id=r.id
           AND p.profile=r.profile AND p.day BETWEEN ${w.from} AND ${w.to} AND p.results>0
         WHERE r.observed_at IS NOT NULL),
-      latest AS MATERIALIZED (SELECT r.phrase,r.volume,x.a,x.b FROM sel r JOIN pts x ON x.id=r.id AND x.day=r.day
+      latest AS MATERIALIZED (SELECT r.id,r.phrase,r.volume,x.a,x.b FROM sel r JOIN pts x ON x.id=r.id AND x.day=r.day
         WHERE x.a IS NOT NULL OR x.b IS NOT NULL),
       lead AS (SELECT id,day,a,b,CASE WHEN coalesce(a,999)<coalesce(b,999) THEN 'a'
           WHEN coalesce(b,999)<coalesce(a,999) THEN 'b' END AS leader FROM pts),
@@ -312,7 +312,7 @@ export async function duel(
         FROM (SELECT min(url) AS url,count(*) AS keywords,count(*) FILTER (WHERE organic<=10) AS top10,
             min(organic) AS best,coalesce(sum(volume),0) AS volume,count(*) FILTER (WHERE a IS NOT NULL) AS shared
           FROM bh GROUP BY page ORDER BY coalesce(sum(volume),0) DESC,count(*) DESC,min(url) LIMIT 8) g) AS pages,
-      (SELECT coalesce(jsonb_agg(jsonb_build_object('phrase',l.phrase,'volume',l.volume,'a',l.a,'b',l.b)
+      (SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.id,'phrase',l.phrase,'volume',l.volume,'a',l.a,'b',l.b)
         ORDER BY l.volume DESC NULLS LAST,l.phrase),'[]') FROM (
         SELECT * FROM latest ORDER BY volume DESC NULLS LAST,phrase LIMIT ${limit}) l) AS points,
       (SELECT count(DISTINCT id) FROM changed) AS changes,
@@ -325,7 +325,9 @@ export async function duel(
     .object({
       total: n,
       day: n.nullable(),
-      points: z.array(z.object({ phrase: z.string(), volume: n.nullable(), a: side_, b: side_ })),
+      points: z.array(
+        z.object({ id: z.uuid(), phrase: z.string(), volume: n.nullable(), a: side_, b: side_ }),
+      ),
       changes: n,
       pages: z.array(
         z.object({

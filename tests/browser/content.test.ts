@@ -28,9 +28,11 @@ await test('content starts with the first audit and keeps private text separate 
   await dialog.getByLabel('Seitentitel (optional)').fill('Kleine Gärten')
   await dialog.getByLabel('Suchbegriff (optional)').fill('kleine Gärten')
   await dialog.getByLabel('Seitentext').fill('Kleine Gärten für die Stadt.')
-  await click('Bewertung anzeigen')
+  await click('Weiter')
   await visible('2 von 2 Kriterien erfüllt')
+  await screens('content-check')
   await page.keyboard.press('Escape')
+  await click('Verwerfen')
   await click('Text prüfen')
   assert.equal(await dialog.getByLabel('Seitentext').inputValue(), '')
   await page.keyboard.press('Escape')
@@ -44,40 +46,39 @@ await test('content starts with the first audit and keeps private text separate 
     await worker.close()
   }
   await page.goto(page.url())
-  await page.getByRole('button', { name: '/garten/', exact: true }).waitFor()
+  const list = page.getByRole('table').first()
+  const row = (text: string) => list.getByRole('row').filter({ hasText: text })
+  await row('/garten/').waitFor()
   assert.equal(await page.locator('main .empty-state').count(), 0)
-  await page.route('**/audits/*/urls?*', (route) => route.abort(), { times: 1 })
-  await click('Mit Befunden')
+  // A lost answer keeps the frame and comes back with one click.
+  await page.route('**/content/opportunities', (route) => route.abort(), { times: 1 })
+  await click('Alle Seiten')
   await click('Erneut versuchen')
-  const pageLink = page.getByRole('button', { name: '/garten/', exact: true })
-  await pageLink.waitFor()
-  // The row names the most severe finding and counts the others.
-  await page
-    .getByRole('row')
-    .filter({ has: pageLink })
-    .getByText(/^Seitentitel fehlt \+\d+$/)
-    .waitFor()
-  assert.ok(page.url().includes('kind=issues'))
+  await row('/garten/').waitFor()
+  assert.match(page.url(), /[?&]every=1/)
   await screens('content-inventory')
-  await pageLink.focus()
+  // The keyboard opens the details beside the list, and the page from there.
+  await row('/garten/').getByRole('button').first().focus()
   await page.keyboard.press('Enter')
-  await visible('6 von 7 Prüfungen ohne Befund')
-  await visible('Seitentitel fehlt')
+  const detail = page.getByRole('region', { name: 'Ausgewählte Seite', exact: true })
+  await detail.waitFor()
+  await detail.getByRole('button', { name: 'Seite öffnen', exact: true }).focus()
+  await page.keyboard.press('Enter')
+  await page.locator('.cx-hero').waitFor()
   await screens('content-detail')
-  // The page of an audit has its own readable address.
-  const detail = new URL(page.url()).pathname
-  const selected = /\/w\/garten-example\/content\/runs\/(\d+)\/page\/(~[0-9a-f-]{36})$/.exec(detail)
+  // The page has its own readable address, the same after every audit.
+  const address = new URL(page.url()).pathname
+  const selected = /\/w\/garten-example\/content\/page\/(~[0-9a-f-]{36})$/.exec(address)
   assert.ok(selected)
-  await click('Zum Content-Inventar')
-  await pageLink.click()
-  await click('Belege im Site Audit')
+  await click('Mehr')
+  await page.getByRole('menuitem', { name: 'Im Site Audit öffnen', exact: true }).click()
   await page.locator('main .ax-finding-main').getByText('Seitentitel fehlt', { exact: true }).waitFor()
   // The evidence opens the same page of the same audit in the same website.
   assert.match(
     new URL(page.url()).pathname,
-    new RegExp('/w/garten-example/audit/runs/' + selected[1] + '/page/' + selected[2] + '$'),
+    new RegExp('/w/garten-example/audit/runs/\\d+/page/' + selected[1] + '$'),
   )
-  await page.goto(site.origin + detail.replace('/w/garten-example/', '/w/radhaus-example/'))
+  await page.goto(site.origin + address.replace('/w/garten-example/', '/w/radhaus-example/'))
   await visible('Dieses Ziel ist nicht verfügbar')
   assert.equal(await page.getByText('/garten/', { exact: true }).count(), 0)
   assert.equal(await page.getByText('Beispieldaten · alpenrad.de').count(), 0)
@@ -87,8 +88,9 @@ await test('content starts with the first audit and keeps private text separate 
   await page.evaluate(() => localStorage.setItem('cf.lang', 'en'))
   await page.reload()
   await visible('This destination is unavailable')
-  await click('Back to content inventory')
-  await visible('/garten/')
+  await click('Back to opportunities')
+  await click('All pages')
+  await row('/garten/').waitFor()
   await screens('content-en')
   p.clean()
 })

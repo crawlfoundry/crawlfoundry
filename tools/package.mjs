@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { files, queueSchema } from '../packages/database/src/history.ts'
 import { databasePackage } from './package-database.ts'
 import {
+  appendFile,
   copyFile,
   cp,
   mkdir,
@@ -162,6 +163,11 @@ try {
     }
     await copyFile('deploy/Dockerfile', join(dir, 'Dockerfile'))
     if (name === 'app') {
+      await copyFile('packages/core/src/places.br', join(dir, 'src/places.br'))
+      await appendFile(
+        join(dir, 'NOTICE'),
+        '\n' + (await readFile('docs/licenses/geonames.txt', 'utf8')),
+      )
       // The web app serves these fonts, their license has to travel with them.
       const { dependencies } = JSON.parse(await readFile('packages/ui/package.json', 'utf8'))
       for (const font of Object.keys(dependencies).filter((id) => id.startsWith('@fontsource')))

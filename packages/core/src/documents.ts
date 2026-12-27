@@ -168,6 +168,8 @@ export function storeDocument(
   }
   const saved = SaveDocument.parse(input)
   const { body } = saved
+  if (actor.kind !== 'session' && (body.kind === 'profile' || (body.kind === 'note' && body.reviewed)))
+    throw new Fault('forbidden')
   return moduleCommand(ownerOf[body.kind], db, actor, workspace, async (tx, s) => {
     if (body.kind === 'report')
       return store(tx, s, { ...saved, body: await withLinkOrigin(tx, s, body) })

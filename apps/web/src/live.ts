@@ -13,6 +13,24 @@ function scopeKey(session: string, versions: Version[], orgAccess?: string) {
   return JSON.stringify([session, orgAccess, versions.map((v) => [v.workspaceId, v.accessRevision])])
 }
 
+// Results whose key does not carry the revision of the website. A newer one reads them again in
+// place, so the page keeps its rows until the new ones arrive. Offers and previews of a price
+// are left out: an open purchase keeps the terms the person is reading.
+const results = new Set<unknown>([
+  'rankings',
+  'dv-modules',
+  'dv-comparison',
+  'dv-status',
+  'dv-trends',
+  'dv-list',
+  'target-lists',
+  'competitor-figures',
+  'competitor-gaps',
+  'ca-opened',
+  'supplied',
+  'supplied-orders',
+])
+
 export function liveDashboard(queries: QueryClient) {
   let state: LiveState = { phase: 'loading', generation: 0 }
   let stream: EventSource | undefined
@@ -123,6 +141,22 @@ export function liveDashboard(queries: QueryClient) {
       })
       .catch(() => undefined)
   }
+  // A finished measurement shows on the open page without a reload.
+  function follow(before: Dashboard['sites'], after: Dashboard['sites']) {
+    const known = new Map<unknown, number>(before.map((v) => [v.workspaceId, v.revision]))
+    const moved = new Set<unknown>(
+      after
+        .filter((v) => v.revision > (known.get(v.workspaceId) ?? v.revision))
+        .map((v) => v.workspaceId),
+    )
+    if (moved.size)
+      queries
+        .invalidateQueries({
+          predicate: ({ queryKey: key }) =>
+            results.has(key[0]) && !key.includes('measure-price') && key.some((part) => moved.has(part)),
+        })
+        .catch(() => undefined)
+  }
   function refresh() {
     window.clearTimeout(scheduled)
     scheduled = undefined
@@ -160,7 +194,9 @@ export function liveDashboard(queries: QueryClient) {
         authorization = signature
         for (const v of data.sites) latest.set(v.workspaceId, v.revision)
         confirm()
+        const before = state.phase === 'ready' ? state.data.sites : []
         emit({ phase: 'ready', generation, data, connected })
+        follow(before, data.sites)
         if (!stream) connect()
       })
       .catch((error: unknown) => {

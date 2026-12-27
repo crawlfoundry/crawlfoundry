@@ -53,6 +53,56 @@ export async function removeMailSettings(
   const { issue, settings } = await mail.remove(db, session(actor), input.version)
   return issue === 'ok' ? { ok: true, settings } : { ok: false, issue }
 }
+const handoverPrefix = 'cf-handover-v1:'
+const handoverContext = (address: string) => Buffer.from('crawl-foundry/handover/v1/' + address)
+
+// Only the delivery worker needs the link while the invitation waits in the outbox.
+export function handoverMail(key: Buffer, to: string, url: string): MailMessage {
+  const text = [
+    'Öffne den Link innerhalb von 24 Stunden und wähle den Kunden für die Website.',
+    'Die bisherige Organisation bestätigt die Übergabe danach.',
+    '',
+    'Open the link within 24 hours and choose a client for the website.',
+    'The current organization then confirms the transfer.',
+    '',
+    url,
+  ].join('\r\n')
+  return {
+    key: 'handover:' + randomBytes(16).toString('hex'),
+    subject: 'Crawl Foundry · Website übernehmen / Receive a website',
+    to,
+    text: handoverPrefix + seal(mailKey(key), text, handoverContext(to)),
+  }
+}
+
+// The new owner learns that the current one confirmed. Nothing here is secret.
+export function receivedMail(
+  { email, locale }: { email: string; locale: 'de' | 'en' },
+  about: { key: string; domain: string; source: string; target: string; url: string },
+): MailMessage {
+  const { domain, source, target, url } = about
+  const [subject, ...lines] =
+    locale === 'de'
+      ? [
+          `${domain} gehört jetzt zu ${target}`,
+          `${source} hat die Übergabe bestätigt. ${domain} liegt jetzt mit den mitgegebenen Daten in ${target}.`,
+          'Verbindungen und Zeitpläne richtest du neu ein. Es laufen noch keine Abrufe.',
+          'Website öffnen:',
+        ]
+      : [
+          `${domain} now belongs to ${target}`,
+          `${source} confirmed the handover. ${domain} is now in ${target} with the data that came along.`,
+          'Set up connections and schedules again. No requests are running yet.',
+          'Open the website:',
+        ]
+  return {
+    key: 'handover-received:' + about.key,
+    subject: subject.slice(0, 200),
+    to: email,
+    text: [...lines, url].join('\r\n\r\n'),
+  }
+}
+
 const testSubject = 'Crawl Foundry: Testmail / test email'
 const testText = [
   'Diese Testmail bestätigt den E-Mail-Versand deiner Crawl-Foundry-Installation.',
@@ -337,7 +387,9 @@ export async function deliverMail(
         id: job.id,
         to: job.to,
         subject: job.subject,
-        text: job.text,
+        text: job.text.startsWith(handoverPrefix)
+          ? String(openSealed(key, job.text.slice(handoverPrefix.length), handoverContext(job.to)))
+          : job.text,
         html: job.html,
         senderName: job.senderName ?? null,
         replyTo: job.replyTo ?? null,

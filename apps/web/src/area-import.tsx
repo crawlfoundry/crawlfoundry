@@ -1,14 +1,20 @@
 import { useState } from 'react'
 import { Button, Dialog, FileField, Notice, TextArea } from '@crawlfoundry/ui'
-import { AreaMeasurement, SaveDocument, areaBytes, areaInfo } from '@crawlfoundry/contracts/documents'
+import {
+  areaBytes,
+  areaInfo,
+  AreaMeasurement,
+  areaStats,
+  SaveDocument,
+} from '@crawlfoundry/contracts/documents'
 import { usePage } from './context.ts'
-import { areaStats, areaTime } from './area-data.ts'
+import { areaTime } from './area-data.ts'
 import { RequestError } from './api.ts'
 import { useCommand } from './feature-state.tsx'
 
-type Props = { from: string; to: string; close: () => void; saved: (id: string) => void }
+type Props = { close: () => void; saved: (id: string) => void }
 
-export function AreaImport({ from, to, close, saved }: Props) {
+export function AreaImport({ close, saved }: Props) {
   const { site, client, t, locale } = usePage()
   const [text, setText] = useState('')
   const [reading, loading] = useState(false)
@@ -58,7 +64,6 @@ export function AreaImport({ from, to, close, saved }: Props) {
       if (data.domain !== site.domain || data.observedAt > Date.now())
         return warn(t('arWrongSite', { site: site.domain }))
       const date = new Date(data.observedAt).toISOString().slice(0, 10)
-      if (date < from || date > to) return warn(t('mkDates', { from, to }))
       const title =
         date + ' · ' + data.market.location + ' · ' + Array.from(data.phrase).slice(0, 56).join('')
       review(

@@ -1,4 +1,4 @@
-import { Button, Icon, PageHeader, Panel, type SymbolName } from '@crawlfoundry/ui'
+import { Button, Icon, Panel, type SymbolName } from '@crawlfoundry/ui'
 import { linkedSource } from './admin-checks.ts'
 import type { AdminProblem, AdminSection, Check } from './admin-checks.ts'
 import { mailFailures } from './admin-mail.tsx'
@@ -78,17 +78,14 @@ export function AdminOverview({ admin }: { admin: Admin }) {
   ]
   return (
     <>
-      <PageHeader title={t('overview')} actions={<Refresh admin={admin} />} />
-      {checks.problems.length > 0 ? (
-        <Panel title={t('adTodo')}>
+      <Panel title={t('adTodo')} tools={<Refresh admin={admin} />}>
+        {checks.problems.length > 0 ? (
           <ul className="ad-rows ad-problems">
             {checks.problems.map((problem, index) => (
               <Problem key={problem.id} problem={problem} first={index === 0} admin={admin} />
             ))}
           </ul>
-        </Panel>
-      ) : (
-        <Panel>
+        ) : (
           <div className="ad-calm" role="status">
             <span className={'ad-mark-tone ' + (checks.complete ? 'teal' : 'amber')}>
               <Icon name={checks.complete ? 'done' : 'error'} />
@@ -98,8 +95,8 @@ export function AdminOverview({ admin }: { admin: Admin }) {
               sub={t(checks.complete ? 'adCalmText' : 'adPartlyText')}
             />
           </div>
-        </Panel>
-      )}
+        )}
+      </Panel>
       <div className="ad-two">
         <Panel title={t('adRunning')}>
           <ul className="ad-rows ad-links">

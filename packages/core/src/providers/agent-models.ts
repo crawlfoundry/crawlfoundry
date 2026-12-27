@@ -15,7 +15,7 @@ import type { InstallationProfile } from '../provider-settings.ts'
 import { aiReceipt, reportedCost } from './receipt.ts'
 import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 import type { Transport } from './provider-http.ts'
-import { computeUsageUsd } from './visibility-models.ts'
+import { computeUsageUsd, hasTokenRates } from './visibility-models.ts'
 import { dispatchJsonPost } from './visibility-normalize.ts'
 
 // Chat with tools for the Crawl Foundry agent (ADR 0012, decision 6). Our own
@@ -53,7 +53,8 @@ export type ChatUsage = {
 }
 export type ChatOutcome = { receipt?: ProviderReceipt } & (
   | { ok: true; text: string; toolCalls: ToolCall[]; usage: ChatUsage | null }
-  | { ok: false; confirmedUnbilled: boolean }
+  // busy: the supplier turned the request away for now and charged nothing.
+  | { ok: false; confirmedUnbilled: boolean; busy?: boolean }
 )
 // authorize runs right before the request leaves. False keeps it unsent.
 export type ChatModel = {
@@ -188,17 +189,33 @@ export function openRouterChat(config: OpenRouterChatConfig, send?: Transport): 
         send,
         timeoutMs: 180_000,
       })
-      if (!res.ok) return { ok: false, confirmedUnbilled: res.confirmedUnbilled }
+      if (!res.ok) {
+        const busy = res.confirmedUnbilled && res.receipt?.httpStatus === 429
+        return { ok: false, confirmedUnbilled: res.confirmedUnbilled, busy }
+      }
       return readChat(res.json)
     },
   }
 }
 
+// Haiku 5.5 costs more from 100,000 input tokens. The shared table has no steps.
+// https://platform.claude.com/docs/en/about-claude/pricing
+const steps: Partial<Record<string, AgentModelPrice['steps']>> = {
+  'claude-haiku-5-5': [
+    {
+      fromTokens: 100_000,
+      inputUsdPer1M: '0.5',
+      outputUsdPer1M: '2.5',
+      cacheReadUsdPer1M: '0.05',
+      cacheWriteUsdPer1M: '0.625',
+    },
+  ],
+}
 // Price of a platform model from the shared table (visibility-models.ts). Null
 // for every other model. An unknown price is never replaced by another one.
 export function platformPrice(model: string): AgentModelPrice | null {
   const known = platform(model)
-  if (!known) return null
+  if (!known || !hasTokenRates(known.rate)) return null
   const usd = (counts: Parameters<typeof computeUsageUsd>[2]) =>
     computeUsageUsd('anthropic', known.rate, counts)
   const million = 1_000_000
@@ -211,7 +228,7 @@ export function platformPrice(model: string): AgentModelPrice | null {
     outputUsdPer1M: usd({ outputTokens: million }),
     cacheReadUsdPer1M: usd({ inputTokens: million, cachedInputTokens: million }),
     cacheWriteUsdPer1M: usd({ inputTokens: million, cacheWriteTokens: million }),
-    steps: [],
+    steps: steps[known.rate] ?? [],
   }
 }
 // Characters per token is never below 3 for prompts of this agent, so the

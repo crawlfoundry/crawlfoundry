@@ -22,6 +22,7 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { CheckModule, checkRowLimit, CheckScope } from '@crawlfoundry/contracts/domain-checks'
 import { belongsTo } from '@crawlfoundry/contracts/market-snapshots'
 import { Fault } from '@crawlfoundry/core'
+import { backlinkService } from '@crawlfoundry/core/backlinks'
 import { competitorPoolService } from '@crawlfoundry/core/competitors'
 import { siteMarket } from '@crawlfoundry/core/market-access'
 import { priced as bulkCheck } from './domain-checks.ts'
@@ -114,8 +115,20 @@ const backlinks = capability({
   idempotent: true,
   additive: true,
   example: { domain: linkSample.domain, parts: ['link_figures', 'linking_domains'] },
-  run: (call, { domain = own(call), parts = soldParts.backlinks.usual, ...asked }) =>
-    offer(call, 'backlinks', asked, listsOf(domain, parts)),
+  async run(call, { domain = own(call), parts, packages, referrer, ...asked }) {
+    if (referrer && (!packages || packages.length !== 1 || packages[0] !== 'links'))
+      throw wrong('referrer', 'invalid_value')
+    if (!packages)
+      return offer(call, 'backlinks', asked, listsOf(domain, parts ?? soldParts.backlinks.usual))
+    if (parts || asked.fresh) throw wrong('packages', 'invalid_value')
+    const wish = await backlinkService(call.db).packages(call.actor, call.site.id, {
+      domain,
+      packages,
+      referrer,
+      rows: asked.rows,
+    })
+    return previewed(call, 'backlinks.data', wish)
+  },
 })
 
 // One order with long lists for any domain. Its result is a check (link-domain-checks.ts).

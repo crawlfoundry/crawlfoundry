@@ -22,6 +22,8 @@ Vergleiche nutzen die bestätigten Wettbewerber. Ein Vorschlag zählt erst mit, 
 
 `counts` in `list` zählt alle Wettbewerber je Status, `page.total` nur die des gewählten Status. `overlap` und `visibility` sind Anteile von 0 bis 1: an den Keywords, für die du rankst, und an den Klicks, die überall Platz 1 brächte. In `duel` nennt `before` die Plätze vor dem Wechsel der Führung, und `asOf` ist der Tag der neuesten Messung.
 
+In `keywords`, `duel` und `gaps` nennt `volumeMeasured`, wer das Suchvolumen wann gemessen hat, wie bei den [Rankings](mcp-rankings.md).
+
 Kennzahlen in `gaps` gehören zur gekauften Liste und ihrem Tag. Nennt `research_metrics` für denselben Begriff andere, gelten diese.
 
 ## Fehlende Daten

@@ -6,8 +6,8 @@ import { countAnswers, storeDocument } from '@crawlfoundry/core'
 import type { setup } from '../setup.ts'
 
 type Test = Pick<Awaited<ReturnType<typeof setup>>, 'app' | 'admin' | 'fixture'>
-type Text = { response: string; mentionRank?: number; citations?: string[]; sources?: string[] }
-type State = 'delivered' | 'failed' | 'unresolved'
+export type Text = { response: string; mentionRank?: number; citations?: string[]; sources?: string[] }
+type State = 'waiting' | 'delivered' | 'failed' | 'unresolved'
 
 // Questions, answers and runs as the worker leaves them behind, without asking a provider.
 export function visibilityRows(t: Test) {
@@ -93,6 +93,7 @@ export function visibilityRows(t: Test) {
       time: number,
       state: State,
       answer: string | null = null,
+      reason = 'unavailable',
     ) =>
       t.admin.query(
         `INSERT INTO jobs.visibility_ask(run_id,prompt,provider,model,state,maximum_micros,actual_micros,
@@ -103,12 +104,27 @@ export function visibilityRows(t: Test) {
           prompt,
           provider,
           state,
-          state === 'unresolved' ? null : 0,
+          state === 'unresolved' || state === 'waiting' ? null : 0,
           answer,
-          state === 'delivered' ? null : 'unavailable',
+          state === 'delivered' || state === 'waiting' ? null : reason,
           time,
         ],
       ),
     count: () => countAnswers(t.app, new AbortController().signal),
   }
+}
+export type Cell = [prompt: string, provider: VisibilityProvider, text: Text | null]
+// A finished run with its answers. Without a text the request failed.
+export async function measured(
+  rows: ReturnType<typeof visibilityRows>,
+  site: WorkspaceId,
+  time: number,
+  cells: Cell[],
+) {
+  const run = await rows.run(site, 'settled', time)
+  for (const [prompt, provider, text] of cells) {
+    const answer = text && (await rows.answer(site, prompt, provider, time, text, run))
+    await rows.ask(run, prompt, provider, time, answer ? 'delivered' : 'failed', answer)
+  }
+  return run
 }

@@ -16,6 +16,7 @@ const areas: Partial<Record<Route, BinArea>> = {
   '/domain': 'domains',
   // Competitors belong to AI visibility.
   '/domains': 'ai_visibility',
+  '/ergebnisse': 'research',
   '/gebiet': 'local',
   '/keyword': 'keywords',
   '/keywords': 'research',

@@ -109,16 +109,19 @@ export function RemoveDocument({
   record,
   done,
   label,
+  closed,
 }: {
   record: DocumentInfo
   // Receives the deleted record. The selection may have moved on while the request ran.
   done: (removed: DocumentInfo) => void
   label?: string
+  // Opened from a menu: the window alone, and what happens once it is closed.
+  closed?: () => void
 }) {
   const { site, t, client } = usePage()
   const options = useSiteOptions()
   // The dialog keeps the record and version it was opened for. Another selection or lost rights close it.
-  const [target, setTarget] = useState<DocumentInfo>()
+  const [target, setTarget] = useState(closed && record)
   const { pending, run, problem, clear } = useCommand()
   const binned = useBinned()
   const allowed = !!options.data?.canManage
@@ -130,21 +133,24 @@ export function RemoveDocument({
     if (!pending) {
       setTarget(undefined)
       clear()
+      closed?.()
     }
   }
   return (
     <>
-      <Button
-        variant="ghost"
-        icon="trash"
-        aria-label={label ? t('drmDeleteLabel', { name: label }) : undefined}
-        onClick={() => {
-          clear()
-          setTarget(record)
-        }}
-      >
-        {t('docDelete')}
-      </Button>
+      {!closed && (
+        <Button
+          variant="ghost"
+          icon="trash"
+          aria-label={label ? t('drmDeleteLabel', { name: label }) : undefined}
+          onClick={() => {
+            clear()
+            setTarget(record)
+          }}
+        >
+          {t('docDelete')}
+        </Button>
+      )}
       {target && (
         <Dialog closeLabel={t('close')} close={close} title={t('docDelete')}>
           <div className="stack">

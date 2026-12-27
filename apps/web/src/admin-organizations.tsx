@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { OperatorOrganizations } from '@crawlfoundry/contracts/operator-users'
-import { Button, DataTable, Field, Loading, PageHeader, Pager, Panel, State } from '@crawlfoundry/ui'
+import { Button, DataTable, Field, Loading, Pager, Panel, State } from '@crawlfoundry/ui'
 import { HeldDeletions } from './admin-closures.tsx'
 import { CreditDialog, type Team } from './admin-dialogs.tsx'
 import { Two } from './admin-parts.tsx'
@@ -21,12 +21,11 @@ export function AdminOrganizations() {
   const { data } = query
   return (
     <>
-      <PageHeader title={t('adOrganizations')} />
       <HeldDeletions />
-      <Panel className="ad-list">
+      <Panel title={t('adOrganizations')} className="ad-list">
         <div className="toolbar">
-          <Field label={t('adSearchOrgs')} value={search.text} change={search.setText} maxLength={120} />
           {data && <span className="count sub">{t('adTeams', { count: data.total })}</span>}
+          <Field label={t('adSearchOrgs')} value={search.text} change={search.setText} maxLength={120} />
         </div>
         {query.isError ? (
           <State

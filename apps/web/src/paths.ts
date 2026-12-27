@@ -1,22 +1,31 @@
 // The browser's only address module (ADR 0010). It translates the app's internal view
 // state (route plus search) into readable paths and back. Addresses only select:
 // every identifier resolved here is authorized again by the server.
-import { guideWords, searchSchema, type Route, type Search } from './context.ts'
+import { searchSchema, type Route, type Search } from './context.ts'
+import { settingsIn, settingsParts } from './path-settings.ts'
 import {
   actionViews,
   auditViews,
+  backlinkTabs,
+  digits,
   domainTabs,
   isOrgRoute,
   isWorkspaceRoute,
+  knowledgeViews,
+  objectKind,
   orgAreas,
   overviewTabs,
   queryNames,
+  websiteSection,
+  word,
   workspaceAreas,
+  type Bag,
+  type NumberKind,
   type Personal,
   type WorkspaceRoute,
 } from './path-words.ts'
 
-export type NumberKind = 'run' | 'document' | 'package'
+export type { NumberKind }
 export type Need =
   | { kind: 'numbers'; workspaceId: string }
   | { kind: 'operation'; operationId: string }
@@ -50,9 +59,11 @@ export const pathTable = [
   '/admin',
   '/admin/$section',
   '/admin/users/$user',
-  // Former address of the admin area. It still opens and is rewritten to /admin.
+  // Former addresses of the operator's pages. They still open and are rewritten to /admin.
   '/operator',
   '/operator/$section',
+  '/betreiber',
+  '/betreiber/$section',
   '/start',
   '/invite',
   '/reset',
@@ -71,6 +82,7 @@ export const pathTable = [
   '/o/$org/settings',
   '/o/$org/settings/$section',
   '/o/$org/settings/agents/$n',
+  '/o/$org/settings/agents/keys',
   '/o/$org/trash',
   '/o/$org/settings/agents/connect/$program',
   '/o/$org/jobs',
@@ -107,10 +119,17 @@ export const pathTable = [
   '/o/$org/w/$ws/local/maps',
   '/o/$org/w/$ws/local/maps/$n',
   '/o/$org/w/$ws/backlinks',
+  '/o/$org/w/$ws/backlinks/links',
+  '/o/$org/w/$ws/backlinks/opportunities',
+  '/o/$org/w/$ws/backlinks/opportunities/$list',
   '/o/$org/w/$ws/backlinks/analyses/$n',
   '/o/$org/w/$ws/knowledge',
   '/o/$org/w/$ws/knowledge/$n',
   '/o/$org/w/$ws/content',
+  '/o/$org/w/$ws/content/page/$page',
+  '/o/$org/w/$ws/content/planning',
+  '/o/$org/w/$ws/content/planning/$phrase',
+  // The former addresses of one audit. They open the same page with its newest figures.
   '/o/$org/w/$ws/content/runs/$n',
   '/o/$org/w/$ws/content/runs/$n/page/$page',
   '/o/$org/w/$ws/reports',
@@ -135,38 +154,22 @@ export const pathTable = [
   '/o/$org/w/$ws/settings/$section',
 ] as const
 
+// Secrets stand only behind the # and never reach a server log: /invite#<token>,
+// /reset#<token>, /email#<token>, /oauth/consent#<request> and /#handover=<code>, which opens
+// the window for taking over a website on the first page (handover-link.ts).
+export const handoverMark = '#handover='
+
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const digits = /^[1-9]\d{0,9}$/
 const resultViews: ReadonlySet<string> = new Set(searchSchema.shape.rsView.unwrap().unwrap().options)
 // /o/<organization>/checks/17
 const isCheck = (parts: readonly string[]) =>
   parts.length === 4 && parts[2] === 'checks' && digits.test(parts[3] ?? '')
-const word = /^[a-z][a-z0-9-]{0,39}$/
 // The opaque id of an account, as the sign-in creates it.
 const person = /^[A-Za-z0-9_-]{1,64}$/
 // A host of the competitor pool in a duel address.
 const host =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 
-// Internal search keys that carry an object of a workspace. In the query the object
-// appears by its number. A number that cannot be found keeps the identifier, so the
-// view still answers "not available".
-function objectKind(route: Route, key: string): NumberKind | undefined {
-  if (key === 'task') return 'package'
-  if (key === 'marketDoc' || key === 'areaDoc' || key === 'linkDoc' || key === 'reportDoc')
-    return 'document'
-  if (key === 'report' || key === 'entry') {
-    if (route === '/audit' || route === '/content') return 'run'
-    if (
-      key === 'entry' &&
-      ['/backlinks', '/domain', '/domains', '/wissen', '/berichte', '/ki/prompts'].includes(route)
-    )
-      return 'document'
-  }
-  return undefined
-}
-
-type Bag = Record<string, unknown>
 const text = (value: unknown) =>
   typeof value === 'string'
     ? value
@@ -252,36 +255,6 @@ export function toPath(
   }
   const query = encodeQuery(route, rest, book, scope, (kind, ws, id) => number(kind, ws, id))
   return { href: '/' + parts.join('/') + query, missing }
-}
-
-// A section of the settings of an organization. A connected program opens inside its
-// section, by its number in the organization, and so does the guide that connects one.
-function settingsParts(rest: Bag, take: (key: keyof Search) => string | undefined) {
-  const section = take('s')
-  if (!section) return []
-  if (!word.test(section)) {
-    rest.s = section
-    return []
-  }
-  if (section !== 'agents') return [section]
-  const agent = take('agent')
-  if (agent) return [section, agent]
-  const guide = take('guide')
-  return guide ? [section, 'connect', guide] : [section]
-}
-function settingsIn(parts: readonly string[], search: Bag) {
-  const [section, agent, ...more] = parts
-  if (section) search.s = section
-  if (agent === undefined) return true
-  if (section !== 'agents') return false
-  if (agent === 'connect') {
-    const [guide = '', ...rest] = more
-    search.guide = guide
-    return !rest.length && (guideWords as readonly string[]).includes(guide)
-  }
-  if (more.length || !digits.test(agent)) return false
-  search.agent = agent
-  return true
 }
 
 function personalParts(
@@ -429,7 +402,7 @@ function workspaceParts(
 
   const backlinkParts = () => {
     const analysis = object('linkDoc', 'document', [])
-    return analysis.length ? ['backlinks', 'analyses', ...analysis] : ['backlinks']
+    return ['backlinks', ...(analysis.length ? ['analyses', ...analysis] : backlinkTabs.to(rest))]
   }
 
   // A question of a program, by the number it has in this website.
@@ -453,6 +426,18 @@ function workspaceParts(
   const resultParts = () => {
     const parts = [take('term'), take('rsView')]
     return ['keywords', 'results', ...(parts[0] ? parts.flatMap((p) => (p ? segment(p) : [])) : [])]
+  }
+
+  function contentParts(): string[] {
+    delete rest.report
+    if (take('coView')) {
+      const phrase = take('term')
+      return ['content', 'planning', ...(phrase ? [segment(phrase)] : [])]
+    }
+    const url = text(rest.url)
+    if (!url || !uuid.test(url)) return ['content']
+    delete rest.url
+    return ['content', 'page', '~' + url.toLowerCase()]
   }
 
   function competitorParts(): string[] {
@@ -497,30 +482,25 @@ function workspaceParts(
     case '/backlinks':
       return backlinkParts()
     case '/wissen': {
-      if (rest.entry === 'new') return ['knowledge', String(take('entry'))]
-      return object('entry', 'document', ['knowledge'])
+      if (rest.entry === 'new' || rest.entry === 'proposal') return ['knowledge', String(take('entry'))]
+      const entry = object('entry', 'document', ['knowledge'])
+      if (rest.entry || entry.length > 1) return entry
+      const view = knowledgeViews.to(take('status'))
+      return view ? ['knowledge', view] : ['knowledge']
     }
     case '/freigaben':
       return approvalParts()
     case '/berichte':
       return reportParts()
-    case '/content': {
-      const run = object('report', 'run', [])
-      if (!run.length) return ['content']
-      const url = text(rest.url)
-      if (url && uuid.test(url)) {
-        delete rest.url
-        return ['content', 'runs', ...run, 'page', '~' + url.toLowerCase()]
-      }
-      return ['content', 'runs', ...run]
-    }
+    case '/content':
+      return contentParts()
     case '/domains':
       return competitorParts()
     case '/ki/prompts':
       return object('entry', 'document', ['ai', 'prompts'])
     case '/einstellungen': {
       const section = take('s')
-      if (section && word.test(section)) return ['settings', section]
+      if (section && word.test(section)) return ['settings', websiteSection(section)]
       if (section) rest.s = section
       return ['settings']
     }
@@ -659,8 +639,9 @@ export function fromPath(pathname: string, params: URLSearchParams, book: Addres
         search.ansicht = area === 'jobs' ? 'jobs' : 'planned'
         search.org = org
         const ws = params.get('site')
-        const site = ws ? book.siteId(org, ws) : undefined
-        if (area === 'schedules' && site) {
+        const site = area === 'schedules' && ws ? querySlug(book, missing, orgSlug, ws) : undefined
+        if (missing.length) return { missing }
+        if (site) {
           route = '/audit'
           search.ansicht = 'automation'
           search.site = site
@@ -690,7 +671,8 @@ export function fromPath(pathname: string, params: URLSearchParams, book: Addres
     if (!personal) return { missing }
     route = personal
   }
-  decodeQuery(route, params, search, book, scope, lookup)
+  decodeQuery(route, params, search, book, scope, lookup, missing)
+  if (missing.some((need) => need.kind === 'slug')) return { missing }
   return { state: { route, search: searchSchema.parse(search) }, missing }
 }
 
@@ -737,6 +719,7 @@ function personalRoute(
     account: '/konto',
     admin: '/betreiber',
     operator: '/betreiber',
+    betreiber: '/betreiber',
     tools: '/tools',
   } as const
   if (!Object.hasOwn(owner, first)) return undefined
@@ -843,10 +826,18 @@ function workspaceRoute(
 
   function contentRoute(): Route | undefined {
     if (a === undefined) return '/content'
-    if (a !== 'runs' || !b || !object('report', 'run', b)) return undefined
-    if (c === undefined) return '/content'
-    if (c !== 'page' || !d?.startsWith('~') || !uuid.test(d.slice(1)) || e) return undefined
-    search.url = d.slice(1)
+    if (a === 'planning') {
+      if (c !== undefined) return undefined
+      search.coView = a
+      if (b) search.term = b
+      return '/content'
+    }
+    const former = a === 'runs'
+    if (former && !(b && digits.test(b))) return undefined
+    if (former && c === undefined) return '/content'
+    const [kind, page, more] = former ? [c, d, e] : [a, b, c]
+    if (kind !== 'page' || !page?.startsWith('~') || !uuid.test(page.slice(1)) || more) return undefined
+    search.url = page.slice(1)
     return '/content'
   }
 
@@ -881,7 +872,9 @@ function workspaceRoute(
 
   function knowledgeRoute(): Route | undefined {
     if (b) return undefined
-    if (a === 'new') search.entry = a
+    const view = a && knowledgeViews.from(a)
+    if (view) search.status = view
+    else if (a === 'new' || a === 'proposal') search.entry = a
     else if (!object('entry', 'document', a)) return undefined
     return '/wissen'
   }
@@ -894,6 +887,13 @@ function workspaceRoute(
     if (a !== 'maps') return !b && object('areaDoc', 'document', a) ? '/gebiet' : undefined
     search.arSurface = 'maps'
     return !c && object('areaDoc', 'document', b) ? '/gebiet' : undefined
+  }
+
+  function backlinkRoute(): Route | undefined {
+    if (c !== undefined) return undefined
+    const known =
+      a === 'analyses' ? b && object('linkDoc', 'document', b) : backlinkTabs.from(a, b, search)
+    return known ? '/backlinks' : undefined
   }
 
   function rankingRoute(): Route | undefined {
@@ -924,8 +924,7 @@ function workspaceRoute(
     case 'local':
       return localRoute()
     case 'backlinks':
-      if (a === undefined) return '/backlinks'
-      return a === 'analyses' && !c && b && object('linkDoc', 'document', b) ? '/backlinks' : undefined
+      return backlinkRoute()
     case 'knowledge':
       return knowledgeRoute()
     case 'reports':
@@ -950,11 +949,24 @@ function workspaceRoute(
       return a === undefined ? '/papierkorb' : undefined
     case 'settings':
       if (b) return undefined
-      if (a) search.s = a
+      if (a) search.s = websiteSection(a)
       return '/einstellungen'
     default:
       return undefined
   }
+}
+
+function querySlug(book: AddressBook, missing: Need[], org: string, ws?: string) {
+  if (!org || org.length > 40 || ws === '' || (ws && ws.length > 100)) return undefined
+  const owner = book.orgId(org)
+  const current = owner && ws ? book.siteId(owner, ws) : owner
+  if (current) return current
+  const moved = book.moved(org, ws)
+  if (moved === undefined) missing.push(ws ? { kind: 'slug', org, ws } : { kind: 'slug', org })
+  if (!moved) return undefined
+  const team = book.orgId(moved.org)
+  if (!ws) return team
+  return team && moved.ws ? book.siteId(team, moved.ws) : undefined
 }
 
 function decodeQuery(
@@ -964,16 +976,15 @@ function decodeQuery(
   book: AddressBook,
   scope: { org?: string | undefined; site?: string | undefined },
   lookup: (kind: NumberKind, ws: string, n: string) => string | undefined,
+  missing: Need[],
 ) {
   const siteOf = (value: string) => {
     if (uuid.test(value)) return value
     const [first, second] = value.split('/')
-    if (second !== undefined) {
-      const org = first && book.orgId(first)
-      return org ? book.siteId(org, second) : undefined
-    }
+    if (second !== undefined) return first ? querySlug(book, missing, first, second) : undefined
     const owner = scope.org ?? (scope.site ? book.site(scope.site)?.org : undefined)
-    return owner ? book.siteId(owner, value) : undefined
+    const org = owner && book.orgSlug(owner)
+    return org ? querySlug(book, missing, org, value) : undefined
   }
   for (const [name, value] of params) {
     if (route === '/audit' && search.ansicht === 'automation' && name === 'site') continue
@@ -983,7 +994,8 @@ function decodeQuery(
       continue
     }
     if (!(key in searchSchema.shape) || key in search) continue
-    if (key === 'org') search.org = uuid.test(value) ? value : (book.orgId(value) ?? 'invalid')
+    if (key === 'org')
+      search.org = uuid.test(value) ? value : (querySlug(book, missing, value) ?? 'invalid')
     else if (key === 'site') search.site = siteOf(value) ?? 'invalid'
     else {
       const kind = objectKind(route, key)

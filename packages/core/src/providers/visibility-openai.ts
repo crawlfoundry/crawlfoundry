@@ -202,6 +202,7 @@ export async function askOpenAiVisibility(
   }
 
   const res = await dispatchJsonPost({
+    directAi: true,
     url: `${origin}/v1/responses`,
     headers: {
       authorization: `Bearer ${config.apiKey}`,

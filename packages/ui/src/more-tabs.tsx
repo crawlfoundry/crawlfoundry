@@ -1,38 +1,34 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { HeaderTabs } from './index.tsx'
+import { gapOf, tabParts, tabsWidth, widthOf } from './head-fit.ts'
 import { Button } from './primitives.tsx'
+import { useSharedWords } from './words.ts'
 
 // Tabs of a head whose title and actions never move: the tabs that fit stay in
 // their order, the rest opens behind one button at the end that reads "More" or
 // the open tab it holds. Which tabs fold depends on the room alone, never on the
 // selected tab.
-export function MoreTabs<T extends string>({
-  label,
-  items,
-  selected,
-  change,
-  href,
-  more,
-}: HeaderTabs<T> & { more: string }) {
+export function MoreTabs<T extends string>({ label, items, selected, change, href }: HeaderTabs<T>) {
+  const more = useSharedWords()?.more ?? '…'
   const nav = useRef<HTMLElement>(null)
+  const measure = useRef<HTMLSpanElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const [shown, setShown] = useState(items.length)
   const [open, setOpen] = useState<{ top: number; right: number }>()
   const names = items.map((row) => row.label + (row.count ?? '')).join('|')
   useLayoutEffect(() => {
     const own = nav.current
-    if (!own) return
+    const ruler = measure.current
+    if (!own || !ruler) return
     const fit = () => {
       const button = own.querySelector(':scope > .tabs-more')
-      const parts = [...own.children].filter((part) => !part.matches('.tabs-more, .tabs-menu'))
-      const gap = parseFloat(getComputedStyle(own).columnGap) || 0
-      const widths = parts.map((part) => part.getBoundingClientRect().width)
-      const total = widths.reduce((sum, width) => sum + width + gap, -gap)
+      const gap = gapOf(own)
+      const widths = tabParts(own).map(widthOf)
       let count = widths.length
-      if (total > own.clientWidth + 1) {
+      if (tabsWidth(own) > own.clientWidth + 1) {
         // The fold button names the open tab it holds. Room for the longest name
         // keeps the same tabs in the row whichever one is open.
-        let used = Math.max(button?.getBoundingClientRect().width ?? 0, Math.max(...widths) + 24)
+        let used = Math.max(button ? widthOf(button) : 0, Math.max(...widths) + 24)
         count = 0
         for (const width of widths) {
           if (used + width + gap > own.clientWidth) break
@@ -44,7 +40,9 @@ export function MoreTabs<T extends string>({
     }
     fit()
     const size = new ResizeObserver(fit)
-    size.observe(own)
+    // The head changes this width while it answers its own ruler. A ruler inside the tabs
+    // lies deeper, so the browser still tells of it in the same frame.
+    size.observe(ruler)
     return () => size.disconnect()
   }, [names])
   useEffect(() => {
@@ -93,6 +91,7 @@ export function MoreTabs<T extends string>({
         nav.current?.querySelector<HTMLElement>('.tabs-more')?.focus()
       }}
     >
+      <span className="tabs-measure" ref={measure} aria-hidden="true" />
       {items.map((row, index) =>
         index < shown ? (
           tab(row, false)
@@ -113,7 +112,7 @@ export function MoreTabs<T extends string>({
         active={!!held}
         title={more}
         aria-haspopup="menu"
-        aria-expanded={!!open}
+        aria-expanded={folded.length ? !!open : undefined}
         aria-hidden={!folded.length}
         tabIndex={folded.length ? undefined : -1}
         onClick={(event) => {

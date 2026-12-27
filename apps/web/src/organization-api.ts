@@ -24,12 +24,9 @@ import {
   type SpendingJobsRequest,
   type SpendingRequest,
 } from '@crawlfoundry/contracts/spending-report'
+import { ConnectionOverview, type ConnectionSearch } from '@crawlfoundry/contracts/connections'
 import { Funds, HeaderBalance } from '@crawlfoundry/contracts/funds'
-import {
-  SiteTransferResult,
-  SiteTransfers,
-  type SiteTransferChange,
-} from '@crawlfoundry/contracts/site-transfer'
+import { HandoverResult, type HandoverCommand } from '@crawlfoundry/contracts/site-transfer'
 import { BillingReport, type BillingRequest } from '@crawlfoundry/contracts/billing-report'
 import { read } from './api.ts'
 
@@ -42,13 +39,16 @@ export function orgApi(session: string, org: Organization) {
   const options = (signal: AbortSignal) => ({ headers, init: { signal } })
   return {
     view: (signal: AbortSignal) => read(api.$get({ param }, options(signal)), OrgView),
-    transfers: (signal: AbortSignal) =>
-      read(api['site-transfers'].$get({ param }, options(signal)), SiteTransfers),
-    transfer: (change: SiteTransferChange) =>
+    handover: (change: HandoverCommand['change'], signal?: AbortSignal) =>
       read(
-        api['site-transfers'].$post({ param, json: { revision: org.revision, change } }, { headers }),
-        SiteTransferResult,
+        api['site-handovers'].$post(
+          { param, json: { revision: org.revision, change } },
+          { headers, ...(signal && { init: { signal } }) },
+        ),
+        HandoverResult,
       ),
+    connections: (json: ConnectionSearch, signal: AbortSignal) =>
+      read(api['connection-overview'].$post({ param, json }, options(signal)), ConnectionOverview),
     team: (signal: AbortSignal) => read(api.team.$get({ param }, options(signal)), TeamView),
     balance: (signal: AbortSignal) =>
       read(api['header-balance'].$get({ param }, options(signal)), HeaderBalance),

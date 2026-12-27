@@ -116,7 +116,8 @@ async function searchData(tx: Tx, s: Scope): Promise<SearchData> {
 
 export async function inventory(tx: Tx, s: Scope): Promise<Inventory> {
   const missing: ContentGap[] = []
-  const [run] = await auditQueries.runIndex(tx, s)
+  const basis = await content.basis(tx, s)
+  const [run] = basis ? await auditQueries.runIndex(tx, s, basis) : []
   const summary = run?.summary
   if (!summary) missing.push({ part: 'audit', reason: 'not_measured' })
   else if (!run.available) missing.push({ part: 'pages', reason: 'expired' })
@@ -237,12 +238,19 @@ export async function decided(tx: Tx, s: Scope, kind: 'page' | 'link'): Promise<
   const rows = await content.decisions(tx, s, kind)
   return new Map(rows.map((row) => [row.source + ' ' + row.target, row]))
 }
+// The decision about a page while it counts.
+function decisionOn(page: Page, decisions: Decisions) {
+  const decision = decisions.get(page.path + ' ')
+  return decision && (!decision.until || decision.until >= today()) ? decision : undefined
+}
+export const isLeft = (page: Page, decisions: Decisions) =>
+  decisionOn(page, decisions)?.decision === 'leave'
 export function describe(site: Inventory, page: Page, decisions: Decisions): ContentPage {
   const search = site.search.values(page.path)
   const advice = recommendation(page, search)
   const reason = isHint(advice.reason) ? reasons[advice.reason] : advice.reason
   const { row, previous } = search
-  const decision = decisions.get(page.path + ' ')
+  const decision = decisionOn(page, decisions)
   const facts = page.facts
   const canonical = facts?.technical?.canonical
   return {
@@ -280,15 +288,14 @@ export function describe(site: Inventory, page: Page, decisions: Decisions): Con
       also: lost(search).filter((name) => name !== reason),
       urgency: urgency(advice, search),
     },
-    decision:
-      decision && (!decision.until || decision.until >= today())
-        ? {
-            reason: decision.reason,
-            until: decision.until,
-            at: decision.decidedAt,
-            by: decision.decidedBy,
-          }
-        : null,
+    decision: decision
+      ? {
+          reason: decision.reason,
+          until: decision.until,
+          at: decision.decidedAt,
+          by: decision.decidedBy,
+        }
+      : null,
   }
 }
 

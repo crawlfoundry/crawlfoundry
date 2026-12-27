@@ -438,7 +438,7 @@ export function analyze(
   const signals = pageSignals(title, descriptions, headings)
   const facts: Observations = {
     ...technicalFacts(nodes, origin, path, resolved, title[0], descriptions[0], signals, scope),
-    content: contentStats(document, signals),
+    content: contentStats(document, signals, { origin, heading: headings[0] }),
     structured: structuredData(
       nodes.filter(
         (e) =>

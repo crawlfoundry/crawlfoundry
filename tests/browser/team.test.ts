@@ -30,7 +30,7 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
   const browser = await launch()
   const url = t.origin + '/#/org/team?org=' + t.fixture.org
   const errors: string[] = []
-  async function visit(profile: 'owner' | 'editor' | 'reader') {
+  async function visit(profile: 'owner' | 'editor' | 'reader', title = 'Team und Guthaben') {
     const context = await browser.newContext({ viewport: { width: 1440, height: 940 } })
     const account = await context.request.post(t.origin + '/api/v1/demo', {
       headers: { origin: t.origin },
@@ -58,7 +58,7 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
       })
     })
     await page.goto(url)
-    await page.getByRole('heading', { name: 'Team', exact: true }).waitFor()
+    await page.getByRole('heading', { name: title, exact: true }).waitFor()
     return page
   }
   try {
@@ -125,7 +125,7 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
     await dialog.getByRole('combobox', { name: 'Zugriff' }).selectOption('manage')
     await submit('Speichern')
     await receipt('Zugriff geändert.')
-    const manager = await visit('reader')
+    const manager = await visit('reader', 'Team')
     const mine = manager.getByRole('main')
     await mine.getByRole('heading', { name: 'Mein Zugriff' }).waitFor()
     await mine.getByText('Verwalten', { exact: true }).waitFor()

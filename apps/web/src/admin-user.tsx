@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import type { OperatorUser } from '@crawlfoundry/contracts/operator-users'
-import { Button, DataTable, Loading, PageHeader, Panel, State } from '@crawlfoundry/ui'
+import { Button, DataTable, Loading, Panel, State } from '@crawlfoundry/ui'
 import { CreditDialog, PersonDialog, type PersonAction, type Team } from './admin-dialogs.tsx'
-import { Row, Stamp, StateText, Two } from './admin-parts.tsx'
+import { Row, Stamp, StateText, SubHead, Two } from './admin-parts.tsx'
 import { signIn, useOrganizations, useUser } from './admin-people.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { useSessionPage } from './context.ts'
@@ -40,25 +40,22 @@ export function AdminUser({ id }: { id: string }) {
   if (query.isError) {
     const gone = query.error instanceof RequestError && query.error.code === 'not_found'
     return (
-      <>
-        <PageHeader title={t('adUsers')} />
-        <Panel>
-          <State
-            kind={gone ? 'empty' : 'error'}
-            title={t(gone ? 'adPersonGone' : errorLabel(query.error))}
-            action={
-              <Button
-                onClick={() => {
-                  if (gone) back()
-                  else query.refetch().catch(() => undefined)
-                }}
-              >
-                {t(gone ? 'adToUsers' : 'retry')}
-              </Button>
-            }
-          />
-        </Panel>
-      </>
+      <Panel title={t('adUsers')}>
+        <State
+          kind={gone ? 'empty' : 'error'}
+          title={t(gone ? 'adPersonGone' : errorLabel(query.error))}
+          action={
+            <Button
+              onClick={() => {
+                if (gone) back()
+                else query.refetch().catch(() => undefined)
+              }}
+            >
+              {t(gone ? 'adToUsers' : 'retry')}
+            </Button>
+          }
+        />
+      </Panel>
     )
   }
   return query.data ? <Person user={query.data} back={back} /> : <Loading label={t('loading')} />
@@ -83,8 +80,8 @@ function Person({ user, back }: { user: OperatorUser; back: () => void }) {
         : t('adSpendUpTo', { limit: euro(spending.maximumCents, locale) })
   return (
     <>
-      <PageHeader title={user.name} />
-      <div className="ad-two">
+      <SubHead to={{ s: 'users' }} back={t('adToUsers')} title={user.name} sub={user.email} />
+      <div className="ad-two cn-even">
         <Panel title={t('adSignIn')}>
           <ul className="ad-rows">
             <Row
@@ -123,9 +120,7 @@ function Person({ user, back }: { user: OperatorUser; back: () => void }) {
         </Panel>
         <Panel title={t('adAccount')}>
           <ul className="ad-rows">
-            <Row top={t('email')} sub={t(user.emailVerified ? 'adVerified' : 'adUnverified')}>
-              <span className="ad-mail">{user.email}</span>
-            </Row>
+            <Row top={t('email')} sub={t(user.emailVerified ? 'adVerified' : 'adUnverified')} />
             <Row top={t('adLastLogin')}>
               {user.lastLoginAt ? <Stamp at={user.lastLoginAt} /> : t('adNever')}
             </Row>

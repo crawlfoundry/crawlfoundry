@@ -72,7 +72,7 @@ await test('contextual help highlights available controls, supports keyboard nav
     ['datenbank', '.kr', 'Schnell finden'],
     // The button is there before the list. A tour keeps the steps it opened with.
     ['berichte', '.stack:has(> :is(.rp-index, .rs-first, .empty-state))', 'Bericht erstellen'],
-    ['wissen', 'main .empty-state', 'Wissen hinzufügen'],
+    ['wissen', 'main .empty-state', 'Was Agenten über dich wissen'],
   ] as const
   for (const [index, [route, ready, first]] of routes.entries()) {
     // Without a keyword the database shows only its empty state and the shared tour.
@@ -152,7 +152,7 @@ await test('contextual help highlights available controls, supports keyboard nav
   await screens('help-report')
   await page.keyboard.press('Escape')
   await click('Help')
-  await dialog.getByText('Add knowledge', { exact: true }).waitFor()
+  await dialog.getByText('What agents know about you', { exact: true }).waitFor()
   await screens('help-dark')
   await page.keyboard.press('Escape')
   const reader = await p.context.request.post(site.origin + '/api/v1/demo', {
@@ -165,7 +165,7 @@ await test('contextual help highlights available controls, supports keyboard nav
   assert.equal(await page.locator('main .empty-state .btn.primary').count(), 0)
   await page.locator('.top [data-help="guide"]').click()
   await checkPlacement()
-  assert.doesNotMatch(await step.innerText(), /Wissen hinzufügen|Add knowledge/)
+  assert.doesNotMatch(await step.innerText(), /Was Agenten über dich wissen|What agents know/)
   await page.keyboard.press('Escape')
   p.clean()
 })

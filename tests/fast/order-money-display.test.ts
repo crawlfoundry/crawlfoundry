@@ -7,6 +7,7 @@ import {
   euro,
   parseEurCents,
   shortPrice,
+  thousandPrice,
   unitPrice,
   usd,
   usdCeiling,
@@ -120,6 +121,24 @@ await test('a purchase preview rounds unit prices to four places, small ones to 
     assert.equal(shortPrice(value, 'en', 'EUR'), en, value)
   }
   assert.equal(shortPrice('0.0018', 'de', 'USD').replace(/\u00a0/g, ' '), '0,0018 USD')
+})
+
+await test('a unit price below one cent reads per 1,000 and never less than it is', () => {
+  for (const [value, de, en] of [
+    ['0.000094', '0,10 €', '€0.10'],
+    ['0.00009', '0,09 €', '€0.09'],
+    ['0.0075', '7,50 €', '€7.50'],
+    ['0.0099999', '10,00 €', '€10.00'],
+    ['0.0000000001', '0,01 €', '€0.01'],
+    ['0.001', '1,00 €', '€1.00'],
+  ] as const) {
+    assert.equal(thousandPrice(value, 'de', 'EUR')?.replace(/\u00a0/g, ' '), de, value)
+    assert.equal(thousandPrice(value, 'en', 'EUR'), en, value)
+  }
+  assert.equal(thousandPrice('0.000005', 'de', 'USD'), '0,01\u00a0USD')
+  // From one cent on a price reads per unit, and what costs nothing has no price per 1,000.
+  for (const value of ['0.01', '0.0331', '1', '12.5', '0', '0.00'])
+    assert.equal(thousandPrice(value, 'de', 'EUR'), null)
 })
 
 await test('euro amounts keep one sign, also for refunds below one euro', () => {

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import {
+  AreaChangeInput,
+  AreaPreviewInput,
   AreaGridConfig,
   AreaMeasurement,
   AreaQuoteRequest,
@@ -141,4 +143,9 @@ await test('area location, keyword limits, units and schedule budget enforce leg
     capTotalCents: 3000,
   })
   assert.equal(validSave.action, 'save')
+  const preview = { config: baseConfig, cadence: 'weekly', maximumRuns: 1 }
+  assert.equal(AreaPreviewInput.safeParse(preview).success, false)
+  assert.equal(AreaChangeInput.safeParse(validSave).success, false)
+  assert.deepEqual(AreaPreviewInput.parse({ ...preview, centerConfirmed: true }), preview)
+  assert.deepEqual(AreaChangeInput.parse({ ...validSave, centerConfirmed: true }), validSave)
 })

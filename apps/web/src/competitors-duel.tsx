@@ -25,6 +25,8 @@ import {
   type Shared,
 } from './competitors-parts.tsx'
 import { DuelKeywordGap } from './competitors-gap.tsx'
+import { boughtOn } from './supplier-reading.ts'
+import { OriginFigure } from './supplier-value.tsx'
 import {
   type DuelData,
   type Row,
@@ -248,6 +250,7 @@ function DuelBody({
       .map((row) => ({
         phrase: row.phrase,
         volume: row.stats?.volume ?? null,
+        volumeSource: boughtOn(gap?.date),
         a: null,
         b: row.position,
       })),
@@ -507,7 +510,14 @@ function DuelBody({
                       <th scope="row">
                         <bdi className="ca-truncate">{p.phrase}</bdi>
                       </th>
-                      <td className="number">{fmt.int(p.volume)}</td>
+                      <td className="number">
+                        <OriginFigure
+                          field="volume"
+                          source={p.volume == null ? undefined : p.volumeSource}
+                        >
+                          {fmt.int(p.volume)}
+                        </OriginFigure>
+                      </td>
                       <td>
                         <Rank value={p.a} />
                       </td>

@@ -47,7 +47,6 @@ export const grantMandates = app
         .where(sql`${t.endedAt} is null`),
       index('grant_mandate_history').on(t.grantId, t.startsAt.desc()),
       index('grant_mandate_organization').on(t.organizationId),
-      check('grant_mandate_sites', sql`cardinality(${t.sites}) between 1 and 100`),
       check('grant_mandate_groups', sql`cardinality(${t.groups})>0 and ${t.groups}<@app.grant_areas()`),
       check('grant_mandate_payer', sql`${t.payer} in ('wallet','connect','supplier')`),
       check(

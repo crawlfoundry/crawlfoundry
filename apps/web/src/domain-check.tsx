@@ -19,6 +19,8 @@ import {
   type Payers,
   Payer,
   usePurchase,
+  Website,
+  type WebsiteChoice,
 } from './domain-check-form.tsx'
 import { useBackdrop, Earlier, Blocked } from './domain-check-states.tsx'
 import { Check } from './domain-check-run.tsx'
@@ -49,14 +51,16 @@ function Start({
   kind,
   area,
   payers,
-  question,
+  begin,
+  websites,
   place,
   below,
 }: {
   kind: CheckKind
   area: Area
   payers: Payers
-  question: string
+  begin: Partial<Draft>
+  websites?: WebsiteChoice | undefined
   place?: Pick<Prompt, 'market' | 'language'> | undefined
   below?: Below | undefined
 }) {
@@ -66,9 +70,9 @@ function Start({
   const clients = useCheckClients(team, area)
   const [draft, setDraft] = useState<Draft>({
     ...emptyDraft,
-    lead: question,
-    brand: area.site?.domain ?? '',
-    place: place ? knownPlace(place) : null,
+    ...begin,
+    brand: area.site?.domain ?? begin.brand ?? '',
+    place: place ? knownPlace(place) : (begin.place ?? null),
   })
   const [tried, setTried] = useState(false)
   const [page, turn] = useState(1)
@@ -91,6 +95,7 @@ function Start({
   const form: Form = {
     kind,
     sites,
+    websites,
     clients,
     draft,
     change: (part) => {
@@ -150,9 +155,12 @@ function StartView({
     <>
       {blocked ? (
         <>
-          {payers.teams.length > 1 && (
+          {(payers.teams.length > 1 || !!form.websites?.sites.length) && (
             <Panel className="dc-query">
-              <Payer {...payers} payer={terms.payer} />
+              <div className="dc-options">
+                <Website form={form} />
+                <Payer {...payers} payer={terms.payer} />
+              </div>
             </Panel>
           )}
           <Blocked kind={kind} terms={terms} team={team} done={reload} />
@@ -184,21 +192,24 @@ function StartView({
 function useArea(team: Organization | undefined, kind: CheckKind, tied: boolean): Area {
   const { go, site } = useSessionPage()
   const own = tied && site ? site : null
-  const route = own ? '/ki/explorer' : '/tools'
-  const query = (check: number): Search =>
-    own ? { site: own.workspaceId, check } : { ...(team && { org: team.organizationId }), check }
+  const of = own && { site: own.workspaceId }
+  const query = (check: number): Search => ({
+    ...(team && { org: team.organizationId }),
+    ...of,
+    check,
+  })
   return {
     site: own,
-    route,
     query,
-    open: (number) => go(route, query(number)),
-    back: () => go(route, own ? { site: own.workspaceId } : { tool: checkTabs[kind] }),
+    open: (number) => go('/tools', query(number)),
+    back: () => go('/tools', { tool: checkTabs[kind], ...of }),
   }
 }
 
 export type CheckTarget = { team: Organization; number: number }
 
-// The check the address names, or nothing when this person cannot open it.
+// The check the address names, or nothing when this person cannot open it. A question of a
+// website names the website too.
 export function useCheckTarget(): CheckTarget | undefined {
   const { data, search } = useSessionPage()
   const team = checkTeams(data.directory).find((item) => item.organizationId === search.org)
@@ -207,12 +218,12 @@ export function useCheckTarget(): CheckTarget | undefined {
 
 export function OpenCheck({
   target: { team, number },
-  tied = false,
+  tied,
   opened,
   ask,
 }: {
   target: CheckTarget
-  tied?: boolean
+  tied: boolean
   opened?: (kind: CheckKind) => void
   ask?: (question: string) => void
 }) {
@@ -229,18 +240,22 @@ export function OpenCheck({
   return <Check key={entry.number} {...{ entry, team, area, ask }} />
 }
 
+const nothing: Partial<Draft> = {}
 // One tool with its form and what was checked with it before. `tied` keeps it to the
-// opened website, `below` adds what only the page around it knows.
+// chosen website, `below` adds what only the page around it knows.
 export function DomainCheck({
   kind,
   tied = false,
-  question = '',
+  begin = nothing,
+  websites,
   place,
   below,
 }: {
   kind: CheckKind
   tied?: boolean
-  question?: string
+  // What the form starts with.
+  begin?: Partial<Draft>
+  websites?: WebsiteChoice
   // The market the form starts with instead of the one the domain suggests.
   place?: Pick<Prompt, 'market' | 'language'>
   below?: Below
@@ -255,13 +270,11 @@ export function DomainCheck({
   const team = named ?? teams.find((item) => item.organizationId === first) ?? teams[0]
   const area = useArea(team, kind, tied)
   if (!team) return <Notice icon="shield" title={t('ckNoTeam')} />
-  if (tied && search.check)
-    return <OpenCheck key={search.check} target={{ team, number: search.check }} tied />
   return (
     <Start
-      key={[kind, team.organizationId, team.accessRevision, question].join('/')}
+      key={[kind, team.organizationId, team.accessRevision, begin.lead].join('/')}
       payers={{ teams, team, open: !named, choose }}
-      {...{ kind, area, question, place, below }}
+      {...{ kind, area, begin, websites, place, below }}
     />
   )
 }

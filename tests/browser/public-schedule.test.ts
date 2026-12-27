@@ -17,7 +17,7 @@ await test('The owner reviews a finite UTC schedule, sees missed slots and can s
   const grant = await fileGrant('weekly')
   const api = site.origin + '/api/v1/workspaces/' + site.fixture.a + '/sources/public-https/'
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
-  const create = 'HTTPS-Prüfungen planen'
+  const create = 'Prüfungen planen'
   await click(create)
   await dialog.getByText('Wöchentlich', { exact: true }).waitFor()
   const submit = dialog.getByRole('button', { name: create })

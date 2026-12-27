@@ -5,6 +5,7 @@ import { Client } from 'pg'
 import { ConnectResult, Behavior } from '@crawlfoundry/contracts/sources'
 import { product } from './product.ts'
 import { featureClient, ok } from '../features.ts'
+import { accessibility, verifyLayout } from './checks.ts'
 import { analyticsFixture } from '../tracking.ts'
 
 await test('the organization lists only authorized sites and receives a single live revision for simultaneous first page views', async () => {
@@ -29,23 +30,45 @@ await test('the organization lists only authorized sites and receives a single l
     site.origin + '/#/org/einstellungen?s=connections&org=' + main.organizationId + '&site=' + a
   const before = calls.length
   await page.goto(inventory)
-  await visible('Wartet auf den ersten Seitenaufruf')
-  const list = page.locator('.org-sources')
+  const list = page.locator('.site-services')
   const rows = list.locator('tbody tr')
+  await list.getByText('Wartet auf Daten', { exact: true }).waitFor()
   assert.equal(await rows.count(), 2)
-  assert.ok(!JSON.stringify(await list.innerHTML()).includes(c))
-  await list.getByRole('combobox').selectOption('b')
-  await list.getByText(other.domain, { exact: true }).waitFor()
+  assert.ok(!JSON.stringify(await page.getByRole('main').innerHTML()).includes(c))
+  // A script without a first visit is not connected yet, and nothing is broken either.
+  const filter = (name: RegExp) =>
+    list.getByRole('group', { name: 'Websites nach Stand' }).getByRole('button', { name })
+  await filter(/^Mit Problem 0$/).click()
+  await list.getByText('Kein Problem gefunden').waitFor()
+  await list.getByRole('button', { name: 'Alle zeigen' }).click()
+  await filter(/^Nicht verbunden 2$/).click()
+  await list.getByRole('combobox', { name: 'Dienst' }).selectOption('programs')
+  assert.equal(await rows.count(), 2)
+  await list.getByRole('combobox', { name: 'Dienst' }).selectOption('')
+  await list.getByRole('searchbox').fill(other.domain)
+  await filter(/^Nicht verbunden 1$/).waitFor()
   assert.equal(await rows.count(), 1)
-  await list.getByRole('searchbox').fill(host)
+  await list.getByRole('searchbox').fill('gibt es nicht')
   await visible('Keine Treffer')
-  await click('Filter löschen')
-  await list.getByRole('combobox').selectOption('review')
-  await list.getByText(host, { exact: true }).waitFor()
-  assert.equal(await rows.count(), 1)
+  await list.getByRole('button', { name: 'Alle zeigen' }).click()
+  await filter(/^Alle 2$/).waitFor()
   await screens('organization-tracking-waiting')
+  // All connections of one website stand beside the list and leave it again.
+  await list.getByRole('button', { name: 'Verbindungen von ' + host + ' ansehen' }).click()
+  const detail = list.getByRole('region', { name: host })
+  await detail.getByText('Wartet auf den ersten Seitenaufruf').waitFor()
+  assert.equal(await detail.getByRole('listitem').count(), 6)
+  assert.equal(await list.getByRole('columnheader').count(), 2)
+  await screens('organization-connections-site')
+  await verifyLayout(page, 'connections of a website')
+  await accessibility(page)
+  await page.keyboard.press('Escape')
+  await detail.waitFor({ state: 'detached' })
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
+    'Verbindungen von ' + host + ' ansehen',
+  )
   assert.equal(calls.length, before)
-  await list.getByRole('combobox').selectOption('')
   const visit = () =>
     fetch(site.origin + '/api/website-analytics/api/send', {
       method: 'POST',
@@ -66,23 +89,24 @@ await test('the organization lists only authorized sites and receives a single l
   const replies = await Promise.all([visit(), visit(), visit()])
   for (const reply of replies) assert.deepEqual(await ok(reply), { cache: 'example' })
   await updates
-  await list.getByText(/Tracking-Signal ·/).waitFor()
-  assert.equal(await list.getByText('Wartet auf den ersten Seitenaufruf').count(), 0)
+  // The first visit arrives in the list on its own.
+  await list.getByText('Eigene Messung', { exact: true }).waitFor()
+  assert.equal(await list.getByText('Wartet auf Daten').count(), 0)
   const after = await owner.dashboard()
   assert.equal(after.sites.find((s) => s.workspaceId === a)?.revision, main.revision + 1)
   assert.equal(after.sites.find((s) => s.workspaceId === b)?.revision, other.revision)
   const report = Behavior.parse(await ok(await owner.call('sources/behavior', { id, page: null })))
   assert.equal(report.summaries?.find((r) => r.path === '/garden')?.views, 3)
-  const received = calls.length
-  await click('Stand neu laden')
-  await visible('Stand neu geladen')
-  assert.equal(calls.length, received)
   await screens('organization-tracking-received')
   await click('Sprache wechseln · EN')
   await click('Dark theme')
-  await visible('Connections by website')
+  await visible('By website')
   await screens('organization-tracking-en')
-  await list.getByRole('link', { name: 'Manage connections for ' + host }).click()
+  await list.getByRole('button', { name: 'View the connections of ' + host }).click()
+  await list
+    .getByRole('region', { name: host })
+    .getByRole('link', { name: 'Change connections' })
+    .click()
   // The connections of exactly this website, addressed by its readable slug.
   const place = new RegExp('^/o/[^/]+/w/' + host.replaceAll('.', '-') + '/settings/connections$')
   await page.waitForURL((u) => place.test(u.pathname))
@@ -150,8 +174,17 @@ await test('dashboard and connections refresh selected sources only, preserve pa
       '&site=' +
       first.workspaceId,
   )
-  const table = page.locator('.org-sources')
+  const table = page.locator('.site-services')
+  // What failed is named at its service and leads to the affected website.
+  await page.locator('.services').getByRole('button', { name: '1 mit Problem' }).click()
+  await table.getByRole('button', { name: 'Mit Problem 1', pressed: true }).waitFor()
+  assert.equal(await table.getByRole('combobox', { name: 'Dienst' }).inputValue(), 'analytics')
+  await table.getByText('Antwortet nicht').waitFor()
+  await screens('organization-connections-trouble')
+  await table.getByRole('combobox', { name: 'Dienst' }).selectOption('')
+  await table.getByRole('button', { name: 'Alle 2', exact: true }).click()
   await table.getByRole('searchbox').fill(first.domain)
+  await table.getByRole('button', { name: 'Alle 1', exact: true }).waitFor()
   await click('Messwerte abrufen')
   assert.equal(await dialog.getByRole('checkbox').count(), 1)
   await dialog.getByRole('checkbox').check()
@@ -162,6 +195,7 @@ await test('dashboard and connections refresh selected sources only, preserve pa
   await visible('0 aktualisiert · 1 zurückgestellt · 0 fehlgeschlagen')
   await page.keyboard.press('Escape')
   await table.getByRole('searchbox').fill('')
+  await table.getByRole('button', { name: 'Alle 2', exact: true }).waitFor()
   await age()
   const entering = Promise.withResolvers<void>(),
     pause = Promise.withResolvers<void>()

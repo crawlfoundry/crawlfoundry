@@ -100,11 +100,11 @@ await test('AI answers name origin, competitors and sources', async (suite) => {
       const input = { site: a, kind, ...weekly }
       const { body, text } = await server.call(program, 'schedules_preview', input)
       assert.deepEqual([body.error, body.retry], ['not_configured', 'no'], text)
-      assert.match(text, /admin area under Providers/)
+      assert.match(text, /settings under Operator, Providers/)
     }
     const { missing } = await read('schedules_list', { view: 'recommendations' })
     assert.partialDeepStrictEqual(missing, [{ fields: ['items'], reason: 'not_configured' }])
-    assert.match(String(missing[0]?.next), /ai_visibility.*admin area under Providers/)
+    assert.match(String(missing[0]?.next), /ai_visibility.*settings under Operator, Providers/)
   })
 
   await suite.test('the list names the origin and says when it was cut', async () => {

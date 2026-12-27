@@ -139,9 +139,9 @@ export const customerMessages = {
     'Die Website ist angelegt, der Kunde „{name}“ fehlt noch',
     'The website was added, the client “{name}” is still missing',
   ],
-  clOpenHint: [
-    'Die Zuordnung hat nicht geklappt. Bis dahin steht die Website unter „Ohne Kunde“.',
-    'The assignment did not work. Until then the website is listed under “No client”.',
-  ],
   cuMeasure: ['Zur Auswertung', 'Open report'],
+  cuReceived: [
+    'Beim Kundenwechsel verliert das gesamte Team dauerhaft den Zugriff auf die übernommenen HTML-Prüfungen und die daraus erstellten Arbeitspakete.',
+    'Changing the client permanently ends access for the entire team to the received HTML audits and any work packages created from them.',
+  ],
 } as const

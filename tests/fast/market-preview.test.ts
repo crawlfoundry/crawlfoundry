@@ -7,7 +7,7 @@ import { MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import type { Scope } from '@crawlfoundry/database'
 import { marketOffer, previewMarket } from '../../packages/core/src/market-orders.ts'
-import { terms } from '../../packages/core/src/market-plan.ts'
+import { freshTerms } from '../../packages/core/src/market-plan.ts'
 
 const config = productionSupplier.parse({
   provider: 'dataforseo',
@@ -72,7 +72,7 @@ await test('the original ceiling binds the complete offer even within the same t
   const { rows, previewId } = preview
   assert.equal(preview.maximumCents, 3)
   const request = QuoteMarket.parse({ ...input, rows, previewId })
-  const plan = terms(request, config)
+  const plan = freshTerms(request, config)
   const q = offer(plan)
   assert.equal(marketOffer(scope, plan, q, previewId).matchesPreview, true)
   assert.equal(marketOffer(scope, plan, q, previewId).pricing?.externalUsd, '0.0258')
@@ -102,7 +102,7 @@ await test('the original ceiling binds the complete offer even within the same t
     { ...plan, dailyBudgetCents: 499 },
     { ...plan, grantId: randomUUID() },
     { ...plan, refresh: false },
-    terms({ ...request, rows: 49 }, config),
+    freshTerms({ ...request, rows: 49 }, config),
   ]) {
     const changed = marketOffer(scope, updated, offer(updated), previewId)
     assert.equal(changed.maximumCents, 3)

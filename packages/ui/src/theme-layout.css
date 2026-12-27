@@ -80,6 +80,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.admin-entry small {
+  display: block;
+}
 .nav-features {
   padding-block: 0 12px;
   gap: 0;

@@ -197,8 +197,8 @@ await test('developer and rotated production credentials bind the same keyword r
     for (const secret of [config.login, config.password])
       assert.ok(!JSON.stringify(value).includes(secret))
 
-  // Hold market, keyword, area, research, domain checks, town lists and local search volume past
-  // their timers. The area and domain polls use the supplier database directly and must not
+  // Hold market, keyword, blocked orders, area, research, domain checks, town lists and local search
+  // volume past their timers. The area and domain polls use the supplier database directly and must not
   // register another queue.
   t.mock.timers.enable({ apis: ['setInterval'] })
   const queues: string[] = []
@@ -233,12 +233,12 @@ await test('developer and rotated production credentials bind the same keyword r
     'local-volume-v1',
   ])
   t.mock.timers.tick(30000)
-  assert.equal(checks, 7)
+  assert.equal(checks, 8)
   const stopped = stop()
   assert.equal(closed, false)
   waiting.resolve([])
   await stopped
   assert.equal(closed, true)
   t.mock.timers.tick(30000)
-  assert.equal(checks, 7)
+  assert.equal(checks, 8)
 })

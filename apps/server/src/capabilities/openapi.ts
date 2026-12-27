@@ -61,6 +61,14 @@ function operation(capability: Capability, language: Language, area: Texts) {
             schema: { type: 'string', format: 'uuid' },
           },
         ]
+  if (reach !== 'site' && id !== 'sites.list')
+    scope.push({
+      name: 'site',
+      in: 'query',
+      required: false,
+      description: texts.site[language],
+      schema: { type: 'string', format: 'uuid' },
+    })
   const fields = own.filter(([name]) => !rest.params.includes(name))
   return {
     operationId: id,

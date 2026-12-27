@@ -1,9 +1,9 @@
-// The topics of the AI tracking in the real app: choosing one, its weight and searches, renaming,
+// The topics of AI visibility in the real app: choosing one, its share and searches, renaming,
 // joining, undoing, assigning questions and the spellings. Nothing on the page may jump.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Locator } from 'playwright'
-import { TopicFigures } from '@crawlfoundry/contracts/visibility-export'
+import { MeasuredTopics } from '@crawlfoundry/contracts/visibility-measured'
 import { changeQuestions, importKeywords, policy } from '@crawlfoundry/core'
 import { openDatabase } from '@crawlfoundry/database'
 import { Client } from 'pg'
@@ -30,7 +30,7 @@ const dice = (seed: number) => {
   return (value - Math.floor(value)) * 100
 }
 
-await test('topics show their weight, move without a jump and can be put right', async () => {
+await test('topics show their share, move without a jump and can be put right', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, dialog, click, visible, screens } = p
   const { a, owner } = site.fixture
@@ -54,8 +54,7 @@ await test('topics show their weight, move without a jump and can be put right',
   const start = Date.now() - 3 * 3_600_000
   // An answer from the apps always belongs to a run.
   const runs: string[] = []
-  // The newest measurement stands alone in the last seven days.
-  const at = (week: number) => start - (week && week * 7 + 1) * day
+  const at = (week: number) => start - week * 7 * day
   for (let week = 0; week < 26; week++) runs.push(await rows.run(a, 'settled', at(week)))
   for (const [topic, count, named, drift, volume] of topics) {
     const prompts = []
@@ -73,7 +72,8 @@ await test('topics show their weight, move without a jump and can be put right',
           ...(dice(seed++) < chance / 2 && { citations: ['https://garten.example/ratgeber'] }),
         }
         const provider = n % 3 ? 'chatgpt_app' : 'openai'
-        await rows.answer(a, prompt, provider, at(week), text, runs[week])
+        const answer = await rows.answer(a, prompt, provider, at(week), text, runs[week])
+        await rows.ask(runs[week] ?? '', prompt, provider, at(week), 'delivered', answer)
       }
     }
     if (topic) await changeQuestions(app, owner, a, { action: 'topic', prompts, topic })
@@ -118,7 +118,9 @@ await test('topics show their weight, move without a jump and can be put right',
     assert.ok(box)
     return [box.x, box.y, box.width, box.height].map(Math.round)
   }
-  const cards = page.locator('.kt-card')
+  // The tabs are real links.
+  const tab = (name: string) => page.locator('.page-bar').getByRole('link', { name, exact: true })
+  const cards = page.locator('.kv-row.trail > .kv-card')
   const table = page.locator('.kt-table')
   const frame = async () => ({
     voice: await size(cards.nth(0)),
@@ -129,69 +131,71 @@ await test('topics show their weight, move without a jump and can be put right',
       .evaluateAll((all) => all.map((row) => Math.round(row.getBoundingClientRect().height))),
   })
   const settled = () => page.waitForLoadState('networkidle')
+  // The same from the top, wherever a click of the test has scrolled to.
+  const fromTop = async () => {
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+    return frame()
+  }
   const row = (name: string) =>
     table.locator('tbody tr').filter({ has: page.getByRole('button', { name, exact: true }) })
+  const chosen = (name: string) =>
+    row(name).getByRole('button', { name, exact: true, pressed: true }).waitFor()
   const topicNames = () => table.locator('tbody .kt-name').allTextContents()
 
   await page.goto(site.origin + '/#/ki/tracking?site=' + a)
-  await page
-    .getByRole('tab', { name: 'Themen', exact: true })
-    .or(page.getByRole('button', { name: 'Themen', exact: true }))
-    .first()
-    .click()
+  await tab('Themen').click()
   await page.waitForURL(/\/ai\/tracking\/topics/u)
-  await visible('Anteil jetzt')
-  await page.locator('.kt-now li').first().waitFor()
+  // The topic with the most questions is open from the start.
+  await chosen('Hochbeete')
+  await cards.nth(1).locator('li').first().waitFor()
   await settled()
   const first = await frame()
   await look('uebersicht')
 
-  // Where work pays off: a lot of answers or searches and a share clearly below the average.
+  // Where work pays off: a lot of questions or searches and a share clearly below the average.
   await row('Balkon').locator('.kt-worth').waitFor()
   assert.equal(await row('Hochbeete').locator('.kt-worth').count(), 0)
   assert.equal(await row('Gartengeräte').getByText('nicht bekannt').count(), 1)
   assert.equal(await row('Balkon').getByText('8.100').count(), 1)
-  await visible('Gewicht')
+  for (const name of ['Genannt', 'Veränderung', 'Verlauf', 'Vorn liegt', 'Suchen im Monat', 'Fragen'])
+    await table.getByRole('columnheader', { name }).waitFor()
 
   // Every topic, by its name and by a click anywhere in its row, fills the same two cards.
-  for (const name of ['Hochbeete', 'Balkon', 'Winterschutz', 'Rosen', 'Ohne Thema']) {
-    await row(name).locator('.col-answers').click()
-    await cards.nth(1).getByTitle(name, { exact: true }).waitFor()
+  for (const name of ['Balkon', 'Winterschutz', 'Rosen', 'Ohne Thema', 'Hochbeete']) {
+    const cell = row(name).locator('.col-questions')
+    // The way to a row below the edge is a scroll of its own. The choice moves nothing.
+    await cell.scrollIntoViewIfNeeded()
+    const before = await frame()
+    await cell.click()
+    await chosen(name)
     await settled()
-    assert.deepEqual(await frame(), first, name + ' moves the page')
+    assert.deepEqual(await frame(), before, name + ' moves the page')
   }
   await row('Balkon').getByRole('button', { name: 'Balkon', exact: true }).click()
-  await cards.nth(1).getByTitle('Balkon', { exact: true }).waitFor()
+  await chosen('Balkon')
   await settled()
   assert.match(page.url(), /about=Balkon/u)
   await look('auswahl')
-  // The address reopens the same topic, another origin keeps the frame.
+  // The address reopens the same topic. The choice above the trend is the same one.
   await page.reload()
-  await cards.nth(1).getByTitle('Balkon', { exact: true }).waitFor()
-  await page.locator('.kt-now li').first().waitFor()
+  await chosen('Balkon')
+  await cards.nth(1).locator('li').first().waitFor()
   await settled()
-  assert.deepEqual(await frame(), first)
-  const origin = page.getByRole('combobox', { name: 'Herkunft der Antworten' })
-  await origin.selectOption({ label: 'Direkt vom Modell' })
-  await visible('Antworten direkt vom Modell')
+  assert.deepEqual(await fromTop(), first)
+  await cards.nth(0).getByRole('combobox', { name: 'Thema' }).selectOption({ label: 'Hochbeete' })
+  await chosen('Hochbeete')
   await settled()
-  const other = await frame()
-  assert.deepEqual([other.voice, other.now], [first.voice, first.now])
-  await origin.selectOption({ label: 'Aus den Apps' })
-  await visible('Antworten aus den Apps')
-  await page.getByRole('combobox', { name: 'Thema', exact: true }).selectOption({ label: 'Alle Themen' })
-  await cards.nth(1).getByTitle('Alle Themen').waitFor()
-  await settled()
+  assert.deepEqual(await fromTop(), first)
 
   // Another order, with the questions without a topic always last.
   await table.getByRole('button', { name: 'Nach Suchen im Monat sortieren' }).click()
   await page.waitForURL(/arranged=searches/u)
   const bySearches = await topicNames()
   assert.deepEqual([bySearches.slice(0, 2), bySearches.at(-1)], [['Balkon', 'Rosen'], 'Ohne Thema'])
-  await table.getByRole('button', { name: 'Nach Gewicht sortieren' }).click()
-  await page.waitForURL(/arranged=weight/u)
+  await table.getByRole('button', { name: 'Nach Fragen sortieren' }).click()
+  await page.waitForURL(/arranged=questions/u)
 
-  // The star of a topic answers at once. No cell, button or card moves with it, and no weight changes.
+  // The star of a topic answers at once. No cell, button or card moves with it, and no figure changes.
   const star = (name: string) =>
     row(name).getByRole('button', { name: name + ' als wichtig markieren', exact: true })
   const pressed = async (names: string[]) => {
@@ -205,8 +209,8 @@ await test('topics show their weight, move without a jump and can be put right',
     return {
       ...(await frame()),
       names: await topicNames(),
-      weights: await table.locator('td.col-weight').allTextContents(),
-      parts: await table.locator('th, td, td .btn, .kt-tools > *, .kt-legend > *').evaluateAll((all) =>
+      figures: await table.locator('td.col-share, td.col-questions').allTextContents(),
+      parts: await table.locator('th, td, td .btn, .kt-tools > *').evaluateAll((all) =>
         all.map((part) => {
           const { x, y, width, height } = part.getBoundingClientRect()
           return [x, y, width, height].map(Math.round).join(' ')
@@ -244,7 +248,7 @@ await test('topics show their weight, move without a jump and can be put right',
   await pressed(['Rosen', 'Winterschutz'])
   assert.deepEqual(await places(), still, 'a star moves the page')
   await page.reload()
-  await page.locator('.kt-now li').first().waitFor()
+  await cards.nth(1).locator('li').first().waitFor()
   await settled()
   await pressed(['Rosen', 'Winterschutz'])
   assert.deepEqual(await places(), still)
@@ -284,10 +288,10 @@ await test('topics show their weight, move without a jump and can be put right',
   await said('„Gartengeräte“ ist jetzt als wichtig markiert.')
   await settled()
   assert.deepEqual(await places(), byMark, 'a star moves the sorted page')
-  await table.getByRole('button', { name: 'Nach Gewicht sortieren' }).click()
-  await page.waitForURL(/arranged=weight/u)
+  await table.getByRole('button', { name: 'Nach Fragen sortieren' }).click()
+  await page.waitForURL(/arranged=questions/u)
 
-  // A selection, also on a phone, where the star stands beside the weight.
+  // A selection, also on a phone, where the star stands beside the name.
   for (const name of ['Balkon', 'Rosen', 'Winterschutz'])
     await page.getByLabel(name + ' auswählen').check()
   await look('wichtig-auswahl')
@@ -390,6 +394,7 @@ await test('topics show their weight, move without a jump and can be put right',
   await visible('Eine Frage hat ihr altes Thema zurück.')
 
   // The spellings of the brand and of the competitors share one window of one size.
+  await tab('Übersicht').click()
   await click('Marke')
   await dialog.getByText('So nennen Antworten deine Marke').waitFor()
   const spelling = await size(dialog)
@@ -413,34 +418,39 @@ await test('topics show their weight, move without a jump and can be put right',
   assert.deepEqual(names.rows[0]?.names, ['Beet und Balkon'])
   await rows.count()
 
-  // Counting again, one measurement, many topics and none.
-  await page.route('**/visibility-topics', async (route) => {
+  // While the server still counts, the open page reads again without a click.
+  let reads = 0
+  await page.route('**/visibility-measured-topics', async (route) => {
     const response = await route.fetch()
-    const json = { ...TopicFigures.parse(await response.json()), waiting: 932, counting: true }
-    await route.fulfill({ response, json })
+    if (reads++) return route.fulfill({ response })
+    const data = MeasuredTopics.parse(await response.json())
+    return route.fulfill({
+      response,
+      json: { ...data, counting: true, topics: data.topics.slice(0, 1) },
+    })
   })
-  await page.reload()
-  await visible('Noch 932 Antworten werden neu gezählt, die Zahlen ändern sich noch.')
-  await page.locator('.kt-now li').first().waitFor()
-  await look('zaehlt-neu')
+  // The table of the last visit may stand there meanwhile.
+  const again = page.waitForResponse(
+    (response) => response.url().endsWith('/visibility-measured-topics') && reads > 1,
+  )
+  await tab('Themen').click()
+  await again
+  await row('Balkon').waitFor()
   await page.unrouteAll({ behavior: 'wait' })
+  await settled()
+  assert.deepEqual(await fromTop(), first)
 
-  const address = new URL(page.url())
-  await page.goto(address.origin + address.pathname + '?period=7')
-  await page.getByText('Eine Messung. Ab der zweiten zeigt sich hier der Verlauf.').waitFor()
-  const single = await frame()
-  assert.deepEqual([single.voice, single.now], [first.voice, first.now])
-  await look('eine-messung')
-
+  // One measurement of a topic is no trend yet. Many topics have pages and a search.
   for (let n = 1; n <= 34; n++) {
     const prompt = await rows.question(a, `Weitere Frage ${n}?`)
     const response = 'Empfohlen wird Pflanzenhof.'
-    await rows.answer(a, prompt, 'chatgpt_app', start, { response }, runs[0])
+    const answer = await rows.answer(a, prompt, 'chatgpt_app', start, { response }, runs[0])
+    await rows.ask(runs[0] ?? '', prompt, 'chatgpt_app', start, 'delivered', answer)
     const topic = 'Weiteres Thema mit einem etwas längeren Namen ' + n
     await changeQuestions(app, owner, a, { action: 'topic', prompts: [prompt], topic })
   }
   await rows.count()
-  await page.goto(address.origin + address.pathname)
+  await page.reload()
   await page.getByRole('searchbox', { name: 'Thema suchen' }).waitFor()
   assert.equal(await table.locator('tbody tr').count(), 25)
   // A long name stays inside the height every row has.
@@ -453,10 +463,20 @@ await test('topics show their weight, move without a jump and can be put right',
   await look('viele-themen')
   await page.getByRole('searchbox', { name: 'Thema suchen' }).fill('rosen')
   assert.deepEqual(await topicNames(), ['Rosen'])
+  await page.getByRole('searchbox', { name: 'Thema suchen' }).fill('Namen 34')
+  await table
+    .getByRole('button', { name: /Namen 34$/u })
+    .first()
+    .click()
+  await page.getByText('Eine Messung. Ab der zweiten zeigt sich hier der Verlauf.').waitFor()
+  await settled()
+  const single = await fromTop()
+  assert.deepEqual([single.voice, single.now], [first.voice, first.now])
+  await look('eine-messung')
   await page.getByRole('searchbox', { name: 'Thema suchen' }).fill('')
 
   await click('Sprache wechseln · EN')
-  await visible('Share now')
+  await table.getByRole('columnheader', { name: 'Monthly searches' }).waitFor()
   await look('english')
   await click('Change language · DE')
 

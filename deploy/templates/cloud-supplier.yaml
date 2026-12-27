@@ -2,8 +2,12 @@
 services:
   market:
     restart: unless-stopped
+    environment:
+      CF_CLOUD_PROVIDERS: 'on'
+    secrets: [providers-key]
     networks: [market-outbound]
 secrets:
+  providers-key: { file: ./secrets/providers-key }
   cloud-card: { file: './secrets/cloud-card-${CF_PROVIDER_SET:?}' }
   cloud-supplier: { file: './secrets/cloud-supplier-${CF_PROVIDER_SET:?}' }
 networks:

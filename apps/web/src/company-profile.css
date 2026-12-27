@@ -1,4 +1,4 @@
-/* Company profile: hint above the plan and review dialog (company-profile.tsx). */
+/* Company profile: hint above the plan (company-profile.tsx). */
 .fp-hint {
   padding: var(--pad);
 }
@@ -6,59 +6,4 @@
   min-height: 0;
   padding: 0;
   align-items: center;
-}
-.fp-summary {
-  display: grid;
-  gap: 4px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.fp-summary p {
-  margin: 0;
-}
-.fp-field {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-.fp-field > .sub {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.fp-field textarea {
-  min-height: 62px;
-  field-sizing: content;
-}
-.fp-more > summary,
-.fp-sources > summary {
-  width: fit-content;
-  min-height: 0;
-  padding: 4px 0;
-  color: var(--sub);
-  cursor: pointer;
-}
-.fp-sources > summary {
-  font-size: 0.9rem;
-}
-.fp-more > div {
-  margin-top: 10px;
-}
-.fp-review .notice {
-  min-height: 0;
-  padding: 0;
-}
-.fp-sources ul {
-  display: grid;
-  gap: 8px;
-  margin: 6px 0 0;
-}
-.fp-sources li {
-  display: grid;
-  gap: 1px;
-  padding: 0;
-  border: 0;
-  overflow-wrap: anywhere;
-}
-.fp-actions > .ghost {
-  margin-inline-end: auto;
 }

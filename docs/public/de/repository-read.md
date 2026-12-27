@@ -14,7 +14,7 @@ Der GitHub-Dienst läuft in einem eigenen Container, der als einziger die Schlü
 
 GitHub schickt bei jeder Anmeldung einen Einmalcode in der Adresse zurück. Weder die Anwendung noch der mitgelieferte Caddy protokolliert diese Adressen. Für einen eigenen Nginx steht die passende Regel bei neuen Installationen schon in `nginx-location.conf`. Bei einer älteren Installation schreibt der Befehl zuerst diese Regel, lässt GitHub aus und nennt den Schritt: Übernimm die Datei in deinen HTTPS-Server, führe `nginx -t` aus, lade Nginx neu und wiederhole den Befehl. Eine von dir geänderte Datei wird nie ersetzt. Steht noch ein anderer Proxy oder ein CDN davor, schalte das Protokoll für `/api/v1/github/` auch dort aus.
 
-1. Der Betreiber öffnet im Action Center **Agenten** und startet **GitHub einmalig einrichten**. GitHub fragt dann, ob eine eigene App für diese Installation angelegt werden soll. Sie darf Metadaten, Prüfungen, Status und Deployments lesen sowie Inhalte und Pull Requests schreiben.
+1. Der Betreiber öffnet im Action Center **Agenten** und startet **GitHub einmalig einrichten**. GitHub fragt dann, ob eine eigene App für diese Installation angelegt werden soll. Sie darf Metadaten, Prüfungen, Status und Deployments lesen sowie Inhalte und Pull Requests schreiben. Von dort geht es direkt weiter zur Auswahl der Projekte.
 2. Ein Verwalter der Website wählt **Mit GitHub verbinden**, installiert die App für ausgewählte Projekte und wählt ein Projekt. Die Liste enthält nur Projekte, für die GitHub dieser Person Administratorrechte bestätigt. Eine Installation für alle Projekte wird abgelehnt.
 3. Crawl Foundry darf jetzt die Dateien dieser Website lesen und Änderungen vorbereiten. Was nach deiner Freigabe passiert, hängt von der Stufe der Verbindung ab.
 
@@ -37,7 +37,7 @@ Eine Organisation kann mit mehreren GitHub-Konten arbeiten, eigenen und denen vo
 - **Konto hinzufügen**, **Mein Kunde**: Du schickst einen Link. Der Kunde gibt sein Projekt bei GitHub frei und braucht hier kein Konto. Der Link gilt sieben Tage und nur einmal. Er endet auch, wenn du ihn zurückziehst oder deine Rechte sich ändern. Das kann nur ein Administrator.
 - **Konto entfernen** nennt vorher jede Website, die ihr Projekt verliert, und beendet den Zugriff auch bei GitHub. Antwortet GitHub nicht, ist das Konto hier trotzdem sofort gesperrt. Crawl Foundry beendet es dort, sobald GitHub wieder antwortet. **Erneut versuchen** geht auch sofort.
 
-Administratoren wählen aus allen freigegebenen Projekten. Wer nur einzelne Websites verwaltet, sieht die Projekte, die GitHub ihm selbst bestätigt hat. Beim schon verbundenen Projekt der eigenen Website lässt sich auch dann ändern, was nach einer Freigabe passiert, wenn jemand anderes es verbunden hat. Vor der [Übergabe einer Website](site-transfer.md) trennst du ihr Projekt.
+Administratoren wählen aus allen freigegebenen Projekten. Wer nur einzelne Websites verwaltet, sieht die Projekte, die GitHub ihm selbst bestätigt hat. Beim schon verbundenen Projekt der eigenen Website lässt sich auch dann ändern, was nach einer Freigabe passiert, wenn jemand anderes es verbunden hat. Bei der [Übergabe einer Website](site-transfer.md) wird ihr Projekt automatisch getrennt.
 
 Schütze den Hauptzweig bei GitHub. Verlange aktuelle Prüfungen und einen aktuellen Stand und erlaube weder Ausnahmen noch direkte Pushes. Ein Projekt ohne jede Prüfung wird nie automatisch zusammengeführt.
 

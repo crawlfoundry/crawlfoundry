@@ -2,96 +2,110 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
-import { CitationQuery, type CitationRow } from '@crawlfoundry/contracts/visibility-citations'
+import {
+  MeasuredQuestionsQuery,
+  MeasuredSourcesQuery,
+  type MeasuredSourceRow,
+} from '@crawlfoundry/contracts/visibility-measured'
 import type { AnswerExportRow } from '@crawlfoundry/contracts/visibility-export'
 import { reportText, visibilityPart } from '@crawlfoundry/contracts/shared-reports'
-import {
-  addressParts,
-  answerPeriod,
-  citationQuery,
-  coursePoints,
-  percent,
-  shownGroups,
-} from '../../apps/web/src/citations-data.ts'
+import { addressParts, answerPeriod } from '../../apps/web/src/citations-data.ts'
 import { citationMessages } from '../../apps/web/src/citations-messages.ts'
 import { answerArea } from '../../apps/web/src/export-answers.ts'
 import { citationArea } from '../../apps/web/src/export-citations.ts'
 import { translator } from '../../apps/web/src/messages.ts'
+import { visibilityAreaMessages } from '../../apps/web/src/visibility-area-messages.ts'
+import { brandOf, byShare, pointKeys } from '../../apps/web/src/visibility-figures.ts'
 
 const t = translator('de')
 const now = Date.UTC(2026, 11, 20, 12)
-const period = { from: '2026-12-01', to: '2026-12-20' }
 
-await test('the address decides what the list shows', () => {
+await test('the address decides what the lists show', () => {
   // The server ends the period with today in the time zone of the organization.
   assert.deepEqual([answerPeriod(undefined), answerPeriod('90')], [{ days: 30 }, { days: 90 }])
-  const plain = CitationQuery.parse(citationQuery({}, period))
-  assert.partialDeepStrictEqual(plain, { view: 'pages', kind: 'cited', sort: 'answers', text: '' })
-  assert.equal(plain.descending, true)
-  assert.ok(!('origin' in plain) && !('owner' in plain))
-  const chosen = citationQuery(
-    { ztView: 'domains', ztOrigin: 'app', ztOwner: 'own', ztSort: 'by:openai', direction: 'asc' },
-    period,
-  )
-  assert.partialDeepStrictEqual(CitationQuery.parse(chosen), {
-    view: 'domains',
-    origin: 'app',
-    owner: 'own',
-    sort: 'by:openai',
-    descending: false,
+  assert.partialDeepStrictEqual(MeasuredSourcesQuery.parse({}), {
+    view: 'pages',
+    sort: 'answers',
+    descending: true,
   })
-  assert.throws(() => CitationQuery.parse({ period, sort: 'answers; DROP' }))
-  assert.throws(() => CitationQuery.parse({ period, size: 1000 }))
+  const chosen = {
+    ...{ view: 'domains', kind: 'read', owner: 'own', sort: 'by:api:openai' },
+    ...{ descending: false, assistant: 'api:openai' },
+  }
+  assert.partialDeepStrictEqual(MeasuredSourcesQuery.parse(chosen), chosen)
+  assert.throws(() => MeasuredSourcesQuery.parse({ sort: 'answers; DROP' }))
+  assert.throws(() => MeasuredSourcesQuery.parse({ size: 1000 }))
+  assert.throws(() => MeasuredQuestionsQuery.parse({ sort: 'share; DROP' }))
+  assert.throws(() => MeasuredQuestionsQuery.parse({ show: 'everything' }))
 })
 
-await test('a page is shown by its path, its website and its group', () => {
+await test('a page is shown by its path and its website', () => {
   assert.deepEqual(addressParts({ item: 'garten.example/h%C3%BCte?a=1', domain: 'garten.example' }), {
     path: '/hüte?a=1',
     host: 'garten.example',
   })
   // A broken escape stays as it is stored.
   assert.equal(addressParts({ item: 'a.example/%E0%A4%A', domain: 'a.example' }).path, '/%E0%A4%A')
-  assert.deepEqual(shownGroups({ reason: 'module' }), ['own', 'other'])
-  assert.deepEqual(shownGroups({ reason: null }), ['own', 'rival', 'other'])
-  // No answer at all is not a share of zero.
-  assert.equal(percent(0, 0, 'de'), '–')
-  const point = { day: '2026-12-08', at: 1, run: null, answers: 4, own: 1, rival: 0, other: 3 }
-  assert.deepEqual(coursePoints([point], 'own'), [{ date: '2026-12-08', value: 25 }])
-  // Two measurements of one day keep a place of their own (pointKey).
-  assert.deepEqual(coursePoints([point, { ...point, at: 2, answers: 0, own: 0 }], 'own'), [
-    { date: '2026-12-08#1#0', value: 25 },
-    { date: '2026-12-08#2#1', value: 0 },
-  ])
 })
 
-const cited = (item: string, owner: CitationRow['owner'], answers: number): CitationRow => ({
+await test('brands keep their color and two measurements of one day their own place', () => {
+  const names = [
+    { domain: 'garten.example', own: true, name: 'Garten' },
+    { domain: 'beet.example', own: false, name: 'Beet' },
+    { domain: 'hof.example', own: false, name: null },
+  ] as Parameters<typeof brandOf>[0]
+  assert.deepEqual(
+    names.map((row) => brandOf(names, row.domain, row.own).look),
+    ['kv-tone-0', 'kv-tone-1', 'kv-tone-2'],
+  )
+  // Without a name nobody can say whether it was mentioned.
+  assert.partialDeepStrictEqual(brandOf(names, 'hof.example', false), {
+    name: 'hof.example',
+    known: false,
+  })
+  const shares = [{ mentionedPercent: null }, { mentionedPercent: 0 }, { mentionedPercent: 40 }]
+  assert.deepEqual(
+    byShare(shares).map((row) => row.mentionedPercent),
+    [40, 0, null],
+  )
+  const [first, second, other] = pointKeys([
+    { at: now },
+    { at: now + 60_000 },
+    { at: now + 172_800_000 },
+  ])
+  assert.notEqual(first, second)
+  assert.match(other ?? '', /^2026-12-22$/)
+})
+
+const cited = (item: string, owner: MeasuredSourceRow['owner'], answers: number): MeasuredSourceRow => ({
   item,
   domain: item.split('/')[0] ?? item,
   owner,
   answers,
+  cited: answers,
+  read: 0,
+  percent: 12.5 * answers,
   questions: 1,
-  last: now,
   change: null,
-  sources: { openai: answers },
+  assistants: { 'api:openai': answers },
 })
 await test('the file of the links keeps raw values and names its base', () => {
   const area = citationArea({
     t,
     locale: 'de',
-    period,
-    origin: 'api',
+    at: now,
     view: 'pages',
     kind: 'cited',
     answers: 8,
-    sources: [
-      { id: 'openai', provider: 'openai', model: 'gpt', answers: 5 },
-      { id: 'gemini', provider: 'gemini', model: 'g', answers: 3 },
+    assistants: [
+      { id: 'api:openai', origin: 'api', provider: 'openai', model: 'gpt', answers: 5 },
+      { id: 'api:gemini', origin: 'api', provider: 'gemini', model: 'g', answers: 3 },
     ],
   })
   const row = cited('garten.example/a', 'own', 3)
   const value = (key: string) => area.columns.find((c) => c.key === key)?.value(row)
   assert.deepEqual(
-    [value('page'), value('owner'), value('share_percent'), value('answers_gemini')],
+    [value('page'), value('owner'), value('share_percent'), value('answers_api_gemini')],
     ['garten.example/a', 'own', 37.5, 0],
   )
   // The server has already checked the rows, so the browser asks for nothing more.
@@ -176,6 +190,6 @@ await test('a report names the origin of its answers', () => {
 await test('both languages use the same placeholders', () => {
   const names = (text: string) =>
     [...new Set([...text.matchAll(/(?<!(?:one|other) )\{(\w+)[,}]/g)].map((m) => m[1]))].sort()
-  for (const [key, [de, en]] of Object.entries(citationMessages))
-    assert.deepEqual(names(de), names(en), key)
+  const texts = { ...citationMessages, ...visibilityAreaMessages }
+  for (const [key, [de, en]] of Object.entries(texts)) assert.deepEqual(names(de), names(en), key)
 })

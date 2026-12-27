@@ -47,7 +47,7 @@ await test('central provider defaults use current consumer models with web searc
   assert.equal(VISIBILITY_MODEL_DEFAULTS.openai.defaultModel, 'gpt-6-luna')
   assert.equal(VISIBILITY_MODEL_DEFAULTS.gemini.defaultModel, 'gemini-2.5-flash-lite')
   assert.equal(VISIBILITY_MODEL_DEFAULTS.perplexity.defaultModel, 'perplexity/sonar')
-  assert.equal(VISIBILITY_MODEL_DEFAULTS.anthropic.defaultModel, 'claude-sonnet-5-5')
+  assert.equal(VISIBILITY_MODEL_DEFAULTS.anthropic.defaultModel, 'claude-sonnet-5-6')
   assert.equal(VISIBILITY_MODEL_DEFAULTS.google_ai_overview.defaultModel, 'google-ai-overview')
   assert.equal(VISIBILITY_MODEL_DEFAULTS.google_ai_mode.defaultModel, 'google-ai-mode')
 
@@ -318,7 +318,7 @@ await test('Anthropic Claude Messages adapter enables web_search tool, extracts 
         return Promise.resolve(
           JSON.stringify({
             id: 'msg_1',
-            model: 'claude-sonnet-5-5',
+            model: 'claude-sonnet-5-6',
             stop_reason: 'end_turn',
             content: [
               {
@@ -360,7 +360,7 @@ await test('Anthropic Claude Messages adapter enables web_search tool, extracts 
   assert.equal(seen[0]?.url, 'https://api.anthropic.com/v1/messages')
   assert.equal(seen[0]?.headers?.['anthropic-version'], '2023-06-01')
   const body = SentJson.parse(JSON.parse(seen[0]?.body ?? '{}'))
-  assert.equal(body.model, 'claude-sonnet-5-5')
+  assert.equal(body.model, 'claude-sonnet-5-6')
   assert.equal(body.tools?.[0]?.type, 'web_search_20250305')
   assert.equal(body.tools?.[0]?.max_uses, 3)
   assert.equal(body.service_tier, 'standard_only')

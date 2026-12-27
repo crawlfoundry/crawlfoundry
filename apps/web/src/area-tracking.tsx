@@ -1,619 +1,486 @@
-import './area-local.css'
-import { useMemo, useState, type ReactNode } from 'react'
+import './local-rankings.css'
+import { useEffect, useRef, useState } from 'react'
+import { ActionMenu, Button, Dialog, Loading, Notice, PageHeader, PagePeriod } from '@crawlfoundry/ui'
 import {
-  Button,
-  Field,
-  EmptyState,
-  GhostGrid,
-  GhostMap,
-  GhostTable,
-  PageHeader,
-  Notice,
-  Select,
-} from '@crawlfoundry/ui'
-import { useLocked } from './empty-state-owner.tsx'
-import {
-  AreaInfo,
-  DocumentId,
-  areaInfo,
-  documentPage,
-  sameAreaScope,
-  coordinateKey,
-  type AreaMeasurement,
-  type AreaSchedule,
+  areaMaxKeywords,
+  localOverviewRows,
+  type AreaRunNow,
+  type LocalOverviewPlace,
+  type LocalOverviewRow,
+  type LocalSurface,
 } from '@crawlfoundry/contracts/documents'
-import { RequestError } from './api.ts'
-import { MeasureBar } from './area-now.tsx'
-import type { MeasureMemory } from './area-now-data.ts'
-import { usePage } from './context.ts'
-import { ResultPanel, useSiteQuery } from './feature-state.tsx'
-import { periodStart } from './period.ts'
-import { Pages, RemoveDocument } from './documents.tsx'
-import {
-  fraction,
-  areaStats,
-  areaTime,
-  extractedCompetitors,
-  type AreaRecord,
-  type Band,
-} from './area-data.ts'
+import { LocalCourse } from './area-course.tsx'
+import { useArrival, useLocalDocument, type LocalDocument } from './area-detail-data.ts'
+import { LocalDetail } from './area-detail.tsx'
+import { draftFrom } from './area-draft.ts'
+import { LocalEmpty } from './area-empty.tsx'
+import { exportPlan } from './area-export.ts'
 import { AreaImport } from './area-import.tsx'
-import { AreaMap } from './area-map.tsx'
-import { AreaTimeline, dayLabel } from './area-timeline.tsx'
-import { AreaHistory, DomainComparison } from './area-history.tsx'
-import { AreaSchedules } from './area-schedules.tsx'
-import { AreaSetupDialog } from './area-setup.tsx'
-import { useSiteOptions } from './site-options.ts'
-import { MapsCatalog } from './maps-tracking.tsx'
+import { KeywordTable } from './area-keywords.tsx'
+import { useEndedRun, useGridRun, type EndedRun } from './area-measure.tsx'
+import { PlaceCards, Toast, usePlaceActions } from './area-places.tsx'
+import { runFacts, startsNow } from './area-run.tsx'
+import { usePlansAreas } from './area-plan.tsx'
 import { useAreaTabs } from './area-tabs.ts'
+import { liveReadings, placeCode, type Device } from './area-view.ts'
+import { LocalWindow, type LocalWindowProps, type WindowStep } from './area-window.tsx'
 import { BusinessProfiles } from './business-profiles.tsx'
+import { usePage, type Search } from './context.ts'
+import { Pages, RemoveDocument } from './documents.tsx'
+import { LoadProblem } from './evidence.tsx'
+import { useSiteQuery } from './feature-state.tsx'
+import { useMarketExport } from './market-export.tsx'
+import { useSitePeriod } from './period-header.tsx'
 
-type Range = { from: string; to: string }
-type PickRecord = (id: string | undefined) => void
-const day = (at: number) => new Date(at).toISOString().slice(0, 10)
-const kind = 'areaMeasurement'
-function useAreaIndex(range: Range, page: number, series?: AreaRecord, text = '', enabled = true) {
-  const { site, client } = usePage()
-  const input = {
-    ...range,
-    kind,
-    page,
-    domain: site.domain,
-    ...(series
-      ? { areaSeries: series.id }
-      : {
-          latestPerArea: true as const,
-          areaTrend: true as const,
-          ...(text.trim() ? { text: text.trim() } : {}),
-        }),
-  } as const
+export function AreaTracking() {
+  const { site, search } = usePage()
+  const { arSurface = 'organic' } = search
+  const key = [site.workspaceId, site.accessRevision, arSurface].join('/')
+  return arSurface === 'profiles' ? (
+    <BusinessProfiles key={key} />
+  ) : (
+    <LocalRankings key={key} surface={arSurface} />
+  )
+}
+
+type Open =
+  | { kind: 'new' | 'import' | 'remove' }
+  | { kind: 'edit'; place: LocalOverviewPlace; step?: WindowStep | undefined }
+const deviceOf = ({ device }: Search): Device | undefined =>
+  device === 'mobile' || device === 'desktop' ? device : undefined
+
+type Ask = { place?: string | undefined; document?: string | undefined; page?: number }
+// All places with the keywords of one of them. Looks again while a measurement is due or running.
+function useOverview(surface: LocalSurface, { place, document, page = 1 }: Ask) {
+  const { client, search } = usePage()
+  const device = deviceOf(search)
   return useSiteQuery(
-    // The same question keeps its rows while the website has a newer revision.
-    ['documents', { part: JSON.stringify(input) }],
-    async (signal) => {
-      const index = await client.browse(input, signal)
-      if (index.workspaceId !== site.workspaceId) throw new RequestError('proxy')
-      const entries = index.items.map((row) => {
-        const area = row.area
-        if (
-          row.workspaceId !== site.workspaceId ||
-          row.kind !== kind ||
-          !area ||
-          area.domain !== site.domain ||
-          day(area.observedAt) < range.from ||
-          day(area.observedAt) > range.to ||
-          (series && !sameAreaScope(area, series.area))
-        )
-          throw new RequestError('proxy')
-        return { ...row, area }
-      })
-      return { entries, total: index.total }
-    },
-    enabled,
+    ['documents', { part: 'local-overview:' + surface, place, document, device, page }],
+    (signal) =>
+      client.localOverview(
+        {
+          ...{ surface, page },
+          ...(place && { place }),
+          ...(document && { document }),
+          ...(device && { device }),
+        },
+        signal,
+      ),
+    true,
+    ({ places }) =>
+      places.some(({ schedule }) => schedule && (!!schedule.running || startsNow(schedule))),
   )
 }
 
-function KeywordTrend({ values, area }: { values: (number | null)[] | undefined; area: AreaInfo }) {
-  const { t } = usePage()
-  if (!values || values.filter((v) => v !== null).length < 2) {
-    const share = areaStats(area, area.domain, 'all')?.top10
-    return (
-      <span className="ar-count" title={t('kwTopTen')}>
-        {share ? fraction(share) : '–'}
-      </span>
-    )
+// The chosen place, the opened keyword and its measurement, as the address and the last clicks say.
+function useOpened(surface: LocalSurface) {
+  const { search, path, go } = usePage()
+  // Opened from the list before its first measurement has an address.
+  const [phrase, choose] = useState<string>()
+  // Which place an opened measurement belongs to, so its keywords stay on screen.
+  const [owners, own] = useState<Record<string, string>>({})
+  const { areaDoc } = search
+  const place = search.arPlace ?? (areaDoc && owners[areaDoc])
+  const [sheet, turn] = useState<{ place: string | undefined; page: number }>()
+  const page = sheet && sheet.place === place && !areaDoc ? sheet.page : 1
+
+  const query = useOverview(surface, { place, document: place ? undefined : areaDoc, page })
+  const { data } = query
+  const current = data?.places.find(({ key }) => key === data.chosen)
+  const rows = data?.rows.items ?? []
+  const wanted = areaDoc ? undefined : phrase
+  const sought =
+    wanted === undefined || query.isPlaceholderData
+      ? undefined
+      : (rows.find((row) => row.phrase === wanted) ?? rows[0])
+  const id = areaDoc ?? sought?.id ?? undefined
+  const record = useLocalDocument(surface, id)
+  // The measurement before stays until the next one is there, so nothing jumps.
+  const kept = useRef<LocalDocument>(undefined)
+  if (record.data) kept.current = record.data
+  const doc = record.data ?? (id || query.isPlaceholderData ? kept.current : undefined)
+  const shown = doc && doc.id === id ? doc.body.phrase : (sought?.phrase ?? doc?.body.phrase ?? wanted)
+
+  const move = (next: Partial<Search>, replace = false) =>
+    go(path, { ...search, page: undefined, areaDoc: undefined, arPlace: undefined, ...next }, replace)
+  const openDocument = (next: string, replace = false) => {
+    if (current) own({ ...owners, [next]: placeCode(current.key) })
+    choose(undefined)
+    move({ areaDoc: next }, replace)
   }
-  const label =
-    t('kwTopTen') + ' · ' + values.map((v) => (v === null ? t('arGap') : v + '%')).join(' → ')
-  const x = (i: number) => 3 + (54 * i) / (values.length - 1)
-  const y = (v: number) => 21 - 0.18 * v
-  return (
-    <svg className="ar-count" width="60" height="24" viewBox="0 0 60 24" role="img" aria-label={label}>
-      <title>{label}</title>
-      {values.map((v, i) => {
-        if (v === null) return null
-        const prior = values[i - 1]
-        return (
-          <g key={i}>
-            {prior != null && (
-              <line
-                x1={x(i - 1)}
-                x2={x(i)}
-                y1={y(prior)}
-                y2={y(v)}
-                stroke="currentColor"
-                strokeWidth="1.5"
-              />
-            )}
-            <circle cx={x(i)} cy={y(v)} r={i === values.length - 1 ? 2.4 : 1.55} fill="currentColor" />
-          </g>
-        )
-      })}
-    </svg>
-  )
+  // The first finished measurement of a keyword, or the one of another device or place.
+  const arrived = wanted === undefined || query.isFetching ? undefined : (sought?.id ?? undefined)
+  const arrive = useRef(openDocument)
+  arrive.current = openDocument
+  useEffect(() => {
+    if (arrived) arrive.current(arrived, true)
+  }, [arrived])
+  return {
+    ...{ surface, areaDoc, query, record, current, rows, doc, shown, move, openDocument, choose },
+    inside: areaDoc !== undefined || wanted !== undefined,
+    waits: query.isPlaceholderData || (id !== undefined && doc?.id !== id),
+    openRow: (next: LocalOverviewRow) => {
+      // While the list is renewed its measurement can already be gone. The keyword finds the next one.
+      if (next.id && !query.isFetching) openDocument(next.id)
+      else {
+        choose(next.phrase)
+        if (areaDoc && current) move({ arPlace: placeCode(current.key) })
+      }
+    },
+    back: () => {
+      choose(undefined)
+      kept.current = undefined
+      move({ arPlace: current ? placeCode(current.key) : place })
+    },
+    sheet: { page, turn: (next: number) => turn({ place, page: next }) },
+  }
+}
+type Opened = ReturnType<typeof useOpened>
+
+// The run of the chosen grid. An opened keyword moves on to its new measurement by itself.
+function useRuns({ current, rows, areaDoc, shown, openDocument }: Opened, plan: boolean) {
+  const { data, isPending } = useGridRun(current?.schedule)
+  const run = data?.run ?? null
+  const ended = useEndedRun(current?.schedule, run, plan)
+  const row = rows.find((entry) => entry.phrase === shown)
+  const live = !!liveReadings(run, shown ?? '', current?.device ?? 'mobile')
+  useArrival(live && (!areaDoc || row?.id === areaDoc), row?.id, (next) => {
+    if (areaDoc) openDocument(next, true)
+  })
+  return { run, known: !isPending, ended, running: run?.open === true || !!current?.schedule?.running }
 }
 
-function Devices({
-  entries,
-  current,
-  choose,
-}: {
-  entries: AreaRecord[]
-  current: AreaRecord
-  choose: PickRecord
-}) {
-  const { t } = usePage()
-  const { area } = current
-  const other = entries.find(
-    ({ area: a }) =>
-      a.market.device !== area.market.device &&
-      sameAreaScope(area, { ...a, market: { ...a.market, device: area.market.device } }),
-  )
-  if (!other) return null
+function LocalRankings({ surface }: { surface: LocalSurface }) {
+  const { t, site } = usePage()
+  const tabs = useAreaTabs()
+  const plan = usePlansAreas()
+  const service = useService(plan)
+  const [open, show] = useState<Open>()
+  const [said, say] = useState<string>()
+  const opened = useOpened(surface)
+  const period = useSitePeriod()
+  const { query, record, rows, areaDoc } = opened
+  const runs = useRuns(opened, plan)
+  useFinished(runs.run, runs.ended, (cost) => say([t('lrFinished'), cost].filter(Boolean).join(' ')))
+  const actions = usePlaceActions(query.data?.places)
+  const add = () => show({ kind: 'new' })
+  const addLabel = t(surface === 'maps' ? 'lrAddBusiness' : 'lrAddPlace')
   return (
-    <div className="ar-device" role="group" aria-label={t('kwDevice')}>
-      {['mobile', 'desktop'].map((device) => (
-        <Button
-          variant="ghost"
-          key={device}
-          aria-pressed={device === area.market.device}
-          onClick={() => {
-            if (device !== area.market.device) choose(other.id)
-          }}
-        >
-          {t(device === 'mobile' ? 'kwMobile' : 'kwDesktop')}
-        </Button>
-      ))}
+    <div className="stack lr-page">
+      {/* One keyword on the map is the same in every period. */}
+      <PagePeriod period={opened.inside ? null : period}>
+        <PageHeader
+          title={t('arTitle')}
+          tabs={tabs}
+          status={
+            runs.running ? (
+              <span
+                className="audit-live-line cr-bar pending"
+                role="img"
+                aria-label={t('lrMeasuring')}
+              />
+            ) : undefined
+          }
+          // Not every tab has these, so they stand where nothing else has to move.
+          context={
+            <More
+              surface={surface}
+              ids={areaDoc ? [areaDoc] : rows.flatMap((entry) => entry.id ?? [])}
+              start={site.canStart}
+              removable={!!areaDoc && !!record.data}
+              act={(kind) => show({ kind })}
+            />
+          }
+          actions={
+            plan && (
+              <Button
+                icon="plus"
+                className="icon-only"
+                aria-label={addLabel}
+                title={addLabel}
+                onClick={add}
+              />
+            )
+          }
+        />
+      </PagePeriod>
+      {service && <Notice tone="amber" title={t('amStopped')} description={t('amStoppedNote')} />}
+      <Content
+        {...{ opened, runs, plan, add }}
+        edit={(place, step) => show({ kind: 'edit', place, step })}
+        act={actions.act}
+      />
+      {open && <Windows {...{ open, opened, plan }} show={show} />}
+      {actions.windows}
+      {said && (
+        <Toast icon="done" close={() => say(undefined)}>
+          {said}
+        </Toast>
+      )}
     </div>
   )
 }
 
-type Filters = { domain: string; point: string; band: Band; page: number; measure: MeasureMemory }
-type View = {
-  current: AreaRecord
-  body: AreaMeasurement
-  entries: AreaRecord[]
-  range: Range
-  choose: PickRecord
-  filters: Filters
-  update: (next: Partial<Filters>) => void
-  onSchedule?: (() => void) | undefined
-}
-function Measurement({ current, body, entries, range, choose, filters, update, onSchedule }: View) {
-  const { t, locale } = usePage()
-  const { area } = current
-  const { domain: selected, point: pointKey, band, page } = filters
-  const select = (domain: string) => update({ domain })
-  const series = useAreaIndex(range, page, current)
-  const [delta, setDelta] = useState(true)
-  const earlier = (row: AreaRecord) => row.area.observedAt < area.observedAt
-  const previous = series.data?.entries.find(earlier)
-  const atEnd = series.data?.entries.at(-1)?.id === current.id && page * documentPage < series.data.total
-  const next = useAreaIndex(range, page + 1, current, '', atEnd && !previous)
-  const competitors = useMemo(() => extractedCompetitors(body), [body])
-  const allDomains = useMemo(() => [area.domain, ...competitors], [area.domain, competitors])
-  const domain = allDomains.includes(selected) ? selected : area.domain
-  const stats = areaStats(area, domain, band, body)
-  if (!stats) return <Notice title={t('arAbsent')} />
-  const point = stats.points.find((p) => p.key === pointKey) ?? stats.points[0]
-  const halfway = (area.radiusM / 2).toLocaleString(locale)
-  function chooseDate(id: string) {
-    if (point) update({ point: point.key })
-    choose(id)
-  }
-  const baseline = previous ?? (atEnd ? next.data?.entries.find(earlier) : undefined)
-  const history = (list: AreaRecord[]) => (
-    <AreaHistory
-      current={current}
-      body={body}
-      entries={list}
-      domain={domain}
-      band={band}
-      point={point?.key}
-      choose={chooseDate}
-    />
-  )
+// The places with the keywords of the chosen one, or one keyword on the map.
+function Content({
+  opened,
+  runs: { run, known, ended },
+  plan,
+  add,
+  edit,
+  act,
+}: {
+  opened: Opened
+  runs: ReturnType<typeof useRuns>
+  plan: boolean
+  add: () => void
+  edit: (place: LocalOverviewPlace, step?: WindowStep) => void
+  act: ReturnType<typeof usePlaceActions>['act']
+}) {
+  const { t, search } = usePage()
+  const { surface, areaDoc, query, record, current, rows, doc, shown, sheet, inside } = opened
+  const { move, choose, openRow, openDocument, back } = opened
+  const { data } = query
+  const lost = areaDoc !== undefined && record.data === null
+  if (query.isError) return <LoadProblem query={query} />
+  if (!data) return <Loading label={t('loading')} />
+  if (areaDoc && record.isError) return <LoadProblem query={record} />
+  if (lost || (areaDoc && !current))
+    return (
+      <Notice title={t('mkUnavailable')} action={<Button onClick={back}>{t('lrAllKeywords')}</Button>} />
+    )
+  if (!current) return <LocalEmpty surface={surface} add={plan ? add : undefined} />
+  if (inside && shown === undefined) return <Loading label={t('loading')} />
+  if (inside && shown !== undefined)
+    return (
+      <LocalDetail
+        key={current.key + '/' + current.device}
+        {...{ surface, doc, rows, run, known, ended, plan, back, openRow, openDocument, edit, add, act }}
+        phrase={shown}
+        place={current}
+        places={data.places}
+        busy={opened.waits}
+        openPlace={(next) => {
+          choose(shown)
+          move({ arPlace: placeCode(next.key) })
+        }}
+        device={(device) => {
+          choose(shown)
+          move({ arPlace: placeCode(current.key), device })
+        }}
+      />
+    )
   return (
     <>
-      <div className="ar-main">
-        <div className="ar-tools">
-          <div className="ar-current">
-            <strong>{area.phrase}</strong>
-            <span title={areaTime(area.observedAt, locale)}>
-              {baseline && dayLabel(baseline.area.observedAt, locale) + ' → '}
-              {dayLabel(area.observedAt, locale)}
-            </span>
-          </div>
-          {baseline && (
-            <div className="ar-device" role="group" aria-label={t('arMap')}>
-              <Button variant="ghost" aria-pressed={delta} onClick={() => setDelta(true)}>
-                {t('arDelta')}
-              </Button>
-              <Button variant="ghost" aria-pressed={!delta} onClick={() => setDelta(false)}>
-                {t('kwPosition')}
-              </Button>
-            </div>
-          )}
-          <Devices
-            entries={entries}
-            current={current}
-            choose={(id) => {
-              update({ page: 1 })
-              choose(id)
-            }}
-          />
-          <div className="ar-domain-filters">
-            <Select
-              label={t('arDomain')}
-              value={domain}
-              change={select}
-              options={allDomains.map((value) => ({ value, label: value }))}
-            />
-            <Select<Band>
-              label={t('arBand')}
-              value={band}
-              change={(band) => update({ band })}
-              options={[
-                { value: 'all', label: t('arEntire') },
-                { value: 'inner', label: t('arInner', { n: halfway }) },
-                { value: 'outer', label: t('arOuter', { n: halfway }) },
-              ]}
-            />
-          </div>
-        </div>
-        {point ? (
-          <>
-            {series.isPending ? (
-              // The open measurement is known before its series, so the row keeps its height.
-              <AreaTimeline
-                dates={[{ id: current.id, observedAt: area.observedAt }]}
-                selected={current.id}
-                choose={chooseDate}
-                page={1}
-                total={1}
-                change={() => undefined}
-              />
-            ) : (
-              <ResultPanel query={series}>
-                {({ entries: dates, total }) => (
-                  <AreaTimeline
-                    dates={dates.map((row) => ({ id: row.id, observedAt: row.area.observedAt }))}
-                    selected={current.id}
-                    choose={chooseDate}
-                    page={page}
-                    total={total}
-                    change={(page) => update({ page })}
-                  />
-                )}
-              </ResultPanel>
-            )}
-            <AreaMap
-              measure={
-                onSchedule && (
-                  <MeasureBar
-                    shown={{
-                      id: current.id,
-                      observedAt: area.observedAt,
-                      device: area.market.device,
-                    }}
-                    series={series.data?.entries.map((row) => row.id)}
-                    memory={filters.measure}
-                    remember={(measure) => update({ measure })}
-                    setup={onSchedule}
-                    choose={chooseDate}
-                  />
-                )
-              }
-              delta={delta}
-              previous={baseline}
-              current={current}
-              band={band}
-              body={body}
-              stats={stats}
-              point={point}
-              points={stats.points}
-              domain={domain}
-              choose={(point) => update({ point })}
-            />
-          </>
-        ) : (
-          <Notice title={t('arNoPoints')} />
-        )}
-      </div>
-      <div className="ar-extras">
-        <div className="feature-row">
-          {onSchedule && (
-            <Button icon="clock" variant="link" onClick={onSchedule}>
-              {t('arSetupFromCurrent')}
-            </Button>
-          )}
-          <RemoveDocument record={current} done={() => choose(undefined)} />
-        </div>
-        <div className="sub ar-caption">
-          {areaTime(area.observedAt, locale)} · Google · {area.market.market} · {area.market.language} ·{' '}
-          {t('arDepth', { n: area.depth })} · {t('source')} <bdi>{area.source}</bdi> {area.sourceVersion}
-        </div>
-      </div>
-      {point && (
-        <DomainComparison
-          area={area}
-          body={body}
-          competitors={competitors}
-          domain={domain}
-          band={band}
-          point={point.key}
-          choose={select}
+      <PlaceCards
+        places={data.places}
+        surface={surface}
+        // The click shows at once, an unknown place leads to the first.
+        chosen={(query.isPlaceholderData && search.arPlace) || placeCode(current.key)}
+        choose={(next) => move({ arPlace: placeCode(next.key) })}
+        add={plan ? add : undefined}
+        edit={plan ? edit : undefined}
+        act={act}
+      />
+      {data.places.some(({ measured }) => measured > 0) && (
+        <LocalCourse
+          surface={surface}
+          place={current}
+          several={data.places.length > 1}
+          device={current.device}
         />
       )}
-      <ResultPanel query={series}>{(data) => history(data.entries)}</ResultPanel>
+      <KeywordTable
+        key={current.key}
+        {...{ surface, rows, run, known, ended, plan }}
+        place={current}
+        busy={query.isPlaceholderData}
+        open={openRow}
+        device={(device) => move({ arPlace: search.arPlace, device })}
+        add={() => edit(current, 'words')}
+      />
+      {data.rows.total > localOverviewRows && (
+        <Pages page={sheet.page} total={data.rows.total} limit={localOverviewRows} change={sheet.turn} />
+      )}
     </>
   )
 }
 
-type SetupModal =
-  | { kind: 'new' }
-  | { kind: 'edit'; schedule: AreaSchedule }
-  | { kind: 'fromBody'; body: AreaMeasurement }
+function Windows({
+  open,
+  opened: { surface, query, record, doc, choose, move, back },
+  plan,
+  show,
+}: {
+  open: Open
+  opened: Opened
+  plan: boolean
+  show: (open: Open | undefined) => void
+}) {
+  const { site } = usePage()
+  const close = () => show(undefined)
+  const leave = (next: Partial<Search>) => {
+    close()
+    choose(undefined)
+    move(next)
+  }
+  switch (open.kind) {
+    case 'new':
+      return plan ? (
+        <LocalWindow
+          surface={surface}
+          places={query.data?.places ?? []}
+          listings={listed(doc?.body)}
+          close={close}
+          edit={(place) => show({ kind: 'edit', place })}
+          saved={({ id }) => leave({ arPlace: placeCode(id) })}
+        />
+      ) : null
+    case 'edit':
+      return plan ? (
+        <EditPlace
+          key={open.place.key}
+          surface={surface}
+          place={open.place}
+          step={open.step}
+          listings={listed(doc?.body)}
+          close={close}
+          // The same grid stays where it is. A new one opens with its list.
+          saved={({ id }) => (id === open.place.key ? close() : leave({ arPlace: placeCode(id) }))}
+        />
+      ) : null
+    case 'import':
+      return site.canStart ? <AreaImport close={close} saved={(areaDoc) => leave({ areaDoc })} /> : null
+    case 'remove':
+      return record.data ? <RemoveDocument record={record.data} closed={close} done={back} /> : null
+  }
+}
 
-function Catalog({ range }: { range: Range }) {
-  const { t, site, go, path, search, client } = usePage()
-  const options = useSiteOptions()
-  const canManage =
-    site.canStart &&
-    options.isSuccess &&
-    options.data.workspaceId === site.workspaceId &&
-    options.data.canManage
-  const [page, show] = useState(1)
-  const [importing, open] = useState(false)
-  const [setup, setSetup] = useState<SetupModal | null>(null)
-  const [filters, setFilters] = useState<Filters>(() => ({
-    ...{ domain: '', point: '', band: 'all', page: 1 },
-    measure: { since: Date.now() },
-  }))
-  const [text, searchTerms] = useState('')
-  const query = useAreaIndex(range, page, undefined, text)
-  const id = search.areaDoc ?? query.data?.entries[0]?.id
-  const record = useSiteQuery(
-    ['area', id, { part: JSON.stringify(range) }],
-    async (signal) => {
-      const key = DocumentId.safeParse(id)
-      if (!key.success) return null
-      const doc = await client.document(kind, key.data, signal).catch((error: unknown) => {
-        if (error instanceof RequestError && error.code === 'not_found') return null
-        throw error
-      })
-      if (!doc) return null
-      if (
-        doc.kind !== kind ||
-        doc.id !== key.data ||
-        doc.workspaceId !== site.workspaceId ||
-        doc.body.kind !== kind ||
-        doc.body.domain !== site.domain
-      )
-        throw new RequestError('proxy')
-      const date = day(doc.body.observedAt)
-      if (date < range.from || date > range.to) return null
-      const area = AreaInfo.parse(areaInfo(doc.body))
-      const item = query.data?.entries.find((r) => r.id === key.data)
-      if (item && (item.version !== doc.version || JSON.stringify(area) !== JSON.stringify(item.area)))
-        throw new RequestError('conflict')
-      return { current: { ...doc, area }, body: doc.body }
-    },
-    Boolean(id && query.isSuccess && !query.isPlaceholderData),
-  )
-  // Without a term in the period there is nothing to choose or search.
-  const bare = query.data?.total === 0 && !text.trim() && page === 1 && !id
-  const choose: PickRecord = (areaDoc) => go(path, { ...search, areaDoc })
-  const tabs = useAreaTabs()
+// Says once that a run brought its results, and what it cost.
+function useFinished(
+  run: AreaRunNow | null,
+  ended: EndedRun | undefined,
+  tell: (cost: string | null) => void,
+) {
+  const { t, locale } = usePage()
+  const watched = useRef<{ id: string; before: string }>(undefined)
+  const id = run?.open ? run.scheduleId : undefined
+  const last = ended ? [ended.scheduleId, ended.at, ended.state].join() : ''
+  const done = useRef<() => void>(undefined)
+  done.current =
+    ended?.state === 'ready' || ended?.state === 'partial'
+      ? () => tell(runFacts(ended, t, locale).cost ?? null)
+      : undefined
+  useEffect(() => {
+    if (id) watched.current = { id, before: last }
+    // The report of the run that was open arrives a moment after its end.
+    else if (watched.current && last !== watched.current.before && last.startsWith(watched.current.id)) {
+      watched.current = undefined
+      done.current?.()
+    }
+  }, [id, last])
+}
+
+// Without the service nothing that is due will start.
+function useService(plan: boolean) {
+  const { client } = usePage()
+  const { data } = useSiteQuery(['area-schedules', 1], (signal) => client.areaSchedules(1, signal), plan)
+  return !!data?.total && (data.service === 'stopped' || data.service === 'missing')
+}
+
+function More({
+  surface,
+  ids,
+  start,
+  removable,
+  act,
+}: {
+  surface: LocalSurface
+  // The measurements on screen.
+  ids: string[]
+  start: boolean
+  removable: boolean
+  act: (kind: 'import' | 'remove') => void
+}) {
+  const { t, client } = usePage()
+  const output = useMarketExport([surface, ids])
+  const items = [
+    ...(ids.length
+      ? [
+          {
+            ...{ id: 'csv', label: t('lrCsv'), icon: 'download' as const },
+            act: () => output.run((signal) => exportPlan(client, surface, ids, t, signal)),
+          },
+        ]
+      : []),
+    ...(start && surface === 'organic'
+      ? [
+          {
+            ...{ id: 'import', label: t('lrImport'), icon: 'plus' as const },
+            act: () => act('import'),
+          },
+        ]
+      : []),
+    ...(start && removable
+      ? [
+          {
+            ...{ id: 'remove', label: t('lrRemoveMeasurement'), icon: 'trash' as const },
+            ...{ danger: true, act: () => act('remove') },
+          },
+        ]
+      : []),
+  ]
+  if (!items.length) return output.problem
   return (
-    <div className="stack ar-tracking">
-      <PageHeader
-        title={t('arTitle')}
-        tabs={tabs}
-        actions={
-          site.canStart && (
-            <div className="feature-row">
-              {canManage && (
-                <Button icon="clock" title={t('arSetupNew')} onClick={() => setSetup({ kind: 'new' })}>
-                  {t('arPlan')}
-                </Button>
-              )}
-              <Button variant="link" title={t('arImport')} icon="plus" onClick={() => open(true)}>
-                {t('arImportShort')}
-              </Button>
-            </div>
-          )
-        }
-      />
-      {importing && site.canStart && (
-        <AreaImport
-          {...range}
-          close={() => open(false)}
-          saved={(value) => {
-            open(false)
-            show(1)
-            choose(value)
-          }}
-        />
-      )}
-      {setup && canManage && (
-        <AreaSetupDialog
-          {...(setup.kind === 'edit' ? { schedule: setup.schedule } : {})}
-          {...(setup.kind === 'fromBody' ? { fromBody: setup.body } : {})}
-          close={() => setSetup(null)}
-          saved={() => setSetup(null)}
-        />
-      )}
-      <div className={bare ? 'stack' : 'ar-browser'}>
-        {!bare && (
-          <aside>
-            <strong>
-              {t('arTerms')} · {query.data?.total ?? '…'}
-            </strong>
-            <Field
-              maxLength={200}
-              label={t('arSearch')}
-              value={text}
-              change={(value) => {
-                searchTerms(value)
-                show(1)
-                setFilters({ ...filters, page: 1 })
-                choose(undefined)
-              }}
-            />
-            <ResultPanel query={query}>
-              {({ entries, total }) => (
-                <>
-                  <div className="ar-terms">
-                    {entries.map(({ area, id: key, areaTrend }) => (
-                      <Button
-                        variant="ghost"
-                        key={key}
-                        title={[
-                          area.phrase,
-                          area.market.location,
-                          area.market.market,
-                          area.market.language,
-                          area.radiusM + ' m',
-                          coordinateKey(area.center),
-                          area.source,
-                          area.sourceVersion,
-                        ].join(' · ')}
-                        aria-pressed={
-                          key === id ||
-                          Boolean(record.data && sameAreaScope(area, record.data.current.area))
-                        }
-                        onClick={() => {
-                          setFilters({ ...filters, page: 1, point: '' })
-                          choose(key)
-                        }}
-                      >
-                        <strong>{area.phrase}</strong>
-                        <small>
-                          {area.market.location} ·{' '}
-                          {t(area.market.device === 'mobile' ? 'kwMobile' : 'kwDesktop')} · Top{' '}
-                          {area.depth}
-                        </small>
-                        <KeywordTrend area={area} values={areaTrend} />
-                      </Button>
-                    ))}
-                  </div>
-                  {(total > documentPage || page > 1) && (
-                    <Pages
-                      page={page}
-                      total={total}
-                      limit={documentPage}
-                      change={(p) => {
-                        show(p)
-                        setFilters({ ...filters, page: 1 })
-                        choose(undefined)
-                      }}
-                    />
-                  )}
-                </>
-              )}
-            </ResultPanel>
-          </aside>
-        )}
-        <div className="stack">
-          <ResultPanel query={query}>
-            {({ entries }) => (
-              <>
-                {!id ? (
-                  text.trim() ? (
-                    <Notice title={t('arNoTerms')} />
-                  ) : (
-                    <AreaEmpty
-                      action={
-                        canManage ? (
-                          <Button
-                            variant="primary"
-                            icon="clock"
-                            onClick={() => setSetup({ kind: 'new' })}
-                          >
-                            {t('arSetupNew')}
-                          </Button>
-                        ) : site.canStart ? (
-                          <Button variant="primary" icon="plus" onClick={() => open(true)}>
-                            {t('arImport')}
-                          </Button>
-                        ) : undefined
-                      }
-                    />
-                  )
-                ) : (
-                  <ResultPanel query={record}>
-                    {(snapshot) =>
-                      snapshot ? (
-                        <Measurement
-                          {...snapshot}
-                          filters={filters}
-                          update={(next) => setFilters({ ...filters, ...next })}
-                          entries={entries}
-                          range={range}
-                          choose={choose}
-                          {...(canManage
-                            ? { onSchedule: () => setSetup({ kind: 'fromBody', body: snapshot.body }) }
-                            : {})}
-                        />
-                      ) : (
-                        <Notice
-                          title={t('mkUnavailable')}
-                          action={<Button onClick={() => choose(undefined)}>{t('arLatest')}</Button>}
-                        />
-                      )
-                    }
-                  </ResultPanel>
-                )}
-              </>
-            )}
-          </ResultPanel>
-        </div>
-      </div>
-      <AreaSchedules onEdit={(schedule) => setSetup({ kind: 'edit', schedule })} />
-    </div>
+    <>
+      <ActionMenu label={t('lrMore')} hint={t('lrMore')} items={items} />
+      {output.problem}
+    </>
   )
 }
 
-export function AreaTracking() {
-  const { site, search } = usePage()
-  return search.arSurface === 'profiles' ? (
-    <BusinessProfiles key={site.workspaceId + '/' + site.accessRevision} />
+// Listings of a stored measurement, to follow one of them for free.
+const listed = (body: LocalDocument['body'] | undefined) =>
+  body?.kind === 'mapsMeasurement' ? body.places : []
+
+// A place without a grid brings what was measured there.
+function EditPlace({
+  place,
+  ...props
+}: Omit<LocalWindowProps, 'from' | 'places' | 'edit'> & { place: LocalOverviewPlace }) {
+  return place.schedule ? (
+    <LocalWindow {...props} place={place} />
   ) : (
-    <Measurements />
+    <PlanMeasured {...props} place={place} />
   )
 }
-
-function Measurements() {
-  const { site, search } = usePage()
-  const now = Date.now()
-  const range = { from: day(periodStart(search.zeit ?? '30', now)), to: day(now) }
-  const View = search.arSurface === 'maps' ? MapsCatalog : Catalog
-  return (
-    <View key={[site.workspaceId, site.accessRevision, range.from, range.to].join('/')} range={range} />
-  )
-}
-
-// No area measurement in the period: the map and its result list as shape.
-function AreaEmpty({ action }: { action: ReactNode }) {
+function PlanMeasured({
+  place,
+  ...props
+}: Omit<LocalWindowProps, 'from' | 'places' | 'edit'> & { place: LocalOverviewPlace }) {
   const { t } = usePage()
-  const lock = useLocked(!action)
+  const query = useOverview(props.surface, { place: place.key })
+  const rows = query.data?.chosen === place.key ? query.data.rows.items : []
+  const record = useLocalDocument(props.surface, rows.find((row) => row.id)?.id ?? undefined)
+  const body = record.data?.body
+  if (body)
+    return (
+      <LocalWindow
+        {...props}
+        place={place}
+        listings={listed(body)}
+        from={draftFrom(body, rows.map(({ phrase }) => phrase).slice(0, areaMaxKeywords))}
+      />
+    )
   return (
-    <EmptyState
-      state={action ? 'start' : 'locked'}
-      backdrop={
-        <GhostGrid columns="1.3fr 1fr">
-          <GhostMap label={t('arTitle')} />
-          <GhostTable
-            label={t('esColPlace')}
-            columns={[t('esColPlace'), t('esColPosition'), t('esColDomain')]}
-            rows={9}
-          />
-        </GhostGrid>
-      }
-      title={t('arEmpty')}
-      ask={lock.ask}
-      action={action}
-    />
+    <Dialog title={t('lrPlanHere')} closeLabel={t('close')} close={props.close}>
+      {query.isError ? (
+        <LoadProblem query={query} />
+      ) : record.isError ? (
+        <LoadProblem query={record} />
+      ) : (
+        <Loading label={t('loading')} />
+      )}
+    </Dialog>
   )
 }

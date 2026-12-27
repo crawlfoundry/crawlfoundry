@@ -244,6 +244,7 @@ function CellProblem({ error }: { error: unknown }) {
 function PaceCell({ agent, view }: { agent: AgentRow; view: View }) {
   const { t } = usePage()
   const { command, change } = useAgentChange(agent)
+  if (agent.stopping) return <span className="sub">{t('agStopping')}</span>
   if (agent.state === 'paused') return <span className="sub">{t('agPaused')}</span>
   if (!view.canManage) return <>{t(paceLabel[agent.pace])}</>
   return (
@@ -476,11 +477,13 @@ function Table({ view, next, show }: { view: View; next: NextTask; show: (open: 
             display: (agent) => (
               <span className="cell-label ac-next-start">
                 <strong data-tone={agent.pausedBy === 'budget' ? 'warn' : undefined}>
-                  {agent.state === 'paused'
-                    ? t(agent.pausedBy === 'budget' ? 'agPausedBudget' : 'agPaused')
-                    : agent.nextStartAt
-                      ? when(t, locale, agent.nextStartAt)
-                      : '—'}
+                  {agent.stopping
+                    ? t('agStopping')
+                    : agent.state === 'paused'
+                      ? t(agent.pausedBy === 'budget' ? 'agPausedBudget' : 'agPaused')
+                      : agent.nextStartAt
+                        ? when(t, locale, agent.nextStartAt)
+                        : '—'}
                 </strong>
                 {agent.lastRunAt && (
                   <span className="sub">

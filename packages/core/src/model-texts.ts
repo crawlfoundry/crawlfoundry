@@ -9,6 +9,7 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
+import { decimal, units } from './amount.ts'
 import { maximumRequestUsd, pickModel, type PickedModel } from './agent-model-catalog.ts'
 import { channelOf, saleOf } from './agent-model-catalog-service.ts'
 import type { InstallationProfile } from './provider-settings.ts'
@@ -44,7 +45,7 @@ export type TextOffer = {
 export type NoText = 'setup' | 'limit' | 'account' | 'closed'
 export type TextResult = 'ready' | 'little' | 'failed'
 // The whole request, so its highest price is known before anything is read.
-export type TextSize = { chars: number; tokens: number }
+export type TextSize = { chars: number; tokens: number; groups?: number }
 
 export const requestSize = ({ messages, tools }: ChatRequest) => JSON.stringify([messages, tools]).length
 // Escaping makes the sent text longer than the source.
@@ -59,6 +60,39 @@ export const plain = (value: string) =>
     .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ')
     .replace(/[\p{Cf}\p{Cs}]/gu, '')
     .trim()
+
+export function textCharge(
+  channel: 'cloud' | 'selfhost' | 'connect',
+  rate: string | null | undefined,
+  usd: string | null,
+  terms: Pick<TextOffer, 'supplierCents' | 'maximumCents'>,
+) {
+  if (usd === null || !rate) return null
+  const supplierCents = operatorCents(usd, rate)
+  if (supplierCents > terms.supplierCents) return null
+  const maximumCents = Cents.parse(terms.maximumCents)
+  const chargedCents =
+    channel === 'cloud'
+      ? purchaseCharge({ channel, eurPerUsd: rate, maximumCents }, usd).chargedCents
+      : supplierCents
+  return { usd, supplierCents, chargedCents }
+}
+
+// The most a call or a group of calls of this size can cost.
+export function textPrice(
+  channel: ReturnType<typeof channelOf>,
+  price: PickedModel['price'],
+  rate: string,
+  size: TextSize,
+) {
+  const unit = maximumRequestUsd(price, estimateTokens(size.chars), size.tokens)
+  const usd = size.groups ? decimal(units(unit) * BigInt(size.groups)) : unit
+  const supplierCents = Math.max(1, operatorCents(usd, rate))
+  return {
+    supplierCents,
+    maximumCents: channel === 'cloud' ? channelCents(channel, usd, rate) : supplierCents,
+  }
+}
 
 export function modelTexts(db: Database, { hub, send }: TextDeps, size: TextSize) {
   const channel = channelOf(db)
@@ -78,7 +112,10 @@ export function modelTexts(db: Database, { hub, send }: TextDeps, size: TextSize
     if (channel === 'connect') return 'closed'
     const entry = hub.profile().ai.openrouter
     if (!rate || !entry || !gateway.eurPerUsd?.()) return 'setup'
-    const desk = await agentModels.view(tx, s.org)
+    const desk =
+      source === 'analysis'
+        ? await agentModels.knowledgeDesk(tx, s.site)
+        : await agentModels.view(tx, s.org)
     if (!desk) return 'setup'
     const picked = pickModel({
       catalog: desk.catalog,
@@ -87,9 +124,8 @@ export function modelTexts(db: Database, { hub, send }: TextDeps, size: TextSize
       role: 'watcher',
     })
     if (typeof picked === 'string') return 'setup'
-    const usd = maximumRequestUsd(picked.price, estimateTokens(size.chars), size.tokens)
-    const supplierCents = Math.max(1, operatorCents(usd, rate))
-    const maximumCents = channel === 'cloud' ? channelCents(channel, usd, rate) : supplierCents
+    if (source === 'analysis' && picked.price.route?.storage === 'kept') return 'setup'
+    const { supplierCents, maximumCents } = textPrice(channel, picked.price, rate, size)
     const room = await company.briefRoom(tx, s, maximumCents, source)
     if (room === 'channel') return 'closed'
     if (room === 'limit') return 'limit'
@@ -154,15 +190,7 @@ export function modelTexts(db: Database, { hub, send }: TextDeps, size: TextSize
     const close = (paid: Parameters<typeof company.settleBrief>[3]) =>
       company.settleBrief(db, ref, status, paid, answer)
     const rate = gateway.eurPerUsd?.()
-    if (usd === null || !rate) return close(null)
-    const supplierCents = operatorCents(usd, rate)
-    if (supplierCents > terms.supplierCents) return close(null)
-    const maximumCents = Cents.parse(terms.maximumCents)
-    const chargedCents =
-      channel === 'cloud'
-        ? purchaseCharge({ channel, eurPerUsd: rate, maximumCents }, usd).chargedCents
-        : supplierCents
-    return close({ usd, supplierCents, chargedCents })
+    return close(textCharge(channel, rate, usd, terms))
   }
 
   return {

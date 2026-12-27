@@ -107,6 +107,21 @@ await test('Google authorization is single-use, scoped and separate from the web
     await expectProblem(await owner.callback(cancel.query), 403)
     assert.equal(calls.length, 0)
   })
+  await suite.test('each Google cancellation returns to its own workspace view', async () => {
+    for (const [provider, view] of [
+      ['gsc', 'search'],
+      ['ga4', 'visitors'],
+    ] as const) {
+      const { query } = await start(provider)
+      query.delete('code')
+      query.set('error', 'access_denied')
+      const response = await owner.callback(query)
+      assert.equal(
+        response.headers.get('location'),
+        '/o/studio-nord/w/garten-example/overview/' + view + '?google=cancelled',
+      )
+    }
+  })
   await suite.test('refuses different scopes, no refresh grant and replay', async () => {
     for (const key of ['badScope', 'noRefresh'] as const) {
       const { query } = await start()

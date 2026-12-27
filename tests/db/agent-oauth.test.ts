@@ -222,6 +222,70 @@ await test('signing in with the scope mcp', async (suite) => {
     await approve(await ask(t, clientId, origin + '/mcp', scope))
     assert.equal((await list()).at(-1)?.number, 4)
   })
+  await suite.test('one OAuth sign-in reaches two customers only at the general address', async () => {
+    const resource = origin + '/mcp'
+    const allow = (request: string) =>
+      agentConnections.approveConnection(t.app, owner, {
+        request,
+        organizationId: org,
+        label: 'Agency',
+        selection: 'selected',
+        sites: [a, b],
+        rights: presetRights('view'),
+        lifetimeDays: null,
+        confirmed: true,
+      })
+    await assert.rejects(
+      allow(await ask(t, clientId, resource + '/' + customerA, scope)),
+      code('forbidden'),
+    )
+    const approved = await allow(await ask(t, clientId, resource, scope))
+    const token = await trade(approved.redirectTo, resource)
+    const { connections } = await agentConnections.listConnections(t.app, owner, org)
+    const connection = connections.find((entry) => entry.label === 'Agency')
+    assert.ok(connection?.client?.ready)
+    const program = { channel: 'mcp' as const, token: token.access_token, connection, address: '/mcp' }
+    const listed = await server.call(program, 'sites_list', {})
+    assert.equal(listed.status, 200)
+    const data = listed.body.data as { items: { id: string }[] }
+    assert.deepEqual(new Set(data.items.map((row) => row.id)), new Set([a, b]))
+    for (const site of ['garten.example', b]) {
+      assert.equal((await server.call(program, 'keywords_list', { site })).status, 200)
+      const missing = await server.call(program, 'keywords_list', {})
+      assert.equal(missing.status, 400)
+      assert.match(missing.text, /sites_list/)
+    }
+    await server.end(program)
+    assert.equal((await reach(token.access_token, '/mcp')).status, 401)
+  })
+  await suite.test(
+    'consent excludes a customer before the first call and keeps the sign-in',
+    async () => {
+      const resource = origin + '/mcp'
+      const { redirectTo } = await agentConnections.approveConnection(t.app, owner, {
+        request: await ask(t, clientId, resource, scope),
+        organizationId: org,
+        label: 'Limited',
+        selection: 'allIncludingFuture',
+        excludedCustomers: [customerB],
+        rights: presetRights('view'),
+        lifetimeDays: null,
+        confirmed: true,
+      })
+      const { access_token: token } = await trade(redirectTo, resource)
+      const { connections } = await agentConnections.listConnections(t.app, owner, org)
+      const connection = connections.find((entry) => entry.label === 'Limited')
+      assert.ok(connection?.client?.ready)
+      const program = { channel: 'mcp' as const, token, connection, address: '/mcp' }
+      const read = async () => (await server.call(program, 'keywords_list', { site: b })).status
+      assert.equal(await read(), 404)
+      await agentConnections.changeConnection(t.app, owner, org, connection.id, {
+        restoreCustomers: [customerB],
+      })
+      assert.equal(await read(), 200)
+      await server.end(program)
+    },
+  )
   await suite.test('without the right the request names the people to ask', async () => {
     const request = await ask(t, clientId, origin + '/mcp', scope)
     const seen = await agentConnections.connectRequest(t.app, editor, { request })

@@ -135,15 +135,17 @@ export async function updateRun(
   tx: Tx,
   site: string,
   id: string,
-  change: { seeds?: string[]; sources?: Record<string, unknown> },
+  change: { seeds?: string[]; sources?: Record<string, unknown>; resultsChanged?: boolean },
   now: number,
 ) {
   // Source states merge key by key, so the worker and a request never drop each other's state.
-  await tx.execute(sql`UPDATE data.discovery_run SET
-    seeds=${change.seeds ? sql`${JSON.stringify(change.seeds)}::jsonb` : sql`seeds`},
-    sources=sources||${JSON.stringify(change.sources ?? {})}::jsonb,
+  const seeds = change.seeds ? sql`${JSON.stringify(change.seeds)}::jsonb` : sql`seeds`
+  const sources = sql`sources||${JSON.stringify(change.sources ?? {})}::jsonb`
+  await tx.execute(sql`UPDATE data.discovery_run SET seeds=${seeds},sources=${sources},
     updated_at=greatest(updated_at,${now})
-    WHERE workspace_id=${site} AND id=${id}`)
+    WHERE workspace_id=${site} AND id=${id}
+      AND ((seeds,sources) IS DISTINCT FROM (${seeds},${sources})
+        OR (${change.resultsChanged ?? false} AND updated_at<${now}))`)
 }
 // A name or a note is no new result: updated_at stays, so the stored enrichment stays current.
 export async function labelRun(
@@ -156,12 +158,12 @@ export async function labelRun(
     note?: string | null | undefined
   },
 ) {
-  const { name, pinned, note } = change
-  await tx.execute(sql`UPDATE data.discovery_run SET
-    note=${note === undefined ? sql`note` : sql`${note}::text`},
-    name=${name === undefined ? sql`name` : sql`${name}::text`},
-    pinned=${pinned === undefined ? sql`pinned` : sql`${pinned}`}
-    WHERE workspace_id=${site} AND id=${id}`)
+  const note = change.note === undefined ? sql`note` : sql`${change.note}::text`
+  const name = change.name === undefined ? sql`name` : sql`${change.name}::text`
+  const pinned = change.pinned === undefined ? sql`pinned` : sql`${change.pinned}::boolean`
+  await tx.execute(sql`UPDATE data.discovery_run SET note=${note},name=${name},pinned=${pinned}
+    WHERE workspace_id=${site} AND id=${id}
+      AND (note,name,pinned) IS DISTINCT FROM (${note},${name},${pinned})`)
 }
 export async function pinnedRuns(tx: Tx, site: string) {
   const { rows } = await tx.execute(
@@ -187,7 +189,12 @@ export async function upsertCandidates(
   now: number,
   limit: number,
 ) {
-  let added = 0
+  let inserted = 0
+  let changed = false
+  const sources = sql`ARRAY(SELECT DISTINCT v FROM unnest(c.sources||i.sources) v ORDER BY v)`
+  const provenance = sql`(SELECT coalesce(jsonb_agg(e ORDER BY e),'[]'::jsonb)
+    FROM (SELECT e FROM jsonb_array_elements(c.provenance||i.provenance) WITH ORDINALITY AS p(e,n)
+      GROUP BY e ORDER BY min(n) LIMIT 12) l)`
   for (let i = 0; i < rows.length; i += 500) {
     const batch = rows.slice(i, i + 500)
     const result = await tx.execute(sql`WITH input AS (
@@ -196,17 +203,20 @@ export async function upsertCandidates(
     room AS (SELECT greatest(0,${limit}-data.discovery_size(${run})) AS n),
     fresh AS (SELECT i.* FROM input i WHERE NOT EXISTS(SELECT FROM data.discovery_candidate c
       WHERE c.workspace_id=${site} AND c.run_id=${run} AND c.key=i.key) ORDER BY i.key LIMIT (SELECT n FROM room)),
-    merged AS (UPDATE data.discovery_candidate c SET
-        sources=(SELECT array_agg(DISTINCT v ORDER BY v) FROM unnest(c.sources||i.sources) v),
-        provenance=CASE WHEN jsonb_array_length(c.provenance)>=12 THEN c.provenance ELSE
-          (SELECT coalesce(jsonb_agg(DISTINCT e),'[]'::jsonb) FROM (SELECT e FROM jsonb_array_elements(c.provenance||i.provenance) e LIMIT 12) l) END
-      FROM input i WHERE c.workspace_id=${site} AND c.run_id=${run} AND c.key=i.key RETURNING c.key)
+    merged AS (UPDATE data.discovery_candidate c SET sources=${sources},provenance=${provenance}
+      FROM input i WHERE c.workspace_id=${site} AND c.run_id=${run} AND c.key=i.key
+        AND (c.sources,c.provenance) IS DISTINCT FROM (${sources},${provenance}) RETURNING 1),
+    added AS (
     INSERT INTO data.discovery_candidate(run_id,workspace_id,key,phrase,words,question,sources,provenance,created_at)
-    SELECT ${run},${site},key,phrase,words,question,sources,provenance,${now} FROM fresh
-    ON CONFLICT DO NOTHING RETURNING key`)
-    added += result.rows.length
+    SELECT ${run},${site},key,phrase,words,question,
+      ARRAY(SELECT DISTINCT v FROM unnest(sources) v ORDER BY v),
+      (SELECT coalesce(jsonb_agg(DISTINCT e ORDER BY e),'[]'::jsonb) FROM jsonb_array_elements(provenance) e),
+      ${now} FROM fresh ON CONFLICT DO NOTHING RETURNING 1)
+    SELECT count(*)::int AS inserted,EXISTS(SELECT FROM merged) AS merged FROM added`)
+    inserted += z.int().parse(result.rows[0]?.inserted)
+    changed ||= result.rows[0]?.merged === true
   }
-  return added
+  return { inserted, changed: changed || inserted > 0 }
 }
 
 const metricColumns = sql`m.volume,m.difficulty,m.competition,m.cpc_minor,m.cpc_currency,m.intent,m.trend,m.measured_at,m.supplier`
@@ -296,6 +306,8 @@ export type CandidateFilter = {
   // Folded text the key begins with, or equals.
   starts?: string | undefined
   exact?: string | undefined
+  // Keys that are left out.
+  except?: string[] | undefined
   place?: number | undefined
   onlyOpen?: boolean | undefined
 }
@@ -326,6 +338,7 @@ function filters(q: CandidateFilter) {
   if (q.topics?.length) parts.push(sql`c.topic=ANY(${sql.param(q.topics)}::text[])`)
   if (q.starts) parts.push(sql`starts_with(c.key,${q.starts})`)
   if (q.exact) parts.push(sql`c.key=${q.exact}`)
+  if (q.except?.length) parts.push(sql`NOT c.key=ANY(${sql.param(q.except)}::text[])`)
   if (q.place !== undefined && q.onlyOpen) parts.push(sql`lv.key IS NULL`)
   return sql.join(parts, sql` AND `)
 }
@@ -693,13 +706,14 @@ export async function upsertMetrics(
       unique.set(row.key, row)
   }
   const list = [...unique.values()]
+  let changed = false
   for (let i = 0; i < list.length; i += 500) {
     const batch = list.slice(i, i + 500).map((r) => ({
       ...r,
       cpc_minor: r.cpc?.minor ?? null,
       cpc_currency: r.cpc?.currency ?? null,
     }))
-    await tx.execute(sql`INSERT INTO data.discovery_metric
+    const result = await tx.execute(sql`INSERT INTO data.discovery_metric AS m
       (workspace_id,market,language,key,phrase,volume,difficulty,competition,cpc_minor,cpc_currency,intent,trend,measured_at)
       SELECT ${site},${market},${language},key,phrase,volume,difficulty,competition,cpc_minor,cpc_currency,intent,
         coalesce(trend,'[]'::jsonb),"measuredAt"
@@ -711,10 +725,14 @@ export async function upsertMetrics(
           : sql`DO UPDATE SET phrase=excluded.phrase,volume=excluded.volume,
         difficulty=excluded.difficulty,competition=excluded.competition,cpc_minor=excluded.cpc_minor,
         cpc_currency=excluded.cpc_currency,intent=excluded.intent,trend=excluded.trend,measured_at=excluded.measured_at
-      WHERE (data.discovery_metric.measured_at,coalesce(data.discovery_metric.volume,-1))
-        <=(excluded.measured_at,coalesce(excluded.volume,-1))`
+      WHERE (m.measured_at,coalesce(m.volume,-1))<=(excluded.measured_at,coalesce(excluded.volume,-1))
+        AND (m.phrase,m.volume,m.difficulty,m.competition,m.cpc_minor,m.cpc_currency,m.intent,m.trend,m.measured_at)
+          IS DISTINCT FROM (excluded.phrase,excluded.volume,excluded.difficulty,excluded.competition,
+            excluded.cpc_minor,excluded.cpc_currency,excluded.intent,excluded.trend,excluded.measured_at)`
       }`)
+    changed ||= (result.rowCount ?? 0) > 0
   }
+  return changed
 }
 export async function measuredSince(
   tx: Tx,

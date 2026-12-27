@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useReducer, useState } from 'react'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import type { AutomationSchedule, RunLine } from '@crawlfoundry/contracts/automation'
+import type { AutomationSchedule, AutomationToolKind, RunLine } from '@crawlfoundry/contracts/automation'
 import {
   FreeTool,
   type NewTool,
@@ -8,8 +8,8 @@ import {
   type SchedulePreview,
   type SchedulePreviewInput,
 } from '@crawlfoundry/contracts/schedules'
-import { Button, Field, Icon, Notice } from '@crawlfoundry/ui'
-import { formatDay } from './analytics-labels.ts'
+import { Button, Field } from '@crawlfoundry/ui'
+import { dayIn, formatDay } from './analytics-labels.ts'
 import { automationApi, siteAccess } from './automation-api.ts'
 import { AutoMeter, euroCents } from './automation-helpers.tsx'
 import { displayDate, usePage } from './context.ts'
@@ -103,6 +103,9 @@ export function useScheduleCosts(
   const deadline = current?.preview?.expiresAt ?? Infinity
   const expired = useExpired(deadline)
   const issue = expired ? 'koExpired' : current?.preview && previewIssue(current.preview)
+  // No amount helps here, so nobody has to go through the other steps first.
+  const stopped =
+    !expired && !!current?.preview?.problems.some((p) => p === 'no_price' || p === 'nothing_to_measure')
   // The last answer stays readable while the next one is on its way.
   const shown =
     !invalid && !expired && result?.draft.workspaceId === workspaceId && result.draft.tool === tool
@@ -139,6 +142,7 @@ export function useScheduleCosts(
     issue: invalid
       ? t('autoInvalidCap', { maximum: euroCents(maximumCents, locale) })
       : issue && t(issue),
+    stopped,
     // Another price can help here, another amount cannot.
     repeat: issue === 'koExpired' || issue === 'autoNoTrackingPrice' || issue === 'autoNoLinksPrice',
     error: current?.error,
@@ -146,21 +150,48 @@ export function useScheduleCosts(
     consent,
     agrees,
     submitLabel: submitLabel(),
-    nextRun: shown?.next[0] ?? null,
   }
 }
 
 type Costs = ReturnType<typeof useScheduleCosts>
 type PageText = Pick<ReturnType<typeof usePage>, 't' | 'locale'>
-// In the time zone of the schedule, which is the one its time was chosen in.
-function Dates({ dates, zone }: { dates: number[]; zone: string | undefined }) {
-  const { locale } = usePage()
+// Why there is no price or no run, with the way to ask again.
+function Issue({ costs: { issue, repeat, retry } }: { costs: Costs }) {
+  const { t } = usePage()
   return (
-    <span className="auto-date-chips">
-      {dates.length > 0
-        ? dates.slice(0, 4).map((d) => <span key={d}>{displayDate(d, locale, zone)}</span>)
-        : '–'}
+    <span className="auto-issue" role="alert">
+      {issue}{' '}
+      {repeat && (
+        <Button variant="link" onClick={retry}>
+          {t('retry')}
+        </Button>
+      )}
     </span>
+  )
+}
+
+// In the time zone of the schedule, which is the one its time was chosen in.
+export function NextDates({ costs, zone }: { costs: Costs; zone: string }) {
+  const { locale } = usePage()
+  if (costs.stopped) return <Issue costs={costs} />
+  const days = costs.shown?.next.slice(0, 4).map((at) => formatDay(dayIn(at, zone), locale, false))
+  return <span className="auto-numbers">{days?.length ? days.join(', ') : '–'}</span>
+}
+
+const freeNotes: Partial<Record<AutomationToolKind, Label>> = {
+  reports: 'autoReportFree',
+  watch: 'autoWatchFree',
+  index: 'autoIndexFree',
+}
+export function FreeOfCharge({ tool }: { tool: AutomationToolKind }) {
+  const { t } = usePage()
+  const note = freeNotes[tool]
+  if (!note) return null
+  return (
+    <div className={'auto-form-row' + (tool === 'watch' ? ' is-wide' : '')}>
+      <span>{t('autoCosts')}</span>
+      <span title={t(note)}>{t('autoFreeStored')}</span>
+    </div>
   )
 }
 
@@ -177,7 +208,7 @@ function RunLines({ lines }: { lines: RunLine[] }) {
         ? usdCeiling(line.externalUsd, locale)
         : euroCents(line.cents, locale)
     return (
-      <div key={line.id}>
+      <div key={line.id} title={upTo ? t('ppRecheckNote') : undefined}>
         <dt>
           {linked
             ? // The wallet pays in euro, the unit prices are the supplier's dollars.
@@ -186,7 +217,6 @@ function RunLines({ lines }: { lines: RunLine[] }) {
                 ...label,
                 price: shortPrice(line.unit, locale, own ? 'USD' : 'EUR'),
               })}
-          {upTo && <small className="sub">{t('ppRecheckNote')}</small>}
         </dt>
         <dd>{upTo ? t('ppUpTo', { price: amount }) : amount}</dd>
       </div>
@@ -207,6 +237,8 @@ function Limit({ costs, name, label }: { costs: Costs; name: LimitName; label: s
     <span className="auto-field-tiny">
       <Field
         type="text"
+        optional
+        inputMode="decimal"
         label={label}
         value={typed[name] ?? usual}
         placeholder={usual}
@@ -231,17 +263,27 @@ function totalNote({ shown, existing, agrees, typed }: Costs, { t, locale }: Pag
   return left == null ? t('autoNoTotal') : t('autoTotalLeft', { left: euroCents(left, locale) })
 }
 
+// What the month has cost already, and whether the limits carry what is planned.
+function monthNote({ shown, existing }: Costs, { t, locale }: PageText) {
+  const spent = existing?.monthSpentCents ?? 0
+  const planned = shown?.expected.thisMonthCents ?? 0
+  if (!shown) return undefined
+  const short =
+    shown.problems.includes('balance') ||
+    shown.tightest === 'run' ||
+    spent + planned > (shown.limits.perMonthCents ?? 0)
+  if (short) return { text: t('autoBudgetWarn'), short }
+  const amounts = { spent: euroCents(spent, locale), planned: euroCents(planned, locale) }
+  return spent ? { text: t('autoBudgetUsed', amounts), short } : undefined
+}
+
 // Keep the editable limits mounted while a new price is pending or unavailable.
-function PriceGrid({ costs }: { costs: Costs }) {
+export function PriceGrid({ costs }: { costs: Costs }) {
   const page = usePage()
   const { t, locale } = page
-  const { shown, existing } = costs
+  const { shown, error, issue, retry } = costs
   const { expected } = shown ?? {}
-  const monthCap = shown?.limits.perMonthCents ?? 0
-  const spent = existing?.monthSpentCents ?? 0
-  const planned = expected?.thisMonthCents ?? 0
-  const short =
-    shown?.problems.includes('balance') || shown?.tightest === 'run' || spent + planned > monthCap
+  const month = monthNote(costs, page)
   const note = totalNote(costs, page)
   // Beside the shorter list of the two, so that no box stays half empty.
   const payer = (
@@ -260,40 +302,41 @@ function PriceGrid({ costs }: { costs: Costs }) {
   )
   return (
     <div className="auto-cost-grid">
-      <dl className="auto-cost-box">
-        {expected ? (
-          <>
-            <div>
-              <dt>{t('autoPricePerRun')}</dt>
-              <dd>{euroCents(expected.perRunCents, locale)}</dd>
-            </div>
-            {expected.lines && <RunLines lines={expected.lines} />}
-            <div>
-              {costs.tool === 'backlinks' ? (
-                <>
-                  <dt>{t('autoLinksRows')}</dt>
-                  <dd>{t('autoLinksRowsMax', { count: expected.items })}</dd>
-                </>
-              ) : (
-                <>
-                  <dt>{t('autoKeywordsMatched', { count: expected.items })}</dt>
-                  <dd>{t('autoCachedFree', { count: expected.reusedItems })}</dd>
-                </>
-              )}
-            </div>
-            {costs.tool === 'backlinks' && payer}
-            <div className="is-total">
-              <dt>{t('autoMonthRuns', { count: expected.runsThisMonth })}</dt>
-              <dd>{euroCents(planned, locale)}</dd>
-            </div>
-          </>
-        ) : (
+      {error !== undefined ? (
+        <div className="auto-cost-box is-problem">
+          <LoadProblem error={error} retry={retry} />
+        </div>
+      ) : (
+        <dl className="auto-cost-box">
           <div>
             <dt>{t('autoPricePerRun')}</dt>
-            <dd>{costs.issue || costs.error !== undefined ? '–' : t('loading')}</dd>
+            <dd>{expected ? euroCents(expected.perRunCents, locale) : issue ? '–' : t('loading')}</dd>
           </div>
-        )}
-      </dl>
+          {expected && (
+            <>
+              {expected.lines && <RunLines lines={expected.lines} />}
+              <div>
+                {costs.tool === 'backlinks' ? (
+                  <>
+                    <dt>{t('autoLinksRows')}</dt>
+                    <dd>{t('autoLinksRowsMax', { count: expected.items })}</dd>
+                  </>
+                ) : (
+                  <>
+                    <dt>{t('autoKeywordsMatched', { count: expected.items })}</dt>
+                    <dd>{t('autoCachedFree', { count: expected.reusedItems })}</dd>
+                  </>
+                )}
+              </div>
+              {costs.tool !== 'tracking' && payer}
+              <div className="is-total">
+                <dt>{t('autoMonthRuns', { count: expected.runsThisMonth })}</dt>
+                <dd>{euroCents(expected.thisMonthCents, locale)}</dd>
+              </div>
+            </>
+          )}
+        </dl>
+      )}
       <dl className="auto-cost-box">
         <div>
           <dt>{t('autoCapPerRun')}</dt>
@@ -302,7 +345,10 @@ function PriceGrid({ costs }: { costs: Costs }) {
           </dd>
         </div>
         <div>
-          <dt>{t('autoCapPerMonth')}</dt>
+          <dt className="auto-stack-sm">
+            <span>{t('autoCapPerMonth')}</span>
+            {month && <small className={month.short ? 'auto-issue' : undefined}>{month.text}</small>}
+          </dt>
           <dd>
             <Limit costs={costs} name="perMonthCents" label={t('autoCapPerMonth')} />
           </dd>
@@ -316,175 +362,67 @@ function PriceGrid({ costs }: { costs: Costs }) {
             <Limit costs={costs} name="totalCents" label={t('autoCapTotal')} />
           </dd>
         </div>
-        {costs.tool !== 'backlinks' && payer}
-      </dl>
-      <dl className="auto-cost-box">
-        <div className="is-stack">
-          <dt>{t('autoNextDates')}</dt>
-          <dd>
-            <Dates dates={shown?.next ?? []} zone={shown?.rhythm?.timezone} />
-          </dd>
-        </div>
-        {shown && (
-          <>
-            <div className="is-meter">
-              <dt>
-                {t('autoBudgetUsed', {
-                  spent: euroCents(spent, locale),
-                  planned: euroCents(planned, locale),
-                })}
-              </dt>
-              <dd>
-                <AutoMeter used={spent} planned={planned} limit={Math.max(1, monthCap)} />
-              </dd>
-            </div>
-            <div className="is-total">
-              <dt>{t(short ? 'autoBudgetWarn' : 'autoStaysUnderCap')}</dt>
-              <dd>{euroCents(monthCap, locale)}</dd>
-            </div>
-          </>
-        )}
-      </dl>
-    </div>
-  )
-}
-
-type Quota = NonNullable<SchedulePreview['quota']>
-function QuotaGrid({
-  shown: { expected, next, quota, rhythm },
-  domain,
-  maxPages,
-}: {
-  shown: SchedulePreview & { quota: Quota }
-  domain: string
-  maxPages: number
-}) {
-  const { t, locale } = usePage()
-  return (
-    <div className="auto-cost-grid">
-      <dl className="auto-cost-box">
-        <div>
-          <dt>{t('autoQuotaSiteMonth', { domain })}</dt>
-          <dd>
-            {t('autoQuotaOf', {
-              used: quota.siteUsed,
-              planned: quota.sitePlanned,
-              limit: quota.siteLimit,
-            })}
-          </dd>
-        </div>
-        <div>
-          <dt>{t('autoAccountQuota')}</dt>
-          <dd>
-            {t('autoQuotaOf', {
-              used: quota.accountUsed,
-              planned: quota.accountPlanned,
-              limit: quota.accountLimit,
-            })}
-          </dd>
-        </div>
-        <div>
-          <dt>{t('autoThisScheduleMonth')}</dt>
-          <dd>{t('autoRunsCount', { count: expected.runsThisMonth })}</dd>
-        </div>
-        <div>
-          <dt>{t('autoPagesPerRun')}</dt>
-          <dd>{maxPages}</dd>
-        </div>
+        {costs.tool === 'tracking' && payer}
+        {/* The price and what keeps it from holding share one place. */}
         <div className="is-total">
-          <dt>{t('autoCosts')}</dt>
-          <dd>{euroCents(0, locale)}</dd>
-        </div>
-      </dl>
-      <dl className="auto-cost-box">
-        <div className="is-meter">
-          <dt>{t('autoSiteQuota')}</dt>
-          <dd>
-            <AutoMeter used={quota.siteUsed} planned={quota.sitePlanned} limit={quota.siteLimit} />
-          </dd>
-        </div>
-        <div className="is-meter">
-          <dt>{t('autoAccountQuota')}</dt>
-          <dd>
-            <AutoMeter
-              used={quota.accountUsed}
-              planned={quota.accountPlanned}
-              limit={quota.accountLimit}
-            />
-          </dd>
-        </div>
-        <div className="is-total">
-          <dt>{t('autoQuotaLeft')}</dt>
-          <dd>
-            {t('autoRunsCount', {
-              count: Math.max(0, quota.siteLimit - quota.siteUsed - quota.sitePlanned),
-            })}
-          </dd>
-        </div>
-      </dl>
-      <dl className="auto-cost-box">
-        <div className="is-stack">
-          <dt>{t('autoNextDates')}</dt>
-          <dd>
-            <Dates dates={next} zone={rhythm?.timezone} />
-          </dd>
-        </div>
-        <div className="is-total">
-          <dt>{t('autoIncludedTariff')}</dt>
-          <dd>{euroCents(0, locale)}</dd>
+          {issue ? (
+            <dt>
+              <Issue costs={costs} />
+            </dt>
+          ) : (
+            <>
+              <dt>{t('autoValidUntil')}</dt>
+              <dd>{shown?.expiresAt ? displayDate(shown.expiresAt, locale) : '–'}</dd>
+            </>
+          )}
         </div>
       </dl>
     </div>
   )
 }
 
-export function ScheduleCosts({
-  costs,
-  domain,
-  maxPages,
-}: {
-  costs: Costs
-  domain: string
-  maxPages: number
-}) {
+// What the month still holds. An audit costs nothing beyond that.
+export function AuditQuota({ costs: { shown, error, retry } }: { costs: Costs }) {
   const { t, locale } = usePage()
-  const { shown, error, issue, repeat, retry, tool } = costs
-  if (tool === 'reports') return <Notice tone="teal" icon="wallet" title={t('autoReportFree')} />
-  if (tool === 'watch') return <Notice tone="teal" icon="wallet" title={t('autoWatchFree')} />
-  if (tool === 'index') return <Notice tone="teal" icon="wallet" title={t('autoIndexFree')} />
-  if (tool === 'audit' && !shown && error === undefined) return null
   const quota = shown?.quota
+  if (error !== undefined) return <LoadProblem error={error} retry={retry} />
+  const { siteUsed = 0, sitePlanned = 0, siteLimit = 0 } = quota ?? {}
+  const { accountUsed = 0, accountPlanned = 0, accountLimit = 0 } = quota ?? {}
+  const meter = (label: string, used: number, planned: number, limit: number) => (
+    <div className="is-meter">
+      <dt>{label}</dt>
+      <dd>
+        <AutoMeter used={used} planned={planned} limit={limit} />
+        <small>{quota ? t('autoQuotaOf', { used, planned, limit }) : '–'}</small>
+      </dd>
+    </div>
+  )
   return (
-    <section className="auto-modal-cost" aria-label={t('autoSectionCostsQuota')}>
-      <h3>
-        <Icon name="wallet" />
-        {tool === 'audit' ? t('autoTariffRules') : t('autoCosts')}
-        <small className="sub">
-          {quota
-            ? t('autoQuotaRule', { site: quota.siteLimit, account: quota.accountLimit })
-            : shown?.expiresAt
-              ? t('autoPriceBinding', { date: displayDate(shown.expiresAt, locale) })
-              : ''}
-        </small>
+    <>
+      <h3 className="auto-part">
+        {t('autoTariffRules')}
+        {quota?.exceeded && <small className="auto-issue">{t('autoQuotaWarn')}</small>}
       </h3>
-      {error !== undefined && <LoadProblem error={error} retry={retry} />}
-      {issue && (
-        <Notice
-          tone="amber"
-          icon="warning"
-          title={issue}
-          action={
-            repeat && (
-              <Button icon="refresh" onClick={retry}>
-                {t('retry')}
-              </Button>
-            )
-          }
-        />
-      )}
-      {quota && <QuotaGrid shown={{ ...shown, quota }} domain={domain} maxPages={maxPages} />}
-      {tool !== 'audit' && <PriceGrid costs={costs} />}
-      {quota?.exceeded && <Notice tone="amber" icon="warning" title={t('autoQuotaWarn')} />}
-    </section>
+      <div className="auto-cost-grid">
+        <dl className="auto-cost-box">
+          {meter(t('autoSiteQuota'), siteUsed, sitePlanned, siteLimit)}
+          <div className="is-total">
+            <dt>{t('autoQuotaLeft')}</dt>
+            <dd>
+              {quota
+                ? t('autoRunsCount', { count: Math.max(0, siteLimit - siteUsed - sitePlanned) })
+                : '–'}
+            </dd>
+          </div>
+        </dl>
+        <dl className="auto-cost-box">
+          {meter(t('autoAccountQuota'), accountUsed, accountPlanned, accountLimit)}
+          <div className="is-total">
+            <dt>{t('autoIncludedTariff')}</dt>
+            <dd>{euroCents(0, locale)}</dd>
+          </div>
+        </dl>
+      </div>
+    </>
   )
 }

@@ -71,7 +71,7 @@ await test('a key with imported evidence from before stays valid until it is rev
     await click('Revoke · market-reader')
     await dialog.getByText('Audits, work packages, imported rankings and backlinks').waitFor()
     await accept('Revoke')
-    await page.getByText('Access revoked', { exact: true }).waitFor()
+    await page.getByText('market-reader is revoked', { exact: true }).waitFor()
     await assert.rejects(client.callTool(request))
   } finally {
     await client.close()

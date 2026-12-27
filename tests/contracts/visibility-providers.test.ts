@@ -127,7 +127,7 @@ function simulatedMultiProviders(state: {
         return Promise.resolve(
           JSON.stringify({
             id: 'msg_1',
-            model: 'claude-sonnet-5-5',
+            model: 'claude-sonnet-5-6',
             content: [
               { type: 'server_tool_use', name: 'web_search', input: { query: 'gartenhaus balkon' } },
               { type: 'web_search_tool_result', content: [{ url: 'https://portal.example/balkon' }] },

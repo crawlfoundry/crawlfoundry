@@ -53,11 +53,20 @@ await test('a held page stops an outdated read only when the next one follows', 
     Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
   // One part of the page is still reading the first revision.
   const open = { queryKey: ['feature', 1, version.workspaceId, version.accessRevision, 1, 'list'] }
+  // Figures of a measurement follow without a reload. A price somebody is reading stays.
+  const measured = ['rankings', 1, version.workspaceId, 'overview']
+  const price = ['rankings', 1, version.workspaceId, 'measure-price']
+  const foreign = ['rankings', 1, randomUUID(), 'overview']
+  const again: unknown[] = []
   const queries = {
     clear: () => undefined,
     fetchQuery: ({ queryFn }: Fetch) => queryFn({ signal: new AbortController().signal }),
     cancelQueries: ({ predicate }: { predicate: (query: Query) => boolean }) => {
       if (predicate(open)) stopped++
+      return Promise.resolve()
+    },
+    invalidateQueries: ({ predicate }: { predicate: (query: Query) => boolean }) => {
+      for (const part of [measured, price, foreign]) if (predicate({ queryKey: part })) again.push(part)
       return Promise.resolve()
     },
   }
@@ -88,6 +97,8 @@ await test('a held page stops an outdated read only when the next one follows', 
     await held
     await until(() => reads === 2)
     assert.equal(stopped, 1)
+    await until(() => again.length > 0)
+    assert.deepEqual(again, [measured])
 
     // Without a command the read stops at once.
     changed()

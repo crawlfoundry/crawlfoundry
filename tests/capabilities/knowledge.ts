@@ -29,7 +29,7 @@ export async function prepare({ admin, app, owner, site }: Prepared) {
       ...{ id: DocumentId.parse(id), version: null, title, maximumCents: 0 },
       body: {
         ...{ kind: 'note', category: 'fact', chamber: 'client', content: title + ' im Shop.' },
-        ...{ origin: null, tags: [], reviewed: id === sample.document },
+        ...{ origin: null, tags: [], reviewed: id === sample.document || id === sample.second },
       },
     })
   await trashService(app).put(owner, site, { kind: 'knowledge.document', items: [sample.deleted] })
