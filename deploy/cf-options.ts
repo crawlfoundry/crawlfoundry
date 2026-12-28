@@ -76,6 +76,9 @@ const helpText =
   '    Preview one keyword export. Add maximumCents, validUntil and --confirm to buy. See docs/public/market-supplier.md.\n' +
   '    Preis für ein Keyword prüfen. Mit maximumCents, validUntil und --confirm kaufen. Siehe docs/public/de/market-supplier.md.\n' +
   '  node cf.mjs check-agreement --receipt FILE < agreement.json\n' +
+  '  node cf.mjs prepare-agreement --receipt FILE < local-terms.json\n' +
+  '  node cf.mjs import-agreement --home DIR --receipt HASH --confirm < prepared.json\n' +
+  '    Supply the separately reviewed SHA-256 of the prepared line including its final LF.\n' +
   '  node cf.mjs record-agreement --home DIR --receipt FILE --confirm < agreement.json\n' +
   '    Record a written supplier agreement for as long as the contract lasts. See docs/cloud-operator.md.\n' +
   '  node cf.mjs end-agreement --home DIR --grant ID --confirm\n' +

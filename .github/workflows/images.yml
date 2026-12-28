@@ -57,7 +57,13 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: node tools/check-unpublished.ts "$REGISTRY/crawlfoundry:$VERSION"
       - name: Build the package
+        shell: bash
         run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$RUNNER_TEMP/scan.tgz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/scan.tgz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/scan.tgz" -C "$RUNNER_TEMP" gitleaks
+          export PATH="$RUNNER_TEMP:$PATH"
           corepack enable pnpm
           node tools/inspect-source.mjs
           corepack pnpm install --frozen-lockfile
@@ -68,6 +74,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           node tools/release-images.mjs --registry "$REGISTRY" --tag "$VERSION" --attest
+          cat dist/published-images.txt
           installer=$(head -n 1 dist/published-images.txt)
           echo "installer=$installer" >> "$GITHUB_OUTPUT"
           echo "digest=${installer#*@}" >> "$GITHUB_OUTPUT"

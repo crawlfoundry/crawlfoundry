@@ -87,6 +87,28 @@ node cf.mjs open-sales --home "$INSTANCE" --channel connect --supplier dataforse
 
 For a future Connect agreement, use `check-agreement` to review the dates and receipt in advance. Record it only once its first day has begun in UTC. Connect signs rights in the order of recording. If a previous build recorded a future agreement, review the affected installations and signed rights before opening sales. Updating the software does not retract existing signatures.
 
+**Keep the document on your computer.** As an alternative to `record-agreement`, use the matching installer locally. Prepare separate terms for each channel. Set `reference` to a UUID and add the destination's current `epoch` from its `instance.json`. Keep the mapping from UUID to original document private. Check the supplier, account, products, uses and dates against that document yourself. Prepare only current agreements.
+
+```sh
+node cf.mjs prepare-agreement --receipt "$CONTRACT" < local-terms.json > prepared.json
+```
+
+This offline step reads the document locally and writes one line with the selected fields, target epoch and the document's SHA-256 digest. Review that line against the original. In a separate local step, calculate the SHA-256 digest of the complete reviewed file, including its single final LF.
+
+```sh
+sha256sum prepared.json
+```
+
+Keep the 64 lowercase hexadecimal digits separately as `REVIEWED_SHA256`. Transfer only the prepared line over your trusted operator connection. On the destination, supply the previously reviewed digest independently. Computing it from the received copy would miss changes during transfer.
+
+```sh
+node cf.mjs import-agreement --home "$INSTANCE" --receipt "$REVIEWED_SHA256" --confirm < prepared.json
+```
+
+The importer normalizes a missing line ending or a final CRLF to one LF before comparison. This check detects a difference from the reviewed file. It provides no digital signature. The operator confirms the contents. A restored installation needs a new review for its new epoch.
+
+Import leaves spending limits and sales switches unchanged. If sales are already open, a new agreement can immediately allow purchases. Close the channel first if the agreement must stay inactive during review.
+
 Each new sale requires a single current agreement for the selling account and product that covers all four uses. A wallet agreement cannot borrow rights from a revoked or expired agreement. The relay checks eligibility when it lists the product, reserves funds and sends the request.
 
 **To add a use later,** record a second agreement with all products and uses, then end the former one with `end-agreement`. Connected installations learn of it within five minutes if they run this release, and programs then also read what was bought before. Update the relay first. Older installations keep everything in the app.

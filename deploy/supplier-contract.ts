@@ -37,6 +37,7 @@ const sales = z.strictObject({ ...common, channel: z.string(), supplier: z.strin
 const amount = z.strictObject({ ...common, euros: z.string().regex(/^[1-9][0-9]{0,6}$/) })
 export const agreementActions = [
   'record-agreement',
+  'import-agreement',
   'end-agreement',
   'open-sales',
   'close-sales',
@@ -62,6 +63,26 @@ export function agreementCommand(
       const schema = action === 'open-sales' ? OpenSales : CloseSales
       return schema.parse({ action, confirmed, channel, supplier })
     }
+    case 'import-agreement': {
+      const [expected] = reviewed.parse(options).receipt
+      const prepared = flatScope(packet, input)
+      const { epoch: target, evidenceHash, ...terms } = prepared
+      const line = canonical(prepared)
+      if (target !== epoch || input?.replace(/\r?\n$/, '') !== line)
+        throw new Error('Review the prepared agreement and its destination')
+      if (
+        createHash('sha256')
+          .update(line + '\n')
+          .digest('hex') !== expected
+      )
+        throw new Error('The prepared agreement differs from the reviewed file')
+      return RecordAgreement.parse({
+        action: 'record-agreement',
+        confirmed,
+        agreement: { ...dated(terms), epoch },
+        evidenceHash,
+      })
+    }
     case 'record-agreement': {
       const [file] = grant.parse(options).receipt
       return RecordAgreement.parse({
@@ -75,12 +96,39 @@ export function agreementCommand(
 }
 
 function agreementDates(input?: string) {
-  const terms = flatScope(AgreementTerms, input)
+  return dated(flatScope(AgreementTerms, input))
+}
+
+function dated(terms: z.infer<typeof AgreementTerms>) {
   const startsAt = Date.parse(terms.startsAt)
   // The contract includes its last day.
   const endsAt = terms.endsAt === null ? null : Date.parse(terms.endsAt) + 86400000
   if (endsAt !== null && endsAt <= Date.now()) throw new Error('This agreement has already ended')
   return { ...terms, startsAt, endsAt }
+}
+
+// Only a private UUID links this record to the operator's files. No free text crosses the boundary.
+const portable = AgreementTerms.safeExtend({
+  epoch: z.uuid().toLowerCase(),
+  reference: z.uuid().toLowerCase(),
+})
+const packet = portable.safeExtend({ evidenceHash: RecordAgreement.shape.evidenceHash })
+const reviewed = z.strictObject({ ...common, receipt: z.tuple([RecordAgreement.shape.evidenceHash]) })
+
+function canonical(value: z.infer<typeof packet>) {
+  const { products, uses } = value
+  const { startsAt } = dated(value)
+  if (startsAt <= 0 || startsAt > Date.now() || value.evidenceHash === value.accountHash)
+    throw new Error('Check the agreement dates and receipt')
+  if (new Set(products).size !== products.length || new Set(uses).size !== uses.length)
+    throw new Error('List each product and use once')
+  return JSON.stringify({ ...value, products: products.toSorted(), uses: uses.toSorted() })
+}
+
+export function prepareAgreement(options: unknown, input: string) {
+  const [file] = receipt.parse(options).receipt
+  const terms = flatScope(portable, input)
+  return canonical(packet.parse({ ...terms, evidenceHash: approvalHash(file) }))
 }
 
 export function checkAgreement(options: unknown, input: string) {

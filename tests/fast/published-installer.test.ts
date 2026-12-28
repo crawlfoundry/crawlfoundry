@@ -55,11 +55,19 @@ await test('publishing continues only after a definite answer that the version d
   assert.throws(() => published(ref, { status: null, stderr: '' }), /Could not check/)
 })
 
-await test('the image workflow signs in before it looks for a published version', () => {
+await test('the image workflow signs in and prepares the scanner before building', () => {
   const workflow = readFileSync('.github/workflows/images.yml', 'utf8')
-  const at = ['docker/login-action@', 'tools/check-unpublished.ts', 'tools/release-images.mjs'].map(
-    (part) => workflow.indexOf(part),
-  )
+  const at = [
+    'docker/login-action@',
+    'tools/check-unpublished.ts',
+    'gitleaks/gitleaks/releases/download/',
+    'sha256sum --check',
+    'tar -xzf "$RUNNER_TEMP/scan.tgz" -C "$RUNNER_TEMP" gitleaks',
+    'export PATH="$RUNNER_TEMP:$PATH"',
+    'node tools/inspect-source.mjs',
+    'corepack pnpm package',
+    'tools/release-images.mjs',
+  ].map((part) => workflow.indexOf(part))
   assert.ok(at.every((n) => n > 0))
   assert.deepEqual(
     at,

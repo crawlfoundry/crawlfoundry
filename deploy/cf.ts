@@ -44,6 +44,7 @@ import {
   agreementActions,
   agreementCommand,
   checkAgreement,
+  prepareAgreement,
   supplierCommand,
 } from './supplier-contract.ts'
 import { agentSellerCommand } from './agent-contract.ts'
@@ -310,6 +311,10 @@ export async function main() {
     return
   }
   const renderer = validateOptions(action, v, positionals)
+  if (action === 'prepare-agreement') {
+    console.log(prepareAgreement(v, await readInput(4096)))
+    return
+  }
   if (action === 'check-agreement') {
     console.log(JSON.stringify(checkAgreement(v, await readInput(4096))))
     return
@@ -427,7 +432,7 @@ register(agreementActions, async ({ i, v }, action) => {
     action,
     v,
     i.epoch,
-    action === 'record-agreement' ? await readInput(4096) : undefined,
+    action === 'record-agreement' || action === 'import-agreement' ? await readInput(4096) : undefined,
   )
   console.log(JSON.stringify(control(i, request)))
 })

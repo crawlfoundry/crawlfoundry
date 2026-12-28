@@ -63,7 +63,9 @@ Paid data needs an account of the installation or your balance. Every purchase s
 
 ## Write down a task yourself
 
-Choose **Create task** in the **Action Center**, or **Agents** there if an agent has nothing to do. Say what should happen, on which page and who does it. Title, clicks, position and open findings of the page are added on their own. An agent starts only after you approve it.
+Choose **Create task** in the **Action Center**. Describe the change, select the page and choose who will do the work. For a single page, Crawl Foundry adds the title, clicks, position and open findings. An agent starts only after your approval.
+
+Did you make the same change on several pages, such as two language versions? Select the first page. If you see a choice of assignees, choose **Myself**. Select **Add another page**. Enter one path such as `/pricing` or one full URL from the same website per line. Leave out query strings and fragments. Check the page count and choose **Create**. Once all the changes are live, choose **Mark as done**. With Google Search Console connected, you can compare the combined search clicks for up to 50 pages.
 
 Under **Action Center → Impact**, the four Google Search figures cover the dates shown. The comparison uses as many days from the previous period. Gaps in the chart mean daily figures are missing. Google can still supply a total for the whole period.
 

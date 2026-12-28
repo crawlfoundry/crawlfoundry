@@ -176,6 +176,17 @@ function rowsOf(kind: BingRow['kind'], found: z.output<typeof Stats>, domain: st
   return [...weeks.values()].flatMap((rows) => [...rows.values()].sort(heaviest).slice(0, weekly))
 }
 
+// A failed request must not release the report's lease while another request
+// in the same group still awaits permission or a response.
+async function complete<const T extends readonly Promise<unknown>[]>(pending: T) {
+  try {
+    return await Promise.all(pending)
+  } catch (error) {
+    await Promise.allSettled(pending)
+    throw error
+  }
+}
+
 async function linksOf(send: Transport, token: string, siteUrl: string, domain: string) {
   const pages = new Map<string, BingLinkedPage & { address: string }>()
   for (let page = 0, last = 1; page < last; page++) {
@@ -192,7 +203,7 @@ async function linksOf(send: Transport, token: string, siteUrl: string, domain: 
   }
   const sorted = [...pages.values()].sort((a, b) => b.links - a.links).slice(0, 5000)
   // Linking pages only where they matter most. Each costs a request of its own.
-  await Promise.all(
+  await complete(
     sorted.slice(0, 10).map(async (entry) => {
       const { Details } = await ask(send, token, 'GetUrlLinks', LinkDetails, {
         ...{ siteUrl, link: entry.address, page: '0' },
@@ -207,7 +218,7 @@ async function linksOf(send: Transport, token: string, siteUrl: string, domain: 
 }
 
 export async function bingReport(send: Transport, token: string, siteUrl: string, domain: string) {
-  const [traffic, crawls, queries, pages] = await Promise.all([
+  const [traffic, crawls, queries, pages] = await complete([
     ask(send, token, 'GetRankAndTrafficStats', Traffic, { siteUrl }),
     ask(send, token, 'GetCrawlStats', Crawls, { siteUrl }),
     ask(send, token, 'GetQueryStats', Stats, { siteUrl }),

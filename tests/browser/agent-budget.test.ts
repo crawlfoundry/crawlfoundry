@@ -313,11 +313,17 @@ await test('an owner allows a budget, pauses it and answers what the program ask
       )
     ).rows.map(({ sites }) => sites.length)
   assert.deepEqual(await covered(), [9])
+  // The added website changes access. Saving refreshes both the list and the dashboard.
+  // Keep the stream paused through the last click. The dashboard then reopens it
+  // and rebuilds the page, so the disappearing warning alone isn't a ready signal.
+  const updates = page.waitForRequest('**/api/v1/events')
   await change.click()
   await dialog.waitFor({ state: 'hidden' })
   assert.deepEqual(await covered(), [11])
-  await row.getByText('Budget gilt nicht überall').waitFor({ state: 'detached' })
+  await updates
   await page.unroute('**/api/v1/events')
+  await row.waitFor()
+  await row.getByText('Budget gilt nicht überall').waitFor({ state: 'detached' })
 
   await open()
   await edit.click()

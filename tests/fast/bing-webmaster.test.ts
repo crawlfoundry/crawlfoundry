@@ -78,3 +78,32 @@ await test('Bing answers become days, weeks and links of the own website', async
     assert.equal(new ProviderResponse(400, '{"error":{"code":"ErrorCode"}}').issue, 'invalid')
   })
 })
+
+for (const failing of ['GetQueryStats', 'GetUrlLinks']) {
+  await test('Bing waits for outstanding requests after a failure of ' + failing, async () => {
+    const world = bingWorld()
+    const links = failing === 'GetUrlLinks'
+    const slow = 'http://garten.example/slow'
+    world.state.down = failing
+    world.answers.GetLinkCounts = {
+      Links: [
+        { Url: slow, Count: 3 },
+        { Url: 'http://garten.example/other', Count: 1 },
+      ],
+      TotalPages: 1,
+    }
+    let finished = false
+    const send: typeof world.send = async (request) => {
+      const url = new URL(request.url)
+      if (links ? url.searchParams.get('link') === slow : url.pathname.endsWith('/GetPageStats')) {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        finished = true
+      }
+      return world.send(request)
+    }
+    const report = bingReport(send, 'access-one', 'http://garten.example/', 'garten.example')
+    if (links) assert.equal((await report).links, null)
+    else await assert.rejects(report, { issue: 'unavailable' })
+    assert.equal(finished, true)
+  })
+}

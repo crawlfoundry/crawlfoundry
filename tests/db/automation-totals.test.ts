@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import type { UnifiedScheduleRow } from '@crawlfoundry/contracts/automation'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { automationService, storeDocument, visibilityService } from '@crawlfoundry/core'
 import { monthWindowMs } from '@crawlfoundry/core/automation-schedule'
 import { bind, listScopes } from '@crawlfoundry/database'
 import { sql } from 'drizzle-orm'
 import { setup } from '../setup.ts'
+
+// Keep the SQL order and every row. Plans tied on all three keys may change places.
+const comparable = (items: UnifiedScheduleRow[]) => ({
+  order: items.map(({ isLegacy, nextRunAt, name }) => [isLegacy, nextRunAt, name]),
+  plans: items.toSorted((x, y) => x.id.localeCompare(y.id)),
+})
 
 await test('unified schedule costs use the admitted run once in the requested month', async (suite) => {
   await using t = await setup()
@@ -186,7 +193,8 @@ await test('unified schedule costs use the admitted run once in the requested mo
       assert.deepEqual(await totals(offer.model), [2, 3])
       assert.deepEqual(await totals('wallet'), [7, 10])
       assert.deepEqual(await totals('local'), [0, 0])
-      assert.deepEqual((await service.listOrganizationSchedules(reader, org)).items, await rows())
+      const listed = (await service.listOrganizationSchedules(reader, org)).items
+      assert.deepEqual(comparable(listed), comparable(await rows()))
     },
   )
 
@@ -197,8 +205,12 @@ await test('unified schedule costs use the admitted run once in the requested mo
       const [scope] = await listScopes(tx, a)
       assert.ok(scope)
       await bind(tx, scope, 'read')
-      const result = await tx.execute(sql`SELECT jobs.unified_schedules(${a},${start},${end}) AS items`)
-      assert.deepEqual(result.rows[0]?.items, expected)
+      const result = await tx.execute<{ items: UnifiedScheduleRow[] }>(
+        sql`SELECT jobs.unified_schedules(${a},${start},${end}) AS items`,
+      )
+      const items = result.rows[0]?.items
+      assert.ok(items)
+      assert.deepEqual(comparable(items), comparable(expected))
     })
     for (const extra of [sql``, sql`, '{}'::jsonb`]) {
       await assert.rejects(

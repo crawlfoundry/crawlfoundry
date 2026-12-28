@@ -4,6 +4,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ## Unreleased
 
+- Measure the combined impact of a change you made on up to 50 pages in one [Action Center task](docs/public/getting-started.md).
+
 - Team members can work with a shared Google account while a scheduled check starts. New Cloud tracking snippets use a separate script address so existing Umami installations can keep theirs.
 
 - [Measure visits over Connect](docs/public/connect.md#measure-visitors-with-connect) while your own installation stays private. Review the domain and data location before confirming. Existing sources and their history stay in place.
@@ -241,6 +243,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - The interface and the guides are available in English and German.
 
 ## Unveröffentlicht
+
+- Die Wirkung einer eigenen Änderung lässt sich für bis zu 50 Seiten zusammen in [einer Aufgabe](docs/public/de/getting-started.md) messen.
 
 - Im Team lässt sich ein gemeinsames Google-Konto auch dann nutzen, wenn gleichzeitig eine geplante Prüfung startet. Neue Cloud-Zähler erhalten eine eigene Skriptadresse. Bestehende Umami-Installationen können ihre Adresse behalten.
 

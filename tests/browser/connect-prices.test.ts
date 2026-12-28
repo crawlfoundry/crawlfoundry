@@ -25,6 +25,7 @@ const changed =
 
 await test('a balance at Crawl Foundry reads in euros from the price to the receipt', async () => {
   await using p = await product(undefined, undefined, undefined, {
+    open: false,
     marketPurchases: true,
     simulateKeywords: true,
   })
@@ -38,15 +39,14 @@ await test('a balance at Crawl Foundry reads in euros from the price to the rece
   }
   const quote = await ok(await t.user.call('documents/quote-market', { refresh: false, selection }))
   const { id, maximumCents, priceVersion } = MarketQuote.parse(quote)
-  await ok(
-    await t.user.call('documents/buy-market', { id, maximumCents, priceVersion, confirmed: true }),
-  )
 
   const api = site.origin + '/api/v1/'
   const own = api + 'workspaces/' + site.fixture.a + '/keywords/'
+  let revision = -1
   await page.route(
     api + 'dashboard',
-    changed(Dashboard, ({ directory }) => {
+    changed(Dashboard, ({ directory, sites }) => {
+      revision = sites.find((item) => item.workspaceId === site.fixture.a)?.revision ?? -1
       if (directory) directory.linked = true
     }),
   )
@@ -70,7 +70,6 @@ await test('a balance at Crawl Foundry reads in euros from the price to the rece
   )
 
   await page.goto(site.origin + '/#/datenbank?site=' + site.fixture.a)
-  await page.reload()
   await page.getByRole('checkbox', { name: 'Seite auswählen' }).check()
   await click('Daten abrufen')
   await accept('Preis prüfen')
@@ -78,6 +77,17 @@ await test('a balance at Crawl Foundry reads in euros from the price to the rece
   const offer = await dialog.innerText()
   assert.match(offer, /Guthaben bei Crawl Foundry/)
   assert.doesNotMatch(offer, /USD|\$|separat|Geschenkguthaben/)
+  // Finishing another order refreshes the same site while the offer is open.
+  const before = revision
+  assert.ok(before >= 0)
+  const refreshed = page.waitForResponse(
+    (r) => revision > before && r.url() === own + 'orders' && r.request().method() === 'GET',
+  )
+  await ok(
+    await t.user.call('documents/buy-market', { id, maximumCents, priceVersion, confirmed: true }),
+  )
+  await refreshed
+  assert.equal(await dialog.innerText(), offer)
   await p.screens('connect-price')
   await page.keyboard.press('Escape')
 

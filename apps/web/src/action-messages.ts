@@ -20,6 +20,41 @@ export const actionMessages = {
   naPage: ['Auf welcher Seite?', 'On which page?'],
   naPageHint: ['Seite suchen', 'Find a page'],
   naPageNone: ['Keine Seite gefunden', 'No page found'],
+  naAddPage: ['Weitere Seite hinzufügen', 'Add another page'],
+  naMorePages: ['Weitere Seiten auf {domain}', 'More pages on {domain}'],
+  naPathHint: [
+    'Ein Pfad oder eine vollständige URL pro Zeile, zum Beispiel /preise.',
+    'One path or full URL per line, such as /pricing.',
+  ],
+  naPathExample: ['/preise', '/pricing'],
+  naPagesCount: [
+    '{count} von {max} Seiten. Mit verbundener Search Console vergleichst du ihre Klicks gemeinsam.',
+    '{count} of {max} pages. Connect Search Console to compare their clicks together.',
+  ],
+  naPagePath: [
+    'Zeile {line} braucht einen Pfad oder eine URL dieser Website ohne Suchparameter oder Sprungmarke.',
+    'On line {line}, enter a path or URL on this website without a query or fragment.',
+  ],
+  naPageRepeat: [
+    'Die Seite in Zeile {line} ist schon dabei.',
+    'The page on line {line} is already included.',
+  ],
+  naPageLimit: ['Wähle insgesamt höchstens {max} Seiten.', 'Choose at most {max} pages in total.'],
+  naFirstPage: ['Wähle zuerst eine Seite dieser Website.', 'Choose a page on this website first.'],
+  naFirstAddress: [
+    'Wähle einen Vorschlag oder gib eine Adresse dieser Website ohne Suchparameter oder Sprungmarke ein.',
+    'Choose a suggestion or enter an address on this website without a query or fragment.',
+  ],
+  naLongAddress: [
+    'Die vollständige Adresse darf höchstens 1.024 Zeichen haben.',
+    'The full address can contain up to 1,024 characters.',
+  ],
+  naOneForAgent: [
+    'Ein Agent übernimmt eine Seite. Wähle „Ich selbst“ oder verwirf die weiteren Seiten.',
+    'An agent takes one page. Choose “Myself” or discard the additional pages.',
+  ],
+  naRemovePages: ['Weitere Seiten verwerfen', 'Discard additional pages'],
+  naOnlyFirst: ['Nur die erste Seite verwenden', 'Use the first page only'],
   naPageClicks: [
     '{count, plural, one {# Klick} other {{shown} Klicks}}',
     '{count, plural, one {# click} other {{shown} clicks}}',

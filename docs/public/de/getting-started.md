@@ -63,7 +63,9 @@ Bezahlte Daten brauchen ein Konto der Installation oder dein Guthaben. Jeder Kau
 
 ## Eine Aufgabe selbst anlegen
 
-Wähle im **Action Center** **Aufgabe anlegen** oder dort unter **Agenten**, wenn ein Agent nichts zu tun hat. Sag, was passieren soll, auf welcher Seite und wer es macht. Titel, Klicks, Position und offene Funde der Seite kommen von allein dazu. Ein Agent startet erst nach deiner Freigabe.
+Wähle im **Action Center** **Aufgabe anlegen**. Beschreibe die Änderung, wähle die Seite und lege fest, wer die Arbeit übernimmt. Bei einer einzelnen Seite ergänzt Crawl Foundry Titel, Klicks, Position und offene Funde. Ein Agent startet erst nach deiner Freigabe.
+
+Hast du dieselbe Änderung auf mehreren Seiten umgesetzt, etwa auf zwei Sprachfassungen? Wähle die erste Seite. Wenn du die Aufgabe zuweisen kannst, wähle **Ich selbst**. Klicke auf **Weitere Seite hinzufügen**. Gib pro Zeile einen Pfad wie `/preise` oder eine vollständige URL derselben Website ein. Lass Suchparameter und Sprungmarken weg. Prüfe die Anzahl der Seiten und wähle **Anlegen**. Sobald alle Änderungen online sind, wähle **Als umgesetzt markieren**. Mit verbundener Google Search Console kannst du die Suchklicks für bis zu 50 Seiten gemeinsam vergleichen.
 
 Unter **Action Center → Wirkung** siehst du die vier Werte der Google-Suche für den angezeigten Zeitraum. Der Vergleich umfasst genauso viele Tage im Zeitraum davor. Lücken im Verlauf bedeuten, dass Tageswerte fehlen. Google kann trotzdem einen Gesamtwert für den Zeitraum liefern.
 

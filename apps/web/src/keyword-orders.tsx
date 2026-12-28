@@ -126,11 +126,12 @@ export function KeywordOrderButton({ status, ...props }: Trigger & { status: Ord
   const { site, generation } = usePage()
   const { rows } = props
   if (!status.allowed || !data || !rows.length || rows.length > 100) return null
+  // An unrelated job can bump the site revision while the customer reviews a quote.
+  // Refetch the data, but only reset the dialog when its scope or terms change.
   const scope = [
     generation,
     site.workspaceId,
     site.accessRevision,
-    site.revision,
     data.simulated,
     data.rateValidUntil,
     ...rows.map((row) => row.id + ':' + row.version),

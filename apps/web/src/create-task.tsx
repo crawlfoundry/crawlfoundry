@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import type { AgentRow } from '@crawlfoundry/contracts/agents'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { agentLimits, type AgentRow } from '@crawlfoundry/contracts/agents'
 import { ruleLevel } from '@crawlfoundry/contracts/evidence'
 import { PublicPage } from '@crawlfoundry/contracts/keywords'
 import { Button, Dialog, Icon, Radio, SuggestField, TextArea } from '@crawlfoundry/ui'
@@ -9,9 +9,52 @@ import { useOpportunities, useSettled } from './content-api.ts'
 import { usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { useFreeTask } from './free-task.ts'
+import type { Translate } from './messages.ts'
 
 const goalLimit = 500
+const addressLimit = 1024
 const pathOf = (url: string) => URL.parse(url)?.pathname ?? url
+
+function websitePage(domain: string, value: string) {
+  if (value.length > addressLimit) return ''
+  const raw = value.trim()
+  const input = raw.startsWith('/') ? 'https://' + domain + raw : raw
+  if (!/^https?:\/\/[^/]/i.test(input) || input.includes('@') || !PublicPage.safeParse(input).success)
+    return ''
+  const url = new URL(input)
+  return url.hostname.replace(/^www\./, '') === domain.replace(/^www\./, '') &&
+    !url.pathname.startsWith('//') &&
+    url.href.length <= addressLimit
+    ? url.href
+    : ''
+}
+
+function firstPageIssue(address: string, url: string, required: boolean, t: Translate) {
+  if (url) return undefined
+  if (address.length > addressLimit) return t('naLongAddress')
+  if (address.trim()) return t('naFirstAddress')
+  return required ? t('naFirstPage') : undefined
+}
+
+// An impact measurement treats addresses with and without a final slash as one page.
+function additionalPages(domain: string, first: string, extra: string, t: Translate) {
+  const max = agentLimits.impactPages
+  const pages = [first]
+  if (!first) return { problem: undefined, pages }
+  const key = (url: string) => pathOf(url).replace(/\/+$/, '')
+  const paths = new Set([key(first)])
+  for (const [index, raw] of extra.split('\n').entries()) {
+    if (!raw.trim()) continue
+    const line = index + 1
+    const page = websitePage(domain, raw)
+    if (!page) return { problem: t('naPagePath', { line }), pages }
+    if (paths.has(key(page))) return { problem: t('naPageRepeat', { line }), pages }
+    if (pages.length === max) return { problem: t('naPageLimit', { max }), pages }
+    paths.add(key(page))
+    pages.push(page)
+  }
+  return { pages, problem: undefined }
+}
 
 // Who can be asked: the two that change the website, and the one the window was opened from.
 function makers(team: readonly AgentRow[], site: string, wanted?: string) {
@@ -78,16 +121,19 @@ function usePages(goal: string, typed: string | undefined) {
   const { site, locale, t } = usePage()
   const { suggest } = useFreeTask()
   const words = useSettled(goal.trim())
-  const text = useSettled(typed?.trim() ?? '')
+  const search = typed?.trim() ?? ''
+  // Keep pasted URLs and query parameters out of the suggestion requests.
+  const searchable = search.length <= 200 && !/[:?#@\\]|^\/\//.test(search)
+  const text = useSettled(searchable ? search : '')
   const listed = site.modules?.includes('content') === true
   const match = (value: string) => async (signal: AbortSignal) => ({
     pages: value ? await suggest(value, signal) : [],
   })
   const guessed = useSiteQuery(['task-page', words], match(words), words.length > 3)
-  const named = useSiteQuery(['task-page', text], match(text), !listed && text.length > 1)
+  const named = useSiteQuery(['task-page', text], match(text), !listed && searchable && text.length > 1)
   const list = useOpportunities(
     { scope: 'all', sort: 'clicks', direction: 'desc', limit: 5, ...(text && { search: text }) },
-    listed,
+    listed && searchable,
   )
   const entries = listed
     ? (list.data?.items ?? []).flatMap(({ url, clicks }) =>
@@ -105,7 +151,11 @@ function usePages(goal: string, typed: string | undefined) {
       )
     : (named.data?.pages ?? []).map((url) => ({ id: url, label: pathOf(url) }))
   const searching = listed ? list.isPending : text.length > 1 && named.isPending
-  return { guess: guessed.data?.pages[0], entries, none: !!text && !searching && !entries.length }
+  return {
+    guess: guessed.data?.pages[0],
+    entries: searchable ? entries : [],
+    none: searchable && !!text && !searching && !entries.length,
+  }
 }
 
 export function CreateTask({ agent, close }: { agent?: string | undefined; close: () => void }) {
@@ -118,22 +168,34 @@ export function CreateTask({ agent, close }: { agent?: string | undefined; close
   const [typed, type] = useState<string>()
   const [chosen, choose] = useState<string>()
   const { guess, entries, none } = usePages(goal, typed)
-  // A typed path of this website counts without a choice from the list.
-  const path = typed?.startsWith('/') ? 'https://' + site.domain + typed.trim() : ''
-  const url =
-    typed === undefined ? (picked ?? guess ?? '') : PublicPage.safeParse(path).success ? path : ''
-  const { facts, reading } = usePageFacts(url)
+  const address = typed ?? picked ?? guess ?? ''
+  const url = websitePage(site.domain, address)
   const who = chosen ?? team[0]?.agentId ?? 'self'
   const maker = team.find(({ agentId }) => agentId === who)
-  const ready = goal.trim().length > 3 && (!typed?.trim() || !!url)
+  const [extra, changeExtra] = useState<string>()
+  const panel = useRef<HTMLElement>(null)
+  const hint = useId()
+  const editing = extra !== undefined
+  const { facts, reading } = usePageFacts(editing ? '' : url)
+  useLayoutEffect(() => {
+    if (editing) panel.current?.querySelector('textarea')?.focus()
+  }, [editing])
+  const { pages, problem } = editing
+    ? additionalPages(site.domain, url, extra, t)
+    : { pages: url ? [url] : [], problem: undefined }
+  const firstProblem = firstPageIssue(address, url, editing, t)
+  const warning = firstProblem ?? (maker && editing ? t('naOneForAgent') : problem)
+  const ready = goal.trim().length > 3 && !warning && (!editing || pages.length > 1)
   const save = () =>
     command.run(
       () =>
         create({
           goal: goal.trim(),
           rationale: maker ? t('naWhyAgent', { agent: displayName(t, maker) }) : t('naWhySelf'),
-          pages: url ? [url] : [],
-          evidence: facts.map(({ label, value }) => ({ label, value: value.slice(0, 300) })),
+          pages,
+          evidence: editing
+            ? []
+            : facts.map(({ label, value }) => ({ label, value: value.slice(0, 300) })),
         }),
       ({ packageId }) => {
         close()
@@ -165,6 +227,9 @@ export function CreateTask({ agent, close }: { agent?: string | undefined; close
               label={t('naPage')}
               placeholder={t('naPageHint')}
               icon="globe"
+              maxLength={addressLimit + 1}
+              invalid={!!firstProblem}
+              {...(firstProblem && { describedBy: hint })}
               value={typed ?? (url ? pathOf(url) : '')}
               change={type}
               suggestions={entries}
@@ -174,6 +239,19 @@ export function CreateTask({ agent, close }: { agent?: string | undefined; close
                 type(undefined)
               }}
             />
+            {!maker && url && !editing && (
+              <Button
+                variant="link"
+                icon="plus"
+                onClick={() => {
+                  // Keep the first page even when the goal changes and suggests a different one.
+                  pick(url)
+                  changeExtra('')
+                }}
+              >
+                {t('naAddPage')}
+              </Button>
+            )}
           </div>
           {team.length > 0 && (
             <fieldset className="na-who">
@@ -198,25 +276,61 @@ export function CreateTask({ agent, close }: { agent?: string | undefined; close
             </fieldset>
           )}
         </div>
-        <section className="na-side" aria-label={t('naAuto')}>
-          <h3>{t('naAuto')}</h3>
-          {facts.length > 0 ? (
-            <dl>
-              {facts.map(({ label, value, tone }) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd className={tone}>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className="sub">{t(!url ? 'naAutoHint' : reading ? 'loading' : 'naNoFacts')}</p>
-          )}
-          <p className="na-start">
-            <Icon name="shield" />
-            {t(maker ? 'naStartHint' : 'naDoneHint')}
-          </p>
-        </section>
+        {editing ? (
+          <section
+            className="na-side"
+            ref={panel}
+            aria-label={t('naMorePages', { domain: site.domain })}
+          >
+            <TextArea
+              label={t('naMorePages', { domain: site.domain })}
+              value={extra}
+              change={changeExtra}
+              rows={3}
+              placeholder={t('naPathExample')}
+              describedBy={hint}
+              invalid={!!problem && !maker}
+            />
+            <p className="sub" id={hint} role="status">
+              {warning ? (
+                <strong>{warning}</strong>
+              ) : pages.length > 1 ? (
+                t('naPagesCount', { count: pages.length, max: agentLimits.impactPages })
+              ) : (
+                t('naPathHint')
+              )}
+            </p>
+            <div>
+              <Button variant="link" onClick={() => changeExtra(undefined)}>
+                {t(extra.trim() ? 'naRemovePages' : 'naOnlyFirst')}
+              </Button>
+            </div>
+          </section>
+        ) : (
+          <section className="na-side" aria-label={t('naAuto')}>
+            <h3>{t('naAuto')}</h3>
+            {firstProblem ? (
+              <p className="sub" id={hint} role="status">
+                {firstProblem}
+              </p>
+            ) : facts.length > 0 ? (
+              <dl>
+                {facts.map(({ label, value, tone }) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd className={tone}>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="sub">{t(!url ? 'naAutoHint' : reading ? 'loading' : 'naNoFacts')}</p>
+            )}
+            <p className="na-start">
+              <Icon name="shield" />
+              {t(maker ? 'naStartHint' : 'naDoneHint')}
+            </p>
+          </section>
+        )}
         {command.problem}
         <div className="actions end">
           <Button disabled={command.pending} onClick={close}>

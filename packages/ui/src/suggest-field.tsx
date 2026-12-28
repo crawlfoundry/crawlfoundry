@@ -23,6 +23,9 @@ export function SuggestField({
   pick,
   placeholder,
   note,
+  maxLength = 400,
+  describedBy,
+  invalid,
   disabled = false,
   icon = 'search',
   inline = false,
@@ -37,6 +40,9 @@ export function SuggestField({
   placeholder?: string
   // One line above the list, for example who receives the typed text.
   note?: ReactNode
+  maxLength?: number
+  describedBy?: string
+  invalid?: boolean
   disabled?: boolean
   icon?: SymbolName
   // In a dialog the list takes its own space instead of covering what follows.
@@ -96,9 +102,11 @@ export function SuggestField({
           aria-expanded={!!shown}
           aria-controls={id}
           aria-autocomplete="list"
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
           aria-activedescendant={shown && active >= 0 ? id + '-' + active : undefined}
           autoComplete="off"
-          maxLength={400}
+          maxLength={maxLength}
           disabled={disabled}
           value={value}
           placeholder={placeholder ?? label}
