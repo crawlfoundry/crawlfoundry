@@ -273,14 +273,29 @@ async function installationSources(options: ServerOptions) {
     if (google && index < 0) runtime.providers.push('gsc', 'ga4')
     if (!google && index >= 0) runtime.providers.splice(index, 2)
   })
+  const installation = connectService(db, sourceKey, origin, hub.refresh, options.connectLink)
+  const dailyReports = Boolean(
+    options.connectionKey &&
+    (installation.tracking || providers.tracking || providers.external || providers.linkedUmami?.length),
+  )
   const sources = websiteSources(db, {
     origin,
     key: sourceKey,
+    ...(installation.tracking && { tracking: installation.tracking }),
     ...runtime,
     authorize: google.authorize,
     dailyAccess: google.dailyAccess,
   })
-  return { sourceKey, hub, google, sources, send: providers.externalSend, liveProviders: providers }
+  return {
+    sourceKey,
+    hub,
+    google,
+    sources,
+    installation,
+    dailyReports,
+    send: providers.externalSend,
+    liveProviders: providers,
+  }
 }
 
 function mapPolicy(map: MapProfile) {
@@ -362,26 +377,28 @@ export async function createApp(options: ServerOptions) {
       return access === null ? actor : { ...actor, expectedAccess: access }
     },
   }
-  const { sourceKey, hub, google, sources, send, liveProviders } = await installationSources(options)
-  // Refuses a database without an installation epoch, so it comes before anything that keeps running.
-  const installation = connectService(db, sourceKey, origin, hub.refresh, options.connectLink)
+  const { sourceKey, hub, google, sources, installation, dailyReports, send, liveProviders } =
+    await installationSources(options)
   services.agentCatalog = (grant) =>
     connect?.side === 'local' && grant === connect.id
       ? connectCatalog(connect)(grant)
       : installation.agentModels(grant)
   const updates = await events(services, options.events)
+  const halt = new AbortController()
+  const applyPause = installation.applyTrackingPause
+  if (applyPause) services.applyTrackingPause = () => applyPause().catch(logged('connect.pause_pending'))
   let settling: Promise<void> | undefined
-  const connectTimer =
-    connect?.side === 'cloud'
-      ? setInterval(() => {
-          settling ??= connect
-            .cleanup(db)
-            .catch(logged('connect.cleanup_failed'))
-            .finally(() => {
-              settling = undefined
-            })
-        }, 60000)
-      : undefined
+  const maintenance =
+    connect?.side === 'cloud' ? () => connect.cleanup(db) : installation.maintainTracking
+  const connectTimer = maintenance
+    ? setInterval(() => {
+        settling ??= maintenance(halt.signal)
+          .catch(logged('connect.cleanup_failed'))
+          .finally(() => {
+            settling = undefined
+          })
+      }, 60000)
+    : undefined
   const rates =
     options.cloudCard ??
     (connect?.side === 'local'
@@ -843,7 +860,6 @@ export async function createApp(options: ServerOptions) {
   }
   // Only this process holds the local encryption key and provider configuration.
   // The worker delivers opaque due IDs, never a user's credentials.
-  const halt = new AbortController()
   let auditSlot: Promise<void> | undefined
   const auditTimer = options.connectionKey
     ? setInterval(() => {
@@ -856,21 +872,18 @@ export async function createApp(options: ServerOptions) {
       }, 3000)
     : undefined
   let running: Promise<void> | undefined
-  const dailyTimer =
-    options.connectionKey &&
-    options.providers &&
-    (options.providers.tracking || options.providers.external || options.providers.linkedUmami?.length)
-      ? setInterval(() => {
-          running ??= sources
-            .runDaily(halt.signal)
-            .catch(logged('schedule.reports_failed'))
-            .then(() => sources.runImpact(halt.signal, options.providers?.now?.()))
-            .then(() => undefined, logged('schedule.impact_failed'))
-            .finally(() => {
-              running = undefined
-            })
-        }, 5000)
-      : undefined
+  const dailyTimer = dailyReports
+    ? setInterval(() => {
+        running ??= sources
+          .runDaily(halt.signal)
+          .catch(logged('schedule.reports_failed'))
+          .then(() => sources.runImpact(halt.signal, options.providers?.now?.()))
+          .then(() => undefined, logged('schedule.impact_failed'))
+          .finally(() => {
+            running = undefined
+          })
+      }, 5000)
+    : undefined
   const indexLanes = indexSchedule(
     watch,
     { ...options, providers: liveProviders },

@@ -51,6 +51,7 @@ import { createRelay } from '../../apps/server/src/connect-relay.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { setup } from '../setup.ts'
 import { distantTime, visibilityChat, visibilityOverview } from '../visibility-suppliers.ts'
+import { crashAfterAnswers } from './connect-answer-crash.ts'
 import { finishedCheck } from './connect-check-fixture.ts'
 import { connectCloud, releaseTexts, value } from './connect-link-fixture.ts'
 import { monthlyBill } from './connect-linked-fixture.ts'
@@ -162,12 +163,14 @@ await test('AI answers through Connect', async (suite) => {
   // Drops the reply of the next purchase after the relay has carried it out.
   let lose = false
   let lost = 0
+  let hold: ((reply: Response) => Promise<void>) | undefined
   const server = serve({
     port: 0,
     hostname: '127.0.0.1',
     fetch: async (request: Request) => {
       const text = await request.clone().text()
       const reply = await relay.app.fetch(request)
+      if (hold) await hold(reply)
       if (!lose || !text.includes('"action":"send"')) return reply
       lose = false
       lost++
@@ -234,11 +237,13 @@ await test('AI answers through Connect', async (suite) => {
     )
     await runAutomationPlannerTick(worker)
   }
-  const orders = async () =>
+  const orders = async (batch: string | null = null) =>
     (
       await own.admin.query<{ seller: string; state: string; charged: number | null; parts: number }>(
         `SELECT v.seller,o.state,o.charged::int,(SELECT count(*)::int FROM billing.connect_answer p WHERE p.order_id=o.id) AS parts
-        FROM billing.connect_order o JOIN billing.connect_visibility v ON v.order_id=o.id ORDER BY o.accepted_at DESC,v.seller`,
+        FROM billing.connect_order o JOIN billing.connect_visibility v ON v.order_id=o.id
+        WHERE $1::uuid IS NULL OR v.batch_id=$1 ORDER BY o.accepted_at DESC,v.seller`,
+        [batch],
       )
     ).rows
   const balance = () =>
@@ -471,31 +476,20 @@ await test('AI answers through Connect', async (suite) => {
 
   await suite.test('an answer that got lost in a crash is read again and not bought again', async () => {
     paid.length = 0
-    // The process ends after the supplier has answered. Its database is gone from then on.
-    let ended = false
-    const dying = new Proxy(own.app, {
-      get: (target, name) => {
-        const found: unknown = Reflect.get(target, name)
-        return typeof found !== 'function'
-          ? found
-          : (...values: unknown[]) =>
-              ended
-                ? Promise.reject(new Error('stopped'))
-                : (Reflect.apply(found, target, values) as unknown)
-      },
-    })
-    const crashed = process1(dying)
     await due()
-    received = () => (ended = true)
-    await crashed.ai.runBatches(signal).catch(() => undefined)
-    await crashed.ai.batchesIdle()
-    received = undefined
-    const sending = await value<number>(
-      own.admin,
-      "count(*)::int FROM jobs.visibility_ask WHERE state='sending'",
-    )
-    assert.ok(sending > 0)
-    // Two minutes later another process takes over, a quarter of an hour later it looks for receipts.
+    const interrupted = await crashAfterAnswers(own, async (dying, gate) => {
+      const crashed = process1(dying)
+      hold = gate
+      try {
+        await crashed.ai.runBatches(signal).catch(() => undefined)
+        await crashed.ai.batchesIdle()
+      } finally {
+        hold = undefined
+      }
+    })
+    const { sending } = interrupted
+    assert.equal(paid.length, sending)
+    // Another process takes over after the lease expires, then looks for missing receipts.
     await own.admin.query(
       'UPDATE data.visibility_run SET started_at=started_at-300000,sent_at=sent_at-300000 WHERE finished_at IS NULL',
     )
@@ -504,11 +498,12 @@ await test('AI answers through Connect', async (suite) => {
     await finish()
     const unresolved = () =>
       value<number>(own.admin, "count(*)::int FROM jobs.visibility_ask WHERE state='unresolved'")
-    assert.ok((await unresolved()) > 0)
+    assert.equal(await unresolved(), sending)
     await upkeep()
-    assert.ok(
-      (await orders()).some((o) => o.state === 'open'),
-      'the order waits for the open answer',
+    assert.deepEqual(
+      (await orders(interrupted.batch)).map((o) => o.state),
+      ['open', 'open'],
+      'each order waits for its own answer',
     )
     for (let n = 0; n < sending + 1 && (await unresolved()); n++) {
       await own.admin.query("UPDATE jobs.visibility_ask SET touched_at=1 WHERE state='unresolved'")
@@ -521,8 +516,12 @@ await test('AI answers through Connect', async (suite) => {
     assert.equal(new Set(paid).size, paid.length, 'no question is bought twice')
     await upkeep()
     const run = (await page()).runs[0]!
-    const latest = (await orders()).slice(0, 2)
-    assert.ok(latest.every((o) => o.state === 'complete'))
+    const latest = await orders(interrupted.batch)
+    assert.deepEqual(
+      latest.map((o) => o.state),
+      ['complete', 'complete'],
+    )
+    assert.equal(await interrupted.delivered(), sending)
     assert.equal(
       run.costCents,
       latest.reduce((sum, o) => sum + (o.charged ?? 0), 0),

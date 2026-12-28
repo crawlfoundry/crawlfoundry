@@ -36,7 +36,13 @@ const access = { account: randomUUID(), apiKey: randomUUID() }
 const options = { home: '.', confirm: true }
 const row = (keyword: string) => ({ keyword, is_data_found: true, volume: 240 })
 const price = { basis: 'row', credits: 10, eurPer1000Units: '1', maximumCents: 1 }
-const probe = (epoch: string, channel: 'cloud' | 'connect', key: Buffer, euros = '1') =>
+const probe = (
+  epoch: string,
+  channel: 'cloud' | 'connect',
+  key: Buffer,
+  check: Parameters<typeof rankingProbe>[3],
+  euros = '1',
+) =>
   rankingProbe(
     epoch,
     { ...options, channel },
@@ -47,6 +53,7 @@ const probe = (epoch: string, channel: 'cloud' | 'connect', key: Buffer, euros =
       maximumCents: Number(euros),
       validUntil: Date.now() + 60000,
     }),
+    check,
     (apiKey) => sealRankingKey(key, apiKey),
     ({ method }) =>
       Promise.resolve(
@@ -92,8 +99,34 @@ await test('Cloud requires a paid probe, current agreement and explicit sale, th
   assert.equal(await code(quote), 'not_configured')
   await cloud.agree({ ...grant, startsAt: Date.now() + 3600000 })
   assert.equal(await code(quote), 'not_configured')
-  await cloud.call(await probe(epoch, channel, key))
+  await assert.rejects(probe(epoch, channel, key, cloud.call), /close sales/)
+  await setPurchaseChannel(cash, { channel, supplier, by: 'operator', open: false })
+  const checked = await probe(epoch, channel, key, cloud.call)
+  await cloud.call(checked)
+  const separate = {
+    action: 'check-ranking-probe',
+    epoch,
+    channel: 'connect',
+    accountHash: hash(randomUUID()),
+    keyHash: hash(randomUUID()),
+  } as const
+  assert.deepEqual(await cloud.call(separate), { ready: true })
+  assert.deepEqual(await cloud.call({ ...separate, accountHash: hash(access.account) }), {
+    ready: false,
+  })
+  assert.deepEqual(await cloud.call({ ...separate, keyHash: hash(access.apiKey) }), { ready: false })
+  await assert.rejects(cloud.call({ ...separate, epoch: randomUUID() }))
+  await assert.rejects(probe(epoch, 'connect', key, cloud.call), /close sales/)
+  // The other channel's account remains taken across a restore.
+  await cash.query("UPDATE billing.ranking_probe SET epoch=$1 WHERE channel='cloud'", [randomUUID()])
+  assert.deepEqual(await cloud.call({ ...separate, keyHash: hash(access.apiKey) }), { ready: false })
+  await cash.query("UPDATE billing.ranking_probe SET epoch=$1 WHERE channel='cloud'", [epoch])
+  await cash.query('UPDATE app.installation SET paused=true')
+  assert.deepEqual(await cloud.call(separate), { ready: false })
+  await cash.query('UPDATE app.installation SET paused=false')
+  assert.deepEqual(await wallet(), { balance: 1000, reserved: 0 })
   await open()
+  await assert.rejects(cloud.call(checked), /Supplier probe unavailable/)
   assert.equal(await code(quote), 'not_configured')
   const end = Date.now() + 1500
   await cloud.agree({ ...grant, endsAt: end })
@@ -112,7 +145,8 @@ await test('Cloud requires a paid probe, current agreement and explicit sale, th
       maximumCents: q.maximumCents,
       second: { id: q.second!.id, priceVersion: q.second!.priceVersion, maximumCents: q.maximumCents },
     })
-  await cloud.call(await probe(epoch, channel, key, '2'))
+  await setPurchaseChannel(cash, { channel, supplier, by: 'operator', open: false })
+  await cloud.call(await probe(epoch, channel, key, cloud.call, '2'))
   assert.equal(await code(quote), 'not_configured')
   await open()
   assert.equal(await code(() => buy(before)), 'conflict')
@@ -253,7 +287,9 @@ await test('Connect reserves at the relay, binds account and link, and sells eac
   )
   await open()
   assert.equal(await relay.ranking(), null)
-  await call(await probe(epoch, channel, randomBytes(32)))
+  await setPurchaseChannel(sql, { channel, supplier, by: 'operator', open: false })
+  await assert.rejects(probe(epoch, 'cloud', randomBytes(32), call), /close sales/)
+  await call(await probe(epoch, channel, randomBytes(32), call))
   assert.equal(await relay.ranking(), null)
   await open()
   assert.equal(await store.ranking(hash(access.account), hash('wrong key')), null)

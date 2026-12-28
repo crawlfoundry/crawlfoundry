@@ -19,6 +19,7 @@ import {
   type RefusalReason,
 } from '@crawlfoundry/contracts/connect-link'
 import { PlatformCatalog } from '@crawlfoundry/contracts/agent-model-catalog'
+import { TrackingReply, type TrackingQuery } from '@crawlfoundry/contracts/connect-tracking'
 import { CreditTariff } from '@crawlfoundry/contracts/supplier-contract'
 import { digest } from '../digest.ts'
 import { ProviderError, Unsettled, type PartReason } from '../fault.ts'
@@ -169,6 +170,8 @@ export function linkClient(
     status: (confirmedEpoch = false, signal?: AbortSignal) =>
       call(LinkStatus, { action: 'status', ...(confirmedEpoch && { confirmedEpoch }) }, signal),
     mailReady: () => call(z.boolean(), { action: 'mail-ready' }),
+    tracking: (query: TrackingQuery, signal?: AbortSignal) =>
+      call(TrackingReply.nullable(), { action: 'tracking', query }, signal),
     mail: (notice: ConnectMail) => call(ConnectMailReply, notice),
     agentModels: (signal?: AbortSignal) =>
       call(PlatformCatalog.nullable(), { action: 'agent-models' }, signal).catch((error: unknown) => {
@@ -179,7 +182,7 @@ export function linkClient(
     uses: () => call(LinkUses, { action: 'uses' }),
     rotate: async (next: Identity) =>
       (await call(state, { action: 'rotate', publicKey: next.publicKey })).state,
-    leave: async () => (await call(state, { action: 'leave' })).state,
+    leave: async (signal?: AbortSignal) => (await call(state, { action: 'leave' }, signal)).state,
     price: (usd: string[], signal?: AbortSignal) =>
       call(z.union([PriceReply, OpenReply]), { action: 'price', usd }, signal),
     open: (order: Omit<Extract<LinkCall, { action: 'open' }>, 'action'>) =>

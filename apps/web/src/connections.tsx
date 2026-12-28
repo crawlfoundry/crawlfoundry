@@ -17,6 +17,7 @@ import { isUnfinished } from './program-list.tsx'
 import { clientAt, reaches, reachOf, treeOf } from './program-reach.ts'
 import { sourceName } from './source-info.tsx'
 import { sourceTrouble } from './source-link.ts'
+import { connectInactive } from './source-measurement.ts'
 
 export function CardHead({ title, text }: { title: Label; text: Label }) {
   const { t } = usePage()
@@ -41,8 +42,14 @@ function SiteConnections({ data, more }: { data: Connections; more?: ReactNode }
     const linked = data.sites.find((v) => v.feature === feature)
     const enabled = site.modules?.includes(feature)
     if (!enabled && !linked) return []
-    const source = states[feature]?.source
-    const trouble = linked && source?.id === linked.id ? sourceTrouble(source) : undefined
+    const state = states[feature]
+    const source = state?.source
+    const trouble =
+      linked && state && source?.id === linked.id
+        ? connectInactive(state, source)
+          ? 'gsConnectInactive'
+          : sourceTrouble(source)
+        : undefined
     const action = linked ? (trouble ? 'vbFix' : 'vbManage') : 'vbConnect'
     const open = () => {
       if (linked) connect(...windowOf(linked.provider))

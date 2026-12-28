@@ -2,17 +2,13 @@
 // one price for both, the filter and the choice on the keyword page. With one supplier nothing changes.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { EventEmitter } from 'node:events'
-import dns from 'node:dns/promises'
-import https, { type RequestOptions } from 'node:https'
-import { syncBuiltinESMExports } from 'node:module'
-import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import type { Page } from 'playwright'
 import { keywordSource } from '@crawlfoundry/core/dataforseo'
 import { workspaceSupplier, type DataForSeoProfile } from '@crawlfoundry/core/provider-settings'
 import { processKeywordOrder } from '@crawlfoundry/core/worker'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
+import { supplierReplies } from '../live-supplier.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { exampleRates, orderFixture } from '../keyword-orders.ts'
 import { metrics, posted } from '../keyword-supplier.ts'
@@ -77,21 +73,7 @@ const free = new Map([
   [balance, () => '{"subscription_info":{"status":"active","units_limit":250000,"units_left":250000}}'],
 ])
 const order = 'POST api.dataforseo.com/v3/dataforseo_labs/google/keyword_overview/live'
-const asked: string[] = []
-dns.lookup = (() => Promise.resolve([{ address: '9.9.9.9', family: 4 }])) as never
-https.request = ((options: RequestOptions, done: (response: Readable) => void) => {
-  const target = `${String(options.method)} ${String(options.servername)}${String(options.path)}`
-  asked.push(target)
-  const request = new EventEmitter()
-  const end = () => {
-    const reply = free.get(target)
-    if (reply)
-      done(Object.assign(Readable.from([Buffer.from(reply())]), { statusCode: 200, headers: {} }))
-    else request.emit('error', new Error('no network in this test'))
-  }
-  return Object.assign(request, { end: () => setImmediate(end) })
-}) as never
-syncBuiltinESMExports()
+using network = supplierReplies(free)
 
 async function shots(page: Page, name: string, selector?: string) {
   for (const width of [1440, 390]) {
@@ -457,7 +439,7 @@ await test('both suppliers from the setup to the comparison', async (suite) => {
 })
 
 await test('outside only free questions and the one confirmed order were asked', () => {
-  const orders = asked.filter((target) => !free.has(target))
+  const orders = network.asked.filter((target) => !free.has(target))
   assert.ok(orders.length <= 1, orders.join())
   for (const target of orders) assert.equal(target, order)
 })

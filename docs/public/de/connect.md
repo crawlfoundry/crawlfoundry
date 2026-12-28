@@ -1,6 +1,6 @@
 # Mit Crawl Foundry verbinden
 
-Eine selbst gehostete Installation kann SEO-Daten und Antworten von KI-Modellen über dein Guthaben bei Crawl Foundry kaufen. Du brauchst dann kein eigenes Konto bei einem Datenanbieter. Einmal verbunden, läuft es ohne Ablaufdatum weiter. Connect ist freiwillig, ein [eigenes Anbieterkonto](providers.md) funktioniert weiterhin.
+Mit Connect kannst du [Besuche auf deiner Website messen](#besucher-mit-connect-messen), auch wenn deine Installation nur lokal erreichbar ist. Du kannst außerdem SEO-Daten und Antworten von KI-Modellen über dein Guthaben bei Crawl Foundry kaufen. Dafür brauchst du kein eigenes Konto bei einem Datenanbieter. Connect ist freiwillig, ein [eigenes Anbieterkonto](providers.md) funktioniert weiterhin.
 
 Nach 20 unbrauchbaren Antworten, die Crawl Foundry Geld kosten, pausieren neue Texte, Website-Auswertungen und Agentenrunden bis Mitternacht (UTC). Das gilt für alle Verbindungen desselben Zahlers zusammen. Nicht abgeholte Antworten zählen, sobald der Auftrag endet oder die Frist abläuft. Abgeholte Antworten zählen nie.
 
@@ -16,7 +16,7 @@ Sobald Connect diese Texte anbietet, zahlst du aus deinem Guthaben, wenn deine I
 
 Löschst du eine Zusammenfassung endgültig und kaufst zum selben Website-Check eine neue, findest du den Text in einer neuen Notiz. In deinen Ausgaben siehst du jede Abbuchung einmal. Ist ein Auftrag älter als acht Tage und die Verbindung beendet oder seit acht Tagen ohne bestätigten Kontakt, schließt deine Installation den Auftrag und gibt den reservierten Betrag frei. Was Connect bereits abgebucht hat, bleibt bezahlt.
 
-Solange Crawl Foundry den Dienst noch nicht freigeschaltet hat, zeigt **Einstellungen** → **Betreiber** → **Anbieter** keinen Eintrag **Connect**.
+Wenn **Connect** für deine Installation verfügbar ist, findest du es unter **Einstellungen** → **Betreiber** → **Anbieter**.
 
 ## Verbinden
 
@@ -29,6 +29,46 @@ Die Installation meldet sich immer selbst bei Crawl Foundry. Sie braucht dafür 
 ### Beim Installieren verbinden
 
 Wähle bei Crawl Foundry in den Einstellungen deiner Organisation **Verbundene Installationen** → **Neue Installation**. Du bekommst einen fertigen Befehl mit einem Code. Führe ihn auf dem neuen Server aus, danach ist die Installation schon verbunden. Der Code gilt eine Stunde und genau einmal.
+
+## Besucher mit Connect messen
+
+Deine Installation kann auf `localhost` bleiben. Die Browser deiner Besucher senden die Messdaten direkt an Connect. Dort werden sie am angezeigten Ort gespeichert. Connect verarbeitet die IP-Adresse und Browserdaten, um Besuche zu unterscheiden. Deine Installation ruft die Berichte über die Kopplung ab und speichert sie lokal.
+
+Du musst die Website verwalten dürfen. Die Installation muss mit Connect gekoppelt und für die Organisation der Website freigegeben sein. **Nur Messung** genügt dafür und sperrt Käufe dieser Organisation über Connect. Bei **Messung und Käufe** gilt für Käufe das gewählte Monatslimit. **Über Connect messen** erscheint nur, wenn Connect die Messung anbietet und noch keine Besucherquelle eingerichtet ist.
+
+Unter **Andere Optionen** kannst du je nach Einrichtung dein eigenes Umami verbinden oder auf deinem Server messen. Für die lokale Messung einer öffentlichen Website müssen die Browser deiner Besucher die Installation über HTTPS erreichen können. Eine bestehende Quelle und ihr Verlauf wechseln nie automatisch zu Connect.
+
+### Skript und Einwilligung einrichten
+
+1. Öffne **Übersicht → Besucher → Monitoring einrichten**. Unter **Wer zählt deine Besucher?** ist **Über Connect messen** vorausgewählt.
+2. Prüfe die Domain, den Speicherort und die angezeigte HTTPS-Adresse. Stimmen alle Angaben, wähle einmal **Bestätigen**. Erst dann übermittelt die Installation die Domain an Connect.
+3. Wähle **Skript kopieren**. Ersetze ein bisheriges Umami-Skript und binde das neue Skript nur einmal ein. Setzt du es direkt in den `<head>`, erhält der Messserver schon beim Laden die IP-Adresse und Browserdaten. `defer` verschiebt nur die Ausführung. Soll vor der Einwilligung kein Kontakt entstehen, lass dein Banner das Skript erst nach Zustimmung laden.
+4. Erkläre im Banner, was die Messung umfasst. Sie erfasst Seitenaufrufe mit Seitenpfad, soweit verfügbar die Herkunft und Browsersprache, Klickziele und Klickbereiche, Scrolltiefe sowie Leistungsdaten wie Ladezeiten und Reaktionszeiten. Die Beispiele unter **Tracking-Skript** schalten diese Messungen gemeinsam ein oder aus. Sie gelten auch für die lokale Messung.
+5. Wähle **Code für Zustimmung kopieren**. Lass das Banner beide Zeilen auf jeder Seite ausführen, sobald eine gültige Einwilligung vorliegt. Das gilt auch für eine noch gültige gespeicherte Zustimmung. Die erste Zeile setzt `window.crawlFoundryConsent` für ein später startendes Skript. Die zweite sendet das Ereignis `crawl-foundry-consent` an ein bereits laufendes Skript.
+6. Wähle **Code für Widerruf kopieren**. Lass das Banner bei einem Widerruf beide Zeilen in allen offenen Tabs der Website ausführen. Das Ereignis wirkt nur im jeweiligen Fenster. Prüfe die Entscheidung bei `pageshow` und beim Wechsel zurück in einen Tab erneut. Fehlt die Zustimmung oder ist sie abgelaufen, führe den Widerrufscode aus.
+7. Öffne die Website und stimme der Messung zu. Warte gegebenenfalls den Countdown ab und wähle **Installation prüfen**. Zwischen zwei Abrufen liegen mindestens 30 Sekunden. **Seitenaufruf empfangen** bestätigt den Eingang. **Skript prüfen** durchsucht nur das HTML und findet ein vom Banner nachgeladenes Skript möglicherweise nicht.
+8. Soll deine Installation Berichte auch bei geschlossenem Browser abrufen, wähle unter **Verbindung** die Option **Tagesabruf aktivieren**.
+
+Am ersten Tag siehst du die aktuellen Besuche in der Liveansicht. Die Berichte zeigen nur vollständig vergangene UTC-Tage. Für die Zeit vor der Einrichtung bleiben die Werte leer.
+
+### Übertragung und Tagesgrenze
+
+Scheitert die Einrichtung nach der Bestätigung, wähle **Erneut versuchen**. Dabei bleibt dieselbe Quelle ausgewählt. Bei vielen Klickzielen überträgt Connect die Zahlen in mehreren Schritten. Die Standardinstallation setzt den Abruf bei geschlossenem Browser fort, solange der Server läuft. Mit **Aktualisieren** kannst du den Abruf beim letzten gespeicherten Stand fortsetzen. Es gibt keinen automatischen Wechsel zur lokalen Messung.
+
+Für die Auswertung von Klicks und Scrolltiefe zählt Connect pro Website und UTC-Tag bis zu 50.000 verschiedene Kombinationen aus Seitenpfad, Ereignis und Ziel. Mehrere Klicks auf denselben Link derselben Seite erhöhen denselben Zähler. Ist die Grenze erreicht, steigen die vorhandenen Zähler weiter, neue Kombinationen fehlen für den Rest des Tages. Diese Lücken bleiben auch nach vollständiger Übertragung bestehen.
+
+Deine Installation kann diese Tageswerte für den laufenden UTC-Tag und die 31 vorherigen Tage nachholen. Ältere Zähler entfernt Connect schrittweise. War deine Installation länger offline, kann der Verlauf deshalb Lücken haben. Dieses Zeitfenster gilt für die Klick- und Scrollauswertung. Die Besuchsstatistik in Umami wird getrennt gespeichert.
+
+### Käufe anhalten, Messung beenden oder neu starten
+
+- **Käufe anhalten** sperrt nur neue Käufe. Die Besuchermessung und der Abruf ihrer Berichte laufen weiter.
+- **Monitoring ausschalten**, Archivieren und Verschieben in den Papierkorb pausieren die Messung. Die bisherigen Werte bleiben erhalten. Die Messung läuft weiter, sobald du die Website zurückholst und Monitoring wieder aktiv ist. Ist Connect vorübergehend nicht erreichbar, übermittelt deine Installation die letzte Einstellung später. Bis die Pause bei Connect ankommt, kann der Zähler weiterlaufen. Entferne das Skript, wenn die Messung sofort stoppen muss.
+- **Eine Trennung oder neue Kopplung** stoppt die bisherige Connect-Messung für alle Websites dieser Installation. Endet nur die Freigabe einer Organisation, betrifft das deren Quellen. Vorhandene lokale Berichte bleiben erhalten. Eine neue Kopplung oder Freigabe aktiviert das alte Skript nicht wieder.
+- **Eine Besucherquelle trennen** löscht auch ihre lokalen Auswertungen. Wähle dazu unter **Verbindung → Verwalten → Trennen** die Bestätigung **Verbindung trennen**. Andere Quellen bleiben erhalten, auch bei gleicher Domain.
+
+Entferne beim Beenden sofort das alte Skript von der Website. Ist Connect beim Trennen einer Quelle nicht erreichbar, merkt sich die Installation den Löschauftrag mit den Kennungen der Quelle und der Kopplung. Bis der Auftrag ankommt, kann das Skript weiter messen. Sobald Connect die Trennung verarbeitet, sperrt es die Erfassung und den Abruf für die betroffenen Quellen. Anschließend löscht Connect die Klick- und Scrollzahlen in mehreren Schritten und entfernt danach die Besuchsdaten aus Umami.
+
+Willst du nach einer endgültigen Trennung wieder messen, prüfe zuerst die neue Kopplung und die Freigabe für die Organisation. Trenne dann die alte Besucherquelle, wenn du ihren lokalen Verlauf löschen möchtest. Erst danach kannst du unter **Monitoring einrichten** wieder **Über Connect messen** bestätigen. Baue das neue Skript ein und prüfe den ersten Seitenaufruf.
 
 ## Was ein Kauf kostet
 
@@ -83,7 +123,11 @@ Der Versanddienst entfernt den Prüfwert der Adresse und die Versandnummer nach 
 
 ## Was übertragen wird
 
-Crawl Foundry erhält die Adresse deiner Installation, die gesuchten Begriffe, Domains oder Fragen an KI-Modelle mit Land, Sprache und Gerät und eine Auftragsnummer. Namen von Nutzern, Kunden und Websites werden nicht mitgeschickt. Ergebnisse löscht Crawl Foundry, sobald deine Installation sie abgeholt hat, sonst nach spätestens sieben Tagen. Der Beleg über den Kauf bleibt erhalten.
+Bei der [Besuchermessung](#besucher-mit-connect-messen) enthält das öffentliche Skript eine Kennung für die Website und einen Prüfwert für die Domain. Connect leitet Seitenaufrufe und Leistungswerte mit Browserdaten und der vom Proxy übermittelten IP-Adresse an einen eigenen Umami-Dienst weiter. Umami verarbeitet Kennungen für Sitzungen und Besuche. Connect gibt dem Browser für Folgeanfragen einen Cache-Wert zurück. Die Live-Ansicht zeigt keine Besucherkennungen.
+
+Klicks und Scrolltiefe zählt das Skript getrennt. Es sammelt die Werte kurz im geöffneten Tab und sendet sie gebündelt an Connect, etwa alle fünf Sekunden oder beim Ausblenden der Seite. Scheitert die Übertragung, sendet das Skript diese Werte nicht erneut. Ein Widerruf verwirft noch nicht gesendete Werte in diesem Tab. Bereits übermittelte Daten bleiben davon unberührt.
+
+Bei Käufen erhält Crawl Foundry die Adresse deiner Installation, die gesuchten Begriffe, Domains oder Fragen an KI-Modelle mit Land, Sprache und Gerät und eine Auftragsnummer. Namen von Nutzern, Kunden und Websites werden nicht mitgeschickt. Die Ergebnisse dieser Käufe löscht Crawl Foundry, sobald deine Installation sie abgeholt hat, sonst nach spätestens sieben Tagen. Der Beleg über den Kauf bleibt erhalten.
 
 ## Wenn etwas nicht läuft
 
@@ -128,4 +172,4 @@ Installationen mit der früheren Kopplung über ein Anbieterprofil wechseln einm
 
 Beide Seiten können jederzeit trennen, in der Installation unter **Einstellungen** → **Betreiber** → **Anbieter** → **Connect** und bei Crawl Foundry unter **Verbundene Installationen**. Neue Käufe enden sofort, laufende werden noch abgerechnet. Dein Guthaben bleibt bei Crawl Foundry.
 
-Verbindest du dieselbe Installation später wieder mit derselben Organisation, läuft die alte Verbindung mit ihren Belegen weiter.
+Verbindest du dieselbe Installation später wieder mit derselben Organisation, bleiben die bisherigen Kaufbelege erhalten. Die Besuchermessung musst du [neu einrichten](#besucher-mit-connect-messen).

@@ -37,7 +37,7 @@ export const connectMessages = {
   cnConnected: ['Verbunden', 'Connected'],
   cnReconnecting: ['Verbindet neu', 'Reconnecting'],
   cnWaits: ['Wartet auf dich', 'Waiting for you'],
-  cnPaused: ['Angehalten', 'Paused'],
+  cnPaused: ['Käufe angehalten', 'Purchases paused'],
   cnSilent: ['Crawl Foundry ist gerade nicht erreichbar', 'Crawl Foundry cannot be reached right now'],
   cnSilentText: [
     'Die Verbindung kommt von selbst zurück.{count, plural, =0 {} one { Ein bestätigter Kauf wartet so lange und wird nicht doppelt berechnet.} other { # bestätigte Käufe warten so lange und werden nicht doppelt berechnet.}}',
@@ -61,8 +61,12 @@ export const connectMessages = {
     'New purchases are paused. If this installation should keep running, connect it again.',
   ],
   cnPausedText: [
-    'Das zahlende Konto hat neue Käufe angehalten. Dort lassen sie sich wieder freigeben.',
-    'The paying account paused new purchases. They can be released there.',
+    'Das zahlende Konto hat neue Käufe angehalten und kann sie wieder freigeben. Die Besuchermessung über Connect und der Abruf von Berichten bleiben möglich.',
+    'The paying account paused new purchases and can resume them. You can still measure visits through Connect and retrieve reports.',
+  ],
+  cnPauseHint: [
+    'Die Pause betrifft nur neue Käufe. Die Besuchermessung über Connect und der Abruf von Berichten bleiben möglich.',
+    'Pausing only stops new purchases. You can still measure visits through Connect and retrieve reports.',
   ],
   cnEmpty: ['Kein Guthaben bei Crawl Foundry', 'No balance at Crawl Foundry'],
   cnEmptyText: [
@@ -123,12 +127,23 @@ export const connectMessages = {
   cnOfMonthLimit: ['von {limit} Monatslimit', 'of {limit} monthly limit'],
   cnChangeLimit: ['Limit ändern', 'Change limit'],
   cnOrgs: ['Organisationen', 'Organizations'],
-  cnOrgUsed: ['{used} von {limit} im Monat', '{used} of {limit} a month'],
-  cnMayNot: ['Darf nicht kaufen', 'May not buy'],
-  cnMay: ['Darf kaufen', 'May buy'],
-  cnMayText: ['Bis zu dem Betrag, den du festlegst.', 'Up to the amount you set.'],
-  cnMayNotText: ['Vorhandene Daten bleiben sichtbar.', 'Existing data stays visible.'],
-  cnLimit: ['Limit', 'Limit'],
+  cnOrgUsed: [
+    'Messung und Käufe · {used} von {limit} im Monat',
+    'Measurement and purchases · {used} of {limit} a month',
+  ],
+  cnNoShare: ['Keine Freigabe', 'No access granted'],
+  cnMeasureOnly: ['Nur Messung', 'Measurement only'],
+  cnMeasureOnlyText: [
+    'Die Organisation darf keine Käufe starten. Ihr Monatslimit beträgt 0 €.',
+    'The organization cannot start purchases. Its monthly limit is €0.',
+  ],
+  cnMay: ['Messung und Käufe', 'Measurement and purchases'],
+  cnMayText: ['Käufe bis zum gewählten Monatslimit.', 'Purchases up to the monthly limit you set.'],
+  cnShareHint: [
+    'Beide Optionen erlauben die Besuchermessung über Connect. Wer eine Website verwaltet, muss die externe Speicherung für jede Website einzeln bestätigen.',
+    'Both options allow visitor measurement through Connect. Website managers must confirm external storage separately for each website.',
+  ],
+  cnShare: ['Freigabe', 'Access'],
   cnUses: ['Wofür', 'What for'],
   cnNoUse: ['In diesem Monat noch nichts gekauft', 'Nothing bought this month yet'],
   cnProduct_keywordMetrics: ['Keyword-Kennzahlen', 'Keyword metrics'],
@@ -164,7 +179,10 @@ export const connectMessages = {
   cnNever: ['Noch kein Kontakt', 'No contact yet'],
   cnCut: ['Trennen', 'Disconnect'],
   cnCutTitle: ['Verbindung trennen', 'Disconnect'],
-  cnCutText: ['Beendet neue Käufe sofort', 'Ends new purchases at once'],
+  cnCutText: [
+    'Beendet neue Käufe und die Connect-Messung für alle Websites',
+    'Stops new purchases and Connect measurement for all websites',
+  ],
   cnCutBalance: [
     'Das Guthaben bleibt im Konto bei Crawl Foundry.',
     'The balance stays in the account at Crawl Foundry.',
@@ -177,7 +195,23 @@ export const connectMessages = {
     'Gekaufte Daten bleiben sichtbar und exportierbar.',
     'Purchased data stays visible and can be exported.',
   ],
-  cnLimitFor: ['Limit für {name}', 'Limit for {name}'],
+  cnCutTracking: [
+    'Die Besuchermessung über Connect endet für alle Websites dieser Installation.',
+    'Visitor measurement through Connect stops for all websites on this installation.',
+  ],
+  cnReconnectTracking: [
+    'Die neue Kopplung beendet die bisherige Connect-Messung für alle Websites dieser Installation.',
+    'Pairing again stops the existing Connect measurement for all websites on this installation.',
+  ],
+  cnTrackingCleanup: [
+    'Connect löscht die bisherigen Messdaten automatisch. Bereits lokal abgerufene Berichte bleiben erhalten. Entferne das bisherige Connect-Skript von jeder betroffenen Website.',
+    'Connect automatically deletes the previous measurement data. Reports already retrieved locally are kept. Remove the old Connect script from each affected website.',
+  ],
+  cnCutOffline: [
+    'Trennst du die Verbindung offline, kann Connect die Messdaten erst löschen, wenn die Installation Connect wieder erreicht.',
+    'If you disconnect while offline, Connect can only delete the measurement data once the installation can reach Connect again.',
+  ],
+  cnShareFor: ['Freigabe für {name}', 'Access for {name}'],
   cnLimitAll: ['Monatslimit der Installation', 'Monthly limit of the installation'],
   cnLimitField: ['Höchstens im Monat, in Euro', 'At most per month, in euros'],
   cnDayField: ['Höchstens am Tag, in Euro', 'At most per day, in euros'],

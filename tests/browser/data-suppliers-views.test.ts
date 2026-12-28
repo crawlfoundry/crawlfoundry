@@ -1,11 +1,6 @@
 // Domain overview, backlinks and research with values of two suppliers: who measured what, the choice
 // between them and what further values cost. With one supplier nothing changes.
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
-import dns from 'node:dns/promises'
-import https, { type RequestOptions } from 'node:https'
-import { syncBuiltinESMExports } from 'node:module'
-import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import type { Page } from 'playwright'
 import { discoveryRunner } from '@crawlfoundry/core'
@@ -13,6 +8,7 @@ import { installationMeter } from '@crawlfoundry/core/provider-settings'
 import { DomainData } from '@crawlfoundry/contracts/data-suppliers'
 import { LinkData } from '@crawlfoundry/contracts/link-report'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
+import { supplierReplies } from '../live-supplier.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { exampleRates, orderFixture } from '../keyword-orders.ts'
 import { rankedKeyword, rivalDomain, seRankingKey, seRankingStub } from '../seranking.ts'
@@ -26,20 +22,7 @@ import { product } from './product.ts'
 
 // No name is looked up and no connection opens here. Only the free price question gets an answer.
 const prices = 'GET api.dataforseo.com/v3/appendix/user_data'
-const asked: string[] = []
-dns.lookup = (() => Promise.resolve([{ address: '9.9.9.9', family: 4 }])) as never
-https.request = ((options: RequestOptions, done: (response: Readable) => void) => {
-  const target = `${String(options.method)} ${String(options.servername)}${String(options.path)}`
-  asked.push(target)
-  const request = new EventEmitter()
-  const end = () => {
-    if (target === prices)
-      done(Object.assign(Readable.from([Buffer.from(priceReply())]), { statusCode: 200, headers: {} }))
-    else request.emit('error', new Error('no network in this test'))
-  }
-  return Object.assign(request, { end: () => setImmediate(end) })
-}) as never
-syncBuiltinESMExports()
+using network = supplierReplies(new Map([[prices, priceReply]]))
 
 const rivals = ['gartenwelt.example', 'rosenhof.example', 'beetfreunde.example']
 const overview = (domain: string): Profile => ({
@@ -533,7 +516,7 @@ await test('one source, a comparison bought once and the choice between both', a
 
 await test('outside only the free price question was asked', () => {
   assert.ok(
-    asked.every((target) => target === prices),
-    asked.join(),
+    network.asked.every((target) => target === prices),
+    network.asked.join(),
   )
 })

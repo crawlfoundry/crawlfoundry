@@ -262,10 +262,61 @@ export const siteGuideMessages = {
   gsVisitorsName: ['Besucher', 'Visitors'],
   gsWhoCounts: ['Wer zählt deine Besucher?', 'Who counts your visitors?'],
   gsWhoCountsWhy: [
-    'Nimm, was auf {domain} schon läuft. Sonst zählt Crawl Foundry selbst.',
-    'Use what already runs on {domain}. Otherwise Crawl Foundry counts itself.',
+    'Wenn du auf {domain} bereits Besucher zählst, verbinde den bisherigen Dienst.',
+    'If you already count visitors on {domain}, connect the service you use.',
   ],
-  gsOwnHint: ['Eine Zeile in deiner Website, ohne Cookies', 'One line in your website, without cookies'],
+  gsConnectTracking: ['Über Connect messen', 'Measure with Connect'],
+  gsConnectStore: ['Speicherort {location} · {origin}', 'Data location {location} · {origin}'],
+  gsConnectStartFailed: [
+    'Connect konnte die Messung nicht starten',
+    'Connect could not start measurement',
+  ],
+  gsConnectInactive: ['Connect liefert keine neuen Daten', 'Connect is not sending new data'],
+  gsConnectInactiveWhy: [
+    'Prüfe Kopplung und Freigabe. Wurde eine davon aufgehoben, bleibt der Verlauf lokal erhalten. Für einen Neustart musst du die alte Quelle trennen. Dabei löschst du ihren lokalen Verlauf. Richte dann die Messung neu ein und ersetze das Skript.',
+    'Check the pairing and access for this organization. If either ended, your history stays on your server. To start over, disconnect the old source. This deletes its local history. Set up measurement again and replace the script.',
+  ],
+  gsConnectDrop: [
+    'Du löschst die lokalen Auswertungen für {domain}. Sobald die Trennung bei Connect ankommt, stoppt die Messung. Connect löscht die Klick- und Scrollzahlen und entfernt anschließend die Besuchsdaten dieser Quelle.',
+    'This deletes local reports for {domain}. Once Connect receives the disconnect request, measurement stops. Connect deletes click and scroll counts and then removes visitor data for this source.',
+  ],
+  gsConnectRemoveTag: [
+    'Entferne das Skript sofort von der Website. Ist Connect gerade nicht erreichbar, kann die Messung bis zum nächsten erfolgreichen Kontakt weiterlaufen.',
+    'Remove the script from your website now. If Connect is unreachable, measurement may continue until the next successful contact.',
+  ],
+  gsTrackerContact: [
+    'Schon beim Laden des Skripts erhält der Messserver die IP-Adresse und Browserdaten. Soll er erst nach Zustimmung kontaktiert werden, lass das Banner das Skript erst dann laden. „defer“ verschiebt nur die Ausführung.',
+    'The measurement server receives the IP address and browser information when the script loads. To avoid any contact before consent, have the banner load the script only after consent. “defer” only delays execution.',
+  ],
+  gsTrackerScope: [
+    'Die Zustimmung aktiviert alle Messungen gemeinsam. Dazu gehören Seitenaufrufe mit Seitenpfad, Herkunft und Browsersprache, Klickziele und Klickbereiche, Scrolltiefe und Leistungsdaten wie Ladezeiten.',
+    'Consent enables all measurements together. These include page views with page paths, referral sources and browser languages, click targets and areas, scroll depth and performance data such as load times.',
+  ],
+  gsConnectConsent: [
+    'Führe beide Zeilen auf jeder Seite erst bei gültiger Zustimmung aus, auch bei gespeicherter Einwilligung. Die erste Zeile hält die Entscheidung fest, falls das Banner vor dem Skript lädt.',
+    'Run both lines on every page only once you have valid consent, including saved consent. The first line keeps the decision available if the banner loads before the script.',
+  ],
+  gsConnectWithdraw: [
+    'Beim Widerruf muss dein Banner diese beiden Zeilen in allen offenen Tabs der Website ausführen.',
+    'When consent is withdrawn, your banner must run both lines in every open tab of the website.',
+  ],
+  gsCopyConsent: ['Code für Zustimmung kopieren', 'Copy consent code'],
+  gsCopyWithdrawal: ['Code für Widerruf kopieren', 'Copy withdrawal code'],
+  gsTrackerRecheck: [
+    'Lass das Banner bei „pageshow“ und beim Wechsel zurück in einen Tab die Entscheidung erneut prüfen. Führe bei fehlender oder abgelaufener Zustimmung den Code für den Widerruf aus.',
+    'Have the banner recheck consent on “pageshow” and when a visitor returns to a tab. Run the withdrawal code if consent is missing or has expired.',
+  ],
+  gsConnectLimit: [
+    'Für Klicks und Scrolltiefe zählt Connect pro Website und UTC-Tag bis zu 50.000 Kombinationen aus Seite, Ereignis und Ziel. Danach fehlen neue Kombinationen in der Auswertung. Bestehende Zähler laufen weiter.',
+    'For clicks and scroll depth, Connect counts up to 50,000 combinations of page, event and target per website per UTC day. After that, new combinations are missing from the report. Existing counts still increase.',
+  ],
+  gsConnectVerifyWait: ['In {seconds, number} s prüfen', 'Check in {seconds, number} s'],
+  gsConnectWhy: [
+    'Beim Laden des Skripts erhält Connect IP-Adresse und Browserdaten. Nach Zustimmung speichert Connect Seitenaufrufe, Klicks und Scrolltiefe von {domain} sowie Seitenpfade, Herkunft, Sprache und Leistungsdaten. Deine Installation ruft die Berichte ab.',
+    'Connect receives the IP address and browser information when the script loads. With consent, it stores page views, clicks and scroll depth for {domain}, along with page paths, referral sources, language and performance data. Your installation retrieves the reports.',
+  ],
+  gsOtherOptions: ['Andere Optionen', 'Other options'],
+  gsOwnHint: ['Lokal · Für öffentliche Websites mit HTTPS', 'Local · Use HTTPS for public websites'],
   gsGoogleHint: ['Mit deinem Google-Konto', 'With your Google account'],
   gsMatomoHint: ['Mit einem Token', 'With a token'],
   gsPlausibleHint: ['Mit einem Schlüssel', 'With a key'],

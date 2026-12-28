@@ -20,7 +20,7 @@ import { closureService } from '@crawlfoundry/core/closures'
 import type { Services } from '../services.ts'
 import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
 
-export function closureRoutes({ actor, db }: Services, key: Buffer, demo: boolean) {
+export function closureRoutes({ actor, db, applyTrackingPause }: Services, key: Buffer, demo: boolean) {
   const closures = closureService(db, key, verifyPassword)
   const session = sessionOnly(actor)
   const id = (raw: string) => input(OrganizationId, raw)
@@ -52,17 +52,15 @@ export function closureRoutes({ actor, db }: Services, key: Buffer, demo: boolea
     .post(
       '/closures',
       validator('json', (raw) => input(ClosureCommand, raw)),
-      async (c) =>
-        respond(
-          c,
-          ClosureResult,
-          await closures.change(
-            await session(c.req.raw),
-            id(c.req.param('organizationId')),
-            c.req.valid('json'),
-          ),
-          200,
-        ),
+      async (c) => {
+        const result = await closures.change(
+          await session(c.req.raw),
+          id(c.req.param('organizationId')),
+          c.req.valid('json'),
+        )
+        if (result.ok) await applyTrackingPause?.()
+        return respond(c, ClosureResult, result, 200)
+      },
     )
   const person = new Hono()
     .basePath('/api/v1')

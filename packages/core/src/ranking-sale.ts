@@ -1,6 +1,11 @@
 import { z } from 'zod'
 import { normalize } from '@crawlfoundry/contracts/keywords'
-import { CreditPrice, RankingAccess, RankingProbe } from '@crawlfoundry/contracts/supplier-contract'
+import {
+  CheckRankingProbe,
+  CreditPrice,
+  RankingAccess,
+  RankingProbe,
+} from '@crawlfoundry/contracts/supplier-contract'
 import { decimal, scale, units } from './amount.ts'
 import { digest } from './digest.ts'
 import { ceilingCents, quotePrice } from './pricing.ts'
@@ -64,9 +69,30 @@ function readProbe(input: string) {
 function probeCents(price: CreditPrice) {
   return ceilingCents(decimal(units(price.eurPer1000Units) * BigInt(price.credits), scale * 1000n))
 }
-export async function rankingPreview(input: string, send: Transport = seRankingHttp()) {
+type Check = (request: CheckRankingProbe) => unknown
+async function checkAccount(
+  epoch: string,
+  channel: CheckRankingProbe['channel'],
+  account: string,
+  apiKey: string,
+  check: Check,
+) {
+  const hashes = { accountHash: digest(account), keyHash: digest(apiKey) }
+  const request = CheckRankingProbe.parse({ action: 'check-ranking-probe', epoch, channel, ...hashes })
+  if (!z.strictObject({ ready: z.literal(true) }).safeParse(await check(request)).success)
+    throw new Error('Check the installation, close sales and use a separate account and key per channel')
+  return hashes
+}
+export async function rankingPreview(
+  epoch: string,
+  channel: CheckRankingProbe['channel'],
+  input: string,
+  check: Check,
+  send: Transport = seRankingHttp(),
+) {
   const { apiKey, account, basis, credits, eurPer1000Units } = readProbe(input)
   const price = { basis, credits, eurPer1000Units }
+  const { accountHash } = await checkAccount(epoch, channel, account, apiKey, check)
   const balance = await seRankingBalance(send, apiKey)
   if (!balance.active || balance.left < price.credits) throw new Error('Check the supplier account')
   return {
@@ -75,7 +101,7 @@ export async function rankingPreview(input: string, send: Transport = seRankingH
     product: 'keywordMetrics',
     quantity: 1,
     reused: 0,
-    accountHash: digest(account),
+    accountHash,
     ...price,
     fees: 0,
     availableCredits: balance.left,
@@ -87,8 +113,9 @@ export async function rankingProbe(
   epoch: string,
   options: unknown,
   input: string,
+  check: Check,
   seal: (key: string) => string,
-  send: Transport = seRankingHttp(60000),
+  send?: Transport,
 ) {
   const { channel } = z
     .strictObject({
@@ -105,11 +132,16 @@ export async function rankingProbe(
     probeCents(price) !== maximumCents
   )
     throw new Error('Review the probe maximum and validity')
-  const balance = await seRankingBalance(send, apiKey)
+  const hashes = await checkAccount(epoch, channel, account, apiKey, check)
+  const sealed = channel === 'cloud' ? RankingProbe.shape.sealed.unwrap().parse(seal(apiKey)) : null
+  // The key's request queue and DNS lookup can outlast the preview.
+  const transport =
+    send ?? seRankingHttp(60000, undefined, () => Promise.resolve(Date.now() < validUntil))
+  const balance = await seRankingBalance(transport, apiKey)
   if (!balance.active || balance.left < price.credits || validUntil <= Date.now())
     throw new Error('Review the account balance and the probe validity')
   const request = { source: 'de', keywords: ['berlin'] }
-  const result = await seRankingPost(send, apiKey, exportPath + '?source=de', {
+  const result = await seRankingPost(transport, apiKey, exportPath + '?source=de', {
     keywords: request.keywords,
   })
   const receipt = result.state === 'answered' && exportReceipt(request, result.raw, price)
@@ -122,9 +154,8 @@ export async function rankingProbe(
     epoch,
     channel,
     ...price,
-    accountHash: digest(account),
-    keyHash: digest(apiKey),
-    sealed: channel === 'cloud' ? seal(apiKey) : null,
+    ...hashes,
+    sealed,
     consumed: receipt.credits,
     proof: receipt.proof,
   })

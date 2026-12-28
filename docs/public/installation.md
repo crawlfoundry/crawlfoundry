@@ -34,10 +34,10 @@ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundr
 The installer downloads the images, starts the services and prints the address and the one-time code. Data, settings and keys live in the Docker volume `crawlfoundry`. Access to the Docker socket gives the installer full control over Docker, so check the signature named in the release first.
 
 - Other commands use the same prefix, for example `status`, `stop`, `start` or `code`.
-- Buy SEO data from your balance at Crawl Foundry: add `--connect CODE` to `install`. [Connect](connect.md#connect-while-installing) explains where the code comes from.
+- To pair your installation with Crawl Foundry, add `--connect CODE` to `install`. [Connect](connect.md#connect-while-installing) explains where the code comes from. Pairing alone does not start a purchase or visitor measurement.
 - Another address: add `--origin http://127.0.0.1:3200` to `install`. A second installation needs its own `--name NAME` in every command.
 - Copy the recovery key out of the volume before you store data. Mount a private directory with `-v "$HOME/crawl-keys:/keys"` before the image name and run `recovery-key --directory /keys`. Mount a separate archive folder at `/backups` for `backup --archive /backups/DATE.cfb`. The installer refuses a path that is not mounted, because its container is deleted after every command.
-- Umami, JavaScript rendering and a build from source currently need x64.
+- The local Umami container, JavaScript rendering and a build from source currently need x64.
 
 ## Set up your installation
 
@@ -209,16 +209,18 @@ Enable the [Search Console API](https://console.cloud.google.com/apis/library/se
 
 ## Optional website analytics
 
-Umami runs as one additional container with its own database on the existing PostgreSQL server. Set up the owner account first and leave the installation running. Keep the Umami port private. Visitors only need to reach the HTTPS origin of the installation.
+If you [measure visitors with Connect](connect.md#measure-visitors-with-connect), skip this step. Visitors’ browsers reach the Connect measurement server directly. Your installation only needs outbound HTTPS and can stay on `localhost`. Local backups include reports already retrieved. Connect runs its Umami database separately.
+
+For measurement on your own server, Umami runs as an additional container with its own database on the existing PostgreSQL server. Set up the owner account first and leave the installation running. Keep the Umami port private. Visitors only need to reach the HTTPS origin of the installation.
 
 ```sh
 node dist/cf.mjs tracking --home "$HOME/crawl/instance"
 node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
 
-For offline use, load the pinned Linux amd64 image first and append `--offline`. The setup is complete when `tracking.state` is `enabled`, `tracking.authenticated` is `true` and `services.umami` is `healthy`. In the website's visitor view select **Crawl Foundry Tracking**, install the generated snippet with consent handling and verify a page view after consent.
+For offline use, load the pinned Linux amd64 image first and append `--offline`. The setup is complete when `tracking.state` is `enabled`, `tracking.authenticated` is `true` and `services.umami` is `healthy`. Select **Crawl Foundry Tracking** in the website’s visitor view. If Connect is preselected, open **Other options** first. Follow the [script and consent instructions](connect.md#set-up-the-script-and-consent) starting at **Copy script**. In this setup, your own installation is the measurement server.
 
-Add `--disable` to stop collection. Encrypted backups still include both databases. Updates preserve the profile. After a restore, enable it again, reconnect each website and replace its snippet. The package describes all settings in `templates/tracking.md`.
+Add `--disable` to the `tracking` command to stop collection on your own server. [Stop measurement through Connect separately](connect.md#pause-purchases-stop-measurement-or-start-over). Encrypted backups still include both local databases. Updates preserve the profile. After a restore, enable it again, reconnect each website and replace its snippet. The package describes all settings in `templates/tracking.md`.
 
 ## Website changes through GitHub
 

@@ -1,42 +1,91 @@
 import { VisitorCheck } from './visitor-check.tsx'
-import { previousAccount as earlierConnection } from './source-measurement.ts'
+import {
+  canRefreshSource,
+  connectInactive,
+  previousAccount as earlierConnection,
+} from './source-measurement.ts'
 import { useEffect, useState, useRef } from 'react'
 import { Badge, Button, Dialog, Notice, Panel } from '@crawlfoundry/ui'
 import type { SourceState, Connection } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
+import { CopyButton } from './program-copy.tsx'
 import { SourceError, sourceName } from './source-info.tsx'
 import { DailySchedule } from './source-daily.tsx'
 
 function at(ms: number, locale: string) {
   return new Date(ms).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
 }
-export function InstallScript({ initial, close }: { initial: SourceState; close: () => void }) {
+// The banner can resolve consent before the deferred script starts listening.
+const consent = (allowed: boolean) =>
+  'window.crawlFoundryConsent = ' +
+  String(allowed) +
+  "\nwindow.dispatchEvent(new CustomEvent('crawl-foundry-consent', { detail: " +
+  String(allowed) +
+  ' }))'
+
+function Snippet({
+  text,
+  label,
+}: {
+  text: string
+  label: 'scCopy' | 'gsCopyConsent' | 'gsCopyWithdrawal'
+}) {
+  const { t } = usePage()
+  return (
+    <>
+      <pre className="source-code">
+        <code>{text}</code>
+      </pre>
+      <div className="feature-row">
+        <CopyButton t={t} text={text} label={label} />
+      </div>
+    </>
+  )
+}
+
+export function InstallScript({
+  initial,
+  close,
+  updated,
+}: {
+  initial: SourceState
+  close: () => void
+  updated?: (state: SourceState) => void
+}) {
   const { client, site, t, locale } = usePage()
   const [state, set] = useState(initial)
-  const [copy, status] = useState<'scCopy' | 'scCopied' | 'scManualCopy'>('scCopy')
   const [checked, check] = useState(false)
   const { run, pending, problem } = useCommand()
   const { source, install } = state
-  if (!install || !source || source.provider !== 'tracking') return null
+  const { seconds } = useSourceClock(source, !!state.connect)
+  if (!source || source.provider !== 'tracking') return null
+  if (!install)
+    return (
+      <Dialog title={t('scSnippet')} close={close} closeLabel={t('close')}>
+        <div className="stack">
+          {connectInactive(state, source) ? (
+            <Notice
+              tone="amber"
+              icon="offline"
+              title={t('gsConnectInactive')}
+              description={t('gsConnectInactiveWhy')}
+            />
+          ) : (
+            <SourceError issue={source.failure ?? 'setup'} />
+          )}
+          <Button onClick={close}>{t('close')}</Button>
+        </div>
+      </Dialog>
+    )
   const snippet = [
     '<script defer',
     '  src="' + install.url + '"',
-    '  data-website-id="' + source.id + '"',
+    '  data-website-id="' + (install.websiteId ?? source.id) + '"',
     '  data-cf-host="' + site.domain + '"',
     '  data-crawl-foundry-verification="' + install.proof + '"',
     '  referrerpolicy="no-referrer"></script>',
   ].join('\n')
-  function copyScript() {
-    if (!navigator.clipboard) {
-      status('scManualCopy')
-      return
-    }
-    navigator.clipboard
-      .writeText(snippet)
-      .then(() => status('scCopied'))
-      .catch(() => status('scManualCopy'))
-  }
   return (
     <Dialog
       title={t('scSnippet') + ' · ' + site.domain}
@@ -46,45 +95,42 @@ export function InstallScript({ initial, close }: { initial: SourceState; close:
       }}
     >
       <div className="source-flow stack">
+        {state.connect && (
+          <Notice
+            tone="blue"
+            icon="link"
+            title={t('gsConnectTracking')}
+            description={t('gsConnectStore', state.connect)}
+          />
+        )}
         {install.local && (
           <Notice tone="blue" icon="monitor" title={t('scLocal')} description={t('scLocalDesc')} />
         )}
         <div className="stack compact">
           <strong>{t('scInsert')}</strong>
-          <pre className="source-code">
-            <code>{snippet}</code>
-          </pre>
-          <div className="feature-row">
-            <Button icon={copy === 'scCopied' ? 'done' : 'copy'} onClick={copyScript}>
-              {t(copy)}
-            </Button>
-          </div>
+          <p className="sub">{t('gsTrackerContact')}</p>
+          <Snippet text={snippet} label="scCopy" />
         </div>
         <div className="stack compact">
           <h3>{t('scConsent')}</h3>
-          <p className="sub">{t('scConsentHint')}</p>
-          <pre className="source-code">
-            <code>
-              {[true, false]
-                .map(
-                  (flag) =>
-                    "window.dispatchEvent(new CustomEvent('crawl-foundry-consent', { detail: " +
-                    String(flag) +
-                    ' }))',
-                )
-                .join('\n')}
-            </code>
-          </pre>
+          <p className="sub">{t('gsTrackerScope')}</p>
+          <p>{t('gsConnectConsent')}</p>
+          <Snippet text={consent(true)} label="gsCopyConsent" />
+          <p>{t('gsConnectWithdraw')}</p>
+          <Snippet text={consent(false)} label="gsCopyWithdrawal" />
+          <p className="sub">{t('gsTrackerRecheck')}</p>
         </div>
         <VisitorCheck state={state} />
-        {source.receivedAt ? (
+        {source.receivedAt && !source.failure && !pending && !problem ? (
           <Notice
             tone="teal"
             icon="done"
             title={t('scMeasured')}
             description={t('scSignal', { time: at(source.receivedAt, locale) })}
           />
-        ) : checked ? (
+        ) : source.receivedAt ? (
+          <p className="sub">{t('scSignal', { time: at(source.receivedAt, locale) })}</p>
+        ) : checked && !source.failure && !pending && !problem ? (
           <Notice
             icon="clock"
             title={t('scPending')}
@@ -100,42 +146,32 @@ export function InstallScript({ initial, close }: { initial: SourceState; close:
           <Button
             variant="primary"
             icon={pending ? 'loading' : 'checked'}
-            disabled={pending}
+            disabled={pending || !!seconds}
             onClick={() => {
               run(
                 () => client.sourceRefresh({ feature: 'monitoring', id: source.id, automatic: false }),
                 (next) => {
                   set(next)
+                  updated?.(next)
                   check(true)
                 },
               )
             }}
           >
-            {t('scVerify')}
+            {seconds ? t('gsConnectVerifyWait', { seconds }) : t('scVerify')}
           </Button>
         </div>
       </div>
     </Dialog>
   )
 }
-// Keeps the open report current while its tab is visible and offers one manual refresh.
-export function useSourceRefresh(state: SourceState | undefined, source: Connection | null | undefined) {
-  const { client } = usePage()
-  const { run, pending, problem } = useCommand()
-  const attempted = useRef(0)
+// A Connect visit is not visible locally until a read has actually run.
+export function useSourceClock(source: Connection | null | undefined, allowed: boolean) {
   const [now, tick] = useState(() => Date.now())
-  const allowed =
-    !!state &&
-    !!source &&
-    state.canManage &&
-    state.canRefresh === true &&
-    !source.restored &&
-    state.providers.includes(source.provider)
   const latest = source?.attemptedAt ?? 0
-  const seconds = Math.max(0, Math.ceil((latest + (source?.loading ? 90000 : 30000) - now) / 1000))
-  const google = state?.feature === 'googleSearch'
-  const feature = state?.feature
-  const id = source?.id
+  const seconds = allowed
+    ? Math.max(0, Math.ceil((latest + (source?.loading ? 90000 : 30000) - now) / 1000))
+    : 0
   useEffect(() => {
     if (!allowed) return
     const resume = () => {
@@ -148,6 +184,19 @@ export function useSourceRefresh(state: SourceState | undefined, source: Connect
       clearInterval(timer)
     }
   }, [allowed, seconds > 0])
+  return { now, latest, seconds }
+}
+
+// Keeps the open report current while its tab is visible and offers one manual refresh.
+export function useSourceRefresh(state: SourceState | undefined, source: Connection | null | undefined) {
+  const { client } = usePage()
+  const { run, pending, problem } = useCommand()
+  const attempted = useRef(0)
+  const allowed = !!state && !!source && canRefreshSource(state, source)
+  const { now, latest, seconds } = useSourceClock(source, allowed)
+  const google = state?.feature === 'googleSearch'
+  const feature = state?.feature
+  const id = source?.id
   useEffect(() => {
     if (
       !allowed ||
@@ -184,6 +233,7 @@ export function sourceNeedsAttention(state: SourceState, source: Connection) {
   const google = state.feature === 'googleSearch'
   return (
     source.restored ||
+    connectInactive(state, source) ||
     earlierConnection(source) ||
     (!!source.failure && !(google && source.failure === 'empty' && !source.snapshot)) ||
     (state.canManage &&
@@ -209,6 +259,16 @@ export function SourceStatus({
   const mend = fix && <Button onClick={fix}>{t('vbFix')}</Button>
   const google = state.feature === 'googleSearch'
   const previousAccount = earlierConnection(source)
+  if (!source.restored && connectInactive(state, source))
+    return (
+      <Notice
+        tone="amber"
+        icon="offline"
+        title={t('gsConnectInactive')}
+        description={t('gsConnectInactiveWhy')}
+        action={mend}
+      />
+    )
   return (
     <>
       {state.canManage &&
@@ -233,10 +293,12 @@ export function SourceStatus({
             title={t('scPending')}
             description={t('scPendingHint', { domain: source.label })}
             action={
-              install && (
+              install && state.install ? (
                 <Button icon="copy" onClick={install}>
                   {t('scSnippet')}
                 </Button>
+              ) : (
+                mend
               )
             }
           />
@@ -275,7 +337,8 @@ export function SourceConnection({
   const { allowed, seconds, pending, refresh, problem } = sync
   const previousAccount = earlierConnection(source)
   const google = state.feature === 'googleSearch'
-  const healthy = !source.failure && !source.restored && !previousAccount
+  const healthy =
+    !source.failure && !source.restored && !previousAccount && !connectInactive(state, source)
   return (
     <Dialog title={t('drConnection')} close={close} closeLabel={t('close')}>
       <div className="stack source-connection">
@@ -286,6 +349,12 @@ export function SourceConnection({
           </Badge>
         </div>
         <dl className="confirmation">
+          {source.provider === 'tracking' && state.connect && (
+            <>
+              <dt>Connect</dt>
+              <dd>{t('gsConnectStore', state.connect)}</dd>
+            </>
+          )}
           {source.fetchedAt && (
             <>
               <dt>{t('scData')}</dt>
@@ -302,6 +371,7 @@ export function SourceConnection({
             </>
           )}
         </dl>
+        {source.provider === 'tracking' && state.connect && <p className="sub">{t('gsConnectLimit')}</p>}
         {problem}
         {state.canManage && (
           <div className="feature-row source-actions">
@@ -322,7 +392,7 @@ export function SourceConnection({
                 {t('scShow')}
               </Button>
             )}
-            <VisitorCheck state={state} />
+            {(source.provider !== 'tracking' || state.install) && <VisitorCheck state={state} />}
           </div>
         )}
         {!source.restored && source.fetchedAt && !previousAccount && (

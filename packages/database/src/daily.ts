@@ -84,7 +84,7 @@ export const Ticket = z.strictObject({
   version: z.uuid(),
 })
 export type Ticket = z.infer<typeof Ticket>
-export async function claim(db: Database, providers: Provider[]) {
+export async function claim(db: Database, providers: (Provider | 'connect')[]) {
   if (!supported || !providers.length) return null
   return db.entry(async (tx) => {
     const r = await tx.execute(sql`SELECT data.take_daily(${JSON.stringify(providers)}::jsonb) AS value`)

@@ -38,12 +38,14 @@ Verwende für die Nachprüfung dieselbe Auswahl.
 ## Daten verbinden
 
 - **Übersicht → Suche** verbindet die Search Console und Google Analytics. Wähle **Mit Google verbinden** und melde dich einmal an. Danach zeigt das Fenster für beide Dienste die passende Property, und du übernimmst sie mit **Verbinden**. Fehlt ein Haken, sagt es das und holt nur diesen nach. Du kannst einen Dienst weglassen oder eine andere Property wählen.
-- **Übersicht → Besucher** startet das eingebaute Tracking oder verbindet Umami, Google Analytics, Matomo, Plausible oder Cloudflare Web Analytics. Der Knopf im Fenster öffnet beim Anbieter genau die Seite, auf der du den Zugang anlegst. Verbunden ist erst, wenn die Zahlen deiner Website wirklich ankommen.
+- Öffne **Übersicht → Besucher → Monitoring einrichten**. Bietet deine Installation die [Messung über Connect](connect.md#besucher-mit-connect-messen) an, ist sie für neue Quellen vorausgewählt. Prüfe Domain und Speicherort, bevor du bestätigst. Das funktioniert auch auf `localhost`. Die übrigen Quellen findest du dann unter **Andere Optionen**. Je nach Einrichtung kannst du auf deinem Server messen oder Umami, Google Analytics, Matomo, Plausible oder Cloudflare Web Analytics verbinden.
 - **Organisation → Einstellungen → Verbindungen** zeigt alle Konten mit dem letzten erfolgreichen Abruf. **Verbinden** und **Beheben** öffnen das Fenster des Dienstes an Ort und Stelle. Kommen mehrere Websites infrage, fragt es zuerst, welche.
 
-Hakt eine Verbindung, nennt das Fenster den Grund in einem Satz. **Nochmal prüfen** fragt den Anbieter sofort, **Neu verbinden** nimmt einen neuen Zugang an. Der bisherige gilt, bis der neue geprüft ist, und deine Besucherdaten bleiben erhalten.
+Bei einem externen Analytics-Konto prüfst du den Zugang mit **Nochmal prüfen** oder ersetzt ihn mit **Neu verbinden**. Bei Connect beendet eine neue Kopplung die bisherige Messung. [Prüfe vor dem Neustart, welche Daten erhalten bleiben](connect.md#käufe-anhalten-messung-beenden-oder-neu-starten).
 
-Eine Seite öffnen oder [den Zeitraum](periods.md) wechseln liest nur gespeicherte Daten. Fehlende Werte holst du mit **Verlauf abrufen**. **Tagesabruf** wiederholt den Abruf auf dem Server, ohne dass ein Browser offen ist. Nach dem Verbinden im Fenster ist er eingeschaltet, beim eingebauten Tracking schaltest du ihn selbst ein. Nach einem Wechsel des Google-Kontos oder einer Wiederherstellung braucht er eine neue Bestätigung.
+Die Übersicht zeigt zunächst gespeicherte Daten. Wenn du die Quelle aktualisieren darfst, kann die offene Besucheransicht automatisch neue Werte abrufen. Fehlende Werte im [gewählten Zeitraum](periods.md) holst du mit **Verlauf abrufen**.
+
+Der **Tagesabruf** läuft auf dem Server, auch bei geschlossenem Browser. Für neue externe Konten aktiviert ihn die Einrichtung nach dem ersten erfolgreichen Abruf. Bei der Messung über Connect und beim eingebauten Tracking schaltest du ihn unter **Verbindung** selbst ein. Nach einem Wechsel des Google-Kontos oder einer Wiederherstellung braucht er eine neue Bestätigung.
 
 **Weggefallen** in der Tabelle der Google-Suche zeigt Suchanfragen oder Seiten, die im Zeitraum davor Klicks brachten und jetzt keine mehr. Unter der Tabelle steht, wie viele deiner Klicks die gelisteten Suchanfragen erklären, denn seltene nennt Google nicht.
 

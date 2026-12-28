@@ -4,6 +4,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ## Unreleased
 
+- [Measure visits over Connect](docs/public/connect.md#measure-visitors-with-connect) while your own installation stays private. Review the domain and data location before confirming. Existing sources and their history stay in place.
+
 - Polar payment confirmations work with both signing formats. Returning from checkout removes the customer portal token before the app loads. A refund arriving before the payment notification is counted once.
 
 - When Polar sells the balance, [top up](docs/public/payments.md) as an individual or a business with any whole euro amount from €5 to €200. The tracker resumes clicks and scrolling after renewed consent without counting another page view.
@@ -237,6 +239,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - The interface and the guides are available in English and German.
 
 ## Unveröffentlicht
+
+- [Besucher mit Connect messen](docs/public/de/connect.md#besucher-mit-connect-messen), auch wenn die eigene Installation nur lokal erreichbar ist. Prüfe Domain und Speicherort vor dem Bestätigen. Bestehende Quellen und ihre Verläufe bleiben erhalten.
 
 - Zahlungsbestätigungen von Polar funktionieren mit beiden Signaturformaten. Nach dem Bezahlen verschwindet der Zugang zum Kundenportal aus der Adresse, bevor die App lädt. Eine vor der Zahlungsbestätigung gemeldete Erstattung zählt nur einmal.
 

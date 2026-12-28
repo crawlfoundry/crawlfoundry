@@ -146,15 +146,25 @@ export function SiteLocked({
   )
 }
 
-// The connected source of one part of the website, as the server knows it. It stays the same
-// while the window is open, whatever else on the website changes.
+// Keep the guide open across revisions, but recheck visitor access when a
+// different tab disconnects the installation or withdraws its approval.
 export function useLinkedSource(feature: SourceFeature) {
   const { site, client, generation, feed } = usePage()
   const cache = useQueryClient()
-  const queryKey = ['site-guide', generation, site.workspaceId, feature]
+  const queryKey = [
+    'site-guide',
+    generation,
+    site.workspaceId,
+    feature,
+    feature === 'monitoring' ? site.revision : 0,
+  ]
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) => client.source(feature, signal),
+    placeholderData: (previous, before) =>
+      before && queryKey.slice(0, 4).every((part, i) => before.queryKey[i] === part)
+        ? previous
+        : undefined,
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -174,7 +184,14 @@ export function useDaily(feature: SourceFeature, source: Connection | null | und
   const cache = useQueryClient()
   const id = source?.id
   const ready = !!source?.fetchedAt && !source.restored
-  const queryKey = ['site-guide-daily', generation, site.workspaceId, id, source?.fetchedAt]
+  const queryKey = [
+    'site-guide-daily',
+    generation,
+    site.workspaceId,
+    site.revision,
+    id,
+    source?.fetchedAt,
+  ]
   const { data: plan } = useQuery({
     queryKey,
     queryFn: ({ signal }) => client.sourceSchedule({ feature, id: id!, action: 'status' }, signal),

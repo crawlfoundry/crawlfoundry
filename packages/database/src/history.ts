@@ -697,6 +697,9 @@ export const files = [
   'source_renewal.sql',
   'connect_sale_rights.sql',
   'polar_topups.sql',
+  '0112_connect_tracking.sql',
+  'relay_tracking.sql',
+  'connected_tracking.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

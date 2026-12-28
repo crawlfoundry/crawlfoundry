@@ -223,6 +223,11 @@ function Decide({
               </li>
             </ul>
           )}
+          {request.renews && (
+            <p>
+              {t('cnReconnectTracking')} {t('cnTrackingCleanup')}
+            </p>
+          )}
           <p className="sub">{t('cnAskWarn')}</p>
           {failed && <p role="alert">{t(failed)}</p>}
           <Button variant="primary" type="submit" disabled={busy || !monthlyLimit}>

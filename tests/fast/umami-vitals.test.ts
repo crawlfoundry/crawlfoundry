@@ -53,6 +53,44 @@ function source(response?: Response) {
   return { requests, read, remote, page }
 }
 
+await test('a new managed site shows today live without inventing yesterday or hiding failures', async () => {
+  const { providers, remote } = analyticsFixture()
+  const { trackingSend } = providers
+  assert.ok(trackingSend)
+  let reset = false
+  const send: Transport = (input) => {
+    const { pathname, searchParams } = new URL(input.url)
+    const createdAt = new Date(now - 1000).toISOString()
+    if (pathname === '/api/websites/' + remote)
+      return Promise.resolve(
+        JSON.stringify({
+          id: remote,
+          domain: identity.domain,
+          createdAt,
+          resetAt: reset ? createdAt : null,
+        }),
+      )
+    if (pathname.endsWith('/pageviews'))
+      return Promise.resolve(JSON.stringify({ sessions: [], pageviews: [] }))
+    if (pathname.endsWith('/stats') && Number(searchParams.get('endAt')) < now)
+      return Promise.resolve(
+        JSON.stringify({ visitors: 0, visits: 0, pageviews: 0, bounces: 0, totaltime: 0 }),
+      )
+    return trackingSend(input)
+  }
+  const api = adapters({ ...providers, now: () => now, trackingSend: send })
+  const read = () => api.read({ identity, target: remote, login: { provider: 'tracking' } })
+  const report = TrafficReport.parse(await read())
+  assert.equal(report.current.period.to, '2026-03-30')
+  assert.equal(report.current.days.length, 30)
+  assert.ok(report.current.days.every((day) => day.views === null))
+  assert.equal(report.current.values.visits, null)
+  assert.equal(report.previous, null)
+  assert.equal(report.live?.today.views, 6)
+  reset = true
+  await assert.rejects(read(), { issue: 'empty' })
+})
+
 await test('tracking and Umami Cloud cover 30 whole days up to yesterday and compare the 30 days before', async () => {
   const days = 30
   for (const [to, from, previousFrom, previousTo] of [

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { DailyState } from '@crawlfoundry/contracts/sources'
 import { analyticsServices } from '../analytics-services.ts'
 import { verifyLayout } from './checks.ts'
 import { guided } from './guide.ts'
@@ -72,7 +73,28 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
     if (!cloud) {
       await guide.says('garten.example gibt es dort nicht.')
       state.fault = undefined
-      await guide.press('Nochmal prüfen')
+      if (login.provider === 'matomo') {
+        // A live refresh sees the source before the connection replies and enables daily reads.
+        const first = page.waitForResponse('**/sources/schedule')
+        const reply = Promise.withResolvers<void>()
+        await page.route(
+          '**/sources/connect',
+          async (route) => {
+            const response = await route.fetch()
+            await reply.promise
+            await route.fulfill({ response })
+          },
+          { times: 1 },
+        )
+        try {
+          await guide.press('Nochmal prüfen')
+          const plan = DailyState.parse(await (await first).json())
+          assert.equal(plan.workspaceId, site.fixture.a)
+          assert.equal(plan.mode, 'off')
+        } finally {
+          reply.resolve()
+        }
+      } else await guide.press('Nochmal prüfen')
     }
     await guide.says('Die Zahlen kommen an.')
     await guide.looks('zugang-gut')

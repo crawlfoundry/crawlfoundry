@@ -190,7 +190,13 @@ export function umami(auth: Account, send: Transport) {
     }
     return result
   }
-  async function ensure(id: string, domain: string, managed: boolean, create = false) {
+  async function ensure(
+    id: string,
+    domain: string,
+    managed: boolean,
+    create = false,
+    name = domain.slice(0, 100),
+  ) {
     const query = '/websites/' + z.uuid().parse(id)
     let site: z.infer<typeof Site>
     try {
@@ -203,7 +209,7 @@ export function umami(auth: Account, send: Transport) {
         throw known && !known.some((item) => item.id === id) ? new ProviderError('mismatch') : e
       }
       if (!create) throw e
-      const created = await request('/websites', Site, { id, domain, name: domain.slice(0, 100) })
+      const created = await request('/websites', Site, { id, domain, name })
       if (created.id !== id || created.domain !== domain) throw new ProviderError('mismatch')
       site = await request(query, Site)
     }
@@ -463,7 +469,34 @@ export function umami(auth: Account, send: Transport) {
   ): Promise<TrafficReport> {
     const site = await ensure(id, domain, managed, true)
     const root = '/websites/' + id
-    const series = await summaries(id, site, monthlyWindows(now), now)
+    const windows = monthlyWindows(now)
+    const series = await summaries(id, site, windows, now).catch((error: unknown) => {
+      // Today's installation has no completed day yet. Keep previous days
+      // unknown, while still allowing live verification of the new script.
+      if (
+        managed &&
+        !site.resetAt &&
+        site.createdAt &&
+        dayName(Date.parse(site.createdAt)) === dayName(now) &&
+        error instanceof ProviderError &&
+        error.issue === 'empty'
+      )
+        return null
+      throw error
+    })
+    if (!series) {
+      const current = windows.current
+      return {
+        kind: 'traffic',
+        measuredThrough: now,
+        current: { period: current, values: missing, days: filledDays(current, () => missing) },
+        previous: null,
+        groups: {},
+        groupMetric: 'visitors',
+        vitals: null,
+        live: await live(id, now, domain),
+      }
+    }
     const details = await breakdown(id, series, now)
     const { current, previous } = series
     const priorCutoff = comparisonCutoff(current.period, now)

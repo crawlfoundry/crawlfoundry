@@ -8,6 +8,7 @@ import {
   ConnectAgentReply,
 } from './connect.ts'
 import { CreditTariff } from './supplier-contract.ts'
+import { TrackingQuery } from './connect-tracking.ts'
 
 const id = z.uuid().toLowerCase()
 const hash = z.string().regex(/^[0-9a-f]{64}$/)
@@ -159,6 +160,7 @@ export const LinkCall = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('agent-models') }),
   ConnectAgentCall.options[1], // agent-turn
   z.strictObject({ action: z.literal('mail-ready') }),
+  z.strictObject({ action: z.literal('tracking'), query: TrackingQuery }),
   ConnectMail,
   z.strictObject({ action: z.literal('rotate'), publicKey }),
   z.strictObject({ action: z.literal('leave') }),

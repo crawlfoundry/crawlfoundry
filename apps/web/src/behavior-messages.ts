@@ -17,6 +17,14 @@ export const behaviorMessages = {
     'Ab {views, number} Aufrufen prüfen wir auch ohne Klicks, ob bei weniger als {reach, number} % der Aufrufe die Marke von 75 % der Seitenhöhe erreicht wurde. Ein Strich steht für fehlende oder nicht vergleichbare Werte.',
     'With at least {views, number} views, even without clicks, we check whether fewer than {reach, number}% of views reached 75% of the page height. A dash means the measurement is missing or cannot be compared.',
   ],
+  bhSyncing: [
+    'Connect hat noch nicht alle Klicks und Scrolltiefen übertragen. Die Zahlen sind vorläufig. Der Abruf läuft automatisch weiter.',
+    'Connect has more clicks and scroll depths to transfer. These figures are provisional. The import will continue automatically.',
+  ],
+  bhDailyLimit: [
+    'An mindestens einem Tag wurde die Messgrenze erreicht. Die Auswertung kann unvollständig sein.',
+    'Measurement reached its limit on at least one day. Some activity may be missing.',
+  ],
   bhLimited: [
     'Die Liste zeigt die 100 Seiten mit den meisten Aufrufen.',
     'The list shows the 100 most viewed pages.',

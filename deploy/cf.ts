@@ -37,6 +37,7 @@ import {
 } from './recovery.ts'
 import { previewSettings } from './preview.ts'
 import { atomicFile } from './files.ts'
+import type { CheckRankingProbe } from '@crawlfoundry/contracts/supplier-contract'
 import { rankingPreview, rankingProbe, sealRankingKey } from '@crawlfoundry/core/provider-settings'
 import { derivedProviderKey } from './mail.ts'
 import {
@@ -409,11 +410,12 @@ register(['probe-seranking'], async ({ i, v }) => {
   if (v.channel === 'cloud' && !i.providers?.cloudMetrics)
     throw new Error('Set up the Cloud market worker')
   const input = await readInput(4096)
+  const check = (request: CheckRankingProbe) => control(i, request)
   if (!v.confirm) {
-    console.log(JSON.stringify(await rankingPreview(input)))
+    console.log(JSON.stringify(await rankingPreview(i.epoch, v.channel, input, check)))
     return
   }
-  const request = await rankingProbe(i.epoch, v, input, (apiKey) => {
+  const request = await rankingProbe(i.epoch, v, input, check, (apiKey) => {
     const signing = readFileSync(join(i.home, 'secrets', 'signing'), 'utf8').trim()
     return sealRankingKey(Buffer.from(derivedProviderKey(signing, i.epoch), 'hex'), apiKey)
   })

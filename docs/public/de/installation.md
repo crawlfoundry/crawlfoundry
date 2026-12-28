@@ -34,10 +34,10 @@ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundr
 Der Installer lädt die Images, startet die Dienste und zeigt Adresse und Einmalcode. Daten, Einstellungen und Schlüssel liegen im Docker-Volume `crawlfoundry`. Mit dem Docker-Socket erhält der Installer volle Kontrolle über Docker. Prüfe deshalb vorher die Signatur, die bei der Version angegeben ist.
 
 - Weitere Befehle nutzen denselben Aufruf, zum Beispiel `status`, `stop`, `start` oder `code`.
-- SEO-Daten aus deinem Guthaben bei Crawl Foundry kaufen: Ergänze `--connect CODE` bei `install`. Woher der Code kommt, steht unter [Connect](connect.md#beim-installieren-verbinden).
+- Für die Kopplung mit Crawl Foundry ergänze `--connect CODE` bei `install`. Woher der Code kommt, steht unter [Connect](connect.md#beim-installieren-verbinden). Die Kopplung allein startet weder einen Kauf noch die Besuchermessung.
 - Andere Adresse: Ergänze `--origin http://127.0.0.1:3200` bei `install`. Eine zweite Installation braucht bei jedem Befehl einen eigenen `--name NAME`.
 - Kopiere den Wiederherstellungsschlüssel aus dem Volume, bevor du Daten speicherst. Binde dafür vor dem Image-Namen mit `-v "$HOME/crawl-keys:/keys"` einen privaten Ordner ein und führe `recovery-key --directory /keys` aus. Binde für Archive einen getrennten Ordner unter `/backups` ein und lege sie mit `backup --archive /backups/DATUM.cfb` an. Einen Pfad ohne eingebundenen Ordner lehnt der Installer ab, weil sein Container nach jedem Befehl gelöscht wird.
-- Umami, JavaScript-Rendering und der Bau aus dem Quellcode brauchen derzeit x64.
+- Der lokale Umami-Container, JavaScript-Rendering und der Bau aus dem Quellcode brauchen derzeit x64.
 
 ## Deine Installation einrichten
 
@@ -209,16 +209,18 @@ Schalte für Suchdaten die [Search Console API](https://console.cloud.google.com
 
 ## Optionale Besucheranalyse
 
-Umami läuft als ein zusätzlicher Container mit eigener Datenbank im vorhandenen PostgreSQL. Richte zuerst das Inhaberkonto ein und lass die Installation laufen. Halte den Umami-Port privat. Für Besucher muss nur die HTTPS-Adresse der Installation erreichbar sein.
+Wenn du [Besucher mit Connect misst](connect.md#besucher-mit-connect-messen), überspringe diesen Schritt. Die Browser deiner Besucher erreichen den Messserver von Connect direkt. Deine Installation braucht dafür nur ausgehendes HTTPS und kann auf `localhost` bleiben. Die lokale Sicherung enthält bereits abgerufene Berichte. Die Umami-Datenbank von Connect wird separat betrieben.
+
+Für die Messung auf deinem eigenen Server läuft Umami als zusätzlicher Container mit eigener Datenbank im vorhandenen PostgreSQL. Richte zuerst das Inhaberkonto ein und lass die Installation laufen. Halte den Umami-Port privat. Für Besucher muss nur die HTTPS-Adresse der Installation erreichbar sein.
 
 ```sh
 node dist/cf.mjs tracking --home "$HOME/crawl/instance"
 node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
 
-Für den Offline-Betrieb lädst du zuerst das festgelegte Linux-amd64-Image und ergänzt `--offline`. Die Einrichtung ist fertig, wenn `tracking.state` auf `enabled`, `tracking.authenticated` auf `true` und `services.umami` auf `healthy` steht. Wähle in der Besucheransicht deiner Website **Crawl Foundry Tracking**, binde das erzeugte Skript mit Einwilligungssteuerung ein und prüfe einen Seitenaufruf nach Zustimmung.
+Für den Offline-Betrieb lädst du zuerst das festgelegte Linux-amd64-Image und ergänzt `--offline`. Die Einrichtung ist fertig, wenn `tracking.state` auf `enabled`, `tracking.authenticated` auf `true` und `services.umami` auf `healthy` steht. Wähle in der Besucheransicht deiner Website **Crawl Foundry Tracking**. Ist Connect vorausgewählt, öffne zuerst **Andere Optionen**. Für [Skript und Einwilligung](connect.md#skript-und-einwilligung-einrichten) folgst du den Schritten ab **Skript kopieren**. Der Messserver ist hier deine eigene Installation.
 
-Mit `--disable` stoppst du die Erfassung. Verschlüsselte Sicherungen enthalten weiterhin beide Datenbanken. Updates erhalten das Profil. Nach einer Wiederherstellung schaltest du es neu ein, verbindest jede Website und ersetzt ihr Skript. Alle Einstellungen beschreibt `templates/tracking.md` im Paket.
+Ergänze beim Befehl `tracking` die Option `--disable`, um die Erfassung auf deinem eigenen Server zu stoppen. [Über Connect eingerichtete Messungen beendest du separat](connect.md#käufe-anhalten-messung-beenden-oder-neu-starten). Verschlüsselte Sicherungen enthalten weiterhin beide lokalen Datenbanken. Updates erhalten das Profil. Nach einer Wiederherstellung schaltest du es neu ein, verbindest jede Website und ersetzt ihr Skript. Alle Einstellungen beschreibt `templates/tracking.md` im Paket.
 
 ## Änderungen an Websites über GitHub
 

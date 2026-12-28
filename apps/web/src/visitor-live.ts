@@ -9,8 +9,12 @@ export function useVisitorLive(scope: string, source: Connection | undefined, en
   const [state, set] = useState<Reading>()
   const id = source?.id,
     fetchedAt = source?.fetchedAt
+  const paired = source?.target === 'connect'
   const active =
-    enabled && !source?.restored && (source?.provider === 'tracking' || source?.provider === 'umami')
+    enabled &&
+    !source?.restored &&
+    !(paired && source.failure === 'access') &&
+    (source?.provider === 'tracking' || source?.provider === 'umami')
   const fetchLive = useEffectEvent((id: string, fetchedAt: number, signal: AbortSignal) => {
     const midnight = new Date()
     midnight.setHours(0, 0, 0, 0)
@@ -29,7 +33,9 @@ export function useVisitorLive(scope: string, source: Connection | undefined, en
     const valid = () => !signal.aborted && feed.getSnapshot().generation === generation
     function update(status: Reading['status']) {
       set((old) =>
-        old?.scope === scope && status !== 'revoked' ? { ...old, status } : { scope, status },
+        old?.scope === scope && status !== 'revoked' && !(paired && status === 'error')
+          ? { ...old, status }
+          : { scope, status },
       )
     }
     function schedule(delay: number) {
@@ -91,6 +97,6 @@ export function useVisitorLive(scope: string, source: Connection | undefined, en
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [scope, id, fetchedAt, active, generation, feed])
+  }, [scope, id, fetchedAt, active, paired, generation, feed])
   return active && state?.scope === scope ? state : undefined
 }

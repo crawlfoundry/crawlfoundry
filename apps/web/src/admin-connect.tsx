@@ -88,7 +88,7 @@ export function ConnectTrouble({ connect }: { connect: Connect }) {
         icon="warning"
         tone="amber"
         title={t('cnCopied')}
-        text={t('cnCopiedText')}
+        text={[t('cnCopiedText'), t('cnReconnectTracking'), t('cnTrackingCleanup')].join(' ')}
         act={
           <Button disabled={busy} onClick={start}>
             {t('cnAgain')}
@@ -138,6 +138,12 @@ export function ConnectStart({ connect }: { connect: Connect }) {
       <div className="cn-pitch">
         <h2>{t(title)}</h2>
         <p>{t(text)}</p>
+        {link && (
+          <p>
+            {t('cnCutTracking')} {t('cnTrackingCleanup')}
+          </p>
+        )}
+        {link?.ended === 'installation' && <p className="sub">{t('cnCutOffline')}</p>}
         {issue && <p role="alert">{t(issue)}</p>}
         <div className="actions">
           {attempt ? (
@@ -334,21 +340,24 @@ function Linked({ connect, view, link }: { connect: Connect; view: ConnectView; 
         <Panel title={t('cnOrgs')}>
           <ul className="ad-rows">
             {view.organizations.map((o) => {
-              const used = o.limit
-                ? t('cnOrgUsed', {
-                    used: euro(o.usedCents, locale),
-                    limit: limitText(o.limit, locale),
-                  })
-                : t('cnMayNot')
+              const used =
+                o.revision === 0 || o.limit === null
+                  ? t('cnNoShare')
+                  : o.limit
+                    ? t('cnOrgUsed', {
+                        used: euro(o.usedCents, locale),
+                        limit: limitText(o.limit, locale),
+                      })
+                    : t('cnMeasureOnly')
               return (
                 <Row key={o.id} top={o.name} sub={used}>
                   {!!o.limit && <Bar value={o.usedCents} max={o.limit} label={o.name + ': ' + used} />}
                   <Button
                     icon="edit"
-                    aria-label={t('cnChangeLimit') + ': ' + o.name}
+                    aria-label={t('cnShareFor', { name: o.name })}
                     onClick={() => show({ kind: 'org', id: o.id })}
                   >
-                    <span className="desktop">{t('cnLimit')}</span>
+                    <span className="desktop">{t('cnShare')}</span>
                   </Button>
                 </Row>
               )
@@ -398,6 +407,7 @@ function Linked({ connect, view, link }: { connect: Connect; view: ConnectView; 
       {open?.kind === 'cut' && (
         <CutDialog
           title={t('cnCutTitle')}
+          local
           close={close}
           busy={busy}
           error={issue}
@@ -421,9 +431,9 @@ function Linked({ connect, view, link }: { connect: Connect; view: ConnectView; 
       )}
       {org && (
         <LimitDialog
-          key={org.id}
-          title={t('cnLimitFor', { name: org.name })}
-          value={org.limit || null}
+          key={[link.id, org.id, org.revision].join('/')}
+          title={t('cnShareFor', { name: org.name })}
+          value={org.revision === 0 ? null : org.limit}
           most={link.monthlyLimit}
           over={(limit) => t('cnLimitOver', { limit })}
           hint={t('cnLimitUsed', { amount: euro(org.usedCents, locale) })}
@@ -436,7 +446,7 @@ function Linked({ connect, view, link }: { connect: Connect; view: ConnectView; 
               action: 'share',
               link: link.id,
               organizationId: org.id,
-              cents: cents ?? 0,
+              cents,
               revision: org.revision,
             })
           }

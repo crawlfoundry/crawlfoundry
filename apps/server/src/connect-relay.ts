@@ -10,6 +10,7 @@ import {
   type LinkCall,
 } from '@crawlfoundry/contracts/connect-link'
 import { relayModels } from '@crawlfoundry/core/platform-catalog'
+import type { Transport } from '@crawlfoundry/core/providers'
 import { logError, logEvent } from '@crawlfoundry/core/log'
 import {
   contexts,
@@ -19,6 +20,7 @@ import {
   once,
   purchases,
   relayMail,
+  relayTracking,
   unsubscribePath,
   signed,
   supplierAccount,
@@ -27,6 +29,8 @@ import {
   type SupplierAccount,
 } from '@crawlfoundry/core/connect-relay'
 import { connectLinks, type Database } from '@crawlfoundry/database'
+import { collector } from './collector.ts'
+import { problem, requestContext } from './transport.ts'
 
 const { Changed, Denied } = connectLinks
 type Caller = connectLinks.Caller
@@ -42,6 +46,7 @@ export function createRelay({
   supplier,
   patience,
   mailSender,
+  trackingSend,
   parallel,
   clock = Date.now,
 }: {
@@ -51,11 +56,13 @@ export function createRelay({
   supplier?: SupplierAccount
   patience?: number
   mailSender?: Parameters<typeof relayMail>[3]
+  trackingSend?: Transport
   parallel?: [number, number]
   clock?: () => number
 }) {
   const sales = 'mode' in config ? null : config
   const mail = relayMail(sales ?? {}, store, db, mailSender)
+  const tracking = config.tracking && relayTracking(config.tracking, db, store, trackingSend, clock)
   const shop =
     sales &&
     purchases({
@@ -124,6 +131,7 @@ export function createRelay({
     if (call.action === 'leave') return { state: await store.leave(caller) }
     if (call.action === 'mail-ready') return mail.offered(caller)
     if (call.action === 'mail') return mail.deliver(caller, call)
+    if (call.action === 'tracking') return tracking ? tracking.run(caller, call.query) : null
     if (!shop) {
       if (call.action === 'agent-models' || call.action === 'ranking') return null
       // A purchase started by a selling relay must be reconciled by that relay.
@@ -155,6 +163,15 @@ export function createRelay({
     }
   }
 
+  if (tracking) {
+    // Visitors never use the signed link or its rate budget. Keep the collector's
+    // smaller body limit and its own per-website checks on these four paths.
+    const path = '/api/website-analytics'
+    const visitors = collector(tracking.options, tracking.sources, tracking.key, false)
+    visitors.onError((error, c) => problem(c, error))
+    app.use(path + '/*', requestContext)
+    app.route(path, visitors)
+  }
   app.use(bodyLimit({ maxSize: 1_000_000, onError: (c) => c.json({ error: 'too_large' }, 413) }))
   app.use(async (c, next) => {
     c.header('cache-control', 'no-store')
@@ -291,5 +308,10 @@ export function createRelay({
     logError('connect.request_failed', error)
     return c.json({ error: 'unavailable' }, 503)
   })
-  return { app, sweep: shop?.sweep ?? (() => Promise.resolve()) }
+  return {
+    app,
+    async sweep(now = clock()) {
+      await Promise.all([shop?.sweep(now), tracking?.sweep()])
+    },
+  }
 }

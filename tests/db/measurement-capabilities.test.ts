@@ -1,15 +1,23 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { SignedCall } from '@crawlfoundry/contracts/connect-link'
 import { websiteSources } from '@crawlfoundry/core'
+import { contexts, exportKey, identity, signed } from '@crawlfoundry/core/connect-relay'
+import { providerKey, sealLinkKey } from '@crawlfoundry/core/provider-settings'
 import { adapters } from '@crawlfoundry/core/providers'
+import { connectedTracking } from '@crawlfoundry/database'
+import { moduleCommand } from '../../packages/core/src/modules.ts'
+import { dashboardWindows } from '../../packages/core/src/providers/periods.ts'
 import { agentServer, without, type Program, type Reply } from '../agent.ts'
 import { setup } from '../setup.ts'
 import { analyticsFixture } from '../tracking.ts'
+import { hash, role } from './connect-link-fixture.ts'
 import { connectSearch } from './index-fixture.ts'
 import {
   aiVisits,
   connectVisitors,
+  daily,
   savePeriod,
   search,
   storeReport,
@@ -144,6 +152,122 @@ await test('a connection reads, pauses and disconnects sources', async (suite) =
       assert.equal(rowCount, 0)
     },
   )
+})
+
+await test('REST and MCP can use an installed Connect counter without receiving or creating its script', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = stack.use(await setup())
+  const { owner, org, a, b } = t.fixture
+  const call = await role(stack, t.urls.app, t.epoch)
+  const link = randomUUID()
+  const sourceId = randomUUID()
+  const offer = { domain: 'garten.example', origin: 'https://stats.example', location: 'Germany' }
+  const script = { websiteId: randomUUID(), proof: hash('proof') }
+  const connectionKey = randomBytes(32)
+  const peer = identity(),
+    relay = identity()
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  await call(owner, 'billing.connect_local_store($1,$2)', [
+    {
+      id: link,
+      installation: randomUUID(),
+      keyHash: peer.keyHash,
+      publicKey: peer.publicKey,
+      monthlyLimit: 1000,
+      payer: 'Studio Nord',
+      origin: 'https://relay.example',
+    },
+    sealLinkKey(providerKey(connectionKey), exportKey(peer.privateKey)),
+  ])
+  await t.admin.query(
+    `UPDATE billing.connect_local SET status='{"state":"active"}',status_at=billing.now_ms() WHERE grant_id=$1`,
+    [link],
+  )
+  assert.equal(await call(owner, 'billing.connect_share_set($1,$2,0,1)', [link, org]), 'changed')
+  await moduleCommand('monitoring', t.app, owner, a, async (tx, s) => {
+    assert.equal(await connectedTracking.attach(tx, s, sourceId, hash(sourceId), link, offer), sourceId)
+  })
+
+  const calls: string[] = []
+  await using server = await agentServer(t, {
+    connectionKey,
+    connectLink: {
+      access: {
+        cloud: 'https://relay.example',
+        keys: [relay.publicKey],
+        post: (_, raw) => {
+          const { envelope } = SignedCall.parse(raw)
+          const { call, nonce } = envelope
+          assert.equal(call.action, 'tracking')
+          const { query } = call
+          calls.push(query.mode)
+          assert.ok('offer' in query && query.source === sourceId)
+          assert.deepEqual(query.offer, offer)
+          let body
+          if (query.mode === 'check') body = { mode: query.mode, ...script }
+          else if (query.mode === 'report') body = { mode: query.mode, data: traffic }
+          else if (query.mode === 'changes')
+            body = {
+              mode: query.mode,
+              data: { after: 0, next: 0, receivedAt: null, more: false, rows: [] },
+            }
+          else {
+            assert.equal(query.mode, 'period')
+            const { current } = dashboardWindows(query.through, query.span)
+            const { values } = traffic.current
+            body = {
+              mode: query.mode,
+              data: {
+                kind: 'traffic',
+                measuredThrough: query.measuredAt,
+                current: { period: current, values, days: daily(current, values) },
+                previous: null,
+              },
+            }
+          }
+          const reply = { nonce, at: Date.now(), body }
+          return Promise.resolve({
+            status: 200,
+            body: { reply, key: relay.keyHash, signature: signed(relay, contexts.reply, reply) },
+          })
+        },
+      },
+    },
+  })
+  const rest = await server.connect('api')
+  const program = await server.connect('mcp')
+  const reader = await server.connect('mcp', { rights: without('visitors', 'run') })
+  const refresh = (by: Program) =>
+    server.call(by, 'visitors_sync', { site: a, action: 'refresh', sourceId, period: '3m' })
+  const run = (site = a) =>
+    server.rest(rest, 'POST', `/api/v1/sites/${site}/visitor-sources/${sourceId}/runs`, {})
+  assert.equal(dataOf<Synced>(await run()).issue, 'setup')
+  assert.equal(await connectedTracking.install(t.app, sourceId, a, offer.domain, link, script), true)
+  assert.deepEqual(codeOf(await refresh(reader)), [403, 'forbidden'])
+  assert.deepEqual(codeOf(await run(b)), [404, 'not_found'])
+  assert.deepEqual(calls, [])
+
+  const response = await refresh(program)
+  assert.equal(dataOf<Synced>(response).issue, null)
+  assert.deepEqual(calls.splice(0), ['check', 'report', 'changes', 'period'])
+  const changed = await server.call(program, 'visitor_source_save', {
+    site: a,
+    action: 'change',
+    sourceId,
+    dailyFetch: true,
+  })
+  assert.equal(dataOf<Sources>(changed).items[0]?.daily.mode, 'on')
+  await t.admin.query('UPDATE data.measurement_source SET attempted_at=NULL WHERE id=$1', [sourceId])
+  const result = await run()
+  assert.equal(dataOf<Synced>(result).issue, null)
+  assert.deepEqual(calls.splice(0), ['check', 'report', 'changes'])
+  for (const { text } of [response, changed, result])
+    for (const hidden of [script.proof, script.websiteId, offer.origin])
+      assert.ok(!text.includes(hidden))
+
+  assert.equal(await call(owner, 'billing.connect_local_end($1)', [link]), true)
+  assert.ok(dataOf<Synced>(await run()).issue)
+  assert.deepEqual(calls, [])
 })
 
 await test('an answer about visitors names its rest and what the source splits by', async () => {

@@ -1,8 +1,8 @@
 # Connect to Crawl Foundry
 
-A self-hosted installation can buy SEO data and answers of AI models from your balance at Crawl Foundry. You then need no account with a data provider. Once connected, it keeps working without an expiry date. Connect is optional, and [your own provider account](providers.md) still works.
+With Connect you can [measure visits to your website](#measure-visitors-with-connect) even if your installation is only accessible locally. You can also use your Crawl Foundry balance to buy SEO data and AI answers without an account of your own with a data provider. Connect is optional, and [your own provider account](providers.md) still works.
 
-Until Crawl Foundry has opened the service, **Settings** → **Operator** → **Providers** shows no **Connect** entry.
+If **Connect** is available for your installation, you will find it under **Settings** → **Operator** → **Providers**.
 
 Company descriptions and review replies are not available through Connect. You can still use your own model account for both.
 
@@ -29,6 +29,46 @@ The installation always contacts Crawl Foundry itself. It needs outgoing HTTPS, 
 ### Connect while installing
 
 At Crawl Foundry, open the settings of your organization and choose **Connected installations** → **New installation**. You get a complete command with a code. Run it on the new server and the installation is connected afterwards. The code is valid for one hour and works once.
+
+## Measure visitors with Connect
+
+Your installation can stay on `localhost`. Visitors’ browsers send measurements directly to Connect, which stores them at the location shown. Connect processes the IP address and browser information to distinguish visits. Your installation retrieves reports over the paired connection and saves them locally.
+
+You need permission to manage the website. The installation must be paired with Connect and shared with the website’s organization. **Measurement only** is sufficient and prevents the organization from buying through Connect. With **Measurement and purchases**, the monthly limit you set applies to purchases. **Measure with Connect** appears only if Connect offers measurement and the website has no visitor source yet.
+
+Depending on your setup, you can select **Other options** to connect your own Umami or measure on your server. For local measurement of a public website, visitors’ browsers must be able to reach your installation over HTTPS. Existing sources and their history never move to Connect automatically.
+
+### Set up the script and consent
+
+1. Open **Overview → Visitors → Set up monitoring**. Under **Who counts your visitors?**, **Measure with Connect** is preselected.
+2. Check the domain, storage location and HTTPS address. If the details are correct, choose **Confirm** once. Only then does your installation send the domain to Connect.
+3. Choose **Copy script**. Replace any existing Umami script and include the new script only once. If you place it directly in the `<head>`, the measurement server receives the IP address and browser information as soon as the script loads. `defer` only delays execution. To avoid any contact before consent, have your banner load the script only after the visitor agrees.
+4. Explain what you measure in your banner. This includes page views with page paths, referral sources and browser languages when available, click targets and areas, scroll depth and performance data such as load and response times. The examples under **Tracking script** switch these measurements on or off together. They work for local measurement too.
+5. Choose **Copy consent code**. Have the banner run both lines on every page once the visitor has given consent. This includes saved consent that is still valid. The first line sets `window.crawlFoundryConsent` for a script that starts later. The second sends the `crawl-foundry-consent` event to a script that is already running.
+6. Choose **Copy withdrawal code**. When visitors withdraw consent, have the banner run both lines in every open tab of the website. The event only affects the current window. Recheck consent on `pageshow` and when visitors return to a tab. Run the withdrawal code if consent is missing or has expired.
+7. Open the website and give consent. Wait for any countdown to finish, then choose **Check installation**. Checks are at least 30 seconds apart. Look for **Page view received**. **Check script** only scans the HTML and may miss a script loaded later by the banner.
+8. To retrieve reports even when the browser is closed, choose **Connection → Enable daily report**.
+
+On the first day you can see visits in the live view. Reports cover completed UTC days only. Values for dates before setup stay blank.
+
+### Transfers and daily limit
+
+If setup fails after confirmation, choose **Try again** to keep the same source. If a website has many click targets, Connect transfers counts in batches. With the default setup, transfers continue even with the browser closed as long as your installation is running. Choose **Refresh** to resume from the last saved batch. Measurement never switches to your local installation automatically.
+
+For click and scroll depth reports, Connect counts up to 50,000 distinct combinations of page path, event and target per website per UTC day. Repeated clicks on the same link on the same page increase the same count. Once the limit is reached, existing counts still increase, but new combinations are missing for the rest of the day. These gaps remain even after the transfer finishes.
+
+Your installation can retrieve these counts for the current UTC day and the preceding 31 days. Connect removes older counts in batches. If your installation stays offline longer, gaps may remain in your history. This window applies to click and scroll depth reports. Umami stores visit statistics separately.
+
+### Pause purchases, stop measurement or start over
+
+- **Pause purchases** blocks only new purchases. Visitor measurement and report retrieval continue.
+- **Turning monitoring off**, archiving a site or moving it to the trash pauses measurement. Existing data stays in place. Measurement resumes when the site is restored and monitoring is enabled. If Connect is temporarily unreachable, your installation retries the latest setting later. Collection can continue until Connect receives the pause. Remove the script if measurement must stop immediately.
+- **Disconnecting or pairing again** stops existing Connect measurement for every website on this installation. If one organization loses access, only its sources are affected. Existing local reports stay in place. Pairing again or granting access again does not reactivate the old script.
+- **Disconnecting a visitor source** also deletes its local reports. Choose **Connection → Manage → Disconnect** and confirm with **Disconnect source**. Other sources stay in place, even for the same domain.
+
+Remove the old script from your website as soon as you stop measuring. If Connect is unreachable when you disconnect a source, your installation queues a deletion request with the source and pairing IDs. The script may continue measuring until the request reaches Connect. As soon as Connect processes the request, it blocks collection and report retrieval for the affected sources. It then deletes click and scroll counts in batches before removing the visit data from Umami.
+
+To start over after a permanent disconnect, first check the new pairing and the organization’s access. Disconnect the old visitor source if you are ready to delete its local history. Only then can you choose **Set up monitoring** and confirm **Measure with Connect** again. Install the new script and check for the first page view.
 
 ## What a purchase costs
 
@@ -83,7 +123,11 @@ The relay clears the address hash and provider ID after 30 days. It keeps the ev
 
 ## What is transferred
 
-Crawl Foundry receives the address of your installation, the phrases, domains or questions to AI models you look up with country, language and device, and an order number. Names of users, clients and websites are not sent. Crawl Foundry deletes results as soon as your installation has collected them, otherwise after seven days at the latest. The receipt of the purchase is kept.
+For [visitor measurement](#measure-visitors-with-connect), the public script includes a website ID and a verification code for the domain. Connect forwards page views and performance measurements to a dedicated Umami service along with browser information and the IP address supplied by the proxy. Umami processes session and visit IDs. Connect returns a cache value to the browser for subsequent requests. The live view displays no visitor IDs.
+
+The script counts clicks and scroll depth separately. It briefly holds the counts in the open tab and sends them to Connect in batches, about every five seconds or when the page is hidden. If a batch fails to reach Connect, the script does not resend it. Withdrawing consent discards unsent counts in that tab. Data already sent remains unaffected.
+
+For purchases, Crawl Foundry receives the address of your installation, the phrases, domains or questions to AI models you look up with country, language and device, and an order number. Names of users, clients and websites are not sent. Crawl Foundry deletes purchase results as soon as your installation has collected them, otherwise after seven days at the latest. The receipt of the purchase is kept.
 
 ## When something does not work
 
@@ -128,4 +172,4 @@ Installations that used the former pairing with a provider profile switch once w
 
 Either side can disconnect at any time, in the installation under **Settings** → **Operator** → **Providers** → **Connect** and at Crawl Foundry under **Connected installations**. New purchases end at once, and those under way are still settled. Your balance stays at Crawl Foundry.
 
-If you later connect the same installation to the same organization again, the former connection continues with its receipts.
+If you later connect the same installation to the same organization again, your previous purchase receipts remain available. You need to [set up visitor measurement again](#measure-visitors-with-connect).

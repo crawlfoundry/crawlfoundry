@@ -1,6 +1,7 @@
 import { reconcileCloud } from './maintenance-cloud-invoice.ts'
 import { readerKeyPrefix } from '@crawlfoundry/contracts/settings'
 import { OperatorRefusal } from '@crawlfoundry/contracts/operator-refusal'
+import type { CheckRankingProbe } from '@crawlfoundry/contracts/supplier-contract'
 import type { UpdateNotice } from '@crawlfoundry/contracts/update-notice'
 import { Issuance, resourceFor } from './settings.ts'
 import { randomUUID, randomBytes, createHash } from 'node:crypto'
@@ -58,6 +59,8 @@ export { Maintenance } from './maintenance-command.ts'
 
 export async function maintain(url: string, epoch: string, input: Command, pricing?: AgentPricing) {
   const cmd = Maintenance.parse(input)
+  if (cmd.action === 'check-ranking-probe')
+    return administer(url, (db) => checkRankingProbe(db, epoch, cmd), 'read-only')
   if (cmd.action === 'check-statement') return statementEvidence(url, epoch, cmd)
   if (cmd.action === 'check-invoice' && cmd.grant)
     return administer(url, (db) => invoiceEvidence(db, cmd, epoch), 'read-only')
@@ -99,6 +102,7 @@ async function executeMaintenance(
         | 'approved'
         | 'candidates'
         | 'check-statement'
+        | 'check-ranking-probe'
         | 'preflight'
         | 'rankings-short-lists'
         | 'recovery-roles'
@@ -245,12 +249,28 @@ type SalesAction = (typeof salesActions)[number]
 const managesSales = (cmd: Command): cmd is Extract<Command, { action: SalesAction }> =>
   salesActions.some((action) => action === cmd.action)
 
+// The CLI holds the installation lock across this read and the paid export.
+// The two unique constraints apply across epochs, including after a restore.
+async function checkRankingProbe(db: Client, epoch: string, probe: Omit<CheckRankingProbe, 'action'>) {
+  if (probe.epoch !== epoch) throw new Error('Supplier probe epoch mismatch')
+  const { rowCount } = await db.query(
+    `SELECT FROM app.installation i WHERE i.epoch=$1 AND i.enabled AND NOT i.paused
+       AND (i.service_mode='cloud' OR (i.service_mode='connect-cloud' AND $2='connect'))
+       AND NOT EXISTS (SELECT FROM billing.purchase_channel c WHERE c.epoch=i.epoch
+         AND c.channel=$2 AND c.supplier='seranking' AND c.open)
+       AND NOT EXISTS (SELECT FROM billing.ranking_probe p WHERE p.channel<>$2
+         AND (p.account_hash=$3 OR p.key_hash=$4))`,
+    [epoch, probe.channel, probe.accountHash, probe.keyHash],
+  )
+  return { ready: rowCount === 1 }
+}
+
 // The supplier's written consent, the switch of each sales channel and our own
 // monthly purchase limit.
 async function manageSales(db: Client, epoch: string, cmd: Extract<Command, { action: SalesAction }>) {
   switch (cmd.action) {
     case 'probe-seranking': {
-      if (cmd.epoch !== epoch) throw new Error('Supplier probe epoch mismatch')
+      if (!(await checkRankingProbe(db, epoch, cmd)).ready) throw new Error('Supplier probe unavailable')
       const result = await db.query<{ price_version: number }>(
         `INSERT INTO billing.ranking_probe AS p
          (channel,epoch,account_hash,key_hash,sealed,basis,credits,eur,consumed,proof,checked_at)

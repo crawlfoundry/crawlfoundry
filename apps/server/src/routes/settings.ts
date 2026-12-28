@@ -32,7 +32,7 @@ import { ArrangedOverview, ArrangeOverview, Modules, Toggle } from '@crawlfoundr
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 
-export function settingsRoutes({ db, actor }: Services, origin: string) {
+export function settingsRoutes({ db, actor, applyTrackingPause }: Services, origin: string) {
   return new Hono()
     .basePath('/api/v1/workspaces/:workspaceId/settings')
     .use('*', async (c, next) => {
@@ -119,18 +119,17 @@ export function settingsRoutes({ db, actor }: Services, origin: string) {
     .post(
       '/modules',
       validator('json', (raw) => input(Toggle, raw)),
-      async (c) =>
-        respond(
-          c,
-          Modules,
-          await changeModule(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
-          ),
-          200,
-        ),
+      async (c) => {
+        const change = c.req.valid('json')
+        const result = await changeModule(
+          db,
+          await actor(c.req.raw),
+          input(WorkspaceId, c.req.param('workspaceId')),
+          change,
+        )
+        if (change.feature === 'monitoring') await applyTrackingPause?.()
+        return respond(c, Modules, result, 200)
+      },
     )
     .post(
       '/overview',

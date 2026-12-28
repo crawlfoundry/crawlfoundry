@@ -86,10 +86,24 @@ export const Candidates = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(false), issue: SourceFailure }),
 ])
 export type Candidates = z.infer<typeof Candidates>
+// The confirmation pins where the measurement is stored. The local installation
+// chooses its authenticated link, never a caller-provided destination or website ID.
+export const TrackingOffer = z.strictObject({
+  domain: WebsiteDomain,
+  origin: z
+    .url({ protocol: /^https$/ })
+    .max(300)
+    .refine((value) => {
+      const url = URL.parse(value)
+      return url?.origin === value && !url.port && WebsiteDomain.safeParse(url.hostname).success
+    }),
+  location: shortText(80).min(2),
+})
+export type TrackingOffer = z.infer<typeof TrackingOffer>
 export const Attach = z.strictObject({
   request: z.uuid(),
   input: z.union([
-    z.strictObject({ provider: z.literal('tracking') }),
+    z.strictObject({ provider: z.literal('tracking'), connect: TrackingOffer.optional() }),
     // Replacing the access keeps the numbers of the source.
     z.strictObject({ login: Login, target, replace: SourceId.optional() }),
   ]),
@@ -166,9 +180,15 @@ export const SourceState = z
     providers: z.array(Provider).max(7),
     linkedSite: z.uuid().optional(),
     linkedOnly: z.literal(true).optional(),
+    connect: TrackingOffer.optional(),
     source: Connection.nullable(),
     install: z
-      .strictObject({ url: z.url(), proof: z.string().regex(/^[a-f0-9]{64}$/), local: z.boolean() })
+      .strictObject({
+        url: z.url(),
+        proof: z.string().regex(/^[a-f0-9]{64}$/),
+        local: z.boolean(),
+        websiteId: SourceId.optional(),
+      })
       .nullable(),
   })
   .refine(
@@ -284,6 +304,18 @@ export const Interaction = z.strictObject({
   count: z.int().positive(),
 })
 export type Interaction = z.infer<typeof Interaction>
+// A replay carries absolute daily totals. Advance the cursor only in the same
+// transaction that has accepted every row from this range.
+export const TrackingChanges = z
+  .strictObject({
+    after: z.int().nonnegative(),
+    next: z.int().nonnegative(),
+    more: z.boolean(),
+    receivedAt: ms.nullable(),
+    rows: z.array(Interaction.extend({ day: z.int().nonnegative(), path: PagePath.max(500) })).max(500),
+  })
+  .refine(({ after, next, rows, more }) => next > after || (after === next && !rows.length && !more))
+export type TrackingChanges = z.infer<typeof TrackingChanges>
 const Observations = z.int().positive().nullable()
 const PageActivity = z.strictObject({
   path: PagePath,
@@ -299,6 +331,8 @@ export const Behavior = z
     events: z.array(Interaction).max(450),
     summaries: z.array(PageActivity).max(100).optional(),
     partial: z.boolean().optional(),
+    syncing: z.literal(true).optional(),
+    dailyLimit: z.literal(true).optional(),
     period: z.strictObject({ from: z.iso.date(), to: z.iso.date() }).optional(),
   })
   .refine(

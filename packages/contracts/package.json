@@ -128,6 +128,7 @@
     "./account": "./src/account.ts",
     "./connections": "./src/connections.ts",
     "./connect-link": "./src/connect-link.ts",
+    "./connect-tracking": "./src/connect-tracking.ts",
     "./connect-installation": "./src/connect-installation.ts",
     "./connect": "./src/connect.ts",
     "./google": "./src/google.ts",

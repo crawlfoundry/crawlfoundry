@@ -7,6 +7,9 @@ import {
   randomUUID,
 } from 'node:crypto'
 import { z } from 'zod'
+import { AllowedOrigin } from './connect-profile.ts'
+import { closeTracking, connectedRuntime, offer, type TrackingPort } from './connected-tracking.ts'
+import { logError } from './log.ts'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { PublicSchedule, type PublicApproval, type PublicAudit } from '@crawlfoundry/contracts/audit'
 import { publicStatus, revokePublic, startPublicAudit } from './audit.ts'
@@ -51,6 +54,7 @@ import {
 } from '@crawlfoundry/contracts/sources'
 import {
   sources,
+  connectedTracking,
   daily,
   admissions,
   publicSchedules,
@@ -79,15 +83,18 @@ export type SourceRead = {
   identity: SourceIdentity
   token?: string
   target: string
+  connected?: string
   login: Login | { provider: 'tracking' }
 }
 export type SourceRuntime = {
+  tracking?: TrackingPort
   linkedOnly?: boolean
   linkedSite?: (identity: Pick<SourceIdentity, 'site' | 'domain'>) => string | undefined
   live?: (
     input: SourceRead,
     offset: number,
     authorize: () => Promise<boolean>,
+    sync?: boolean,
   ) => Promise<RealTime | null>
   check?: (
     input: SourceRead,
@@ -240,47 +247,89 @@ function checkedPeriod(
   return data
 }
 
-export function websiteSources(db: Database, runtime: SourceRuntime) {
+const Preview = z.strictObject({
+  state: SourceState,
+  hint: z.strictObject({ link: z.uuid(), domain: z.string() }).nullable(),
+})
+function managed(source: { provider: Provider; target: string }) {
+  return source.provider === 'tracking' && source.target === 'connect'
+}
+
+export function websiteSources(db: Database, base: SourceRuntime) {
+  const { tracking } = base
+  const runtime = tracking ? connectedRuntime(db, base, tracking) : base
   const { origin, key, providers } = runtime
-  const local = new URL(origin).protocol === 'http:'
-  function status(actor: Principal, site: WorkspaceId, feature: SourceFeature) {
+  const local = !AllowedOrigin.safeParse(origin).success
+  async function status(actor: Principal, site: WorkspaceId, feature: SourceFeature) {
     const module = SourceFeature.parse(feature)
-    return moduleQuery(module, db, actor, site, SourceState, async (tx, s) => {
-      const source = await sources.status(tx, s, module)
-      const canManage = await settings.manages(tx, s)
-      const linkedSite = module === 'monitoring' && canManage ? runtime.linkedSite?.(s) : undefined
-      const canRefresh =
-        canManage &&
-        !!source &&
-        !source.restored &&
-        providers.includes(source.provider) &&
-        (source.provider !== 'umami' || !runtime.linkedOnly || source.target === linkedSite) &&
-        ((source.provider !== 'ga4' && source.provider !== 'gsc') ||
-          !!(await google.source(tx, s, source.provider, source.id)))
-      const install =
-        source?.provider === 'tracking' &&
-        !source.restored &&
-        canManage &&
-        providers.includes('tracking')
-          ? {
-              url: origin + '/api/website-analytics/script',
-              proof: proof(key, source.id, s.domain),
-              local,
-            }
-          : null
-      return {
-        workspaceId: site,
-        feature: module,
-        providers: providers.filter(
-          (p) => sourceFeature(p) === module && (p !== 'umami' || !runtime.linkedOnly || !!linkedSite),
-        ),
-        ...(linkedSite && { linkedSite, ...(runtime.linkedOnly && { linkedOnly: true as const }) }),
-        canManage,
-        canRefresh,
-        source,
-        install,
-      }
-    })
+    const read = () =>
+      moduleQuery(module, db, actor, site, Preview, async (tx, s) => {
+        const source = await sources.status(tx, s, module)
+        const canManage = await settings.manages(tx, s)
+        const linkedSite = module === 'monitoring' && canManage ? runtime.linkedSite?.(s) : undefined
+        const setup = tracking && module === 'monitoring' && canManage && actor.kind === 'session'
+        const link = !source && setup ? await connectedTracking.grant(tx, s) : null
+        const connected = source && managed(source)
+        const bound =
+          connected && setup && !source.restored
+            ? await connectedTracking.installed(tx, s, source.id)
+            : null
+        const canRefresh =
+          canManage &&
+          !!source &&
+          !source.restored &&
+          (connected
+            ? !!tracking &&
+              (actor.kind === 'session' ? !!bound : await connectedTracking.available(tx, s, source.id))
+            : providers.includes(source.provider)) &&
+          (source.provider !== 'umami' || !runtime.linkedOnly || source.target === linkedSite) &&
+          ((source.provider !== 'ga4' && source.provider !== 'gsc') ||
+            !!(await google.source(tx, s, source.provider, source.id)))
+        const install =
+          bound?.script && source?.failure !== 'mismatch'
+            ? {
+                url: bound.offer.origin + '/api/website-analytics/script',
+                ...bound.script,
+                local: false,
+              }
+            : !connected &&
+                source?.provider === 'tracking' &&
+                !source.restored &&
+                canManage &&
+                providers.includes('tracking')
+              ? {
+                  url: origin + '/api/website-analytics/script',
+                  proof: proof(key, source.id, s.domain),
+                  local,
+                }
+              : null
+        return {
+          hint: link ? { link, domain: s.domain } : null,
+          state: {
+            workspaceId: site,
+            feature: module,
+            providers: providers.filter(
+              (p) =>
+                sourceFeature(p) === module && (p !== 'umami' || !runtime.linkedOnly || !!linkedSite),
+            ),
+            ...(linkedSite && { linkedSite, ...(runtime.linkedOnly && { linkedOnly: true as const }) }),
+            ...(bound && { connect: bound.offer }),
+            canManage,
+            canRefresh,
+            source,
+            install,
+          },
+        }
+      })
+    const { state, hint } = await read()
+    if (!tracking || !hint) return state
+    // Neither the domain nor a site ID leave the installation for a preview.
+    // Recheck the user's management rights, grant and domain after the request.
+    const connect = await offer(tracking, hint.link, hint.domain)
+    const current = await read()
+    return connect && current.hint?.link === hint.link && current.hint.domain === hint.domain
+      ? SourceState.parse({ ...current.state, connect })
+      : current.state
   }
   async function list(actor: Principal, site: WorkspaceId, input: Login): Promise<Candidates> {
     const login = Login.parse(input)
@@ -315,6 +364,10 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     authorize: () => Promise<boolean>,
   ): Promise<SourceRead> {
     const { provider, target, sealed } = ticket
+    if (managed(ticket)) {
+      if (!tracking || sealed !== null) throw new ProviderError('setup')
+      return { identity, target, login: { provider: 'tracking' }, connected: id }
+    }
     if (!providers.includes(provider)) throw new ProviderError('setup')
     const login =
       sealed === null
@@ -355,7 +408,12 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
         if (query.action === 'enable') {
           const source = await sources.status(tx, s, feature)
           if (source?.id !== query.id || source.restored) throw new Fault('conflict')
-          if (!providers.includes(source.provider)) throw new Fault('forbidden')
+          if (
+            managed(source)
+              ? !tracking || !(await connectedTracking.available(tx, s, query.id))
+              : !providers.includes(source.provider)
+          )
+            throw new Fault('forbidden')
         }
         if (!(await daily.change(tx, s, query))) throw new Fault('conflict')
       })
@@ -369,7 +427,7 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
   }
   async function runDaily(signal: AbortSignal) {
     if (signal.aborted) return
-    const ticket = await daily.claim(db, providers)
+    const ticket = await daily.claim(db, tracking ? [...providers, 'connect'] : providers)
     if (!ticket || signal.aborted) return
     const authorize = async () => !signal.aborted && (await daily.active(db, ticket)) && !signal.aborted
     const outcome = await report(
@@ -610,6 +668,22 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
         }
       return { ok: true, state: existing }
     }
+    const selected = 'connect' in input ? input.connect : undefined
+    let link: string | null = null
+    if (selected) {
+      if (!tracking || actor.kind !== 'session') throw new Fault('forbidden')
+      link = await moduleCommand(feature, db, actor, site, async (tx, s) => {
+        await manage(tx, s)
+        if (selected.domain !== s.domain || (await sources.status(tx, s, feature)))
+          throw new Fault('conflict')
+        return connectedTracking.grant(tx, s)
+      })
+      if (!link) return { ok: false, issue: 'setup' }
+      const current = await offer(tracking, link, selected.domain)
+      if (!current) return { ok: false, issue: 'unavailable' }
+      if (current.origin !== selected.origin || current.location !== selected.location)
+        return { ok: false, issue: 'mismatch' }
+    }
     let destination: Destination | undefined
     if ('login' in input) {
       const choices = await list(actor, site, input.login)
@@ -619,6 +693,8 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     }
     const id = await moduleCommand(feature, db, actor, site, async (tx, s) => {
       await manage(tx, s)
+      if (selected && link)
+        return connectedTracking.attach(tx, s, randomUUID(), fingerprint, link, selected)
       if (!providers.includes(provider)) return undefined
       if (destination && provider !== 'gsc' && !sameWebsite(destination.domain, s.domain)) return false
       const replace = 'replace' in input ? input.replace : undefined
@@ -648,10 +724,16 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
   }
   async function disconnect(actor: Principal, site: WorkspaceId, raw: Disconnect) {
     const input = Disconnect.parse(raw)
-    const ok = await moduleCommand(input.feature, db, actor, site, (tx, s) =>
-      sources.detach(tx, s, input),
-    )
-    if (!ok) throw new Fault('conflict')
+    const close = await moduleCommand(input.feature, db, actor, site, async (tx, s) => {
+      const source =
+        tracking && input.feature === 'monitoring' ? await sources.status(tx, s, input.feature) : null
+      if (!(await sources.detach(tx, s, input))) throw new Fault('conflict')
+      return source?.id === input.id && managed(source)
+    })
+    if (close && tracking)
+      await closeTracking(db, tracking, input.id).catch((error: unknown) =>
+        logError('connect.tracking_close_failed', error),
+      )
     return status(actor, site, input.feature)
   }
   async function visitorRead(
@@ -670,7 +752,7 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
         throw new Fault('conflict')
       return { identity, ticket }
     }
-    // Nothing is stored, so a connection that may only read can ask the source too.
+    // A program may read the live figures without starting a local import.
     const found = z.custom<Awaited<ReturnType<typeof find>>>()
     const load = () =>
       actor.kind === 'session'
@@ -679,7 +761,22 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     const { identity, ticket } = await load()
     const authorize = async () =>
       (!pending || (await pending())) && (await load()).ticket.stamp === ticket.stamp
-    return { authorize, read: () => readSource(actor, identity, id, ticket, authorize) }
+    const connected = managed(ticket)
+    // The local ticket survives withdrawal so historical reports stay readable.
+    // A live reply or an installation check also needs the current grant.
+    const finish = async () => {
+      if (
+        !(await authorize()) ||
+        (connected && !(await connectedTracking.route(db, id, site, identity.domain)))
+      )
+        throw new Fault('forbidden')
+    }
+    return {
+      authorize,
+      connected,
+      finish,
+      read: () => readSource(actor, identity, id, ticket, authorize),
+    }
   }
   async function checkOwner(read: () => Promise<SourceRead>, authorize: () => Promise<boolean>) {
     try {
@@ -755,31 +852,40 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
   const inflight = new Map<string, { until: number; value: Promise<VisitorResult> }>()
   async function live(actor: Principal, site: WorkspaceId, input: VisitorQuery) {
     const { id, fetchedAt, offset } = VisitorQuery.parse(input)
-    const { authorize, read } = await visitorRead(actor, site, 'monitoring', id, fetchedAt)
+    const { authorize, read, connected, finish } = await visitorRead(
+      actor,
+      site,
+      'monitoring',
+      id,
+      fetchedAt,
+    )
     const now = Date.now()
     for (const [k, v] of inflight) if (v.until <= now) inflight.delete(k)
     const cacheKey = [site, id, fetchedAt, offset].join('/')
-    let entry = inflight.get(cacheKey)
+    // The relay already combines overlapping reads. A retained answer here
+    // could outlive its grant or replace a browser's authorized counter sync.
+    let entry = connected ? undefined : inflight.get(cacheKey)
     if (!entry) {
       const value = (async () => {
         let live: RealTime | null = null
         try {
-          if (runtime.live) live = await runtime.live(await read(), offset, authorize)
+          if (runtime.live)
+            live = await runtime.live(await read(), offset, authorize, actor.kind === 'session')
         } catch {
           /* Return no stale data from a failed provider call. */
         }
         return VisitorResult.parse({ workspaceId: site, id, fetchedAt, checkedAt: now, live })
       })()
       entry = { until: now + 20000, value }
-      inflight.set(cacheKey, entry)
+      if (!connected) inflight.set(cacheKey, entry)
     }
     const result = await entry.value
-    if (!(await authorize())) throw new Fault('forbidden')
+    await finish()
     return result
   }
   async function verify(actor: Principal, site: WorkspaceId, input: CheckQuery) {
     const { id, feature } = CheckQuery.parse(input)
-    const { authorize, read } = await visitorRead(actor, site, feature, id)
+    const { authorize, read, finish } = await visitorRead(actor, site, feature, id)
     let auditProof: string | undefined
     let status: CheckResult['status'] = 'unavailable'
     try {
@@ -795,7 +901,7 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     } catch {
       /* An inaccessible page is not a negative ownership check. */
     }
-    if (!(await authorize())) throw new Fault('forbidden')
+    await finish()
     return CheckResult.parse({
       workspaceId: site,
       id,
@@ -833,13 +939,19 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     const { lease, provider, target, sealed, measuredThrough } = ticket
     let result: VitalPageResult
     try {
-      if (!providers.includes(provider) || !runtime.vitals) throw new ProviderError('setup')
+      const connected = managed(ticket)
+      if (!(connected ? tracking : providers.includes(provider)) || !runtime.vitals)
+        throw new ProviderError('setup')
       const login =
         sealed === null
           ? { provider: 'tracking' as const }
           : Login.parse(openSealed(key, sealed, sourceContext(identity, query.id, provider, target)))
       if (login.provider !== provider) throw new ProviderError('mismatch')
-      const vitals = await runtime.vitals({ identity, target, login }, measuredThrough, query.page)
+      const vitals = await runtime.vitals(
+        { identity, target, login, ...(connected && { connected: query.id }) },
+        measuredThrough,
+        query.page,
+      )
       result = VitalPageResult.parse({ ok: true, vitals })
     } catch (error) {
       result = { ok: false, issue: problem(error) }

@@ -15,6 +15,7 @@ import {
   type Principal,
 } from '@crawlfoundry/database'
 import { linkedAgents } from './agent-connect.ts'
+import { closeTracking, pauseTracking, resumeTracking, type TrackingPort } from './connected-tracking.ts'
 import { collectText } from './connect-texts.ts'
 import { sellsConnect } from './connect-cloud.ts'
 import { linkClient, pairing, RelayUnavailable, type Post } from './connect-relay/client.ts'
@@ -48,6 +49,40 @@ function linkOf(key: Buffer, access: RelayAccess, runtime: store.Runtime) {
     { ...runtime, key: identity(openLinkKey(key, runtime.sealed)) },
     access.wait && { wait: access.wait },
   )
+}
+
+// Only this installation's live, pinned link can service a counter. A pending
+// close may use the old key, but it can never read a report or create a site.
+function counterPort(db: Database, key: Buffer, access: RelayAccess): TrackingPort {
+  return async (link, query, signal) => {
+    if (!access.keys.length || db.serviceMode !== 'selfhost') return null
+    const runtime = await store.runtime(db, link)
+    if (!runtime || runtime.link !== link) return null
+    if (
+      query.mode !== 'close' &&
+      (runtime.ended || runtime.leaving || (runtime.state !== 'active' && runtime.state !== 'paused'))
+    )
+      return null
+    if (query.mode === 'close' && runtime.leaving) {
+      // An offline disconnect may already have been followed by a new link.
+      // A confirmed leave closes every old source, including pending retries.
+      await leave(db, key, access, runtime, signal)
+      return { mode: 'close', closed: true }
+    }
+    return linkOf(key, access, runtime).tracking(query, signal)
+  }
+}
+
+async function leave(
+  db: Database,
+  key: Buffer,
+  access: RelayAccess,
+  runtime: store.Runtime,
+  signal?: AbortSignal,
+) {
+  const result = await linkOf(key, access, runtime).leave(signal)
+  if (result !== 'changed' && result !== 'same') throw new RelayUnavailable('unconfirmed disconnect')
+  await store.left(db, runtime.link)
 }
 
 // The worker already has the derived provider key. A retired link may collect its own receipts.
@@ -154,10 +189,7 @@ export function linkUpkeep(db: Database, key: Buffer, given?: RelayAccess) {
     const access = given ?? relayAccess()
     if (!access.keys.length) return
     const runtime = await store.runtime(db)
-    if (runtime?.leaving) {
-      await linkOf(key, access, runtime).leave()
-      await store.left(db, runtime.link)
-    }
+    if (runtime?.leaving) await leave(db, key, access, runtime)
     if (runtime && !runtime.ended) {
       if (!runtime.statusAt || now - runtime.statusAt >= statusMs || runtime.state !== 'active')
         await refresh(db, key, access, runtime)
@@ -404,12 +436,9 @@ export function connectService(
         // Without a connection the worker tells Crawl Foundry later.
         const runtime = await store.runtime(db, input.link)
         if (runtime?.leaving)
-          await linkOf(key, access(), runtime)
-            .leave()
-            .then(() => store.left(db, input.link))
-            .catch((error: unknown) => {
-              if (!(error instanceof RelayUnavailable)) throw error
-            })
+          await leave(db, key, access(), runtime).catch((error: unknown) => {
+            if (!(error instanceof RelayUnavailable)) throw error
+          })
         return null
       }
       case 'limit':
@@ -435,10 +464,28 @@ export function connectService(
     await changed()
     return { issue, view: await read(actor) }
   }
+  const tracking =
+    db.serviceMode === 'selfhost' && access().keys.length ? counterPort(db, key, access()) : undefined
   return {
     view,
     status,
     act,
+    ...(tracking && {
+      tracking,
+      async applyTrackingPause() {
+        await pauseTracking(db, tracking)
+      },
+      // Independent of the selected market supplier and of any stalled receipt.
+      async maintainTracking(stop: AbortSignal) {
+        const send: TrackingPort = (link, query, signal) =>
+          tracking(link, query, signal ? AbortSignal.any([stop, signal]) : stop)
+        await closeTracking(db, send)
+        for (let i = 0; i < 10 && !stop.aborted; i++) {
+          if ((await pauseTracking(db, send)) < 4) break
+        }
+        if (!stop.aborted) await resumeTracking(db, send)
+      },
+    }),
     textProof: (terms: readonly unknown[]) =>
       createHmac('sha256', key)
         .update(JSON.stringify(['cf/text/v1', ...terms]))
@@ -473,4 +520,5 @@ export function connectService(
       store.orders(db, operator(actor), before, count),
   }
 }
+export type { TrackingPort }
 export type ConnectService = ReturnType<typeof connectService>

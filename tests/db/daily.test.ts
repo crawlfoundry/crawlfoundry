@@ -4,12 +4,15 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import { policy, websiteSources, organizationService } from '@crawlfoundry/core'
 import { adapters } from '@crawlfoundry/core/providers'
-import { openDatabase, organizations } from '@crawlfoundry/database'
+import { daily, openDatabase, organizations } from '@crawlfoundry/database'
 import { restore } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
 import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
+import { setup } from '../setup.ts'
 import { analyticsFixture } from '../tracking.ts'
+import { hash, key, role } from './connect-link-fixture.ts'
+import { traffic } from './measured-fixture.ts'
 
 await test('a daily grant survives unrelated assignments, never actual withdrawal or restore', async () => {
   await using pg = await sharedPostgres()
@@ -86,9 +89,18 @@ await test('a daily grant survives unrelated assignments, never actual withdrawa
     assert.notEqual(fresh.version, returned.version)
     await enable(returned.version)
     assert.equal(calls.length, count)
+    await admin.query('UPDATE data.measurement_source SET attempted_at=1 WHERE id=$1', [id])
     await admin.query(
       'UPDATE data.daily_report SET next_at=1,delivery=gen_random_uuid(),queued_at=1,ready=true',
     )
+    // Connect support alone cannot take an existing local counter's slot.
+    const connectedOnly = websiteSources(db, {
+      origin: 'http://127.0.0.1:3000',
+      key: randomBytes(32),
+      ...adapters({}),
+      tracking: () => Promise.resolve(null),
+    })
+    await connectedOnly.runDaily(new AbortController().signal)
     assert.equal((await admin.query('SELECT FROM data.daily_report WHERE ready')).rowCount, 1)
     await admin.query('UPDATE app.installation SET operator_id=$1', [f.owner.subject])
   } finally {
@@ -118,4 +130,83 @@ await test('a daily grant survives unrelated assignments, never actual withdrawa
   } finally {
     await check.end()
   }
+})
+
+await test('a managed daily slot waits for an installed, unpaused counter and its own runtime', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = stack.use(await setup())
+  const { app, admin } = t
+  const { owner, org, a } = t.fixture
+  const call = await role(stack, t.urls.app, t.epoch)
+  const link = randomUUID()
+  await admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  await call(owner, 'billing.connect_local_store($1,$2)', [
+    {
+      id: link,
+      installation: randomUUID(),
+      ...key('daily'),
+      monthlyLimit: 1000,
+      payer: 'Studio Nord',
+      origin: 'https://relay.example',
+    },
+    's'.repeat(80),
+  ])
+  await admin.query(
+    `UPDATE billing.connect_local SET status='{"state":"active"}',status_at=billing.now_ms() WHERE grant_id=$1`,
+    [link],
+  )
+  assert.equal(await call(owner, 'billing.connect_share_set($1,$2,0,1)', [link, org]), 'changed')
+  const offer = { origin: 'https://stats.example', location: 'Germany' }
+  const script = { websiteId: randomUUID(), proof: hash('issued') }
+  const calls: string[] = []
+  const sources = websiteSources(app, {
+    origin: 'http://127.0.0.1:3000',
+    key: randomBytes(32),
+    ...adapters({}),
+    tracking: (_, { mode }) => {
+      calls.push(mode)
+      if (mode === 'offer') return Promise.resolve({ mode, ...offer })
+      if (mode === 'start' || mode === 'check') return Promise.resolve({ mode, ...script })
+      if (mode === 'report') return Promise.resolve({ mode, data: traffic })
+      if (mode === 'changes')
+        return Promise.resolve({
+          mode,
+          data: { after: 0, next: 0, receivedAt: null, more: false, rows: [] },
+        })
+      return Promise.resolve(null)
+    },
+  })
+  const result = await sources.connect(owner, a, {
+    request: randomUUID(),
+    input: { provider: 'tracking', connect: { ...offer, domain: 'garten.example' } },
+  })
+  assert.ok(result.ok && result.state.source?.fetchedAt)
+  const { id } = result.state.source
+  await sources.schedule(owner, a, { feature: 'monitoring', id, action: 'enable', version: null })
+  await admin.query('UPDATE data.measurement_source SET attempted_at=1 WHERE id=$1', [id])
+  await admin.query(
+    'UPDATE data.daily_report SET next_at=1,delivery=gen_random_uuid(),queued_at=1,ready=true',
+  )
+  assert.equal(await daily.claim(app, ['tracking']), null)
+  await admin.query('UPDATE data.connected_tracking SET paused=true')
+  assert.equal(await daily.claim(app, ['tracking', 'connect']), null)
+  await admin.query('UPDATE data.connected_tracking SET paused=false,pause_due=1')
+  assert.equal(await daily.claim(app, ['connect']), null)
+  await admin.query('UPDATE data.connected_tracking SET pause_due=NULL,website_id=NULL,proof=NULL')
+  assert.equal(await daily.claim(app, ['connect']), null)
+  await admin.query('UPDATE data.connected_tracking SET website_id=$1,proof=$2', [
+    script.websiteId,
+    script.proof,
+  ])
+  calls.length = 0
+  await sources.runDaily(new AbortController().signal)
+  assert.deepEqual(calls.slice(0, 3), ['check', 'report', 'changes'])
+  assert.equal(
+    (
+      await admin.query(
+        'SELECT FROM data.daily_report WHERE finished_at IS NOT NULL AND failure IS NULL',
+      )
+    ).rowCount,
+    1,
+  )
 })

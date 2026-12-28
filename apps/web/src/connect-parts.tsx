@@ -163,12 +163,14 @@ export function ConnectDialog({
 }
 export function CutDialog({
   title,
+  local = false,
   close,
   busy,
   error,
   cut,
 }: {
   title: string
+  local?: boolean
   close: () => void
   busy: boolean
   error?: Label | undefined
@@ -206,11 +208,18 @@ export function CutDialog({
           <Icon name="eye" />
           <span>{t('cnCutData')}</span>
         </li>
+        <li>
+          <Icon name="chart" />
+          <span>
+            {t('cnCutTracking')} {t('cnTrackingCleanup')}
+          </span>
+        </li>
       </ul>
+      {local && <p className="sub">{t('cnCutOffline')}</p>}
     </ConnectDialog>
   )
 }
-// One limit, with or without the choice whether buying is allowed at all.
+// The installation has a purchase limit. An organization must first be granted access.
 export function LimitDialog({
   title,
   value,
@@ -224,7 +233,7 @@ export function LimitDialog({
   save,
 }: {
   title: string
-  // null: may not buy.
+  // For organizations null means no grant yet, zero means measurement only.
   value: number | null
   most: number
   over: (limit: string) => string
@@ -233,13 +242,16 @@ export function LimitDialog({
   close: () => void
   busy: boolean
   error?: Label | undefined
-  save: (cents: number | null) => void
+  save: (cents: number) => void
 }) {
   const { t, locale } = useSessionPage()
-  const [may, setMay] = useState(value !== null || !choice)
-  const [text, setText] = useState(amountText(value ?? Math.min(2000, most)))
+  const [access, setAccess] = useState<'buy' | 'measure' | undefined>(
+    !choice || value ? 'buy' : value === 0 ? 'measure' : undefined,
+  )
+  const [text, setText] = useState(amountText(choice && !value ? Math.min(2000, most) : (value ?? 0)))
   const cents = parseCents(text)
-  const tooMuch = may && cents > most
+  const tooMuch = access === 'buy' && cents > most
+  const valid = access === 'measure' || (access === 'buy' && cents > 0 && !tooMuch)
   return (
     <ConnectDialog
       title={title}
@@ -247,14 +259,14 @@ export function LimitDialog({
       busy={busy}
       error={error}
       save={() => {
-        if (!may || (cents > 0 && !tooMuch)) save(may ? cents : null)
+        if (valid) save(access === 'measure' ? 0 : cents)
       }}
       foot={
         <>
           <Button disabled={busy} onClick={close}>
             {t('cancel')}
           </Button>
-          <Button variant="primary" type="submit" disabled={busy || (may && (!cents || tooMuch))}>
+          <Button variant="primary" type="submit" disabled={busy || !valid}>
             {t('save')}
           </Button>
         </>
@@ -266,19 +278,22 @@ export function LimitDialog({
             name="may"
             title={t('cnMay')}
             description={t('cnMayText')}
-            checked={may}
-            change={() => setMay(true)}
+            checked={access === 'buy'}
+            disabled={busy}
+            change={() => setAccess('buy')}
           />
           <ChoiceCard
             name="may"
-            title={t('cnMayNot')}
-            description={t('cnMayNotText')}
-            checked={!may}
-            change={() => setMay(false)}
+            title={t('cnMeasureOnly')}
+            description={t('cnMeasureOnlyText')}
+            checked={access === 'measure'}
+            disabled={busy}
+            change={() => setAccess('measure')}
           />
         </div>
       )}
-      {may && (
+      {choice && <p>{t('cnShareHint')}</p>}
+      {access === 'buy' && (
         <Field type="text" label={t('cnLimitField')} maxLength={12} value={text} change={setText} />
       )}
       <p className="sub">{tooMuch ? over(limitText(most, locale)) : hint}</p>

@@ -105,6 +105,14 @@ export const RankingProbe = CreditPrice.extend({
   consumed: z.int().positive(),
   proof: hash,
 })
+// No secret, rate or supplier response is needed to check the installation.
+export const CheckRankingProbe = RankingProbe.pick({
+  epoch: true,
+  channel: true,
+  accountHash: true,
+  keyHash: true,
+}).extend({ action: z.literal('check-ranking-probe') })
+export type CheckRankingProbe = z.infer<typeof CheckRankingProbe>
 export const RecordAgreement = z.strictObject({
   action: z.literal('record-agreement'),
   confirmed,

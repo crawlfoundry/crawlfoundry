@@ -13,6 +13,43 @@ const key = randomUUID()
 const price = { basis: 'row', credits: 10, eurPer1000Units: '1' } as const
 const input = { ...price, account: 'operator', apiKey: key }
 const options = { home: '.', confirm: true, channel: 'connect' }
+const allow = () => ({ ready: true })
+
+await test('a refused installation or missing Cloud secret stops even the balance lookup', async () => {
+  const epoch = randomUUID()
+  const text = JSON.stringify({ ...input, maximumCents: 1, validUntil: Date.now() + 60000 })
+  let requests = 0
+  const send = () => {
+    requests++
+    return Promise.resolve('[]')
+  }
+  const deny: Parameters<typeof rankingProbe>[3] = (command) => {
+    assert.deepEqual(Object.keys(command).sort(), [
+      'accountHash',
+      'action',
+      'channel',
+      'epoch',
+      'keyHash',
+    ])
+    assert.equal(command.action, 'check-ranking-probe')
+    assert.equal(command.channel, 'connect')
+    assert.equal(command.epoch, epoch)
+    assert.ok(!JSON.stringify(command).includes(key))
+    return { ready: false }
+  }
+  const seal = () => assert.fail('Missing signing key')
+  await assert.rejects(rankingPreview(epoch, 'connect', text, deny, send), /close sales/)
+  await assert.rejects(rankingProbe(epoch, options, text, deny, seal, send), /close sales/)
+  await assert.rejects(
+    rankingProbe(epoch, options, text, () => ({}), seal, send),
+    /close sales/,
+  )
+  await assert.rejects(
+    rankingProbe(epoch, { ...options, channel: 'cloud' }, text, allow, seal, send),
+    /Missing signing key/,
+  )
+  assert.equal(requests, 0)
+})
 
 await test('no key, price, valid confirmation or successful paid export means no probe', async () => {
   let sent = 0
@@ -29,6 +66,7 @@ await test('no key, price, valid confirmation or successful paid export means no
       randomUUID(),
       options,
       JSON.stringify(fields),
+      allow,
       () => assert.fail('No installation secret'),
       send,
     )
@@ -39,10 +77,18 @@ await test('no key, price, valid confirmation or successful paid export means no
   await assert.rejects(probe({ ...agreed, validUntil: 1 }))
   await assert.rejects(probe({ ...agreed, maximumCents: 2 }))
   assert.equal(sent, 0)
-  const preview = await rankingPreview(JSON.stringify(input), (request) => {
-    assert.equal(request.method, 'GET')
-    return Promise.resolve(JSON.stringify({ subscription_info: { status: 'active', units_left: 500 } }))
-  })
+  const preview = await rankingPreview(
+    randomUUID(),
+    'connect',
+    JSON.stringify(input),
+    allow,
+    (request) => {
+      assert.equal(request.method, 'GET')
+      return Promise.resolve(
+        JSON.stringify({ subscription_info: { status: 'active', units_left: 500 } }),
+      )
+    },
+  )
   assert.equal(preview.maximumCents, 1)
   assert.ok(!JSON.stringify(preview).includes(key))
   await assert.rejects(probe(agreed))
@@ -52,6 +98,7 @@ await test('no key, price, valid confirmation or successful paid export means no
       randomUUID(),
       options,
       JSON.stringify(agreed),
+      allow,
       () => assert.fail('Unexpected key'),
       async ({ method }) =>
         method === 'GET'

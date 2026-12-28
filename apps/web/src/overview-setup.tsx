@@ -13,6 +13,7 @@ import { HideAllDialog } from './overview-hidden.tsx'
 import { areas, tint } from './overview-parts.tsx'
 import { missingAreas, type Area, type OverviewData, type Tiles } from './overview-data.ts'
 import type { useOverviewData } from './overview-sources.ts'
+import { offersMonitoring } from './source-measurement.ts'
 import { useSiteOptions } from './site-options.ts'
 import { useStartState } from './start.tsx'
 import { AddPrompt } from './visibility-editor.tsx'
@@ -53,7 +54,7 @@ export function OverviewSetup({ tiles, data, used }: { tiles: Tiles; data: Data;
     if (area !== 'monitoring' && area !== 'googleSearch') return site.canStart
     const state = sources[area]
     // Without a Google access of the installation the same dialog sets it up.
-    return state?.canManage === true && (area === 'googleSearch' || state.providers.length > 0)
+    return state?.canManage === true && (area === 'googleSearch' || offersMonitoring(state))
   }
   const unset = missingAreas(tiles).filter(available)
   const missing = unset.filter((area) => !site.overviewHidden?.includes(area))
@@ -100,6 +101,7 @@ export function OverviewSetup({ tiles, data, used }: { tiles: Tiles; data: Data;
   // Only prices the server names. The other starts show theirs before anything is bought.
   function cost(area: Area) {
     if (area === 'audit') return price
+    if (area === 'monitoring' && sources.monitoring?.connect) return null
     return area === 'monitoring' || area === 'googleSearch' ? t('esFree') : null
   }
   // The crawl dialog opens here while the website can be reached for one.

@@ -23,16 +23,7 @@ export const sourceMessages = {
     "Place this once in your website’s '<head>' and replace any existing Umami script. The script waits for consent.",
   ],
   scConsent: ['Einwilligung über die Website übermitteln', 'Pass consent from the website'],
-  scConsentHint: [
-    'Rufe die erste Zeile nach Zustimmung im Cookie-Banner auf. Beim Widerruf rufst du die zweite auf. Teste danach einen neuen Seitenaufruf.',
-    'Run the first line after consent in the cookie banner. Run the second when consent is withdrawn. Then test a new page view.',
-  ],
   scCopy: ['Skript kopieren', 'Copy script'],
-  scCopied: ['Kopiert', 'Copied'],
-  scManualCopy: [
-    'Bitte den Text im Feld auswählen und kopieren.',
-    'Select and copy the text in the field.',
-  ],
   scVerify: ['Installation prüfen', 'Check installation'],
   scPending: ['Noch kein Seitenaufruf empfangen', 'No page view received yet'],
   scPendingHint: [

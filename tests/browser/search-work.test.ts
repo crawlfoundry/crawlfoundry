@@ -29,9 +29,9 @@ await test('a Search Console loss enters the plan without an audit, requires app
   const table = page.locator('.measure-table')
   await table.getByRole('button', { name: 'Seiten', exact: true }).click()
   await table.getByRole('button', { name: url, exact: true }).click()
-  // The visit refreshes the connected property in the background. Its request stays open
-  // until Google has answered, so later steps must add no calls to the ones counted now.
-  await page.waitForLoadState('networkidle')
+  // The row loads its own trend after the first response. Only count calls
+  // once its chart is ready. The work package must add no further requests.
+  await dialog.locator('.gp-history .monitor-chart').waitFor({ timeout: 30_000 })
   const count = calls.length
   const receipt = page.waitForResponse((response) => response.url().endsWith('/work-packages/search'))
   await accept('Suchchance einplanen')

@@ -9,6 +9,7 @@ import { withComponent } from './component-page.ts'
 
 const session = 'a'.repeat(64)
 const org = randomUUID(),
+  other = randomUUID(),
   request = randomUUID(),
   link = randomUUID()
 const now = Date.now()
@@ -79,7 +80,10 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
       payerLimit: 10000,
       products: ['organic'],
     },
-    organizations: [{ id: org, name: 'Studio Nord', limit: 10000, revision: 1, usedCents: 0 }],
+    organizations: [
+      { id: org, name: 'Studio Nord', limit: 10000, revision: 1, usedCents: 0 },
+      { id: other, name: 'Studio Süd', limit: null, revision: 0, usedCents: 0 },
+    ],
     sources: {
       data: { source: 'connect', revision: 1, login: null },
       answers: { source: 'connect', revision: 1, stored: false },
@@ -100,6 +104,7 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
   const actions: ConnectAction[] = []
   const decisions: PairDecision[] = []
   let faster = false
+  let renews: string | null = null
   await withComponent(component, async (page, mount) => {
     page.setDefaultTimeout(20_000)
     await page.route('**/*', async (route) => {
@@ -119,6 +124,15 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
         if (action.action === 'start')
           view = { ...none, attempt: { url: 'http://cf.test/#asked', expiresAt: now + 3_600_000 } }
         if (action.action === 'collect') view = connected
+        if (action.action === 'share')
+          view = {
+            ...view,
+            organizations: view.organizations.map((o) =>
+              o.id === action.organizationId
+                ? { ...o, limit: action.cents, revision: o.revision + 1 }
+                : o,
+            ),
+          }
         if (action.action === 'end')
           view = { ...connected, link: { ...connected.link!, state: 'ended', ended: 'installation' } }
         return route.fulfill({ json: { issue: null, view } })
@@ -138,7 +152,7 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
             createdAt: now,
             expiresAt: now + 3_600_000,
             state: 'open',
-            renews: null,
+            renews,
           },
         })
       }
@@ -173,12 +187,37 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
     await dialog.getByLabel('Höchstens im Monat, in Euro').fill('25')
     await dialog.getByRole('button', { name: 'Speichern' }).click()
     await dialog.waitFor({ state: 'detached' })
+    // Saving an untouched form must never turn missing access into a zero-euro grant.
+    const share = button('Freigabe für Studio Süd')
+    const save = dialog.getByRole('button', { name: 'Speichern' })
+    const measure = dialog.getByRole('radio', { name: /Nur Messung/ })
+    await page.getByText('Keine Freigabe').waitFor()
+    await share.click()
+    await dialog.getByText(/für jede Website einzeln bestätigen/).waitFor()
+    assert.equal(await dialog.getByRole('radio', { checked: true }).count(), 0)
+    assert.ok(await save.isDisabled())
+    await dialog.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit())
+    assert.ok(!actions.some((a) => a.action === 'share'))
+    await measure.check()
+    await save.click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.getByText('Nur Messung', { exact: true }).waitFor()
+    await share.click()
+    assert.ok(await measure.isChecked())
+    await dialog.getByRole('radio', { name: /Messung und Käufe/ }).check()
+    await dialog.getByLabel('Höchstens im Monat, in Euro').fill('15')
+    await save.click()
+    await dialog.waitFor({ state: 'detached' })
     await button('Trennen').click()
+    await dialog.getByText(/für alle Websites dieser Installation/).waitFor()
+    await dialog.getByText(/Trennst du die Verbindung offline/).waitFor()
     await dialog.getByRole('button', { name: 'Trennen' }).click()
     await button('Wieder verbinden').waitFor()
     // While the balance is empty the page also asks for the current state.
     assert.deepEqual(actions.filter((a) => a.action !== 'refresh').slice(2), [
       { action: 'limit', link, cents: 2500 },
+      { action: 'share', link, organizationId: other, revision: 0, cents: 0 },
+      { action: 'share', link, organizationId: other, revision: 1, cents: 1500 },
       { action: 'end', link },
     ])
 
@@ -205,6 +244,7 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
     // The address of the asking installation stands above every decision.
     await show('request')
     await page.getByText('seo.studio-nord.example', { exact: true }).waitFor()
+    assert.equal(await page.getByText(/Die neue Kopplung beendet/).count(), 0)
     await button('Verbinden').click()
     await page.getByRole('link', { name: 'Zurück zur Installation' }).waitFor()
     assert.deepEqual(decisions, [
@@ -213,7 +253,10 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
 
     // Somebody else was faster: there is a way back, but nothing left to decide.
     faster = true
+    renews = org
     await show('request')
+    await page.getByText(/Die neue Kopplung beendet.*für alle Websites/).waitFor()
+    await page.getByText(/Bereits lokal abgerufene Berichte bleiben erhalten/).waitFor()
     await button('Verbinden').click()
     await page.getByText('Darüber hat schon jemand entschieden.').waitFor()
     await page.getByRole('link', { name: 'Zurück zur Installation' }).waitFor()
@@ -231,9 +274,14 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
 
     await show('payer')
     await button('Bearbeiten: seo.studio-nord.example').waitFor()
-    assert.ok(await page.getByText('Angehalten').count())
+    assert.ok(await page.getByText('Käufe angehalten').count())
     // A disputed payment is named, and adding funds is not offered as the way out.
     await page.getByText('Guthaben bei Crawl Foundry gesperrt').waitFor()
     assert.equal(await page.getByText('Aufladen', { exact: true }).count(), 0)
+    await button('Bearbeiten: seo.studio-nord.example').click()
+    await dialog.getByText(/Die Pause betrifft nur neue Käufe/).waitFor()
+    await dialog.getByRole('button', { name: 'Trennen' }).click()
+    await dialog.getByText(/Connect löscht die bisherigen Messdaten automatisch/).waitFor()
+    await dialog.getByText(/Entferne das bisherige Connect-Skript/).waitFor()
   })
 })

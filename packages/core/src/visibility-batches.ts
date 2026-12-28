@@ -83,26 +83,30 @@ export function visibilityBatches(db: Database, registry: Registry, measure: Mea
   async function send(supplier: string, signal: AbortSignal, stop: AbortSignal) {
     const open = new Set<Promise<void>>()
     let empty = 0
-    while (!signal.aborted && !stop.aborted) {
-      const ticket = empty < chooseAgain ? await nextTicket(supplier) : null
-      if (ticket === 'next') {
-        empty++
-        continue
-      }
-      if (ticket) {
+    try {
+      while (!signal.aborted && !stop.aborted) {
+        const ticket = empty < chooseAgain ? await nextTicket(supplier) : null
+        if (ticket === 'next') {
+          empty++
+          continue
+        }
+        if (ticket) {
+          empty = 0
+          const job: Promise<void> = measure(ticket, signal)
+            .catch((error: unknown) => logError('visibility.answer_failed', error))
+            .finally(() => open.delete(job))
+          open.add(job)
+          continue
+        }
+        if (!open.size) return
+        // The account is full. Every finished answer makes room for the next question.
+        await Promise.race(open)
         empty = 0
-        const job: Promise<void> = measure(ticket, signal)
-          .catch((error: unknown) => logError('visibility.answer_failed', error))
-          .finally(() => open.delete(job))
-        open.add(job)
-        continue
       }
-      if (!open.size) return
-      // The account is full. Every finished answer makes room for the next question.
-      await Promise.race(open)
-      empty = 0
+    } finally {
+      // Failing to claim the next ticket does not stop the answers already on their way.
+      await Promise.all(open)
     }
-    await Promise.all(open)
   }
 
   function start(signal: AbortSignal) {

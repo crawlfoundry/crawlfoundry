@@ -57,7 +57,7 @@ await test('modules switch at once, say what rests and come back with one click'
   // Visits of the time in between are lost, the numbers of Google are not.
   await toggle('Besucher').click()
   await row('Besucher')
-    .getByText(/Diese Zeit wird dir später fehlen/)
+    .getByText(/Bei Connect gilt die Pause, sobald sie dort ankommt\. Entferne das Skript/)
     .waitFor()
   await toggle('Google-Suche').click()
   await row('Google-Suche')

@@ -147,9 +147,7 @@ export async function analysisSite(
     for (let i = 0; i < 400; i++) {
       const now = await status()
       if (done(now)) return now
-      const working = pass()
-      for (let n = 0; n < 3; n++) if (!(await reads())) await delay(15)
-      await working
+      await group()
     }
     return assert.fail('The analysis did not get there')
   }

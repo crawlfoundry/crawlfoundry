@@ -51,8 +51,8 @@ export const moduleMessages = {
   moVisibilityOff: ['KI-Antworten werden nicht geprüft.', 'AI answers are not checked.'],
   moMonitoring: ['Wer kommt, woher und was die Leute tun.', 'Who visits, from where and what they do.'],
   moMonitoringOff: [
-    'Besuche werden nicht gezählt. Diese Zeit wird dir später fehlen.',
-    'Visits are not counted. This time will be missing later.',
+    'Die Messung pausiert. Bei Connect gilt die Pause, sobald sie dort ankommt. Entferne das Skript, wenn die Messung sofort stoppen muss.',
+    'Measurement is paused. Connect applies the pause when it receives it. Remove the script if measurement must stop immediately.',
   ],
   moGoogle: [
     'Klicks und Suchbegriffe direkt aus Google.',

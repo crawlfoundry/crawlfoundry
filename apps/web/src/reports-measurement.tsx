@@ -1,4 +1,4 @@
-import { previousAccount } from './source-measurement.ts'
+import { canRefreshSource, previousAccount } from './source-measurement.ts'
 import type { Connection, SourceFeature, SourceState } from '@crawlfoundry/contracts/sources'
 import { Badge, Button, PageHeader, Notice, Panel } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
@@ -97,17 +97,14 @@ function Reading({
                 </dd>
               </>
             )}
-            {state.canManage &&
-              state.canRefresh &&
-              !source.restored &&
-              state.providers.includes(source.provider) && (
-                <>
-                  <dt>{t('drTitle')}</dt>
-                  <dd>
-                    <Schedule key={source.id} source={source} feature={feature} />
-                  </dd>
-                </>
-              )}
+            {canRefreshSource(state, source) && (
+              <>
+                <dt>{t('drTitle')}</dt>
+                <dd>
+                  <Schedule key={source.id} source={source} feature={feature} />
+                </dd>
+              </>
+            )}
           </dl>
         ) : (
           <p>{t('scWaiting')}</p>

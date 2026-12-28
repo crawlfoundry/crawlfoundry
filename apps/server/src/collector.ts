@@ -89,7 +89,7 @@ async function payload(c: Context) {
 }
 export function collector(
   options: ProviderOptions,
-  sources: WebsiteSources,
+  sources: Pick<WebsiteSources, 'accepts' | 'collect'>,
   key: Buffer,
   local: boolean,
 ) {

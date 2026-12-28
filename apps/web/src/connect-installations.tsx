@@ -241,6 +241,9 @@ export function ConnectedPanel({ organization: o }: { organization: Organization
         >
           <p>{t('cnTwiceText')}</p>
           <p>{t('cnTwiceDo')}</p>
+          <p>
+            {t('cnReconnectTracking')} {t('cnTrackingCleanup')}
+          </p>
         </ConnectDialog>
       )}
       {current && open?.kind === 'cut' && (
@@ -316,6 +319,7 @@ function EditDialog({
           change={setDay}
         />
       </div>
+      {item.state !== 'pending' && <p className="sub">{t('cnPauseHint')}</p>}
     </ConnectDialog>
   )
 }

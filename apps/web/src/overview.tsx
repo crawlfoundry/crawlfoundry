@@ -1,4 +1,4 @@
-import { previousAccount } from './source-measurement.ts'
+import { offersMonitoring, previousAccount } from './source-measurement.ts'
 import { useLayoutEffect, useState, type ReactNode } from 'react'
 import {
   Button,
@@ -139,7 +139,7 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
   const sync = useSourceRefresh(state, state?.source)
   const connected = state?.source
   const setup =
-    state && !state.source && state.canManage && (google || state.providers.length > 0) ? (
+    state && !state.source && state.canManage && (google || offersMonitoring(state)) ? (
       <Button variant="primary" icon="link" onClick={() => connect(google ? 'google' : 'visitors')}>
         {t(google ? (state.providers.length ? 'gcConnect' : 'gcSetup') : 'msMonitorSetup')}
       </Button>
@@ -206,7 +206,7 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
         {(state) => {
           const { source } = state
           if (google && bing.query.isPending) return <Loading label={t('loading')} />
-          const empty = <SourceEmpty google={google} setup={setup} manages={state.canManage} />
+          const empty = <SourceEmpty google={google} setup={setup} state={state} />
           if (!source && !bing.shown) return empty
           if (!source) return besideGoogle(state, empty)
           return (
@@ -254,7 +254,9 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
           close={close}
         />
       )}
-      {popup?.kind === 'install' && <InstallScript initial={popup.state} close={close} />}
+      {popup?.kind === 'install' && state?.source && state.source.id === popup.state.source?.id && (
+        <InstallScript key={state.install?.proof} initial={state} close={close} />
+      )}
     </div>
   )
 }
@@ -262,13 +264,14 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
 function SourceEmpty({
   google,
   setup,
-  manages,
+  state,
 }: {
   google: boolean
   setup: ReactNode
-  manages: boolean
+  state: SourceState
 }) {
   const { t } = usePage()
+  const manages = state.canManage
   const lock = useLocked(!setup && !manages, 'settings')
   const values = google
     ? [t('msClicks'), t('msImpressions'), t('dbCTR'), t('msPosition')]
@@ -298,7 +301,7 @@ function SourceEmpty({
       // With the right to connect, only a source of the installation is missing.
       ask={!setup && manages ? <p className="es-note">{t('esProviderOperator')}</p> : lock.ask}
       action={setup}
-      fine={setup ? t('esFree') : undefined}
+      fine={setup && !state.connect ? t('esFree') : undefined}
     />
   )
 }

@@ -70,3 +70,33 @@ export function liveSupplier(
     purchases: () => calls.filter((call) => /^POST .*\/live$/.test(call)),
   }
 }
+
+// Both browser suites run in a shared Node process. Keep the offline price
+// replies scoped to this file, including the built-in modules' named exports.
+export function supplierReplies(free: ReadonlyMap<string, () => string>) {
+  const asked: string[] = []
+  const lookup = dns.lookup
+  const send = https.request
+  dns.lookup = (() => Promise.resolve([{ address: '9.9.9.9', family: 4 }])) as never
+  https.request = ((options: RequestOptions, done: (response: Readable) => void) => {
+    const target = `${String(options.method)} ${String(options.servername)}${String(options.path)}`
+    asked.push(target)
+    const request = new EventEmitter()
+    const end = () => {
+      const reply = free.get(target)
+      if (reply)
+        done(Object.assign(Readable.from([Buffer.from(reply())]), { statusCode: 200, headers: {} }))
+      else request.emit('error', new Error('no network in this test'))
+    }
+    return Object.assign(request, { end: () => setImmediate(end) })
+  }) as never
+  syncBuiltinESMExports()
+  return {
+    asked,
+    [Symbol.dispose]() {
+      https.request = send
+      dns.lookup = lookup
+      syncBuiltinESMExports()
+    },
+  }
+}

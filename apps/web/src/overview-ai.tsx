@@ -18,6 +18,7 @@ import { LoadProblem } from './evidence.tsx'
 import { AnswersPanel } from './overview-ai-answers.tsx'
 import { VisitsPanel } from './overview-ai-visits.tsx'
 import { useSource } from './overview-sources.ts'
+import { offersMonitoring } from './source-measurement.ts'
 import { InstallScript, sourceNeedsAttention, SourceStatus } from './source-install.tsx'
 import { AddPrompt } from './visibility-editor.tsx'
 import { useAnswerSummary } from './visibility-summary-query.tsx'
@@ -41,9 +42,9 @@ export function OverviewAi({ head }: { head: (period: boolean) => ReactNode }) {
   // Each surface loads on its own. Only while one part is missing, the other one decides what stands here.
   const loading = (source.isLoading && (summary.isLoading || noQuestions)) || (summary.isLoading && none)
   // The right to connect does not help without a source of the installation.
-  const operator = noSource && state.canManage && !state.providers.length
+  const operator = noSource && state.canManage && !offersMonitoring(state)
 
-  const connect = noSource && state.canManage && state.providers.length > 0 && (
+  const connect = noSource && state.canManage && offersMonitoring(state) && (
     <Button variant="primary" icon="link" onClick={() => begin('visitors')}>
       {t('ovaConnect')}
     </Button>

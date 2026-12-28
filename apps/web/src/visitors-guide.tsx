@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { ChoiceRows, GuideQuiet, GuideResult } from '@crawlfoundry/ui'
 import { AnalyticsProvider } from '@crawlfoundry/contracts/monitoring'
 import type { SourceState } from '@crawlfoundry/contracts/sources'
@@ -6,12 +6,14 @@ import { errorLabel } from './api.ts'
 import { useChoose } from './connect-visit.ts'
 import { RemovalDialog } from './removal-dialog.tsx'
 import { usePage } from './context.ts'
+import { useCommand } from './feature-state.tsx'
 import { GoogleGuide, Taken } from './google-guide.tsx'
 import type { Label } from './messages.ts'
 import { SiteNotice, SiteWait, useLinkedSource, type SiteWindow } from './site-parts.tsx'
 import { SourceGuide } from './source-guide.tsx'
-import { sourceName } from './source-info.tsx'
-import { InstallScript } from './source-install.tsx'
+import { sourceIssue, sourceName } from './source-info.tsx'
+import { InstallScript, useSourceClock } from './source-install.tsx'
+import { connectInactive } from './source-measurement.ts'
 import { isSourceKind, sourceNames } from './source-link.ts'
 
 const hints = {
@@ -28,8 +30,9 @@ const hints = {
 export function VisitorsGuide({ visit, close }: SiteWindow) {
   const { t } = usePage()
   const { query, put } = useLinkedSource('monitoring')
-  // Counting begins right here, so its code comes next.
-  const [begun, begin] = useState(false)
+  // The live update may show the saved source before the command answers.
+  // Only open the script for the source this window actually created.
+  const [begun, begin] = useState<string>()
   const { service } = visit
   const wanted = isSourceKind(service) ? service : undefined
   const name = wanted ? sourceNames[wanted] : t('gsVisitorsName')
@@ -56,12 +59,21 @@ export function VisitorsGuide({ visit, close }: SiteWindow) {
     return <GoogleGuide visit={{ ...visit, service: 'google', provider: 'ga4' }} close={close} />
   if (counts && isSourceKind(counts))
     return <SourceGuide kind={counts} state={state} put={put} close={close} />
-  if (counts) return <Own state={state} begun={begun} close={close} />
+  if (state.source)
+    return (
+      <Own
+        key={state.source.id}
+        state={state}
+        begun={begun === state.source.id}
+        put={put}
+        close={close}
+      />
+    )
   return (
     <Choice
       state={state}
       put={(next) => {
-        begin(true)
+        begin(next.source?.id)
         put(next)
       }}
       close={leave}
@@ -81,93 +93,186 @@ function Choice({
   const { t, site, client } = usePage()
   const choose = useChoose()
   const offered = AnalyticsProvider.options.filter((provider) => state.providers.includes(provider))
+  const [other, showOther] = useState(false)
+  const connect = other ? undefined : state.connect
   const [picked, pick] = useState<AnalyticsProvider | undefined>(offered[0])
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState<unknown>()
-  // The same click keeps its request, so repeating a lost answer connects nothing twice.
-  const request = useRef(crypto.randomUUID())
+  const [failed, setFailed] = useState<Label>()
+  // Retrying the same choice keeps its request, even after looking at other options.
+  const [requests] = useState(() => ({ local: crypto.randomUUID(), connect: crypto.randomUUID() }))
+  const mismatch = !!connect && connect.domain !== site.domain
+  const switchOptions = () => {
+    showOther(!other)
+    setFailed(undefined)
+  }
   const next = () => {
-    if (picked === 'ga4') return choose({ service: 'google', provider: 'ga4' })
-    if (picked !== 'tracking') return picked && choose({ service: picked })
+    if (busy || !state.canManage || mismatch) return
+    if (!connect) {
+      if (picked === 'ga4') return choose({ service: 'google', provider: 'ga4' })
+      if (picked !== 'tracking') return picked && choose({ service: picked })
+    }
     setBusy(true)
     setFailed(undefined)
     client
-      .sourceConnect({ request: request.current, input: { provider: 'tracking' } })
+      .sourceConnect({
+        request: connect ? requests.connect : requests.local,
+        input: { provider: 'tracking', ...(connect && { connect }) },
+      })
       .then((result) => {
         if (result.ok) put(result.state)
+        else setFailed(sourceIssue[result.issue])
       })
-      .catch(setFailed)
+      .catch((error: unknown) => setFailed(errorLabel(error)))
       .finally(() => setBusy(false))
       .catch(() => undefined)
   }
+  const options = connect
+    ? [{ value: 'connect', title: t('gsConnectTracking'), note: t('gsConnectStore', connect) }]
+    : offered.map((provider) => ({
+        value: provider,
+        title: sourceName(t, provider),
+        note: t(hints[provider]),
+      }))
   return (
     <SiteNotice
       name={t('gsVisitorsName')}
       icon="chart"
       title={t('gsWhoCounts')}
-      why={t('gsWhoCountsWhy', { domain: site.domain })}
+      why={t(connect ? 'gsConnectWhy' : 'gsWhoCountsWhy', { domain: site.domain })}
       list={
         <ChoiceRows
           legend={t('gsWhoCounts')}
-          options={offered.map((provider) => ({
-            value: provider,
-            title: sourceName(t, provider),
-            note: t(hints[provider]),
-          }))}
-          value={picked ?? ''}
-          change={(value) => pick(AnalyticsProvider.parse(value))}
+          options={options}
+          value={connect ? 'connect' : (picked ?? '')}
+          change={(value) => {
+            if (!connect) pick(AnalyticsProvider.parse(value))
+          }}
           disabled={busy}
         />
       }
-      left={<GuideQuiet label={t('gdLater')} run={close} />}
-      main={{ label: t('next'), primary: true, run: next, busy, disabled: !picked }}
+      left={
+        state.connect && offered.length ? (
+          <GuideQuiet label={t(other ? 'back' : 'gsOtherOptions')} run={switchOptions} disabled={busy} />
+        ) : (
+          <GuideQuiet label={t('gdLater')} run={close} />
+        )
+      }
+      main={{
+        label: t(connect ? 'cnConfirm' : 'next'),
+        primary: true,
+        run: next,
+        busy,
+        disabled: !state.canManage || mismatch || (!connect && !picked),
+      }}
       close={close}
     >
-      {failed !== undefined && <GuideResult state="bad">{t(errorLabel(failed))}</GuideResult>}
+      {mismatch && <GuideResult state="bad">{t('scWrong')}</GuideResult>}
+      {failed && <GuideResult state="bad">{t(failed)}</GuideResult>}
     </SiteNotice>
   )
 }
 
-// The own counting of this installation. It needs nothing but its line in the website.
+// The same guide serves both the local collector and a paired Connect collector.
 function Own({
   state,
   begun,
+  put,
   close,
 }: {
   state: SourceState
   begun: boolean
+  put: (next: SourceState) => void
   close: (done: boolean) => void
 }) {
   const { t, site, client } = usePage()
   const { source } = state
-  const [code, show] = useState(begun)
+  const [code, show] = useState(false)
   const [removing, remove] = useState(false)
+  const { run, pending, problem } = useCommand(source?.id)
+  const retry = !!state.connect && state.canRefresh === true && !state.install
+  const { seconds } = useSourceClock(source, retry)
   if (!source) return null
-  if (code) return <InstallScript initial={state} close={() => (begun ? close(true) : show(false))} />
+  const remote = source.target === 'connect'
+  if ((begun || code) && state.install)
+    return (
+      <InstallScript
+        key={state.install.proof}
+        initial={state}
+        updated={put}
+        close={() => (begun ? close(true) : show(false))}
+      />
+    )
   if (removing)
     return (
       <RemovalDialog
         title={t('scDrop')}
         label={sourceName(t, source.provider)}
-        text={t('scDropHint', { domain: site.domain })}
-        hint={t('scRemoveTag')}
+        text={t(remote ? 'gsConnectDrop' : 'scDropHint', { domain: site.domain })}
+        hint={t(remote ? 'gsConnectRemoveTag' : 'scRemoveTag')}
         send={async () => {
-          await client.removeConnection({ kind: 'website', feature: 'monitoring', id: source.id })
+          if (remote) put(await client.sourceDisconnect({ feature: 'monitoring', id: source.id }))
+          else await client.removeConnection({ kind: 'website', feature: 'monitoring', id: source.id })
           close(true)
         }}
         close={() => remove(false)}
       />
     )
-  const counts = !!source.receivedAt
+  const drop = state.canManage && (
+    <GuideQuiet label={t('gsDrop')} run={() => remove(true)} disabled={pending} />
+  )
+  if (!state.install) {
+    const inactive = connectInactive(state, source)
+    const refresh = () =>
+      run(
+        () => client.sourceRefresh({ feature: 'monitoring', id: source.id, automatic: false }),
+        (next) => {
+          put(next)
+          show(!!next.install)
+        },
+      )
+    return (
+      <SiteNotice
+        name={t(remote ? 'gsConnectTracking' : 'scTracking')}
+        icon="activity"
+        state="late"
+        title={t(inactive ? 'gsConnectInactive' : retry ? 'gsConnectStartFailed' : 'scFailed')}
+        why={t(
+          source.restored
+            ? 'scRestored'
+            : inactive
+              ? 'gsConnectInactiveWhy'
+              : sourceIssue[source.failure ?? 'setup'],
+        )}
+        left={drop}
+        {...(retry && {
+          main: {
+            label: seconds ? t('scRefreshWait', { seconds }) : t('retry'),
+            run: refresh,
+            disabled: !!seconds,
+            busy: pending,
+            primary: true,
+          },
+        })}
+        close={() => close(begun)}
+      >
+        {problem}
+      </SiteNotice>
+    )
+  }
+  const counts = !!source.receivedAt && !source.failure
   const look = { label: t('gsShowCode'), run: () => show(true) }
   return (
     <SiteNotice
       name={sourceName(t, source.provider)}
       icon="activity"
       state={counts ? 'ok' : 'late'}
-      title={t(counts ? 'gsOwnCounts' : 'gsOwnWaits')}
-      why={t(counts ? 'gsOwnCountsWhy' : 'gsOwnWaitsWhy', { domain: site.domain })}
-      left={<GuideQuiet label={t('gsDrop')} run={() => remove(true)} />}
+      title={t(source.failure ? 'scStale' : counts ? 'gsOwnCounts' : 'gsOwnWaits')}
+      why={
+        source.failure
+          ? t(sourceIssue[source.failure])
+          : t(counts ? 'gsOwnCountsWhy' : 'gsOwnWaitsWhy', { domain: site.domain })
+      }
+      left={drop}
       {...(counts
         ? { back: look, main: { label: t('close'), primary: true, run: () => close(false) } }
         : { main: { ...look, primary: true } })}

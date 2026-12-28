@@ -12,14 +12,15 @@ import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { ImportError, runImport } from '../../tools/provider-import.ts'
 import { setup } from '../setup.ts'
 
+// Distinct test suffixes cannot coincide with digits of a validity timestamp.
 const values = {
   DATAFORSEO_LOGIN: 'api@studio.example',
-  DATAFORSEO_PASSWORD: 'dfs-password-import-0001',
-  OPENAI_API_KEY: 'sk-proj-import-openai-000000001',
-  OPENROUTER_API_KEY: 'sk-or-v1-import-openrouter-0000002',
-  GOOGLE_GENERATIVE_AI_API_KEY: 'AIzaImportGemini000000000003',
-  ANTHROPIC_API_KEY: 'sk-ant-import-anthropic-00000004',
-  PERPLEXITY_API_KEY: 'pplx-import-perplexity-00000005',
+  DATAFORSEO_PASSWORD: 'dfs-password-import-XqZ1',
+  OPENAI_API_KEY: 'sk-proj-import-openai-00000XqZ2',
+  OPENROUTER_API_KEY: 'sk-or-v1-import-openrouter-000XqZ3',
+  GOOGLE_GENERATIVE_AI_API_KEY: 'AIzaImportGemini00000000XqZ4',
+  ANTHROPIC_API_KEY: 'sk-ant-import-anthropic-0000XqZ5',
+  PERPLEXITY_API_KEY: 'pplx-import-perplexity-0000XqZ6',
 }
 const input = [
   '# copied from an .env file',

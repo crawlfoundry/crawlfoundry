@@ -71,6 +71,10 @@ function SiteBehavior({ id, data }: { id: string; data: Behavior }) {
     )
   return (
     <>
+      {data.syncing && <Notice title={t('bhSyncing')} />}
+      {data.dailyLimit && (
+        <Notice tone="amber" title={t('bhDailyLimit')} description={t('gsConnectLimit')} />
+      )}
       <BehaviorPages
         data={data}
         page={page}

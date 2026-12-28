@@ -38,12 +38,14 @@ Use the same selection for a recheck.
 ## Connect your data
 
 - **Overview → Search** connects Search Console and Google Analytics. Choose **Connect with Google** and sign in once. Back in the app the window shows the matching property of both services, and **Connect** takes them over. If a tick is missing, it says so and catches up on that one alone. You can leave out a service or choose another property.
-- **Overview → Visitors** starts the built-in tracking or connects Umami, Google Analytics, Matomo, Plausible or Cloudflare Web Analytics. The button in the window opens the very page of the provider where you create the access. It counts as connected only once the figures of your website really arrive.
+- Open **Overview → Visitors → Set up monitoring**. If your installation offers [measurement through Connect](connect.md#measure-visitors-with-connect), it is preselected for new sources. Check the domain and data location before confirming. This works even on `localhost`. In this case, the remaining sources appear under **Other options**. Depending on your setup, you can measure on your own server or connect Umami, Google Analytics, Matomo, Plausible or Cloudflare Web Analytics.
 - **Organization → Settings → Connections** lists all accounts with their last successful fetch. **Connect** and **Fix** open the window of the service in place. If several websites are possible, it first asks which one.
 
-If a connection has a problem, the window names the reason in one sentence. **Check again** asks the provider at once, **Connect again** takes a new access. The previous one applies until the new one is checked, and your visitor data stays.
+For an external analytics account, choose **Check again** to check access or **Connect again** to replace the credentials. With Connect, pairing again stops the existing measurement. [Check which data you keep before starting over](connect.md#pause-purchases-stop-measurement-or-start-over).
 
-Opening a page or changing [the period](periods.md) only reads saved data. Choose **Fetch trend** for missing history. **Daily report** repeats the fetch on the server without an open browser. It is on after you connect a source in the window, for the built-in tracking you switch it on yourself. It needs a new confirmation after you change the Google account or restore a backup.
+The overview initially shows saved data. If you have permission to refresh the source, the visitor view can retrieve new readings automatically while it is open. Choose **Fetch trend** for missing history in [the selected period](periods.md).
+
+The **Daily report** runs on the server even when your browser is closed. For new external accounts, setup enables it after the first successful fetch. For both Connect and built-in tracking, enable it yourself under **Connection**. It needs a new confirmation after you change the Google account or restore a backup.
 
 **Gone** in the Google search table lists queries or pages that brought clicks in the period before and none now. The line below the table says how many of your clicks the listed queries explain, because Google does not name rare ones.
 

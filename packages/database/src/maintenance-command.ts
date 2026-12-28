@@ -5,6 +5,7 @@ import { RedeliveryOrder } from '@crawlfoundry/contracts/keyword-orders'
 import { WelcomeOwner, WelcomePeerCheck } from '@crawlfoundry/contracts/welcome-owner'
 import { ApproveAgentSeller, RevokeAgentSeller } from '@crawlfoundry/contracts/agent-contract'
 import {
+  CheckRankingProbe,
   CloseSales,
   EndAgreement,
   LimitConnect,
@@ -65,6 +66,7 @@ export const Maintenance = z.discriminatedUnion('action', [
   RevokeAgentSeller,
   SupplierApproval,
   SupplierRevocation,
+  CheckRankingProbe,
   RankingProbe,
   RecordAgreement,
   EndAgreement,

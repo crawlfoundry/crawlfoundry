@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { z } from 'zod'
 import { MailSettingsInput } from '@crawlfoundry/contracts/mail'
+import { TrackingOffer } from '@crawlfoundry/contracts/sources'
 import { RankingAccess } from '@crawlfoundry/contracts/supplier-contract'
 import { AllowedOrigin } from '../connect-profile.ts'
 import { digest } from '../digest.ts'
@@ -76,6 +77,30 @@ export function relayProfile(raw: unknown) {
   const { key, ...profile } = settings(PairingSettings, raw)
   return { ...profile, identity: identity(key) }
 }
-export type RelayProfile = ReturnType<typeof relayProfile>
-export const mountedConfig = async (directory = process.env.CF_SECRET_DIR ?? '/run/secrets') =>
-  relayProfile(await readSupplierSecret(join(directory, 'connect-relay')))
+// Mount the dedicated counter separately. A supplier profile alone cannot enable
+// public tracking or point the relay at other internal services.
+const TrackingProfile = z
+  .strictObject({
+    id: z.uuid(),
+    epoch: z.uuid(),
+    origin: z.literal('http://connect-umami:3000'),
+    publicOrigin: AllowedOrigin.pipe(TrackingOffer.shape.origin),
+    location: TrackingOffer.shape.location,
+    scriptKey: z.string().regex(/^[a-f0-9]{64}$/),
+    password: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .refine(({ scriptKey, password }) => scriptKey !== password)
+export type RelayProfile = ReturnType<typeof relayProfile> & {
+  tracking?: z.infer<typeof TrackingProfile>
+}
+export async function mountedConfig(
+  directory = process.env.CF_SECRET_DIR ?? '/run/secrets',
+  env = process.env,
+): Promise<RelayProfile> {
+  const profile = relayProfile(await readSupplierSecret(join(directory, 'connect-relay')))
+  if (env.CF_CONNECT_UMAMI_ID === undefined) return profile
+  const tracking = settings(TrackingProfile, await readSupplierSecret(join(directory, 'connect-umami')))
+  if (tracking.id !== env.CF_CONNECT_UMAMI_ID || tracking.epoch !== env.CF_EPOCH)
+    throw new RelaySettingsError(['tracking'])
+  return { ...profile, tracking }
+}

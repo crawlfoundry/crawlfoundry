@@ -300,7 +300,7 @@ export function providerHttp(
   if (
     local &&
     (local.origin !== internal ||
-      !['127.0.0.1', 'umami'].includes(local.hostname) ||
+      (!['127.0.0.1', 'umami'].includes(local.hostname) && internal !== 'http://connect-umami:3000') ||
       local.protocol !== 'http:')
   )
     throw new ProviderError('setup')
