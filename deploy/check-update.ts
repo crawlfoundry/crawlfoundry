@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, realpathSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -10,12 +9,13 @@ import type { Installation } from './config.ts'
 import { Release, upgradeFrom } from './manifest.ts'
 import { crawlTemplate } from './crawl-template.ts'
 import { atomicFile } from './files.ts'
+import { serviceDigest } from './hash.ts'
 import { updateEvidence } from './update-index.ts'
 import { capturing, stopFirst } from './wal-session.ts'
 
 import { signedPredecessor } from './release-predecessor.ts'
 import { matchesSource, sourceInstructions, type SourceProbe } from './source-release.ts'
-import { optionalFiles, type OptionalServices } from './optional-services.ts'
+import { definitionMode, optionalFiles, type OptionalServices } from './optional-services.ts'
 
 export { Notes }
 
@@ -66,14 +66,20 @@ export function updateBlocker(status: Record<string, unknown>, schema: number) {
   return blocker(status, schema)?.next ?? null
 }
 
-type Services = OptionalServices & Pick<Installation, 'home' | 'mode' | 'siteCrawl'>
-const serviceDigest = (content: string) =>
-  createHash('sha256').update(content.replaceAll('\r\n', '\n')).digest('hex')
+type Services = OptionalServices & Pick<Installation, 'home' | 'mode' | 'siteCrawl' | 'fastStart'>
+// Digests of the files a source build delivered to its installation (source-build.ts).
+export type Delivered = Readonly<Record<string, string>>
 
 // Pin both ends of each supported template change.
-export function serviceFileMatches(name: string, installed: string, template: string) {
+export function serviceFileMatches(
+  name: string,
+  installed: string,
+  template: string,
+  delivered: Delivered = {},
+) {
   if (installed === template) return true
   const hash = serviceDigest(installed)
+  if (delivered[name] === hash) return true
   const target = serviceDigest(template)
   if (name === 'agent.yaml')
     return (
@@ -93,23 +99,43 @@ export function serviceFileMatches(name: string, installed: string, template: st
       hash === 'ec4b4d2f9f5585f11ee372a6006536918330a0eb005df86e46848cf60092e6b1')
   )
 }
-export function sameServices(i: Services, templates: string) {
-  if (!crawlTemplate(i, templates)) return false
-  return ['compose.yaml', 'preview.yaml', i.mode + '.yaml', ...optionalFiles(i)].every((name) =>
+const serviceFiles = (i: Services) => [
+  'compose.yaml',
+  'preview.yaml',
+  i.mode + '.yaml',
+  ...optionalFiles(i),
+]
+const startFiles = (i: Services) => (i.fastStart ? ['start.yaml'] : [])
+// Whether an update would leave every service file as it is.
+export function currentServices(i: Services, templates: string) {
+  const names = [...serviceFiles(i), ...startFiles(i), ...(i.siteCrawl ? ['site-crawl.yaml'] : [])]
+  return names.every((name) => {
+    const [installed, next] = [i.home, templates].map((dir) => readFileSync(join(dir, name), 'utf8'))
+    return installed === next
+  })
+}
+export function sameServices(i: Services, templates: string, delivered: Delivered = {}) {
+  if (!crawlTemplate(i, templates, 'check', delivered)) return false
+  const names = [...serviceFiles(i), ...(delivered['start.yaml'] ? startFiles(i) : [])]
+  return names.every((name) =>
     serviceFileMatches(
       name,
       readFileSync(join(i.home, name), 'utf8'),
       readFileSync(join(templates, name), 'utf8'),
+      delivered,
     ),
   )
 }
 
 // Recheck the installed selection, including a renderer temporarily detached for the update.
-export function upgradeServices(i: Services, templates: string) {
-  if (!sameServices(i, templates) || !crawlTemplate(i, templates, 'upgrade'))
+export function upgradeServices(i: Services, templates: string, delivered: Delivered = {}) {
+  if (!sameServices(i, templates, delivered) || !crawlTemplate(i, templates, 'upgrade', delivered))
     throw new Error('Review changed service definitions before updating')
   const replace = (name: string) =>
-    atomicFile(join(i.home, name), readFileSync(join(templates, name), 'utf8'))
+    atomicFile(join(i.home, name), readFileSync(join(templates, name), 'utf8'), definitionMode(name))
+  // Any file can change between two commits. Releases pin each supported change above.
+  if (Object.keys(delivered).length)
+    for (const name of [...serviceFiles(i), ...startFiles(i)]) replace(name)
   replace('compose.yaml')
   if (i.renderer) replace('renderer.yaml')
   if (i.agentKeyMode) replace('agent.yaml')

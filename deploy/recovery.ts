@@ -93,10 +93,11 @@ export async function restoreInto(
   port: number,
   offline: boolean,
   verifyFor?: Installation,
+  local?: Parameters<typeof supports>[2],
 ) {
   await mkdir(dirname(home), { recursive: true, mode: 0o700 })
   await using archive = await unlock(file, key, dirname(home))
-  if (!supports(archive.info.version, archive.info.schema))
+  if (!supports(archive.info.version, archive.info.schema, local))
     throw new Error('Restore using the matching package before upgrading')
   if (verifyFor) {
     if (
@@ -244,14 +245,19 @@ async function removeCheck(parent: string, source: string) {
   }
   await unlink(marker)
 }
-export async function verifyArchive(i: Installation, file: string, key: string) {
+export async function verifyArchive(
+  i: Installation,
+  file: string,
+  key: string,
+  local?: Parameters<typeof supports>[2],
+) {
   const parent = await realpath(i.home)
   await removeCheck(parent, i.id)
   const dir = await mkdtemp(join(parent, '.check-'))
   atomicFile(join(parent, '.backup-check.json'), JSON.stringify({ name: basename(dir), source: i.id }))
   const home = join(dir, 'copy')
   try {
-    const proof = await restoreInto(home, file, key, i.origin, i.mode, i.port, true, i)
+    const proof = await restoreInto(home, file, key, i.origin, i.mode, i.port, true, i, local)
     control(i, { action: 'verified', at: Date.now(), archiveAt: proof.at })
     return {
       checked: true,

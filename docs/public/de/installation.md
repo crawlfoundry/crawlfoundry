@@ -16,6 +16,7 @@ Der Befehl prüft Docker, baut das Paket, richtet die Dienste ein und öffnet `h
 
 - Port 3100 ist belegt: `node deploy/start.mjs --port 3200`. Nach der Installation steht der Port fest.
 - Anderes Datenverzeichnis: Ergänze `--home DIR` hier und bei allen späteren Befehlen. Vorgabe ist `.local/crawlfoundry` im Quellordner. Der Wiederherstellungsschlüssel liegt daneben in `.local/recovery`.
+- Neuer Stand: `git pull` und danach `node deploy/start.mjs --update`. Daten und Schlüssel bleiben, siehe [Aus dem Quellcode aktualisieren](#aus-dem-quellcode-aktualisieren).
 - `node deploy/start.mjs --check` prüft nur Node.js und Docker. Mit `--no-browser` bleibt der Browser zu. Für `--offline` müssen alle Basis-Images vorhanden sein.
 
 Unter Windows führt `deploy/start.ps1` dieselben Schritte aus. Ist Docker Desktop installiert und geschlossen, öffnen beide Varianten es.
@@ -103,8 +104,7 @@ Ein Zusatzdienst, der seine Startprüfung nicht besteht, hält die App nicht auf
 Für einen Server mit eigener Domain führst du die Schritte einzeln aus. Verwende einen privaten übergeordneten Ordner und ein neues Installationsverzeichnis. Die späteren Beispiele auf dieser Seite nutzen dasselbe `--home`.
 
 ```sh
-corepack pnpm install --frozen-lockfile
-corepack pnpm package
+node deploy/start.mjs --build
 node dist/cf.mjs install --home "$HOME/crawl/instance" --origin https://seo.example.org --mode caddy
 node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
@@ -279,9 +279,29 @@ node dist/cf.mjs check-recovery --home "$HOME/crawl/instance"
 - Ersetze ein mehr als 24 Stunden altes Archiv auch dann, wenn du es gerade geprüft hast.
 - Beispiele für tägliche Sicherungen mit systemd liegen im Paket unter `templates/`. Bei signierten Installationen setzt du dort `CF_RELEASE_PUBLIC_KEY` und `CF_RELEASE_EVIDENCE`. Ändert ein Update Schema oder Protokoll, stelle den Zeitplan auf die installierte Version um.
 
+### Aus dem Quellcode aktualisieren
+
+Hast du Crawl Foundry mit `git clone` geholt, bringen dich zwei Befehle im selben Ordner auf den neuen Stand. Nutzt du ein anderes Datenverzeichnis, ergänze `--home DIR`.
+
+```sh
+git pull
+node deploy/start.mjs --update
+```
+
+Der zweite Befehl baut das neue Paket neben dem bisherigen. Dann legt er eine Sicherung an, spielt sie zur Probe ein und testet daran die Umstellung der Datenbank. Erst danach stellt er deine Installation um. Dabei pausiert Crawl Foundry einige Minuten. Daten, Einstellungen und Schlüssel bleiben erhalten.
+
+- Schlägt die Probe fehl, läuft die bisherige Version mit unveränderten Daten weiter.
+- Bricht das Update später ab, behebe die gemeldete Ursache und wiederhole denselben Befehl. Er macht mit demselben Paket und derselben Sicherung weiter.
+- Die Sicherung liegt im Ordner `backups` neben der Installation, das bisherige Paket unter `.build/previous`. Damit kannst du [zur vorherigen Version zurückkehren](recovery.md#zur-vorherigen-version-zurückkehren). Das nächste Update ersetzt das bisherige Paket. Alte Sicherungen löschst du selbst.
+- Der neue Stand muss den installierten Commit enthalten. Ein älterer Stand oder ein getrennter Zweig wird abgelehnt. Ohne Git gelingt ein Update nur, wenn der neue Quellcode eine höhere Version oder neue Datenbankschritte mitbringt.
+- Das gebaute Paket gilt nur für diese Installation in genau diesem Zustand. Andere Installationen lehnen es ab.
+- `node deploy/start.mjs` ohne `--update` startet immer die installierte Version, auch nach `git pull`.
+
+### Ein signiertes Paket einspielen
+
 Wähle vor einem Update einen unbenutzten Archivpfad außerhalb der Installation und bewahre das bisherige Paket auf. Starte das Update mit dem neuen Controller.
 
-Das Update ersetzt die mitgelieferten Dateien für die Grundinstallation und die eingeschalteten Dienste für öffentliche Prüfungen, JavaScript und getrennt laufende Agenten. Hast du eine dieser Dateien selbst geändert, hält das Update an. Prüfe dann deine Änderungen.
+Jedes Update ersetzt die mitgelieferten Dateien für die Grundinstallation und die eingeschalteten Dienste für öffentliche Prüfungen, JavaScript und getrennt laufende Agenten. Hast du eine dieser Dateien selbst geändert, hält das Update an. Prüfe dann deine Änderungen.
 
 ```sh
 node dist/cf.mjs update --home "$HOME/crawl/instance" --archive "$NEW_ARCHIVE"

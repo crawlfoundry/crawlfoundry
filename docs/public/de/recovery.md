@@ -8,7 +8,7 @@ Kopiere die Archive vor dem Stoppen mit `backup-export --directory ORDNER` oder 
 
 ## Zur vorherigen Version zurückkehren
 
-Stoppe die aktualisierte Installation mit dem dazugehörigen Paket. Bewahre ihr Verzeichnis und ihre Daten für den Abgleich auf. Wechsle für die drei Befehle unten zum **alten Paket**. Setze `ARCHIVE` auf die geprüfte `.cfb`, die `update --archive` vor der Umstellung angelegt hat. Nutze den ursprünglichen Schlüssel und ein **neues Verzeichnis**. Starte die alte Anwendung nie mit der aktualisierten Datenbank. Spätere Änderungen fehlen in der Sicherung. Gleiche sie ab, bevor du die Quelle mit `resume --from` stilllegst. Version 0.0.2 schaltet Crawls mit `crawler --contact crawler@deine-domain.example` statt mit `--enable` ein.
+Stoppe die aktualisierte Installation mit dem dazugehörigen Paket. Bewahre ihr Verzeichnis und ihre Daten für den Abgleich auf. Wechsle für die drei Befehle unten zum **alten Paket**. Setze `ARCHIVE` auf die geprüfte `.cfb`, die `update --archive` vor der Umstellung angelegt hat. Nach einem [Update aus dem Quellcode](installation.md#aus-dem-quellcode-aktualisieren) ist das alte Paket `.build/previous`, und die Sicherung liegt im Ordner `backups` neben der Installation. Nutze den ursprünglichen Schlüssel und ein **neues Verzeichnis**. Starte die alte Anwendung nie mit der aktualisierten Datenbank. Spätere Änderungen fehlen in der Sicherung. Gleiche sie ab, bevor du die Quelle mit `resume --from` stilllegst. Version 0.0.2 schaltet Crawls mit `crawler --contact crawler@deine-domain.example` statt mit `--enable` ein.
 
 ## In ein neues Verzeichnis wiederherstellen
 

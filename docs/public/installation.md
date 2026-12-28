@@ -16,6 +16,7 @@ The command checks Docker, builds the package, installs the services and opens `
 
 - Port 3100 is taken: `node deploy/start.mjs --port 3200`. The port is fixed after installation.
 - Another data directory: add `--home DIR` here and to every later command. The default is `.local/crawlfoundry` in the checkout, with the recovery key next to it in `.local/recovery`.
+- Newer source: `git pull`, then `node deploy/start.mjs --update`. Data and keys stay, see [Update from source](#update-from-source).
 - `node deploy/start.mjs --check` only tests Node.js and Docker. `--no-browser` leaves the browser closed. `--offline` requires all base images to be present.
 
 On Windows, `deploy/start.ps1` runs the same steps. If Docker Desktop is installed but closed, both variants open it.
@@ -103,8 +104,7 @@ An optional service that fails its startup check does not stop the app. The app 
 For a server with its own domain run the steps separately. Use a private parent directory and a new installation directory. The later examples on this page use the same `--home`.
 
 ```sh
-corepack pnpm install --frozen-lockfile
-corepack pnpm package
+node deploy/start.mjs --build
 node dist/cf.mjs install --home "$HOME/crawl/instance" --origin https://seo.example.org --mode caddy
 node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
@@ -279,9 +279,29 @@ node dist/cf.mjs check-recovery --home "$HOME/crawl/instance"
 - Replace an archive older than 24 hours, even if you verified it recently.
 - The package includes systemd examples for daily backups in `templates/`. For signed installations set `CF_RELEASE_PUBLIC_KEY` and `CF_RELEASE_EVIDENCE` there. After an update that changes the schema or the protocol, point the timer to the installed version.
 
+### Update from source
+
+If you got Crawl Foundry with `git clone`, two commands in the same folder move it to the newer source. With another data directory, add `--home DIR`.
+
+```sh
+git pull
+node deploy/start.mjs --update
+```
+
+The second command builds the new package beside the current one. Then it writes a backup, restores it on trial and tests the database changes on that copy. Only afterwards does it change your installation. Crawl Foundry pauses for a few minutes. Data, settings and keys stay.
+
+- If the trial fails, the installed version keeps running with unchanged data.
+- If the update stops later, fix the reported cause and repeat the same command. It continues with the same package and the same backup.
+- The backup lies in the folder `backups` beside the installation, the prior package in `.build/previous`. With them you can [return to the previous version](recovery.md#return-to-the-previous-version). The next update replaces the prior package. Delete old backups yourself.
+- The newer source must contain the installed commit. An older source or a separate branch is refused. Without Git an update only works if the newer source brings a higher version or new database steps.
+- The package is valid only for this installation in exactly this state. Other installations refuse it.
+- `node deploy/start.mjs` without `--update` always starts the installed version, also after `git pull`.
+
+### Install a signed package
+
 Before an update, choose an unused archive path outside the installation and keep the prior package. Start the update with the new controller.
 
-The update replaces the original service files for the base installation, public crawls, JavaScript rendering and isolated agents where enabled. If you edited one of these files, review your changes before updating. The update stops to protect local edits.
+Every update replaces the original service files for the base installation, public crawls, JavaScript rendering and isolated agents where enabled. If you edited one of these files, review your changes before updating. The update stops to protect local edits.
 
 ```sh
 node dist/cf.mjs update --home "$HOME/crawl/instance" --archive "$NEW_ARCHIVE"

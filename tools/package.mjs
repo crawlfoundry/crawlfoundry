@@ -2,6 +2,8 @@ import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
 import { files, queueSchema } from '../packages/database/src/history.ts'
 import { databasePackage } from './package-database.ts'
+import { randomUUID } from 'node:crypto'
+import { parseArgs } from 'node:util'
 import {
   appendFile,
   copyFile,
@@ -16,15 +18,39 @@ import {
 } from 'node:fs/promises'
 import { join, dirname, resolve } from 'node:path'
 import { sourceDigest } from '../deploy/hash.ts'
+import { SourceBuild } from '../deploy/source-build.ts'
+import { checkout, replacement } from '../deploy/source-state.mjs'
 import { externalAgentPackage } from './external-agent-package.ts'
 import { lean } from './lean-build.mjs'
 import { packagePredecessors } from './release-package.ts'
 
 const root = resolve(import.meta.dirname, '..')
 process.chdir(root)
-const previous = process.argv.includes('--test-predecessor')
-const dist = previous ? join(root, '.agent-work', 'staging', 'test-predecessor') : join(root, 'dist')
+const { values: options } = parseArgs({
+  options: {
+    'test-predecessor': { type: 'boolean' },
+    // A package for this computer records its commit. A release has its signed record instead.
+    source: { type: 'boolean' },
+    // Built beside the installed package and valid for this installation only.
+    update: { type: 'string' },
+  },
+})
+const previous = options['test-predecessor']
+const source =
+  options.source || options.update
+    ? SourceBuild.parse({
+        build: randomUUID(),
+        ...checkout(root),
+        ...(options.update && { replaces: replacement(root, resolve(options.update)) }),
+      })
+    : undefined
+const dist = previous
+  ? join(root, '.agent-work', 'staging', 'test-predecessor')
+  : options.update
+    ? join(root, '.build', 'update')
+    : join(root, 'dist')
 await mkdir(dist, { recursive: true })
+await rm(join(dist, 'source.json'), { force: true })
 const current = JSON.parse(await readFile('package.json', 'utf8')).version
 const version = previous ? '0.0.0' : current
 const schema = previous ? files.slice(0, -1) : files
@@ -245,4 +271,6 @@ await build({
 })
 // Check the actual standalone installer, including ESM initialization, without Docker.
 execFileSync(process.execPath, [join(dist, 'cf.mjs'), '--help'], { stdio: 'pipe' })
+// Written last, so it also marks a complete package.
+if (source) await writeFile(join(dist, 'source.json'), JSON.stringify(source, null, 2) + '\n')
 console.log('Packaged ' + Object.keys(components).join(', ') + ' for ' + version)

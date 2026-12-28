@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { z } from 'zod'
 import { pinnedImage, pinnedReference, Published, Release, Upstream, upgradeFrom } from './manifest.ts'
+import { readSourceBuild } from './source-build.ts'
 export { Release } from './manifest.ts'
 
 export const templates = join(import.meta.dirname, 'templates')
@@ -18,8 +19,17 @@ const published = existsSync(lock) ? Published.parse(JSON.parse(readFileSync(loc
 const platforms: string[] = published?.platforms ?? ['linux/amd64']
 
 if (release.migrations.length !== release.schema) throw new Error('Incomplete schema manifest')
-export function supports(version: string, schema: number) {
+// Signed and published packages never use the rules for somebody's own source build.
+export const localBuild =
+  published ||
+  process.env.CF_RELEASE_EVIDENCE !== undefined ||
+  process.env.CF_RELEASE_PUBLIC_KEY !== undefined
+    ? undefined
+    : readSourceBuild(import.meta.dirname)
+type Predecessor = { version: string; schema: number }
+export function supports(version: string, schema: number, local?: Predecessor) {
   return (
+    (version === local?.version && schema === local.schema) ||
     (version === release.version && schema === release.schema) ||
     release.predecessors.some((v) => v.version === version && v.schema === schema)
   )

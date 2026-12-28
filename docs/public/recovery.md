@@ -8,7 +8,7 @@ Use `backup-export --directory DIR` before stopping the source or select a verif
 
 ## Return to the previous version
 
-Stop the updated installation with its matching package. Keep its directory and volumes for reconciliation. Switch to the **old package** for the three commands below. Set `ARCHIVE` to the verified `.cfb` created by `update --archive` before migration and use its original recovery key. Restore into a **new directory**. Never start the old app against the upgraded database. Changes made after the archive are absent from the restored copy. Review them before retiring the source with `resume --from`. Version 0.0.2 enables crawls with `crawler --contact crawler@your-domain.example` instead of `--enable`.
+Stop the updated installation with its matching package. Keep its directory and volumes for reconciliation. Switch to the **old package** for the three commands below. Set `ARCHIVE` to the verified `.cfb` created by `update --archive` before migration and use its original recovery key. After an [update from source](installation.md#update-from-source) the old package is `.build/previous`, and the backup lies in the folder `backups` beside the installation. Restore into a **new directory**. Never start the old app against the upgraded database. Changes made after the archive are absent from the restored copy. Review them before retiring the source with `resume --from`. Version 0.0.2 enables crawls with `crawler --contact crawler@your-domain.example` instead of `--enable`.
 
 ## Restore into a new directory
 

@@ -17,14 +17,15 @@ import { crawlTemplate } from './crawl-template.ts'
 import { stageWeb } from './assets.ts'
 import { atomicFile, localFile, recordFile } from './files.ts'
 import { PreviewOrigin, Slot, previewNetwork } from '@crawlfoundry/contracts/fetch'
-import { buildImages, templates, release, execute, localTag } from './docker.ts'
+import { buildImages, templates, release, execute, localBuild, localTag } from './docker.ts'
+import { installedSource, recordSource } from './source-build.ts'
 
 import { ImageRef } from './attestation.ts'
 import { checkMarketFiles, prepareProviders, ProviderSet, providerTemplates } from './providers.ts'
 import { MapProfile } from '@crawlfoundry/contracts/documents'
 import { Tracking } from './tracking.ts'
 import { RendererImage, rendererReady, launchRenderer } from './renderer.ts'
-import { optionalFiles } from './optional-services.ts'
+import { definitionMode, optionalFiles } from './optional-services.ts'
 import { proxyDefinition } from './proxy.ts'
 import { derivedMailKey, derivedProviderKey } from './mail.ts'
 const image = z.union([ImageRef, z.string().regex(/^crawlfoundry\.local\/[a-z]+:[0-9a-f]{16,20}$/)])
@@ -172,6 +173,9 @@ export function configure(home: string, config: z.infer<typeof Instance>) {
   atomicFile(join(home, '.env'), environment(config))
   atomicFile(join(home, 'instance.json'), JSON.stringify(config, null, 2) + '\n')
 }
+// While the next source build takes over, the files its predecessor delivered count as unchanged.
+export const deliveredServices = (i: Installation) =>
+  localBuild?.replaces?.installation === i.id ? (installedSource(i.home)?.services ?? {}) : {}
 export function checkProviderFiles(
   i: Installation,
   mode: boolean | 'replace' | 'inspect' | 'staged' = false,
@@ -179,7 +183,8 @@ export function checkProviderFiles(
   // An expired agreement must prevent a restart, but never prevent removal.
   if (mode !== 'replace') checkMarketFiles(i)
   const prepare = mode === true
-  if (mode !== 'replace' && !crawlTemplate(i, templates))
+  const delivered = deliveredServices(i)
+  if (mode !== 'replace' && !crawlTemplate(i, templates, 'check', delivered))
     throw new Error('Review changed service definitions before enabling website crawls')
   const overlays = optionalFiles(i)
   if (!i.providers && !overlays.length) {
@@ -218,8 +223,11 @@ export function checkProviderFiles(
     const file = join(i.home, name)
     const source = readFileSync(join(templates, name), 'utf8')
     if (prepare && overlays.includes(name) && !existsSync(file))
-      localFile(file, source, name === 'tracking-runtime.mjs' ? 0o444 : 0o600)
-    if (!lstatSync(file).isFile() || !serviceFileMatches(name, readFileSync(file, 'utf8'), source))
+      localFile(file, source, definitionMode(name))
+    if (
+      !lstatSync(file).isFile() ||
+      !serviceFileMatches(name, readFileSync(file, 'utf8'), source, delivered)
+    )
       throw new Error('Review changed service definitions before enabling optional services')
   }
   if (!prepare && mode !== 'staged' && readFileSync(join(i.home, '.env'), 'utf8') !== environment(i))
@@ -315,6 +323,7 @@ export function prepare(
   if (config.mapProfile) copyFileSync(join(templates, 'maps.yaml'), join(home, 'maps.yaml'))
   if (config.agentKeyMode) copyFileSync(join(templates, 'agent.yaml'), join(home, 'agent.yaml'))
   if (config.providers) checkProviderFiles({ home, ...config }, true)
+  if (localBuild) recordSource(home, localBuild, templates)
   if (initialize) {
     localFile(join(home, 'initializing'), config.id)
     recordFile(join(home, 'database-pending'), config.epoch)

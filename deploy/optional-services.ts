@@ -7,6 +7,8 @@ export type OptionalServices = Pick<
   Installation,
   'providers' | 'tracking' | 'agentKeyMode' | 'mapProfile' | 'renderer' | 'github'
 >
+// The tracking service reads its script under its own account.
+export const definitionMode = (name: string) => (name === 'tracking-runtime.mjs' ? 0o444 : 0o600)
 export function optionalFiles(i: OptionalServices) {
   return [
     ...providerTemplates(i.providers),

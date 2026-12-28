@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
+
+// Service files compare alike after a checkout with Windows line endings.
+export const serviceDigest = (content: string) =>
+  createHash('sha256').update(content.replaceAll('\r\n', '\n')).digest('hex')
+
 export function sourceDigest(dir: string, extra: readonly string[] = []) {
   const sum = createHash('sha256')
   const files = readdirSync(dir, { recursive: true, withFileTypes: true })

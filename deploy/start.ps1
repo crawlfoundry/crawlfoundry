@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch]$CheckOnly,
+    [switch]$Update,
     [switch]$Offline,
     [switch]$NoBrowser,
     [int]$Port
@@ -9,6 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $options = @()
 if ($CheckOnly) { $options += '--check' }
+if ($Update) { $options += '--update' }
 if ($Offline) { $options += '--offline' }
 if ($NoBrowser) { $options += '--no-browser' }
 if ($Port) { $options += '--port', $Port }

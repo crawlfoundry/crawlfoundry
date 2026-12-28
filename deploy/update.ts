@@ -12,6 +12,7 @@ import {
   checkProviderFiles,
   compose,
   configure,
+  deliveredServices,
   environment,
   Instance,
   open,
@@ -32,10 +33,25 @@ import {
   refreshAgentRole,
 } from './control.ts'
 import { matchesSource, sourceInstructions } from './source-release.ts'
+import { localPredecessor, recordSource } from './source-build.ts'
 import { checkTracking } from './tracking-control.ts'
-import { buildImages, publishedRenderer, release, samePublisher, supports, templates } from './docker.ts'
+import {
+  buildImages,
+  localBuild,
+  publishedRenderer,
+  release,
+  samePublisher,
+  supports,
+  templates,
+} from './docker.ts'
 import { backup, verifyArchive } from './recovery.ts'
-import { installedBundle, sameServices, updateBlocker, upgradeServices } from './check-update.ts'
+import {
+  currentServices,
+  installedBundle,
+  sameServices,
+  updateBlocker,
+  upgradeServices,
+} from './check-update.ts'
 
 const Upgrade = z.strictObject({
   before: Instance,
@@ -57,12 +73,19 @@ type Upgrade = z.infer<typeof Upgrade>
 const stateFile = (i: Installation) => join(i.home, 'update.json')
 export const updating = (i: Installation) => existsSync(stateFile(i))
 
-function plan(i: Installation, path: string, offline: boolean): Upgrade {
+type Source = { version: string; schema: number } | undefined
+
+function plan(i: Installation, source: Source, path: string, offline: boolean): Upgrade {
   const { home, ...before } = i
   checkProviderFiles(i)
   checkTracking(i)
-  const source = release.predecessors.find((p) => p.version === i.version)
-  if (!source) throw new Error('This package does not support that predecessor')
+  if (!source)
+    throw new Error(
+      'This package does not support that predecessor' +
+        (i.images.CF_APP_IMAGE.includes('@')
+          ? ''
+          : '. Update your own build with "node deploy/start.mjs --update" in the Git checkout.'),
+    )
   const status = control(i, { action: 'status' })
   if (updateBlocker(status, source.schema))
     throw new Error('Check setup, schema, pending work and reservations before updating')
@@ -73,7 +96,8 @@ function plan(i: Installation, path: string, offline: boolean): Upgrade {
     if (space.bavail * space.bsize < release.minimumFreeMiB * 1048576)
       throw new Error('Insufficient free space')
   }
-  if (!sameServices(i, templates)) throw new Error('Review changed service definitions before updating')
+  if (!sameServices(i, templates, deliveredServices(i)))
+    throw new Error('Review changed service definitions before updating')
   if (
     i.images.CF_APP_IMAGE.includes('@') &&
     !process.env.CF_RELEASE_EVIDENCE &&
@@ -97,7 +121,13 @@ function plan(i: Installation, path: string, offline: boolean): Upgrade {
   })
 }
 
-function validateUpgrade(i: Installation, state: Upgrade, path: string, offline: boolean) {
+function validateUpgrade(
+  i: Installation,
+  state: Upgrade,
+  source: Source,
+  path: string,
+  offline: boolean,
+) {
   const { home, ...installed } = i
   const old = { home, ...state.before }
   const current = { home, ...state.after }
@@ -126,7 +156,7 @@ function validateUpgrade(i: Installation, state: Upgrade, path: string, offline:
     ) ||
     !expectedInstallation ||
     current.version !== release.version ||
-    !release.predecessors.some((v) => v.version === old.version) ||
+    !source ||
     (!signed &&
       Object.entries(release.images).some(
         ([name, sum]) =>
@@ -168,10 +198,29 @@ export async function update(
   if (resume && admit) throw new Error('Resume the interrupted update first')
   requireRepositoryIdle(i)
   requireWalIdle(i.home)
-  const state = resume
-    ? Upgrade.parse(JSON.parse(readFileSync(stateFile(i), 'utf8')))
-    : plan(i, path, offline)
-  const { old, current, signed, fromSource } = validateUpgrade(i, state, path, offline)
+  const saved = resume ? Upgrade.parse(JSON.parse(readFileSync(stateFile(i), 'utf8'))) : undefined
+  const before = { home, ...(saved?.before ?? i) }
+  const local = localPredecessor(
+    before,
+    localBuild,
+    release,
+    inspectSource(i, true),
+    !!saved && saved.phase !== 'prepare',
+  )
+  const source = local ?? release.predecessors.find((p) => p.version === before.version)
+  const state = saved ?? plan(i, source, path, offline)
+  const { old, current, signed, fromSource } = validateUpgrade(i, state, source, path, offline)
+  // New commits need not change what runs, for example when only a guide was corrected.
+  if (
+    !saved &&
+    localBuild &&
+    local?.schema === release.schema &&
+    isDeepStrictEqual(state.before.images, state.after.images) &&
+    currentServices(i, templates)
+  ) {
+    recordSource(home, localBuild, templates)
+    return { from: old.version, version: current.version, schema: local.schema, unchanged: true }
+  }
   const advance = (phase: Upgrade['phase']) => {
     atomicFile(stateFile(i), JSON.stringify({ ...state, phase }))
     state.phase = phase
@@ -213,10 +262,10 @@ export async function update(
       stopAgent(old)
       control(old, { action: 'drain' })
       if (!existsSync(path)) await backup(old, path, key, current)
-      const check = await verifyArchive(old, path, key)
+      const check = await verifyArchive(old, path, key, local)
       if (
         check.archiveAt < state.at ||
-        !supports(old.version, check.sourceSchema) ||
+        !supports(old.version, check.sourceSchema, local) ||
         check.sourceVersion !== old.version
       )
         throw new Error('Unexpected restore point')
@@ -250,11 +299,12 @@ export async function update(
     await using snapshot = await unlock(path, key, home)
     if (snapshot.fingerprint !== state.fingerprint)
       throw new Error('Provide the verified update archive before continuing')
-    if (!sameServices(old, templates))
+    const delivered = deliveredServices(old)
+    if (!sameServices(old, templates, delivered))
       throw new Error('Review changed service definitions before updating')
     control(current, { action: 'migrate' })
     refreshAgentRole(current)
-    upgradeServices(old, templates)
+    upgradeServices(old, templates, delivered)
     configure(home, state.after)
     advance('start')
   }
@@ -269,6 +319,7 @@ export async function update(
   if (!readyForUpdate || db.schema !== release.schema || !db.installed || db.paused)
     throw new Error('Check the upgraded services and resume the same update')
   if (state.bundle) atomicFile(installedBundle(home), state.bundle)
+  if (localBuild) recordSource(home, localBuild, templates)
   unlinkSync(stateFile(i))
   const runtime = installRenderer(active, offline)
   if (ready) startBackups(runtime)

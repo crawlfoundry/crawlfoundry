@@ -14,8 +14,7 @@ Du brauchst den Quellcode deiner installierten Version, einen Linux-x64-Rechner 
 2. Baue das Image im Stammverzeichnis des Repositorys und schalte genau seine ID ein.
 
 ```sh
-corepack pnpm install --frozen-lockfile
-corepack pnpm package
+node deploy/start.mjs --build
 image=$(docker build --quiet --pull --no-cache apps/renderer/dist)
 node dist/cf.mjs renderer --home "$HOME/crawl/instance" --image "$image"
 node dist/cf.mjs status --home "$HOME/crawl/instance"

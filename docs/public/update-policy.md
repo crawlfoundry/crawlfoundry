@@ -75,7 +75,7 @@ If continuation fails, keep the old and new packages. Stop the source, [restore 
 
 Keep the verified operator archive for each supported release alongside its versioned assets. The release workflow creates `crawlfoundry-VERSION-operator.tar.gz` only after verification. Publish it separately when approving that release. A temporary workflow artifact expires. Extract the selected archive into a fresh private directory and check that the publisher still supports this version. Never run its controller before the installed controller verifies the package with your independent key.
 
-For a local source build, provide the signed operator package of the installed version. Only a matching source label on all three local images, matching database, cache and proxy images and the exact database migration history allow a manual transition. Keep the local images and both packages until recovery is proven. A modified build or missing proof requires a separate migration plan.
+Update a local source build with [newer source](installation.md#update-from-source). To move it to a signed release, provide the signed operator package of the installed version. Only a matching source label on all three local images, matching database, cache and proxy images and the exact database migration history allow a manual transition. Keep the local images and both packages until recovery is proven. A modified build or missing proof requires a separate migration plan.
 
 ```sh
 export CF_PREDECESSOR_DIST="$HOME/crawl/installed/dist"

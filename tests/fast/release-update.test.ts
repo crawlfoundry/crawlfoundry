@@ -149,6 +149,10 @@ await test('reject altered images, linked files and unexpected distribution entr
   const extra = candidate(t)
   writeFileSync(join(extra.bundle, 'unrelated'), 'private')
   assert.throws(() => prepareUpdate(extra.input), /Unexpected release entry/)
+  // The mark of a package somebody built for their own computer (deploy/source-build.ts).
+  const own = candidate(t)
+  writeFileSync(join(own.bundle, 'source.json'), '{}')
+  assert.throws(() => prepareUpdate(own.input), /Unexpected release entry/)
 })
 
 await test('updates require the exact place list and its credit even before signing', (t) => {

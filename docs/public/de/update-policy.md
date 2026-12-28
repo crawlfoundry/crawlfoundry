@@ -75,7 +75,7 @@ Scheitert die Fortsetzung, behalte beide Pakete. Stoppe die Quelle, [stelle die 
 
 Bewahre das geprüfte Betreiberpaket jeder unterstützten Version zusammen mit den Versionsdateien auf. Erst nach der Prüfung erzeugt der Workflow `crawlfoundry-VERSION-operator.tar.gz`. Stelle es bei der Freigabe separat bereit. Das temporäre CI-Artefakt hat ein Ablaufdatum. Entpacke die passende Version in ein neues privates Verzeichnis. Prüfe, ob sie noch unterstützt wird. Bevor du den entpackten Controller startest, muss der installierte Controller das Paket mit deinem unabhängig bezogenen Schlüssel bestätigen.
 
-Für einen Eigenbau brauchst du das signierte Betreiberpaket der installierten Version. Der manuelle Umstieg erfordert passende Quellkennungen aller drei lokalen Images, passende Datenbank-, Cache- und gegebenenfalls Proxy-Images sowie die exakte Migrationsfolge der Datenbank. Bewahre die lokalen Images und beide Pakete bis zur geprüften Wiederherstellung auf. Für abweichende Builds oder fehlende Nachweise brauchst du einen eigenen Migrationsplan.
+Einen Eigenbau bringst du mit [neuerem Quellcode](installation.md#aus-dem-quellcode-aktualisieren) auf den aktuellen Stand. Für den Umstieg auf eine signierte Version brauchst du das signierte Betreiberpaket der installierten Version. Dieser Umstieg erfordert passende Quellkennungen aller drei lokalen Images, passende Datenbank-, Cache- und gegebenenfalls Proxy-Images sowie die exakte Migrationsfolge der Datenbank. Bewahre die lokalen Images und beide Pakete bis zur geprüften Wiederherstellung auf. Für abweichende Builds oder fehlende Nachweise brauchst du einen eigenen Migrationsplan.
 
 ```sh
 export CF_PREDECESSOR_DIST="$HOME/crawl/installed/dist"
