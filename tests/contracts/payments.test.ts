@@ -248,6 +248,54 @@ await test('a simulated purchase runs from the order to the balance, with and wi
   // Nothing of the other tool arrived, nothing waits for a person.
   assert.equal(PaymentBoard.parse(await ok(await operator())).reviews.length, 0)
 
+  // The provider may already have returned the full amount when the first message arrives.
+  const small = await order(500, { business: false })
+  assert.ok(small.ok)
+  const checkout = small.url.split('/').at(-1)!
+  const paid = sim.pay(checkout)
+  const returned = sim.refund(paid, 500)
+  const notice = sim.message(sim.hookSecret, 'refund.updated', { id: returned, order_id: paid })
+  for (let i = 0; i < 2; i++) assert.equal((await send(notice)).status, 204)
+  const reconciled = await until(view, (v) =>
+    v.items.some((i) => i.id === small.id && i.refundedNetCents === 500 && i.pendingCents === 0),
+  )
+  assert.equal(reconciled.availableCents, back.availableCents)
+  for (const kind of ['order.paid', 'order.refunded']) {
+    const late = sim.message(sim.hookSecret, kind, { id: paid, checkout_id: checkout })
+    assert.equal((await send(late)).status, 204)
+  }
+  await until(
+    () =>
+      sql(
+        t,
+        `SELECT kind FROM billing.payment_delivery
+       WHERE object IN ($1,$2) AND done_at IS NOT NULL AND outcome='applied'`,
+        [checkout, 'order:' + paid],
+      ),
+    (result) => result.rowCount === 3,
+  )
+  const receipts = await sql(
+    t,
+    `SELECT c.net,c.tax,c.gross,c.refunded_gross,c.refund_cents,
+      array_agg(e.receipt->>'action' ORDER BY e.receipt->>'action') AS actions,
+      count(DISTINCT e.xmin::text)::int AS transactions
+     FROM billing.checkout c JOIN billing.checkout_event e ON e.checkout_id=c.id
+     WHERE c.id=$1 AND e.status='applied' GROUP BY c.id`,
+    [small.id],
+  )
+  assert.deepEqual(receipts.rows, [
+    {
+      net: 500,
+      tax: 95,
+      gross: 595,
+      refunded_gross: 595,
+      refund_cents: 0,
+      actions: ['pay', 'refund'],
+      transactions: 1,
+    },
+  ])
+  assert.equal((await view()).availableCents, back.availableCents)
+
   // ---------- Only the daily check: no message, nobody came back ----------
   const third = await order(1000)
   assert.ok(third.ok)
@@ -431,11 +479,11 @@ await test('our own sale through Stripe: the promised total, a bank debit, a sig
   assert.equal(sim.refunds.size, 1)
   assert.equal(PaymentBoard.parse(await ok(await operator())).reviews.length, 0)
 })
-async function sql(t: Site, query: string) {
+async function sql(t: Site, query: string, values: string[] = []) {
   const client = new Client({ connectionString: t.urls.migrate })
   await client.connect()
   try {
-    return await client.query(query)
+    return await client.query(query, values)
   } finally {
     await client.end()
   }

@@ -24,14 +24,19 @@ async function book(
   const state = await provider.read(account, object)
   if (!state) return 'ignored'
   if (state.state === 'processing') return undefined
-  const results = []
-  for (const receipt of events(account, state))
-    results.push(await payments.post(db, account.id, receipt, hash(fingerprint(receipt))))
-  return results.includes('quarantined')
-    ? 'quarantined'
-    : results.includes('applied')
-      ? 'applied'
-      : 'ignored'
+  const receipts = events(account, state)
+  if (!receipts.length) return 'ignored'
+  // An already refunded payment must never become spendable between two commits.
+  return db.process(async (tx) => {
+    const results = []
+    for (const receipt of receipts)
+      results.push(await payments.post(tx, account.id, receipt, hash(fingerprint(receipt))))
+    return results.includes('quarantined')
+      ? 'quarantined'
+      : results.includes('applied')
+        ? 'applied'
+        : 'ignored'
+  })
 }
 // answered: the database has noted the answer and decides whether to come back.
 async function settle(

@@ -4,17 +4,21 @@ import type { Headers } from './provider.ts'
 export const bodyDigest = (body: string) => createHash('sha256').update(body, 'utf8').digest('hex')
 export const deliveryWindow = 300_000
 
-// Standard Webhooks: HMAC-SHA256 over id.timestamp.body with the decoded secret.
-export function signStandard(secret: string, id: string, seconds: number, body: string) {
-  const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64')
+function signature(key: string | Buffer, id: string, seconds: number, body: string) {
   return 'v1,' + createHmac('sha256', key).update(`${id}.${seconds}.${body}`).digest('base64')
+}
+// Standard Webhooks uses the decoded secret. Reject malformed base64 instead of truncating it.
+export function signStandard(secret: string, id: string, seconds: number, body: string) {
+  const key = Buffer.from(atob(secret.replace(/^whsec_/, '')), 'latin1')
+  if (!key.length) throw new Error('Empty webhook key')
+  return signature(key, id, seconds, body)
 }
 export function same(a: string, b: string) {
   const [x, y] = [Buffer.from(a), Buffer.from(b)]
   return x.length === y.length && timingSafeEqual(x, y)
 }
 // The delivery ID when the message is genuine and fresh.
-export function openStandard(secret: string, headers: Headers, body: string, now: number) {
+export function openPolar(secret: string, headers: Headers, body: string, now: number) {
   const id = headers.get('webhook-id')
   const stamp = headers.get('webhook-timestamp')
   const given = headers.get('webhook-signature')
@@ -22,9 +26,16 @@ export function openStandard(secret: string, headers: Headers, body: string, now
     return undefined
   const seconds = Number(stamp)
   if (Math.abs(now - seconds * 1000) > deliveryWindow) return undefined
-  const expected = signStandard(secret, id, seconds, body)
-  // Several signatures are allowed while the provider rotates the secret.
-  return given.split(' ').some((signature) => same(signature, expected)) ? id : undefined
+  if (!secret) return undefined
+  // Polar's SDK accepts both Standard Webhooks and the full UTF-8 secret used by
+  // older endpoints and the CLI. The signature must cover the original request body.
+  const matches = (expected: string) => given.split(' ').some((value) => same(value, expected))
+  if (matches(signature(secret, id, seconds, body))) return id
+  try {
+    return matches(signStandard(secret, id, seconds, body)) ? id : undefined
+  } catch {
+    return undefined
+  }
 }
 
 // Stripe: HMAC-SHA256 over timestamp.body with the secret exactly as it is shown.

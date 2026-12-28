@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import {
   events,
@@ -355,6 +355,15 @@ await test('Polar: only a fresh and genuine message counts', () => {
   const seen = read(good)
   assert.ok(typeof seen === 'object')
   assert.deepEqual([seen.key, seen.kind, seen.object], ['msg_1', 'checkout.updated', id])
+  // Polar's earlier endpoints and its CLI sign with the full secret as UTF-8.
+  const legacy = structuredClone(good)
+  const stamp = legacy.headers['webhook-timestamp']
+  const signature = createHmac('sha256', secret).update(`msg_1.${stamp}.${good.body}`).digest('base64')
+  legacy.headers['webhook-signature'] = 'v1,' + signature
+  assert.deepEqual(read(legacy), seen)
+  assert.equal(read(legacy, good.body + ' '), 'refused')
+  assert.equal(read(legacy, good.body, now + 301000), 'refused')
+  assert.equal(read(legacy, good.body, now, sim.hookSecret + 'x'), 'refused')
   assert.equal(read(good, good.body + ' '), 'refused')
   assert.equal(read(good, good.body, now + 301_000), 'refused')
   assert.equal(read(good, good.body, now - 301_000), 'refused')

@@ -831,7 +831,15 @@ export async function createApp(options: ServerOptions) {
     const web = webFiles(webRoot, options.assetRoot)
     app.get('/assets/*', web.asset)
     // Registered last: every other GET outside the reserved paths opens the app.
-    app.get('*', web.shell)
+    app.get('*', (c) => {
+      // Polar can append a portal token. Drop it before loading the app or saving the address.
+      if (c.req.query('customer_session_token') !== undefined) {
+        const url = new URL(c.req.url)
+        url.searchParams.delete('customer_session_token')
+        return c.redirect(addresses.appUrl(origin, url.pathname + url.search), 303)
+      }
+      return web.shell(c)
+    })
   }
   // Only this process holds the local encryption key and provider configuration.
   // The worker delivers opaque due IDs, never a user's credentials.

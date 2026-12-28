@@ -4,6 +4,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ## Unreleased
 
+- Polar payment confirmations work with both signing formats. Returning from checkout removes the customer portal token before the app loads. A refund arriving before the payment notification is counted once.
+
 - When Polar sells the balance, [top up](docs/public/payments.md) as an individual or a business with any whole euro amount from €5 to €200. The tracker resumes clicks and scrolling after renewed consent without counting another page view.
 
 - Keep an [existing Umami history](docs/public/providers.md#keep-an-existing-umami-history) for a specific website without opening other external connections.
@@ -235,6 +237,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - The interface and the guides are available in English and German.
 
 ## Unveröffentlicht
+
+- Zahlungsbestätigungen von Polar funktionieren mit beiden Signaturformaten. Nach dem Bezahlen verschwindet der Zugang zum Kundenportal aus der Adresse, bevor die App lädt. Eine vor der Zahlungsbestätigung gemeldete Erstattung zählt nur einmal.
 
 - Wenn Polar das Guthaben verkauft, kannst du privat oder geschäftlich jeden ganzen Eurobetrag von 5 bis 200 € [aufladen](docs/public/de/payments.md). Nach erneuter Einwilligung zählt der Tracker Klicks und Scrolltiefe wieder, ohne die Seite doppelt zu zählen.
 

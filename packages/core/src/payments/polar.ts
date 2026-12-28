@@ -3,7 +3,7 @@ import { ProviderError } from '../fault.ts'
 import { asJson, ProviderResponse, result, type Transport } from '../providers/provider-http.ts'
 import { failure, outcome, refundFailure, type ReadRight } from './provider.ts'
 import type { Account, Inspection, Order, PaymentProvider, Snapshot } from './provider.ts'
-import { bodyDigest, openStandard } from './webhook.ts'
+import { bodyDigest, openPolar } from './webhook.ts'
 
 // Polar sells to the customer: it sets the tax, takes the money and writes the
 // invoice. We only name the net amount. Fields read here are the ones documented
@@ -348,7 +348,7 @@ export function polar(transport: Transport): PaymentProvider {
       return found.status === 'open' ? found.url : undefined
     },
     verify(secret, headers, body, now) {
-      const key = openStandard(secret, headers, body, now)
+      const key = openPolar(secret, headers, body, now)
       if (!key) return 'refused'
       let message: z.infer<typeof Message>
       try {

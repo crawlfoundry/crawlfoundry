@@ -80,6 +80,18 @@ await test('the shell, bundled files and API answers keep their cache, compressi
     secured(response)
   }
   try {
+    await suite.test(
+      'checkout returns discard every customer token before serving the app',
+      async () => {
+        const path = '/o/studio-nord/funds?payment=' + randomUUID()
+        const response = await get(path + '&customer_session_token=first&customer_session_token=second')
+        assert.equal(response.status, 303)
+        assert.equal(response.headers.get('Location'), origin + path)
+        assert.equal(response.headers.get('Cache-Control'), 'private, no-store')
+        secured(response)
+        assert.equal((await get(path)).status, 200)
+      },
+    )
     await suite.test('every app address gets the shell with no-cache and an ETag', async () => {
       let etag: string | null = null
       for (const path of [

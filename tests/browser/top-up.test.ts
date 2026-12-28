@@ -192,8 +192,9 @@ await test('a top-up survives a lost answer, is credited once and can be refunde
   await funds.filter({ hasText: /50,00\s*€/ }).waitFor()
 
   // The same way back again books nothing more.
-  await page.goto(returned)
+  await page.goto(returned + '&customer_session_token=discard')
   await dialog.getByText(/50,00\s*€ sind gutgeschrieben/).waitFor()
+  assert.equal(page.url(), returned)
   await dialog.getByRole('button', { name: 'Fertig' }).click()
   await funds.filter({ hasText: /50,00\s*€/ }).waitFor()
   const list = page.getByRole('table', { name: 'Aufladungen' })

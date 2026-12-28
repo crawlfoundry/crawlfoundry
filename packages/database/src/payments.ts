@@ -380,17 +380,12 @@ export type Outcome = 'applied' | 'ignored' | 'quarantined' | 'failed'
 export function finish(db: Database, id: string, outcome: Outcome) {
   return db.process((tx) => value(tx, sql`billing.finish_delivery(${id},${outcome})`))
 }
-export function post(db: Database, account: string, receipt: object, hash: string) {
-  return db.process(async (tx) =>
-    z
-      .enum(['applied', 'ignored', 'waiting', 'quarantined'])
-      .parse(
-        await value(
-          tx,
-          sql`billing.receive_payment(${account},${JSON.stringify(receipt)}::jsonb,${hash})`,
-        ),
-      ),
+export async function post(tx: Tx, account: string, receipt: object, hash: string) {
+  const result = await value(
+    tx,
+    sql`billing.receive_payment(${account},${JSON.stringify(receipt)}::jsonb,${hash})`,
   )
+  return z.enum(['applied', 'ignored', 'waiting', 'quarantined']).parse(result)
 }
 export function scheduleChecks(db: Database) {
   return db.process((tx) => value(tx, sql`billing.schedule_checks()`))
