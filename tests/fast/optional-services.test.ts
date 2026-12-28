@@ -38,6 +38,24 @@ await test('failed services never attach their credentials to the app or change 
   assert.equal(config.providers.suggestions, true)
   assert.equal(config.tracking.state, 'enabled')
 })
+await test('linked sites survive a failure of both optional purchase and suggestion services', () => {
+  const providers = {
+    id: randomUUID(),
+    external: false,
+    google: false,
+    linkedUmami: true,
+    cloudMetrics: true,
+    suggestions: true,
+  } as const
+  for (const first of ['market', 'suggestions'] as const) {
+    const rest = withoutService(
+      withoutService({ providers }, first),
+      first === 'market' ? 'suggestions' : 'market',
+    )
+    assert.deepEqual(providerTemplates(rest.providers), ['linked-umami.yaml'])
+    assert.equal(rest.providers?.id, providers.id)
+  }
+})
 await test('the status of a stopped container takes precedence over its last heartbeat', () => {
   assert.equal(serviceState({ State: 'exited', Health: 'healthy' }), 'exited')
   assert.equal(serviceState({ State: 'running', Health: 'unhealthy' }), 'unhealthy')

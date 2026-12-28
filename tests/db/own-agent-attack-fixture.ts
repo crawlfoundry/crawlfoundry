@@ -175,13 +175,15 @@ class Findings extends Map<string, Set<string>> {
 }
 
 export function attack(name: string, run: (t: World, found: Findings) => Promise<void>) {
-  return test(name, { timeout: 40_000 }, async () => {
+  return test(name, { timeout: 120_000 }, async (suite) => {
     await using use = new AsyncDisposableStack()
     const t = await world(use)
-    // Every part goes through all its pairs. One message then names whatever any of them found.
-    const found = new Findings()
-    await found.within('attack', () => run(t, found))
-    assert.ok(!found.size, '\n' + found.lines().join('\n'))
+    // The full database restore can take longer than the checks themselves.
+    await suite.test('check access', { timeout: 40_000 }, async () => {
+      const found = new Findings()
+      await found.within('attack', () => run(t, found))
+      assert.ok(!found.size, '\n' + found.lines().join('\n'))
+    })
   })
 }
 

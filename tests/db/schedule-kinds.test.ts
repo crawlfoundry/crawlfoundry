@@ -136,7 +136,9 @@ await test('every kind of the dialog is priced, saved and stopped by one service
     assert.ok(shown.runs! >= 51 && shown.rhythm?.endDate)
 
     const limits = { perRunCents: price, perMonthCents: 5 * price, totalCents: price + 3 }
-    const { previewId } = await service.preview(manager, a, { tool: 'backlinks', limits })
+    // Keep the regular weekly slot outside the hour containing our two simulated runs.
+    const rhythm = { timeOfDay: distantTime() }
+    const { previewId } = await service.preview(manager, a, { tool: 'backlinks', limits, rhythm })
     const plan = await service.save(manager, a, { previewId: previewId! })
     assert.partialDeepStrictEqual(plan.limits, limits)
     await due(plan.id)

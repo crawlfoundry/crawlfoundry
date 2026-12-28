@@ -71,7 +71,9 @@ function useChanges(reload: () => void) {
         if (feed.getSnapshot().generation !== generation) return
         // A newly reopened page may still be waiting for its first read.
         if (queries.getQueryState(queryKey)) queries.setQueryData(queryKey, result.account)
-        if (action === 'profile' || action === 'appearance' || action === 'headerBalance') feed.refresh()
+        if (action === 'appearance')
+          feed.applyAppearance(data.identity.session, change.expected, result.account.appearance)
+        else if (action === 'profile' || action === 'headerBalance') feed.refresh()
         // The list of sessions reads its own answer.
         if (action === 'endSession' || action === 'revoke' || action === 'password')
           await queries.invalidateQueries({ queryKey: sessionsKey(data.identity.session, generation) })

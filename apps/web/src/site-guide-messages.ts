@@ -175,11 +175,10 @@ export const siteGuideMessages = {
   ],
   gsOwnServer: ['Auf eigenem Server', 'On your own server'],
   gsOwnServerNote: ['Unter eurer Adresse', 'At your own address'],
-  gsHere: ['Auf diesem Server', 'On this server'],
-  gsHereNote: [
-    'Läuft neben Crawl Foundry, ohne Anmeldung',
-    'Runs beside Crawl Foundry, no sign-in needed',
-  ],
+  gsExisting: ['Vorhandene Website verbinden', 'Connect an existing website'],
+  gsExistingWhy: ['Der bisherige Verlauf bleibt erhalten.', 'Your existing history stays available.'],
+  gsHere: ['Vom Betreiber eingerichtet', 'Set up by the operator'],
+  gsHereNote: ['Du brauchst keine eigenen Zugangsdaten.', 'You don’t need your own credentials.'],
   gsAddress: ['Adresse', 'Address'],
   gsAddressHint: ['Die Adresse beginnt mit https://.', 'The address starts with https://.'],
   gsAddressOdd: [

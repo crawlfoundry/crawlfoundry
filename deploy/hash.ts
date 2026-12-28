@@ -6,6 +6,13 @@ import { basename, join, relative } from 'node:path'
 export const serviceDigest = (content: string) =>
   createHash('sha256').update(content.replaceAll('\r\n', '\n')).digest('hex')
 
+export const serviceDigests = (templates: string) =>
+  Object.fromEntries(
+    readdirSync(templates, { withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map(({ name }) => [name, serviceDigest(readFileSync(join(templates, name), 'utf8'))]),
+  )
+
 export function sourceDigest(dir: string, extra: readonly string[] = []) {
   const sum = createHash('sha256')
   const files = readdirSync(dir, { recursive: true, withFileTypes: true })

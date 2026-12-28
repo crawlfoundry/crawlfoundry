@@ -825,8 +825,7 @@ await test('each service mode sells through its own channel', async () => {
       assert.equal(await reserve('market', snapshot), false, 'agreement of the Cloud channel')
     }),
   )
-  const connect = { channel: 'connect' as const, uses: ['connect' as const, 'wallet' as const] }
-  await during({ ...connect, products: ['domainSnapshot'] }, async () => {
+  await during({ ...connectTerms, products: ['domainSnapshot'] }, async () => {
     assert.equal(await reserve('market', snapshot), false, 'agreement of the Connect channel')
     await inMode('connect-cloud', async () => {
       assert.equal(await reserve('market', snapshot), true)

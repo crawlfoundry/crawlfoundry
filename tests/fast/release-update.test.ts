@@ -20,7 +20,7 @@ import { readUpdateSource } from '../../deploy/update-source.ts'
 import { agentInput } from '../../tools/external-agent-package.ts'
 import { verifiedPublication, writePublication } from '../../tools/release-notes.ts'
 import { verifyPackage } from '../../tools/release-package.ts'
-import { operatorPackage } from '../../tools/release-operator.ts'
+import { installationPackage, operatorPackage } from '../../tools/release-operator.ts'
 import { prepareUpdate, verifyChannel, writeUpdate } from '../../tools/release-update.ts'
 import { signedBundle, signedSuccessor } from './signed-bundle.ts'
 
@@ -43,6 +43,30 @@ function candidate(
   }
   return { ...release, input, keys, source: join(release.root, 'stable') }
 }
+
+await test('an independently signed installation exports public proofs without a channel', (t) => {
+  const { root, bundle, key, manifest } = candidate(t)
+  const evidence = join(root, 'private')
+  mkdirSync(evidence)
+  for (const name of updateEvidence) writeFileSync(join(evidence, name), readFileSync(join(root, name)))
+  writeFileSync(join(evidence, 'measurements.jsonl'), 'private')
+  const target = join(root, 'installer')
+  const { record } = verifiedPublication(evidence, key, bundle, Release.parse(manifest))
+  const file = installationPackage(bundle, evidence, key, target, record)
+  assert.ok(existsSync(file))
+  assert.deepEqual(readdirSync(join(target, 'evidence')).sort(), [...updateEvidence].sort())
+  assert.equal(sourceDigest(join(target, 'dist')), sourceDigest(bundle))
+  assert.throws(() => installationPackage(bundle, evidence, key, target, record))
+  assert.throws(
+    () =>
+      installationPackage(bundle, evidence, key, join(root, 'changed'), {
+        ...record,
+        commit: 'different',
+      }),
+    /changed/,
+  )
+  assert.throws(() => installationPackage(bundle, root, key, join(root, 'nested'), record), /outside/)
+})
 
 await test('two offline passes hand exactly the approved release to the installed reader', async (t) => {
   const { root, home, key, bundle, input, keys, source } = candidate(t)

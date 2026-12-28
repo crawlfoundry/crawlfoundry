@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chmodSync, copyFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -15,6 +16,8 @@ import { lockInstallation } from './lock.ts'
 import { exportWal, maintainWal } from './wal.ts'
 import { requireWalIdle } from './wal-session.ts'
 import { stopCapture } from './wal-host.ts'
+import { requireOwnBuild } from './source-build.ts'
+import { ownPackage } from './source-state.ts'
 import { update, updating } from './update.ts'
 import { activeController, checkUpdate } from './check-update.ts'
 import {
@@ -36,7 +39,12 @@ import { previewSettings } from './preview.ts'
 import { atomicFile } from './files.ts'
 import { rankingPreview, rankingProbe, sealRankingKey } from '@crawlfoundry/core/provider-settings'
 import { derivedProviderKey } from './mail.ts'
-import { agreementActions, agreementCommand, supplierCommand } from './supplier-contract.ts'
+import {
+  agreementActions,
+  agreementCommand,
+  checkAgreement,
+  supplierCommand,
+} from './supplier-contract.ts'
 import { agentSellerCommand } from './agent-contract.ts'
 import { reviewWelcomeOwner } from './welcome-owner.ts'
 import { recoveryReceipts, reviewedReceipts } from './receipts.ts'
@@ -180,7 +188,10 @@ async function provision(action: 'install' | 'restore', home: string, v: Options
     i.version !== release.version
   )
     throw new Error('Resume installation with the same package and settings')
-  if (resumed) await requireOwnPort(i)
+  if (resumed) {
+    requireOwnBuild(i, import.meta.dirname)
+    await requireOwnPort(i)
+  }
   const key = v.key ? resolve(v.key) : defaultKey(i)
   await ensureKey(key)
   await provisionBackupKey(i, key).catch(() => {
@@ -212,6 +223,18 @@ async function provision(action: 'install' | 'restore', home: string, v: Options
 
 const recoveryPending =
   'Restore awaits reconciliation. Review candidates, changes and revocations, then use resume.'
+// They belong to the package they are called from, which replaces the installed one.
+const replacing = ['update', 'check-update', 'check-channel', 'apply-channel']
+// Safe with every package when the own one is missing, as they only stop, show or copy something.
+const anyBuild = [
+  ...replacing,
+  'stop',
+  'remove',
+  'status',
+  'backup-export',
+  'recovery-key',
+  'welcome-peer',
+]
 function installationFor(action: string, home: string) {
   if (!existsSync(join(home, 'instance.json')))
     throw new Error('No installation in ' + home + '. Check ' + place + ' or run install first.')
@@ -227,6 +250,7 @@ function installationFor(action: string, home: string) {
     throw new Error('Run start to finish the interrupted provider change first')
   if (updating(i) && !stopping && !['update', 'status'].includes(action))
     throw new Error('Resume the interrupted update first')
+  if (!anyBuild.includes(action)) requireOwnBuild(i, import.meta.dirname)
   const recovered = existsSync(join(home, 'restored.json'))
   const marker = join(home, 'approved')
   const approved = recovered && existsSync(marker) && readFileSync(marker, 'utf8') === i.epoch
@@ -285,6 +309,10 @@ export async function main() {
     return
   }
   const renderer = validateOptions(action, v, positionals)
+  if (action === 'check-agreement') {
+    console.log(JSON.stringify(checkAgreement(v, await readInput(4096))))
+    return
+  }
   const home = resolve(v.home ?? '.local/crawlfoundry')
   requireKeptTarget(action, v)
   localEngine()
@@ -292,6 +320,15 @@ export async function main() {
     await using vault = await lockInstallation(resolve(z.string().min(1).parse(v.vault)))
     void vault
     console.log(JSON.stringify(await exportWal(v)))
+    return
+  }
+  // dist can hold the package of another installation and changes with every build. A command
+  // therefore continues in the stored package that its installation runs.
+  const own = replacing.includes(action) ? undefined : ownPackage(home, import.meta.dirname)
+  if (own) {
+    const command = [join(own, 'cf.mjs'), ...process.argv.slice(2)]
+    const { status } = spawnSync(process.execPath, command, { stdio: 'inherit', windowsHide: true })
+    process.exitCode = status ?? 1
     return
   }
   await using lock = await lockInstallation(home)
@@ -331,11 +368,12 @@ export async function main() {
 }
 
 // Written approvals, payments and receipts
-register(['welcome-owner'], async ({ i, v }, action) => {
+register(['welcome-owner'], async ({ i, v }) => {
   if (!i.cloud) throw new Error('A dedicated Cloud installation is required')
   const result = await reviewWelcomeOwner(v, (home, command) => {
     if (command.action === 'welcome-owner') return control(i, command)
-    const peer = installationFor(action, resolve(home)).i
+    // Its own operator program answers, so the peer may run another build.
+    const peer = installationFor(command.action, resolve(home)).i
     if (peer.providers?.connect?.side !== command.side)
       throw new Error('Select an active Connect installation')
     return control(peer, { ...command, organization: peer.providers.connect.organizationId })

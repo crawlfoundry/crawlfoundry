@@ -114,17 +114,32 @@ export function currentServices(i: Services, templates: string) {
     return installed === next
   })
 }
-export function sameServices(i: Services, templates: string, delivered: Delivered = {}) {
-  if (!crawlTemplate(i, templates, 'check', delivered)) return false
+export function changedServices(i: Services, templates: string, delivered: Delivered = {}) {
   const names = [...serviceFiles(i), ...(delivered['start.yaml'] ? startFiles(i) : [])]
-  return names.every((name) =>
-    serviceFileMatches(
-      name,
-      readFileSync(join(i.home, name), 'utf8'),
-      readFileSync(join(templates, name), 'utf8'),
-      delivered,
-    ),
+  const changed = names.filter(
+    (name) =>
+      !serviceFileMatches(
+        name,
+        readFileSync(join(i.home, name), 'utf8'),
+        readFileSync(join(templates, name), 'utf8'),
+        delivered,
+      ),
   )
+  return crawlTemplate(i, templates, 'check', delivered) ? changed : [...changed, 'site-crawl.yaml']
+}
+export const sameServices = (i: Services, templates: string, delivered: Delivered = {}) =>
+  !changedServices(i, templates, delivered).length
+
+// Any file can change between two commits, also one of a service that is switched off. Only files
+// the installation still holds as its build delivered them are replaced.
+export function renewDelivered(home: string, templates: string, delivered: Delivered) {
+  for (const [name, digest] of Object.entries(delivered)) {
+    const [installed, next] = [home, templates].map((dir) => join(dir, name))
+    if (!installed || !next || !existsSync(installed) || !existsSync(next)) continue
+    const [before, after] = [installed, next].map((file) => readFileSync(file, 'utf8'))
+    if (before !== after && serviceDigest(String(before)) === digest)
+      atomicFile(installed, String(after), definitionMode(name))
+  }
 }
 
 // Recheck the installed selection, including a renderer temporarily detached for the update.
@@ -133,9 +148,8 @@ export function upgradeServices(i: Services, templates: string, delivered: Deliv
     throw new Error('Review changed service definitions before updating')
   const replace = (name: string) =>
     atomicFile(join(i.home, name), readFileSync(join(templates, name), 'utf8'), definitionMode(name))
-  // Any file can change between two commits. Releases pin each supported change above.
-  if (Object.keys(delivered).length)
-    for (const name of [...serviceFiles(i), ...startFiles(i)]) replace(name)
+  // A release pins each supported change above.
+  renewDelivered(i.home, templates, delivered)
   replace('compose.yaml')
   if (i.renderer) replace('renderer.yaml')
   if (i.agentKeyMode) replace('agent.yaml')

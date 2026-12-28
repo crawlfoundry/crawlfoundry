@@ -7,11 +7,11 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { GoogleConfig } from '@crawlfoundry/contracts/google'
 import { DirectAutocomplete } from '@crawlfoundry/contracts/keywords'
-import { LocalVisibility, type ProviderOptions } from '@crawlfoundry/core/providers'
+import { LinkedSites, LocalVisibility, type ProviderOptions } from '@crawlfoundry/core/providers'
 
 async function mountedSecret(
   directory: string,
-  name: 'providers' | 'tracking' | 'market-library',
+  name: 'providers' | 'tracking' | 'market-library' | 'linked-umami',
 ): Promise<unknown> {
   const file = await open(
     join(directory, name),
@@ -21,7 +21,8 @@ async function mountedSecret(
     const info = await file.stat()
     if (
       !info.isFile() ||
-      info.size > (name === 'market-library' ? libraryBytes + 8192 : 16384) ||
+      info.size >
+        (name === 'market-library' ? libraryBytes + 8192 : name === 'linked-umami' ? 32768 : 16384) ||
       (process.platform !== 'win32' && (info.mode & 0o022) !== 0)
     )
       throw new Error('Unsafe provider secret file')
@@ -90,6 +91,24 @@ export async function productionProviders(
       options.marketSupplier = await mountedSupplier(env, origin, epoch, directory)
       const rates = keywordRates(options.marketSupplier)
       if (rates) options.keywordRates = rates
+    }
+    if (env.CF_LINKED_UMAMI !== undefined) {
+      const expected = z.uuid().parse(env.CF_LINKED_UMAMI)
+      for (const id of [env.CF_PROVIDER_SET, env.CF_MARKET_LIBRARY, options.suggestionSet])
+        if (id !== undefined && id !== expected) throw new Error('Mismatched provider set')
+      if (
+        env.CF_CONNECT_PROFILE !== undefined ||
+        (env.CF_SERVICE_MODE === 'cloud' && env.CF_PROVIDER_SET !== undefined)
+      )
+        throw new Error('Invalid linked profile')
+      options.linkedUmami = z
+        .strictObject({
+          id: z.literal(expected),
+          epoch: z.literal(z.uuid().parse(epoch)),
+          origin: z.literal(origin),
+          sites: LinkedSites,
+        })
+        .parse(await mountedSecret(directory, 'linked-umami')).sites
     }
     if (env.CF_PROVIDER_SET === undefined) return options
     const id = z.uuid().parse(env.CF_PROVIDER_SET)

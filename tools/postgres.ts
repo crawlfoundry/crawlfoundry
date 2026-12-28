@@ -421,7 +421,8 @@ async function cluster(
     const busy =
       connections > 96
         ? ' -c shared_buffers=1GB -c max_wal_size=8GB -c checkpoint_timeout=1h -c wal_level=minimal' +
-          ' -c max_wal_senders=0 -c autovacuum_naptime=600'
+          // Parallel upgrades can hold locks on several complete schemas at once.
+          ' -c max_wal_senders=0 -c autovacuum_naptime=600 -c max_locks_per_transaction=256'
         : ''
     if (!live) {
       const startedAt = performance.now()

@@ -10,6 +10,9 @@ import { accessibility, verifyLayout } from './checks.ts'
 import { daySteps, periodPicker } from './period.ts'
 import { product } from './product.ts'
 
+const keyword = (page: Page, phrase: string) =>
+  page.locator('.lr-keywords').getByRole('button', { name: phrase, exact: true })
+
 const parts = (page: Page) => ({
   rows: page.locator('.lr-keywords tbody tr'),
   row: (phrase: string) => page.locator('.lr-keywords tbody tr').filter({ hasText: phrase }),
@@ -23,7 +26,7 @@ const parts = (page: Page) => ({
   // The planned one has no figure yet.
   dates: page.locator('.lr-strip small').filter({ hasText: /\d/ }),
   open: async (phrase: string) => {
-    await page.locator('.lr-keywords').getByRole('button', { name: phrase, exact: true }).click()
+    await keyword(page, phrase).click()
     await page.locator('.lr-detail').waitFor()
   },
 })
@@ -271,10 +274,22 @@ await test('any two measurements compare point by point and leave as a file', as
   // One measurement goes to the bin, the others stay.
   await click('Mehr')
   await page.getByRole('menuitem', { name: 'Diese Messung löschen' }).click()
-  await page.getByRole('dialog').locator('.btn.danger, .btn.primary').click()
-  await page.locator('.lr-keywords').waitFor()
-  await open('Gärtnerei')
+  // Reopen while the list still points to the deleted measurement.
+  const release = Promise.withResolvers<void>()
+  await page.route('**/api/v1/dashboard', async (route) => {
+    await release.promise
+    await route.continue()
+  })
+  try {
+    await page.getByRole('dialog').locator('.btn.danger, .btn.primary').click()
+    await page.locator('.lr-keywords').waitFor()
+    await keyword(page, 'Gärtnerei').click()
+  } finally {
+    release.resolve()
+  }
+  await page.locator('.lr-detail').waitFor()
   await exactly(dates, 2)
+  assert.equal(await page.getByRole('dialog').count(), 0)
   assert.deepEqual(failed, [])
   p.clean()
 })

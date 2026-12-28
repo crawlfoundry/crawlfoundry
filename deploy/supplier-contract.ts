@@ -14,7 +14,8 @@ import {
 } from '@crawlfoundry/contracts/supplier-contract'
 
 const common = { home: z.string().min(1), confirm: z.literal(true) }
-const grant = z.strictObject({ ...common, receipt: z.tuple([z.string().min(1)]) })
+const receipt = z.strictObject({ receipt: z.tuple([z.string().min(1)]) })
+const grant = receipt.extend(common)
 const revoke = z.strictObject({ ...common, grant: z.uuid() })
 
 export function supplierCommand(
@@ -63,19 +64,30 @@ export function agreementCommand(
     }
     case 'record-agreement': {
       const [file] = grant.parse(options).receipt
-      const terms = flatScope(AgreementTerms, input)
-      const startsAt = Date.parse(terms.startsAt)
-      // The contract includes its last day.
-      const endsAt = terms.endsAt === null ? null : Date.parse(terms.endsAt) + 86400000
-      if (endsAt !== null && endsAt <= Date.now()) throw new Error('This agreement has already ended')
       return RecordAgreement.parse({
         action,
         confirmed,
-        agreement: { ...terms, epoch, startsAt, endsAt },
+        agreement: { ...agreementDates(input), epoch },
         evidenceHash: approvalHash(file),
       })
     }
   }
+}
+
+function agreementDates(input?: string) {
+  const terms = flatScope(AgreementTerms, input)
+  const startsAt = Date.parse(terms.startsAt)
+  // The contract includes its last day.
+  const endsAt = terms.endsAt === null ? null : Date.parse(terms.endsAt) + 86400000
+  if (endsAt !== null && endsAt <= Date.now()) throw new Error('This agreement has already ended')
+  return { ...terms, startsAt, endsAt }
+}
+
+export function checkAgreement(options: unknown, input: string) {
+  const [file] = receipt.parse(options).receipt
+  const { channel, supplier, products, uses, startsAt, endsAt } = agreementDates(input)
+  approvalHash(file)
+  return { recorded: false, channel, supplier, products, uses, startsAt, endsAt }
 }
 
 function flatScope<T extends object>(schema: z.ZodType<T>, raw = '') {

@@ -37,8 +37,7 @@ const key = z.uuid()
 
 // "Not now" hides a task for 30 days. The task returns afterwards.
 export const deferralMs = 30 * 86_400_000
-// Impact compares 28 days after going live with 28 days before. The exact days
-// come from data.impact_windows (impact.sql).
+// Task windows span 28 days on either side of going live (data.impact_windows).
 export const impactDays = 28
 export const impactWindowMs = impactDays * 86_400_000
 
@@ -909,9 +908,12 @@ const kpi = z.strictObject({
     )
     .max(31),
 })
+const impactPeriod = z.strictObject({ from: z.iso.date(), to: z.iso.date() })
 export const ImpactView = z.strictObject({
   workspaceId: WorkspaceId,
-  period: z.strictObject({ from: z.iso.date(), to: z.iso.date() }),
+  period: impactPeriod,
+  previousPeriod: impactPeriod.nullable(),
+  costs: z.boolean(),
   search: z.strictObject({ clicks: kpi, impressions: kpi, ctr: kpi, position: kpi }).nullable(),
   connection: ImpactConnection,
   fixes: z.strictObject({ live: z.int().nonnegative(), measuring: z.int().nonnegative() }),

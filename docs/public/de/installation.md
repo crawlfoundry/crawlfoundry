@@ -277,7 +277,7 @@ node dist/cf.mjs check-recovery --home "$HOME/crawl/instance"
 - `backup` prüft die Quelle vor dem Export. Bei den manuellen Befehlen prüfen nur `snapshot` und `verify-backup` auch den eingespielten Stand.
 - `check-recovery` meldet `clear`, wenn kein offener Vorgang eine Wiederherstellung sperrt. `blocked` nennt den ersten Grund und den nächsten Schritt. `unknown` bedeutet, dass der Nachweis fehlt oder widersprüchlich ist. Beide enden mit Code 2. Der Befehl liest nur.
 - Ersetze ein mehr als 24 Stunden altes Archiv auch dann, wenn du es gerade geprüft hast.
-- Beispiele für tägliche Sicherungen mit systemd liegen im Paket unter `templates/`. Bei signierten Installationen setzt du dort `CF_RELEASE_PUBLIC_KEY` und `CF_RELEASE_EVIDENCE`. Ändert ein Update Schema oder Protokoll, stelle den Zeitplan auf die installierte Version um.
+- Beispiele für tägliche Sicherungen mit systemd liegen im Paket unter `templates/`. Bei signierten Installationen setzt du dort `CF_RELEASE_PUBLIC_KEY` und `CF_RELEASE_EVIDENCE`. Ändert das Update eines signierten Pakets Schema oder Protokoll, stelle den Zeitplan auf die installierte Version um. In einem Quellcode-Ordner bleibt `dist/cf.mjs` der richtige Pfad, auch nach Updates und bei mehreren Installationen.
 
 ### Aus dem Quellcode aktualisieren
 
@@ -292,10 +292,24 @@ Der zweite Befehl baut das neue Paket neben dem bisherigen. Dann legt er eine Si
 
 - Schlägt die Probe fehl, läuft die bisherige Version mit unveränderten Daten weiter.
 - Bricht das Update später ab, behebe die gemeldete Ursache und wiederhole denselben Befehl. Er macht mit demselben Paket und derselben Sicherung weiter.
-- Die Sicherung liegt im Ordner `backups` neben der Installation, das bisherige Paket unter `.build/previous`. Damit kannst du [zur vorherigen Version zurückkehren](recovery.md#zur-vorherigen-version-zurückkehren). Das nächste Update ersetzt das bisherige Paket. Alte Sicherungen löschst du selbst.
+- Die Sicherung liegt im Ordner `backups` neben der Installation. Der Befehl nennt ihren Pfad und das Paket, das zu ihr gehört. Mit beiden kannst du [zur vorherigen Version zurückkehren](recovery.md#zur-vorherigen-version-zurückkehren).
+- Mehrere Installationen können sich einen Quellcode-Ordner teilen. In `dist` liegt eine Kopie des Pakets, das du zuletzt gebaut, gestartet oder aktualisiert hast. Ein Befehl über `dist/cf.mjs` findet das Paket der Installation, die du mit `--home` nennst, und läuft damit weiter.
 - Der neue Stand muss den installierten Commit enthalten. Ein älterer Stand oder ein getrennter Zweig wird abgelehnt. Ohne Git gelingt ein Update nur, wenn der neue Quellcode eine höhere Version oder neue Datenbankschritte mitbringt.
 - Das gebaute Paket gilt nur für diese Installation in genau diesem Zustand. Andere Installationen lehnen es ab.
+- Das Update hält an, wenn du eine Dienstdatei selbst geändert hast, und nennt die Datei. Es hält auch an, wenn der neue Quellcode ein anderes PostgreSQL-Image mitbringt oder bei eingeschalteter Besucherzählung ein anderes Umami-Image. Dann ändert sich nichts, und die bisherige Version läuft weiter.
 - `node deploy/start.mjs` ohne `--update` startet immer die installierte Version, auch nach `git pull`.
+
+Alte Pakete, Docker-Images und Sicherungen bleiben liegen, bis du sie löschst. Ein Paket belegt etwa 25 MB in `.build/packages`. Sein Ordner heißt so, wie es `source.json` im Verzeichnis der Installation unter `build` angibt. Lösche nur Pakete, die weder eine Installation noch eine Sicherung braucht, die du behältst. Alte Images entfernt der folgende Befehl. Docker behält jedes Image, das eine laufende oder gestoppte Installation nutzt, und eine Wiederherstellung baut ein fehlendes aus ihrem Paket neu. Führe ihn nicht aus, solange ein Update unvollständig ist.
+
+```sh
+docker image prune --all --filter "label=org.crawlfoundry.source"
+```
+
+Installationen, die älter sind als dieser Befehl, haben sich weder ihren Commit noch ihre ursprünglichen Dateien gemerkt. Das erste Update holt das nach. Bis dahin gilt:
+
+- Das Update braucht neue Datenbankschritte, eine höhere Version oder unveränderte Programme. Sonst belegt nichts, dass der Quellcode neuer ist, und die bisherige Version läuft weiter.
+- Die ursprünglichen Dienstdateien nimmt es aus dem Paket, mit dem du installiert hast. Fehlt dieses Paket, wechsle auf den Commit deiner Installation und führe `corepack pnpm install --frozen-lockfile`, `corepack pnpm build` und `corepack pnpm package` aus. Kehre dann zum neuen Commit zurück und wiederhole das Update.
+- Solange in `dist` ein so altes Paket liegt, finden seine Befehle das Paket einer anderen Installation nicht. Aktualisiere diese Installation zuerst, wenn sich mehrere den Ordner teilen.
 
 ### Ein signiertes Paket einspielen
 

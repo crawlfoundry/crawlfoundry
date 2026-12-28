@@ -217,6 +217,9 @@ await test('a report starts from a template, becomes a file and comes back from 
   await seen('send-many')
   await button('Nächste Seite').click()
   await dialog.getByText('2 von 2', { exact: true }).waitFor()
+  // Three and four entries both have two pages. Clearing the recipient field
+  // confirms the POST, but the refreshed list can still be in flight.
+  await mails.nth(1).waitFor()
   assert.equal(await mails.count(), 2)
   await dialog.getByRole('button', { name: 'Schließen' }).last().click()
 

@@ -4,6 +4,38 @@ import { analyticsFixture } from '../tracking.ts'
 import { guided } from './guide.ts'
 import { product } from './product.ts'
 
+await test('only the assigned Umami site can be connected without entering credentials', async () => {
+  const { providers, remote, calls } = analyticsFixture()
+  await using p = await product({ ...providers, external: false }, undefined, undefined, {
+    linkedSite: remote,
+  })
+  const { page, site, visible, click } = p
+  const open = async (id: string) => {
+    await page.goto(site.origin + '/#/uebersicht?tab=besucher&site=' + id)
+    await visible('Noch keine Besucherdaten')
+    await click('Monitoring einrichten')
+  }
+  await open(site.fixture.a)
+  const choice = guided(page, 'besucher')
+  await choice.window.getByRole('radio', { name: /Umami/ }).check({ force: true })
+  await choice.next()
+  const umami = guided(page, 'umami')
+  await umami.title('Vorhandene Website verbinden')
+  assert.equal(await umami.window.getByRole('radio').count(), 1)
+  assert.ok(await umami.window.getByRole('radio', { name: /Vom Betreiber eingerichtet/ }).isChecked())
+  await umami.looks('verknuepft')
+  await umami.press('Verbinden')
+  await umami.title('Umami ist verbunden')
+  await umami.press('Zahlen ansehen')
+  await visible('Letzte Besuche')
+  assert.ok(calls.includes('websites/' + remote + '/stats'))
+  assert.ok(!calls.includes('websites'))
+  await open(site.fixture.b)
+  await choice.title('Wer zählt deine Besucher?')
+  assert.equal(await choice.window.getByRole('radio', { name: /Umami/ }).count(), 0)
+  p.clean()
+})
+
 await test('monitoring connects a managed site, checks its tag, disconnects, and selects a private Umami', async () => {
   const { providers, calls } = analyticsFixture()
   await using p = await product(providers)

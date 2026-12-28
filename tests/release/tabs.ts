@@ -25,7 +25,8 @@ async function exercise() {
   })
   try {
     let writes = 0,
-      external = 0
+      external = 0,
+      logins = 0
     const asset = (url: string) => url.includes('/assets/previous-settings-')
     // The shell fetches a screen on the first hover or click of its link. Hold only the
     // fixture's request until each tab is ready to test the real proxy after the upgrade.
@@ -39,7 +40,16 @@ async function exercise() {
           external++
           return r.abort()
         }
-        if (req.method() === 'POST' && req.url() !== origin + '/api/v1/login') writes++
+        if (!['GET', 'HEAD'].includes(req.method())) {
+          const path = req.url().slice(origin.length)
+          // Settings reads the handover list via POST. Other actions on this route change data.
+          const list =
+            req.method() === 'POST' &&
+            /^\/api\/v1\/organizations\/[a-f0-9-]{36}\/site-handovers$/.test(path) &&
+            /^\{"revision":\d+,"change":\{"action":"list"\}\}$/.test(req.postData() ?? '')
+          if (req.method() === 'POST' && path === '/api/v1/login' && !logins) logins++
+          else if (!list) writes++
+        }
         if (previous === '0.0.0' && asset(req.url())) await resume
         await r.continue()
       })
@@ -51,15 +61,22 @@ async function exercise() {
     const left = await first.newPage()
     where = 'initial login'
     await left.goto(origin, { waitUntil: 'domcontentloaded' })
-    await left.getByLabel('E-Mail-Adresse').fill(email)
+    where = 'login email'
+    await left.getByLabel('E-Mail').fill(email)
+    where = 'login password'
     await left.getByLabel('Passwort', { exact: true }).fill(password)
+    where = 'login submit'
     await left.getByRole('button', { name: 'Anmelden', exact: true }).click()
+    where = 'signed in navigation'
     const settings = (p: typeof left) => {
       const match = { name: 'Einstellungen', exact: true }
       const link = p.getByRole('link', match)
       return previous === '0.0.0' ? link.first() : link.or(p.getByRole('button', match)).first()
     }
+    const rendered = (p: typeof left) =>
+      p.getByRole('button', { name: 'Name ändern', exact: true }).waitFor()
     await settings(left).waitFor()
+    assert.equal(logins, 1)
     where = 'second context'
     const second = await browser.newContext({ locale, storageState: await first.storageState() })
     await open(second, retire.promise)
@@ -92,7 +109,7 @@ async function exercise() {
       // Real releases have no fixture-only chunk prefix. Never delete
       // a signed predecessor file that might be shared with the target.
       await settings(left).click()
-      await left.getByText('Aktive Auswahl', { exact: true }).waitFor()
+      await rendered(left)
       assert.equal(navigations, 0)
       await right.reload({ waitUntil: 'domcontentloaded' })
       await settings(right).waitFor()
@@ -110,7 +127,7 @@ async function exercise() {
     where = 'retained module response'
     assert.equal((await retained).status(), 200)
     where = 'retained module rendered'
-    await left.getByText('Aktive Auswahl', { exact: true }).waitFor()
+    await rendered(left)
     console.log('RETAINED')
     assert.equal(await read(), 'RETIRED')
     where = 'module withdrawn'
@@ -124,7 +141,10 @@ async function exercise() {
     assert.equal(navigations, 0)
     where = 'one manual reload'
     await reload.click()
-    await right.getByText('Aktive Auswahl', { exact: true }).waitFor()
+    where = 'updated document'
+    await right.locator(`meta[name=cf-release][content="${current}"]`).waitFor({ state: 'attached' })
+    where = 'updated settings'
+    await rendered(right)
     assert.equal(await version(right), current)
     assert.equal(navigations, 1)
     assert.equal(writes, 0)

@@ -33,8 +33,12 @@ export function verifiedPublication(
   ...[directory, key, bundle, manifest]: Parameters<typeof signedRelease>
 ) {
   const record = signedRelease(directory, key, bundle, manifest)
+  return { record, publication: publicationFor(bundle, record.version) }
+}
+
+export function publicationFor(bundle: string, releaseVersion: string) {
   const notes = readStableNotes(bundle)
-  if (notes.version !== record.version || Date.parse(notes.published) > Date.now())
+  if (notes.version !== releaseVersion || Date.parse(notes.published) > Date.now())
     throw new Error('Review the release notes version and publication date')
   for (const locale of locales) {
     const lines = Object.values(notes[locale]).flat()
@@ -54,7 +58,7 @@ export function verifiedPublication(
       throw new Error('Review security notice identifiers, dates and affected release ranges')
     ids.add(item.id)
   }
-  return { record, publication: { notes, advisories } }
+  return { notes, advisories }
 }
 
 type Publication = ReturnType<typeof verifiedPublication>['publication']

@@ -1,0 +1,12 @@
+services:
+  app:
+    environment:
+      CF_LINKED_UMAMI: ${CF_PROVIDER_SET:?}
+    networks:
+      provider-outbound: {}
+    secrets: [linked-umami]
+secrets:
+  linked-umami: { file: './secrets/linked-umami-${CF_PROVIDER_SET:?}' }
+networks:
+  provider-outbound:
+    driver: bridge

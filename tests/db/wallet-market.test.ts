@@ -216,6 +216,12 @@ await test('the Cloud sells domain data from gifts and payments under one agreem
     by: 'operator',
   })
   await cloud.agree({ channel: 'connect', accountHash: relay, uses: ['wallet', 'connect'] })
+  assert.equal(await block('connect', relay), 'agreement')
+  await cloud.agree({
+    channel: 'connect',
+    accountHash: relay,
+    uses: ['wallet', 'connect', 'app', 'export'],
+  })
   assert.equal(await block('connect', relay), null)
   assert.notEqual(await block('connect', cloud.profile), null)
   assert.notEqual(await block('cloud', cloud.profile), null)

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { request as httpRequest } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Client as PgClient } from 'pg'
 import { legacy, modern, connect, expectProblem, login, readHeaders } from '../client.ts'
@@ -86,7 +87,37 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
     await expectProblem(await request(a, { ...standard, internalTrace: 'secret' }), 400)
     await expectProblem(await request(a, { mode: 'sample', pageLimit: '3' }), 400)
     await expectProblem(await request(a, { ...standard, pageLimit: 1e90 }), 400)
-    await expectProblem(await request(a, { ...standard, excess: 'x'.repeat(70_000) }), 413)
+    const oversized = await request(a, { ...standard, excess: 'x'.repeat(70_000) })
+    await expectProblem(oversized, 413)
+    assert.equal(oversized.headers.get('connection'), 'close')
+    await suite.test('a proxy can finish the oversized import before the 413', async () => {
+      const view = Dashboard.parse(await (await fetch(root + '/dashboard', { headers })).json())
+      const site = view.sites.find((s) => s.workspaceId === a)
+      assert.ok(site)
+      const bytes = 12 * 400 * 1024
+      const result = await new Promise<[number | undefined, boolean]>((resolve, reject) => {
+        const upload = httpRequest(root + '/workspaces/' + a + '/imports', {
+          method: 'POST',
+          headers: {
+            ...headers,
+            'X-Crawl-Session': view.identity.session,
+            'X-Crawl-Access': site.accessRevision,
+            'Content-Length': bytes,
+            'Idempotency-Key': randomUUID(),
+          },
+          signal: AbortSignal.timeout(10000),
+        })
+        upload.on('error', reject)
+        upload.on('response', (response) => {
+          response.resume()
+          resolve([response.statusCode, upload.writableFinished])
+        })
+        upload.write(Buffer.alloc(1024))
+        const rest = setTimeout(() => upload.end(Buffer.alloc(bytes - 1024)), 100)
+        upload.once('close', () => clearTimeout(rest))
+      })
+      assert.deepEqual(result, [413, true])
+    })
     await expectProblem(await request(a, standard, readCookie), 403)
     await expectProblem(await request(b), 404)
     await expectProblem(await request(c), 404)

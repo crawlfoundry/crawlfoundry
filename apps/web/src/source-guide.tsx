@@ -61,7 +61,8 @@ export function SourceGuide({
   const { t, locale, site, client, openSite } = usePage()
   const link = useSourceLink(kind, state, put)
   const { name, words, source, choices, target } = link
-  const [home, live] = useState<Home>(kind === 'matomo' ? 'server' : 'cloud')
+  const linkedOnly = kind === 'umami' && state.linkedOnly
+  const [home, live] = useState<Home>(linkedOnly ? 'linked' : kind === 'matomo' ? 'server' : 'cloud')
   const [typed, type] = useState('')
   const [left, leave] = useState(false)
   const [many, setMany] = useState(false)
@@ -115,11 +116,11 @@ export function SourceGuide({
       note: kind === 'umami' ? 'cloud.umami.is' : 'plausible.io',
     },
     { value: 'server', title: t('gsOwnServer'), note: t('gsOwnServerNote') },
-  ]
+  ].filter((item) => !linkedOnly || item.value === 'linked')
   const odd = left && !!typed && !address
   const where: GuidePage = {
-    title: t('gsWhere', words),
-    why: t(kind === 'matomo' ? 'gsWhereAddress' : 'gsWhereWhy'),
+    title: linkedOnly ? t('gsExisting') : t('gsWhere', words),
+    why: t(linkedOnly ? 'gsExistingWhy' : kind === 'matomo' ? 'gsWhereAddress' : 'gsWhereWhy'),
     entered: !!typed,
     state: home !== 'server' || address ? 'ok' : odd ? 'bad' : 'open',
     ...(home === 'linked' &&

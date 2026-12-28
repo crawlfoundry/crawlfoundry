@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { maintain } from '@crawlfoundry/database/operator'
-import { agreementCommand } from '../../deploy/supplier-contract.ts'
+import { agreementCommand, checkAgreement } from '../../deploy/supplier-contract.ts'
 import { connectCloud, value } from './connect-link-fixture.ts'
 
 const terms = {
@@ -27,6 +27,19 @@ await test('the operator records an agreement, opens sales and limits the purcha
   const file = join(home, 'contract.txt')
   await writeFile(file, 'A synthetic contract')
   const options = { home, confirm: true }
+  const preview = { receipt: [file] }
+  assert.deepEqual(checkAgreement(preview, JSON.stringify(terms)), {
+    recorded: false,
+    channel: terms.channel,
+    supplier: terms.supplier,
+    products: terms.products,
+    uses: terms.uses,
+    startsAt: Date.parse(terms.startsAt),
+    endsAt: null,
+  })
+  assert.throws(() => checkAgreement({ ...preview, confirm: true }, JSON.stringify(terms)))
+  assert.throws(() => checkAgreement({ receipt: [home] }, JSON.stringify(terms)))
+  assert.throws(() => checkAgreement(preview, JSON.stringify({ ...terms, uses: ['connect'] })))
   const record = (change: object = {}) =>
     agreementCommand(
       'record-agreement',
@@ -39,6 +52,19 @@ await test('the operator records an agreement, opens sales and limits the purcha
   assert.throws(() => record({ uses: ['connect'] }), 'Connect also charges a wallet')
   assert.throws(() => record({ products: ['unknown'] }))
   assert.throws(() => record({ startsAt: '2020-01-01', endsAt: '2020-12-31' }), /already ended/)
+  const future = {
+    startsAt: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+    uses: [...terms.uses, 'app', 'export'],
+    reference: 'future-contract',
+  }
+  assert.equal(checkAgreement(preview, JSON.stringify({ ...terms, ...future })).recorded, false)
+  await assert.rejects(run(record(future)), /only after it starts/)
+  assert.equal(
+    await value(admin, 'EXISTS(SELECT FROM billing.supplier_agreement WHERE reference=$1)', [
+      future.reference,
+    ]),
+    false,
+  )
   assert.throws(() => agreementCommand('limit-connect', { ...options, euros: '0' }, epoch))
   assert.throws(() =>
     agreementCommand('open-sales', { ...options, channel: 'selfhost', supplier: 'dataforseo' }, epoch),

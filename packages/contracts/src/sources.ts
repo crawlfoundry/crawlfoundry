@@ -165,6 +165,7 @@ export const SourceState = z
     canRefresh: z.boolean().optional(),
     providers: z.array(Provider).max(7),
     linkedSite: z.uuid().optional(),
+    linkedOnly: z.literal(true).optional(),
     source: Connection.nullable(),
     install: z
       .strictObject({ url: z.url(), proof: z.string().regex(/^[a-f0-9]{64}$/), local: z.boolean() })

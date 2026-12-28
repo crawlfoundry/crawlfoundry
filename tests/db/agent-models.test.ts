@@ -44,9 +44,9 @@ await test('a ready account offers every catalog model independently of visibili
   const before = await sources(['simulation'])
   assert.equal(before.available, true)
   assert.equal(before.connected, false)
-  assert.deepEqual(before.offers, { ...unavailable.offers, seo: true, answers: true })
-  assert.deepEqual(before.offersModels, ['openai', 'anthropic', 'perplexity', 'openrouter'])
-  assert.deepEqual(before.offersSuppliers, ['dataforseo'])
+  // The key enables pairing. No signed product list has arrived yet.
+  assert.deepEqual(before.offers, unavailable.offers)
+  assert.deepEqual([before.offersModels, before.offersSuppliers], [[], []])
   assert.equal(before.uses.texts, 'missing')
   const view = () => agentsView(t.app, actor, team, hub)
   const models = async () => (await view()).models.filter((m) => m.available).map((m) => m.model)

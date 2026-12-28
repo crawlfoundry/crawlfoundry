@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { ImpactMeasurement, ImpactView } from '@crawlfoundry/contracts/agents'
 import { impactDays, impactOnce } from '@crawlfoundry/contracts/agents'
 import type { ActionPackage } from '@crawlfoundry/contracts/evidence'
-import { shiftDay, windowDays } from '@crawlfoundry/contracts/monitoring'
+import { shiftDay } from '@crawlfoundry/contracts/monitoring'
 import {
   Button,
   DataTable,
@@ -247,6 +247,7 @@ function monthName(locale: Locale, month: string, style: 'long' | 'short' = 'lon
 function measuring(t: Translate, view: ImpactView | null, done: number) {
   if (done) return t('acPagesMeasured', { count: done })
   if (!view) return null
+  if (!view.fixes.live) return t('acNothingLive')
   if (view.connection !== 'ready') return t('acNeedsSearch')
   return view.measurements.some((m) => m.state === 'measuring') ? t('acStillMeasuringShort') : null
 }
@@ -288,6 +289,7 @@ function Kpis({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
       />
       <Kpi
         label={t('acCostPerFix')}
+        note={view?.costs && !view.fixes.live ? t('acNothingLive') : null}
         value={view?.costPerFixCents == null ? '—' : euro(locale, view.costPerFixCents)}
       />
     </div>
@@ -298,11 +300,13 @@ function Compare({
   metric,
   series,
   period,
+  previousPeriod,
   tasks,
 }: {
   metric: Metric
   series: Search[Metric]['series']
   period: ImpactView['period']
+  previousPeriod: ImpactView['previousPeriod']
   tasks: ActionPackage[]
 }) {
   const { t, locale } = usePage()
@@ -315,19 +319,27 @@ function Compare({
     if (rechecked) notes.push(t('acChecked') + ' · ' + String(rechecked))
     byDay.set(day, notes.join(' · '))
   }
-  const span = windowDays(period)
-  const previous = series.map(({ day, previous }) => ({ date: shiftDay(day, -span), value: previous }))
+  const previous = previousPeriod
+    ? {
+        label: t('acPriorPeriod'),
+        points: series.map(({ previous }, i) => ({
+          date: shiftDay(previousPeriod.from, i),
+          value: previous,
+        })),
+      }
+    : undefined
+  const label = t(metricLabel[metric])
   return (
     <div className="ac-compare monitor-plot" data-metric={metric}>
       <TimeChart
         key={metric}
         height={238}
-        title={t('acCompareLabel', { metric: t(metricLabel[metric]) })}
+        title={label}
         series={{
-          label: t('acLast28'),
+          label: t('acCurrentPeriod'),
           points: series.map(({ day, current }) => ({ date: day, value: current })),
         }}
-        previous={{ label: t('acPrevious28'), points: previous }}
+        previous={previous}
         events={{ label: t('acMarkers'), byDay }}
         tick={(day) => formatDay(day, locale, false)}
         date={(day) => formatDay(day, locale)}
@@ -341,7 +353,7 @@ function Compare({
       <details className="monitor-days">
         <summary>{t('msDayTable')}</summary>
         <DataTable
-          caption={t('acCompareLabel', { metric: t(metricLabel[metric]) })}
+          caption={label}
           rows={series}
           identify={(row) => row.day}
           empty={null}
@@ -359,14 +371,14 @@ function Compare({
             },
             {
               id: 'current',
-              title: t('acLast28'),
+              title: t('acCurrentPeriod'),
               mobile: true,
               numeric: true,
               display: (row) => format(locale, metric, row.current),
             },
             {
               id: 'previous',
-              title: t('acPrevious28'),
+              title: t('acPriorPeriod'),
               mobile: true,
               numeric: true,
               display: (row) => format(locale, metric, row.previous),
@@ -387,7 +399,7 @@ function Brought({ query, tasks }: { query: ReturnType<typeof useImpact>; tasks:
   const [metric, pick] = useState<Metric>('clicks')
   const search = view?.search
   const gap = searchGap(t, view)
-  if (!search)
+  if (!view || !search)
     return (
       <EmptyState
         state={state === 'pending' ? 'running' : state === 'error' ? 'failed' : 'empty'}
@@ -408,6 +420,12 @@ function Brought({ query, tasks }: { query: ReturnType<typeof useImpact>; tasks:
         }
       />
     )
+  const periodLabel = ({ from, to }: ImpactView['period']) =>
+    t('msPeriod', { from: formatDay(from, locale, false), to: formatDay(to, locale, false) })
+  const current = periodLabel(view.period)
+  const hint = view.previousPeriod
+    ? t('acBroughtComparison', { current, previous: periodLabel(view.previousPeriod) })
+    : t('acBroughtHint', { current })
   const tile = (m: Metric) => {
     const kpi = search[m]
     const delta = change(locale, t, m, kpi.current, kpi.previous)
@@ -449,7 +467,7 @@ function Brought({ query, tasks }: { query: ReturnType<typeof useImpact>; tasks:
       className="ac-brought"
       title={
         <>
-          {t('acBrought')} <span className="sub">{t('acBroughtHint')}</span>
+          {t('acBrought')} <span className="sub">{hint}</span>
         </>
       }
       tools={
@@ -466,8 +484,14 @@ function Brought({ query, tasks }: { query: ReturnType<typeof useImpact>; tasks:
     >
       <div className="feature-pad stack">
         <div className={'ac-tiles ' + mode}>{metrics.map(tile)}</div>
-        {mode === 'one' && view && (
-          <Compare metric={metric} series={search[metric].series} period={view.period} tasks={tasks} />
+        {mode === 'one' && (
+          <Compare
+            metric={metric}
+            series={search[metric].series}
+            period={view.period}
+            previousPeriod={view.previousPeriod}
+            tasks={tasks}
+          />
         )}
       </div>
     </Panel>

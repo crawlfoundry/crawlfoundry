@@ -175,7 +175,9 @@ export function configure(home: string, config: z.infer<typeof Instance>) {
 }
 // While the next source build takes over, the files its predecessor delivered count as unchanged.
 export const deliveredServices = (i: Installation) =>
-  localBuild?.replaces?.installation === i.id ? (installedSource(i.home)?.services ?? {}) : {}
+  localBuild?.replaces?.installation === i.id
+    ? (installedSource(i.home)?.services ?? localBuild.replaces.services ?? {})
+    : {}
 export function checkProviderFiles(
   i: Installation,
   mode: boolean | 'replace' | 'inspect' | 'staged' = false,

@@ -15,7 +15,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { makeKey } from '../../deploy/archive.ts'
-import { sourceDigest } from '../../deploy/hash.ts'
+import { serviceDigests, sourceDigest } from '../../deploy/hash.ts'
 import { installerPackage, runInstaller } from './run-installer.ts'
 
 const packageInstaller = installerPackage('cf')
@@ -144,28 +144,42 @@ async function installation(t: TestContext, commit: string | undefined = first) 
   const replaces = { installation: id, images: old.replaces, ...(commit && { commit }) }
   let count = 0
   // A package of the newer source beside the installed one.
-  function next(change: { code?: string; steps?: number; source?: object | null; note?: string } = {}) {
-    const { code = 'two', steps = 2, source: extra = {}, note } = change
-    const build = { build: randomUUID(), commit: second, changed: false, replaces, ...extra }
-    return pack(join(root, 'next-' + String(++count)), code, steps, extra && build, note)
+  type Change = {
+    code?: string
+    steps?: number
+    source?: object | null
+    note?: string
+    folder?: string
   }
-  async function update({ cli }: { cli: string }, status = 0, fail = '', file = archive) {
+  function next(change: Change = {}) {
+    const { code = 'two', steps = 2, source: extra = {}, note } = change
+    const { folder = 'next-' + String(++count) } = change
+    const build = { build: randomUUID(), commit: second, changed: false, replaces, ...extra }
+    return pack(join(root, folder), code, steps, extra && build, note)
+  }
+  async function run(cli: string, command: string[], status = 0, extra: NodeJS.ProcessEnv = {}) {
     writeFileSync(trace, '')
-    const command = ['update', '--home', home, '--archive', file, '--key', key, '--offline']
-    const env = { ...process.env, UPDATE_TRACE: trace, UPDATE_FAIL: fail, UPDATE_ENGINE: engine }
-    const result = await runInstaller(cli, command, {
-      env: { ...env, CF_RELEASE_PUBLIC_KEY: undefined, CF_RELEASE_EVIDENCE: undefined },
+    const env = { ...process.env, UPDATE_TRACE: trace, UPDATE_FAIL: '', UPDATE_ENGINE: engine }
+    const result = await runInstaller(cli, [...command, '--home', home], {
+      env: { ...env, CF_RELEASE_PUBLIC_KEY: undefined, CF_RELEASE_EVIDENCE: undefined, ...extra },
     })
     assert.equal(result.status, status, result.stderr + result.stdout)
     return { log: readFileSync(trace, 'utf8'), out: result.stdout, err: result.stderr }
   }
+  const updating = (file: string) => ['update', '--archive', file, '--key', key, '--offline']
+  const update = ({ cli }: { cli: string }, status = 0, fail = '', file = archive) =>
+    run(cli, updating(file), status, { UPDATE_FAIL: fail })
   const files = () =>
     Object.fromEntries(
       readdirSync(home, { withFileTypes: true })
         .filter((entry) => entry.isFile() && !entry.name.startsWith('.backup'))
         .map((entry) => [entry.name, readFileSync(join(home, entry.name), 'utf8')]),
     )
-  return { home, key, archive, engine, instance, source, replaces, next, update, files }
+  const templates = join(root, 'dist/templates')
+  return {
+    ...{ home, key, archive, engine, instance, source, replaces, templates },
+    ...{ next, run, updating, update, files },
+  }
 }
 
 await test('a newer build of the same checkout updates its installation and keeps data and keys', async (t) => {
@@ -223,7 +237,13 @@ await test('an update stopped at the migration continues with its own package on
   const i = await installation(t)
   const next = i.next()
   await i.update(next, 1, 'migrate')
-  assert.equal(json(join(i.home, 'update.json')).phase, 'migrate')
+  const { phase, builds } = json(join(i.home, 'update.json'))
+  assert.equal(phase, 'migrate')
+  // The start script finds the package of the interrupted update again by this entry.
+  const { build } = json(i.source)
+  const to = json(join(dirname(next.cli), 'source.json')).build
+  const both = { commit: first, changed: false }
+  assert.deepEqual(builds, { from: { build, ...both }, to: { build: to, ...both, commit: second } })
   const other = await i.update(i.next({ code: 'other' }), 1)
   assert.match(other.err, /original package/)
   const { log } = await i.update(next)
@@ -242,8 +262,8 @@ await test('a package built here is refused for every other installation, state 
       /another installation/,
     ],
     [i.next({ source: { replaces: { ...i.replaces, images: wrong } } }), /another state/],
-    [i.next({ source: { replaces: { ...i.replaces, commit: second } } }), /newer/],
-    [i.next({ source: { replaces: { installation: id, images } } }), /newer/],
+    [i.next({ source: { replaces: { ...i.replaces, commit: second } } }), /installed commit a{12}/],
+    [i.next({ source: { replaces: { installation: id, images } } }), /installed commit a{12}/],
     // A new installation and a plain package say nothing about this one.
     [i.next({ source: { replaces: undefined } }), /start\.mjs --update/],
     [i.next({ source: null }), /start\.mjs --update/],
@@ -264,12 +284,18 @@ await test('a package built here is refused for every other installation, state 
 await test('without a recorded commit only new migrations prove a newer source', async (t) => {
   const i = await installation(t, '')
   const source = { replaces: { installation: id, images: i.replaces.images } }
-  assert.match((await i.update(i.next({ steps: 1, source }), 1)).err, /newer/)
-  // The service files of such an installation are unknown, so they must match the package.
-  assert.match((await i.update(i.next({ source }), 1)).err, /changed service definitions/)
-  for (const name of ['compose', 'caddy', 'preview'])
-    writeFileSync(join(i.home, name + '.yaml'), name + ' two')
-  await i.update(i.next({ source }))
+  assert.match((await i.update(i.next({ steps: 1, source }), 1)).err, /no record of its commit/)
+  // Its service files are only known from the package it was installed with.
+  const unknown = await i.update(i.next({ source }), 1)
+  assert.match(unknown.err, /compose\.yaml, preview\.yaml, caddy\.yaml.*commit you installed from/)
+  const services = serviceDigests(i.templates)
+  const known = { replaces: { ...source.replaces, services } }
+  writeFileSync(join(i.home, 'caddy.yaml'), 'caddy changed by hand')
+  const changed = await i.update(i.next({ source: known }), 1)
+  assert.match(changed.err, /updating: caddy\.yaml\. Move your own changes/)
+  copyFileSync(join(i.templates, 'caddy.yaml'), join(i.home, 'caddy.yaml'))
+  await i.update(i.next({ source: known }))
+  assert.equal(readFileSync(join(i.home, 'caddy.yaml'), 'utf8'), 'caddy two')
   assert.equal(json(i.source).commit, second)
 })
 
@@ -295,4 +321,146 @@ await test('commits that change no service need neither a backup nor a pause', a
   assert.doesNotMatch(log, /drain|dump|stop/)
   assert.equal(existsSync(i.archive), false)
   assert.equal(json(i.source).commit, second)
+})
+
+await test('files of a service that is switched off follow the update unless they were changed', async (t) => {
+  for (const code of ['one', 'two']) {
+    const i = await installation(t)
+    const file = join(i.home, 'site-crawl.yaml')
+    writeFileSync(i.source, JSON.stringify({ ...json(i.source), services: serviceDigests(i.templates) }))
+    writeFileSync(file, 'site-crawl one')
+    // With the same programs there is no pause, the file still has to follow.
+    const next = i.next({ code, steps: code === 'one' ? 1 : 2 })
+    writeFileSync(join(dirname(next.cli), 'templates/site-crawl.yaml'), 'site-crawl two')
+    assert.equal((await i.update(next)).out.includes('"unchanged":true'), code === 'one')
+    assert.equal(readFileSync(file, 'utf8'), 'site-crawl two')
+    writeFileSync(file, 'changed by hand')
+    const replaces = { installation: id, images: next.replaces, commit: second }
+    const later = i.next({ code: 'three', source: { commit: 'd'.repeat(40), replaces } })
+    await i.update(later, 0, '', i.archive + '2')
+    assert.equal(readFileSync(file, 'utf8'), 'changed by hand')
+  }
+})
+
+await test('a build from source starts and changes only the installation that runs it', async (t) => {
+  const i = await installation(t)
+  const { build } = json(i.source)
+  const plain = i.next({ source: null })
+  const other = i.next({ source: { replaces: undefined } })
+  for (const { cli } of [plain, other])
+    for (const command of [['start'], ['backup', '--archive', i.archive], ['crawler', '--enable']]) {
+      const { err, log } = await i.run(cli, command, 1)
+      assert.match(err, /another build from commit a{12}, and its package is not in this folder/)
+      assert.equal(log, '')
+    }
+  // The same build, and the same commit built again, belong to it.
+  for (const source of [{ build }, { commit: first }]) {
+    const { err } = await i.run(i.next({ source }).cli, ['backup', '--archive', i.key], 1)
+    assert.doesNotMatch(err, /another build/)
+  }
+  const edited = i.next({ source: { commit: first, changed: true } })
+  assert.match((await i.run(edited.cli, ['start'], 1)).err, /another build/)
+
+  // The peers of a review answer with their own programs. They only have to be Connect.
+  writeFileSync(join(i.home, 'instance.json'), JSON.stringify({ ...i.instance, cloud: true }))
+  const [relay, local] = [await installation(t), await installation(t)]
+  const peers = ['--relay-home', relay.home, '--local-home', local.home]
+  const owner = [
+    '--email',
+    'owner@test.example',
+    '--organization',
+    randomUUID(),
+    '--grant',
+    randomUUID(),
+  ]
+  const { err } = await i.run(
+    i.next({ source: { build } }).cli,
+    ['welcome-owner', ...peers, ...owner],
+    1,
+  )
+  assert.match(err, /Select an active Connect installation/)
+})
+
+await test('a scheduled snapshot uses the package of its installation, whatever dist holds', async (t) => {
+  for (const commit of [first, '']) {
+    const i = await installation(t, commit)
+    const directory = join(dirname(i.archive), 'daily')
+    const snapshot = ['snapshot', '--directory', directory, '--key', i.key]
+    const other = i.next({ source: { replaces: undefined } })
+    if (commit) {
+      assert.match((await i.run(other.cli, snapshot, 1)).err, /its package is not in this folder/)
+      assert.match((await i.run(other.cli, ['status'], 2)).out, /"pendingMigrations": 1/)
+      const source = { build: json(i.source).build, commit }
+      i.next({ code: 'one', steps: 1, source, folder: '.build/packages/one' })
+    }
+    const { log } = await i.run(other.cli, snapshot)
+    assert.match(log, /^dump$[\s\S]*^restore$/m)
+    // Seen from the other package, this installation would lack a migration.
+    assert.match((await i.run(other.cli, ['status'])).out, /"pendingMigrations": 0/)
+    assert.equal(readdirSync(directory).filter((name) => name.endsWith('.cfb')).length, 1)
+    // The result of the other program is the result of the command.
+    const { err } = await i.run(other.cli, ['verify-backup', '--archive', i.archive, '--key', i.key], 1)
+    assert.doesNotMatch(err, /another build/)
+  }
+})
+
+await test('an update that ended just before its last step is finished by the same command', async (t) => {
+  const i = await installation(t)
+  const next = i.next()
+  await i.update(next, 1, 'migrate')
+  const journal = json(join(i.home, 'update.json'))
+  await i.update(next)
+  // The build is recorded already, only the journal is still there.
+  writeFileSync(join(i.home, 'update.json'), JSON.stringify({ ...journal, phase: 'start' }))
+  const before = i.files()
+  const { err, log: none } = await i.run(i.next().cli, ['start'], 1)
+  assert.match(err, /Resume the interrupted update first/)
+  assert.equal(none, '')
+  assert.deepEqual(i.files(), before)
+  const { log, out } = await i.update(next)
+  assert.match(out, /"from":"0.0.2","version":"0.0.2","schema":2/)
+  assert.doesNotMatch(log, /^dump$|^restore$|operator\.migrate/m)
+  assert.equal(existsSync(join(i.home, 'update.json')), false)
+  assert.equal(json(i.source).commit, second)
+})
+
+await test('signatures and published images switch the rules for own builds off', async (t) => {
+  const i = await installation(t)
+  const before = i.files()
+  const refused = async (cli: string, extra: NodeJS.ProcessEnv = {}) => {
+    const { err, log } = await i.run(cli, i.updating(i.archive), 1, extra)
+    assert.doesNotMatch(log, /drain|dump/)
+    assert.deepEqual(i.files(), before)
+    return err
+  }
+  const next = i.next()
+  assert.match(
+    await refused(next.cli, { CF_RELEASE_PUBLIC_KEY: '' }),
+    /does not support that predecessor/,
+  )
+  assert.match(await refused(next.cli, { CF_RELEASE_EVIDENCE: '' }), /does not support that predecessor/)
+  const image = (name: string) => 'registry.example/' + name + '@sha256:' + 'c'.repeat(64)
+  const images = Object.fromEntries(
+    [...services, 'postgres', 'valkey', 'caddy'].map((name) => [name, image(name)]),
+  )
+  writeFileSync(
+    join(dirname(next.cli), 'images/published.json'),
+    JSON.stringify({ platforms: ['linux/amd64'], images }),
+  )
+  assert.match(await refused(next.cli), /does not support that predecessor/)
+})
+
+await test('a signed installation takes no package from source', async (t) => {
+  const i = await installation(t)
+  const signed = JSON.stringify(i.instance).replaceAll(
+    /crawlfoundry\.local\/([a-z]+):[0-9a-f]+/g,
+    'registry.example/$1@sha256:' + 'c'.repeat(64),
+  )
+  writeFileSync(join(i.home, 'instance.json'), signed)
+  const { err, log } = await i.update(i.next(), 1)
+  assert.match(err, /another state of this installation/)
+  assert.doesNotMatch(log, /drain|dump/)
+  // The record of a former build from source does not make its package fit again.
+  const { build } = json(i.source)
+  assert.match((await i.run(i.next({ source: { build } }).cli, ['start'], 1)).err, /signed release/)
 })

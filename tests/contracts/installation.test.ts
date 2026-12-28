@@ -128,6 +128,14 @@ await test('an empty installation can be claimed once with a live local ticket a
     assert.equal((await state()).finished, true)
     const sources = SetupSources.parse(await (await guide('/sources')).json())
     assert.equal(sources.connected, false)
+    assert.deepEqual(sources.offers, {
+      seo: false,
+      answers: false,
+      texts: false,
+      agents: false,
+      mail: false,
+    })
+    assert.deepEqual(sources.offersModels, [])
     assert.deepEqual(sources.offersSuppliers, [])
     assert.deepEqual(sources.uses, {
       seo: 'missing',

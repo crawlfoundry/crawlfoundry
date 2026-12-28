@@ -20,6 +20,8 @@ node cf.mjs install --home "$INSTANCE" --origin https://cloud.example --mode ngi
 
 The installation starts without a supplier or credit. A restored installation stays in Cloud mode, starts in quarantine and gets a new epoch. Repeat all approvals below for it.
 
+After creating the first account, enroll the operator's authenticator and keep the recovery codes in separate protected storage. Until the second factor is confirmed, the operator cannot change registration or manage the installation. Keep registration closed during setup.
+
 ## Enable keyword metrics
 
 Place two files with mode 0600 in `$INSTANCE/cloud-secrets`. Issue both for this origin and epoch and keep the account separate from Connect.
@@ -52,9 +54,13 @@ The file holds `organization`, `workspace`, the original `epoch`, `order` from t
 
 ## Sell to connected installations
 
-[Connect](public/connect.md) lets self-hosted installations buy from the balance of an organization in this Cloud. A separate process, the relay, answers them. It uses the app image and the app role of the database, holds its own supplier account and sees no workspace data. How it works is described in [Connect protocol](connect.md).
+[Connect](public/connect.md) lets self-hosted installations buy from the balance of an organization in this Cloud. A separate process, the relay, answers them. It uses the app image and the app role of the database and sees no workspace data. How it works is described in [Connect protocol](connect.md).
 
-1. Write `secrets/connect-relay` with mode 0600, readable by user 10001. It is one JSON object.
+**Pair before selling.** For a new relay without supplier accounts, use exactly four fields in the file from step 1. Set `mode` to `pairing-only` and provide `cloud`, `key` and `nextPublicKey` as described below. Complete step 2 and check the versions in step 4. The installation must trust the public key and use the matching Cloud address. Owners can approve links, check status, rotate keys and disconnect. The relay offers no products, prices, models or mail. It makes no supplier requests and reserves no money.
+
+Use this profile before the first sale. It cannot settle earlier orders. Retries for existing purchases receive HTTP 503 until the selling relay returns. Keep that relay and its accounts available for reconciliation. To enable sales, replace the file with the full settings below, omit `mode`, keep the signing key and restart the relay. The agreements, limits and sales approvals in step 3 still apply.
+
+1. Write `secrets/connect-relay` as one JSON object with mode 0600. The relay uses the app image, which runs as UID 1000 and GID 1000 in the supplied Dockerfile. Ensure that this user owns the mounted file inside the container. Account for user namespace mapping on the host. Do not make the file world-readable.
 
    | Field            | Meaning                                                                                               |
    | ---------------- | ----------------------------------------------------------------------------------------------------- |
@@ -68,7 +74,7 @@ The file holds `organization`, `workspace`, the original `epoch`, `order` from t
    | `openrouter`     | `apiKey` in an object, or `null`                                                                      |
 
 2. Add `templates/connect-relay.yaml` from the package to the Compose files you maintain. The proxy ends TLS for `connect.crawlfoundry.com` and forwards to `127.0.0.1:8360`. The service needs outgoing HTTPS to the supplier. `GET /health` answers 200 when database and settings are ready.
-3. Record the written agreement with the supplier, set the most the relay may spend per month and open the sale. Nothing is sold while one of the three is missing. The limit also covers installations paired before permanent connections existed. Until it is set they buy nothing new, and orders under way are still settled.
+3. Check the agreement locally with `node cf.mjs check-agreement --receipt "$CONTRACT" < agreement.json`. This checks the fields, expiry and readability of the document without Docker or a database. Compare the returned scope with the written terms. The check cannot establish what the supplier agreed to. It records nothing and never opens sales. After approval, record the agreement, set the monthly spending limit and open the sale. The limit also covers installations paired before permanent connections existed. Until it is set they buy nothing new, and orders under way are still settled.
 4. Bring the relay and every connected installation at least to the release with the migrations `area_resend.sql` and `connect_unbought.sql` before the first relay key is pinned. An older installation cannot read every reply of this relay. It may also send a request again after its purchase was withdrawn.
 
 ```sh
@@ -78,6 +84,10 @@ node cf.mjs open-sales --home "$INSTANCE" --channel connect --supplier dataforse
 ```
 
 `agreement.json` holds `channel` set to `connect`, `supplier`, `accountHash` (SHA-256 of the lowercase login), `products`, `uses` with at least `wallet`, `connect`, `app` and `export`, `reference`, `startsAt` and `endsAt` as dates or `null`. The products and uses are listed in [`supplier-contract.ts`](../packages/contracts/src/supplier-contract.ts). With `app` customers keep their data after a disconnection, with `export` they may export it. The command accepts an agreement without these two, but connected installations then buy nothing. Add `api` and `mcp` when programs may buy and read the data, `report` for reports of clients and `reuse` for other websites of an organization. Name only what the supplier has confirmed in writing. The command stores the digest of the contract, never its text. Keep the contract itself, quotes from it and its file number out of the repository, and choose a `reference` of your own.
+
+For a future Connect agreement, use `check-agreement` to review the dates and receipt in advance. Record it only once its first day has begun in UTC. Connect signs rights in the order of recording. If a previous build recorded a future agreement, review the affected installations and signed rights before opening sales. Updating the software does not retract existing signatures.
+
+Each new sale requires a single current agreement for the selling account and product that covers all four uses. A wallet agreement cannot borrow rights from a revoked or expired agreement. The relay checks eligibility when it lists the product, reserves funds and sends the request.
 
 **To add a use later,** record a second agreement with all products and uses, then end the former one with `end-agreement`. Connected installations learn of it within five minutes if they run this release, and programs then also read what was bought before. Update the relay first. Older installations keep everything in the app.
 

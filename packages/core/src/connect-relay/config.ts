@@ -34,6 +34,9 @@ export const RelaySettings = z.strictObject({
   openrouter: z.strictObject({ apiKey: z.string().min(16).max(512) }).nullable(),
 })
 export type RelaySettings = z.infer<typeof RelaySettings>
+const PairingSettings = RelaySettings.pick({ cloud: true, key: true, nextPublicKey: true }).extend({
+  mode: z.literal('pairing-only'),
+})
 
 // Names the wrong fields only, never a value.
 export class RelaySettingsError extends Error {
@@ -44,13 +47,17 @@ export class RelaySettingsError extends Error {
   }
 }
 
-export function relayConfig(raw: unknown) {
-  const parsed = RelaySettings.safeParse(raw)
+function settings<T>(schema: z.ZodType<T>, raw: unknown) {
+  const parsed = schema.safeParse(raw)
   if (!parsed.success)
     throw new RelaySettingsError([
       ...new Set(parsed.error.issues.map((i) => i.path.join('.') || 'file')),
     ])
-  const { key, rateValidUntil, ...rest } = parsed.data
+  return parsed.data
+}
+
+export function relayConfig(raw: unknown) {
+  const { key, rateValidUntil, ...rest } = settings(RelaySettings, raw)
   const rateUntil = Date.parse(rateValidUntil) + 86_400_000
   return {
     ...rest,
@@ -64,5 +71,11 @@ export function relayConfig(raw: unknown) {
   }
 }
 export type RelayConfig = ReturnType<typeof relayConfig>
+export function relayProfile(raw: unknown) {
+  if (!raw || typeof raw !== 'object' || !('mode' in raw)) return relayConfig(raw)
+  const { key, ...profile } = settings(PairingSettings, raw)
+  return { ...profile, identity: identity(key) }
+}
+export type RelayProfile = ReturnType<typeof relayProfile>
 export const mountedConfig = async (directory = process.env.CF_SECRET_DIR ?? '/run/secrets') =>
-  relayConfig(await readSupplierSecret(join(directory, 'connect-relay')))
+  relayProfile(await readSupplierSecret(join(directory, 'connect-relay')))

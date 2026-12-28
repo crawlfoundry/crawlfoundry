@@ -88,6 +88,7 @@ export function pendingProviderChange(i: Installation) {
 
 const outbound = new Map([
   ['providers.yaml', 'provider-outbound'],
+  ['linked-umami.yaml', 'provider-outbound'],
   ['market-installation.yaml', 'market-outbound'],
   ['market-supplier.yaml', 'market-outbound'],
   ['cloud-supplier.yaml', 'market-outbound'],

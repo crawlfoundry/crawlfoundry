@@ -209,7 +209,7 @@ async function linked(stack: AsyncDisposableStack) {
   }
 }
 
-await test('ending a link restores the setup offer without using the old products', async () => {
+await test('ending a link keeps pairing available without advertising old or unapproved products', async () => {
   await using stack = new AsyncDisposableStack()
   const products = ['keywordMetrics', 'organic', 'area']
   const link = await linkedInstallation(stack, products, areaSupplier().send)
@@ -217,7 +217,10 @@ await test('ending a link restores the setup offer without using the old product
   const setup = guidedSetup(link.own.app, link.hub, link.service)
   const sources = await setup.sources(link.own.fixture.owner)
   assert.equal(sources.connected, false)
-  assert.equal(sources.offers.answers, true)
+  assert.equal(sources.available, true)
+  assert.equal(sources.offers.answers, false)
+  assert.equal(sources.offers.seo, false)
+  assert.deepEqual(sources.offersSuppliers, [])
   assert.equal(sources.uses.seo, 'missing')
   assert.equal(sources.uses.answers, 'missing')
 })

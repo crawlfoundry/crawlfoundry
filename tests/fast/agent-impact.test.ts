@@ -25,16 +25,20 @@ const day = 86_400_000
 const now = Date.UTC(2026, 11, 19, 10)
 const iso = (at: number) => new Date(at).toISOString().slice(0, 10)
 
-function report(days: number, clicks: (i: number) => number): GoogleReport {
-  const end = Date.UTC(2026, 11, 16)
+function report(
+  days: number,
+  clicks: (i: number) => number,
+  end = Date.UTC(2026, 11, 16),
+): GoogleReport {
   const rows = Array.from({ length: days }, (_, i) => ({
     date: iso(end - (days - 1 - i) * day),
     clicks: clicks(i),
     impressions: 1000,
     position: 10,
   }))
-  const current = rows.slice(-30)
-  const previous = rows.slice(0, -30)
+  const size = days > 30 ? days / 2 : days
+  const current = rows.slice(-size)
+  const previous = rows.slice(0, -size)
   const series = (list: typeof rows) => ({
     period: { from: list[0]?.date ?? iso(end), to: list.at(-1)?.date ?? iso(end) },
     values: { clicks: 0, impressions: 0, position: null },
@@ -42,21 +46,53 @@ function report(days: number, clicks: (i: number) => number): GoogleReport {
   })
   return {
     kind: 'search',
-    current: {
-      ...series(current),
-      period: { from: current[0]?.date ?? '', to: iso(end + 2 * day) },
-      availableTo: iso(end),
-    },
+    current: series(current),
     previous: previous.length ? series(previous) : null,
     groups: {},
     partial: false,
   }
 }
 
-await test('search tiles compare the last 28 delivered days with the 28 before', () => {
-  // Days 0..27 of 60 are old (10 clicks), the last 28 are new (20 clicks).
+await test('the two delivered parts of a 30-day report use their direct totals', () => {
+  const data = report(60, () => 10, Date.UTC(2026, 11, 26))
+  assert.ok(data.previous)
+  data.totals = 'direct'
+  data.current.availableTo = '2026-12-23'
+  data.previous.availableTo = '2026-11-23'
+  data.current.days.splice(27)
+  data.previous.days.splice(27)
+  data.current.values = { clicks: 500, impressions: 10000, position: 6 }
+  data.previous.values = { clicks: 400, impressions: 8000, position: 7 }
+  const { period, previousPeriod, search } = searchImpact(data, now)
+  assert.deepEqual(period, { from: '2026-11-27', to: '2026-12-23' })
+  assert.deepEqual(previousPeriod, { from: '2026-10-28', to: '2026-11-23' })
+  assert.ok(search)
+  assert.deepEqual(
+    Object.values(search).map((k) => [k.current, k.previous]),
+    [
+      [500, 400],
+      [10000, 8000],
+      [0.05, 0.05],
+      [6, 7],
+    ],
+  )
+  assert.equal(search.clicks.series.length, 27)
+  assert.deepEqual(search.clicks.series.at(-1), { day: '2026-12-23', current: 10, previous: 10 })
+  delete data.totals
+  const legacy = searchImpact(data, now)
+  assert.equal(legacy.search?.clicks.current, 270)
+  assert.equal(legacy.search?.clicks.previous, 270)
+  data.totals = 'direct'
+  data.previous.availableTo = '2026-11-22'
+  const unequal = searchImpact(data, now)
+  assert.equal(unequal.previousPeriod, null)
+  assert.equal(unequal.search?.clicks.previous, null)
+  assert.equal(unequal.search?.clicks.series[0]?.previous, null)
+})
+
+await test('older search reports sum complete delivered days without a direct total', () => {
   const { period, search } = searchImpact(
-    report(60, (i) => (i >= 32 ? 20 : 10)),
+    report(56, (i) => (i >= 28 ? 20 : 10)),
     now,
   )
   assert.deepEqual(period, { from: '2026-11-19', to: '2026-12-16' })
@@ -73,7 +109,7 @@ await test('search tiles compare the last 28 delivered days with the 28 before',
 })
 
 await test('impact preserves measured zeroes and gaps without comparing incomplete 28-day sums', () => {
-  const data = report(60, () => 10)
+  const data = report(56, () => 10)
   const last = data.current.days.at(-1)
   assert.ok(last && data.previous)
   Object.assign(last, { clicks: 0, impressions: 0, position: null })
@@ -91,17 +127,20 @@ await test('impact preserves measured zeroes and gaps without comparing incomple
   assert.equal(duplicate?.clicks.previous, 280)
   data.current.days.pop()
 
-  data.previous.availableTo = '2026-11-15'
+  const missing = data.previous.days.splice(-3, 1)
   const gap = searchImpact(data, now).search
   assert.equal(gap?.clicks.current, 270)
   assert.equal(gap?.clicks.previous, null)
   assert.equal(gap?.clicks.series.at(-3)?.previous, null)
   assert.equal(gap?.clicks.series.at(-4)?.previous, 10)
-  data.previous.availableTo = data.previous.period.to
+  data.previous.days.push(...missing)
   data.unavailable = ['previous']
   assert.equal(searchImpact(data, now).search?.clicks.previous, null)
   data.unavailable = ['query']
   assert.equal(searchImpact(data, now).search?.clicks.previous, 280)
+  data.unavailable = ['date']
+  assert.equal(searchImpact(data, now).search?.clicks.current, null)
+  data.unavailable = []
   data.limited = ['date']
   assert.equal(searchImpact(data, now).search?.clicks.current, null)
 })
@@ -126,7 +165,12 @@ await test('an exact direct search total remains available when the daily breakd
   assert.equal(searchImpact(data, now).search?.clicks.previous, 70)
   data.unavailable = ['previous']
   assert.equal(searchImpact(data, now).search?.clicks.previous, null)
+  assert.equal(searchImpact(data, now).previousPeriod, null)
   data.current.availableFrom = '2026-11-20'
+  const clipped = searchImpact(data, now)
+  assert.equal(clipped.period.from, '2026-11-20')
+  assert.equal(clipped.search?.clicks.current, 56)
+  delete data.totals
   assert.equal(searchImpact(data, now).search?.clicks.current, null)
 })
 
@@ -175,7 +219,7 @@ await test('impact by agent counts only finished 28-day windows', () => {
     // Taken back: listed, but neither live nor a result.
     measured('ended', Date.UTC(2026, 11, 12), 10, null, 500),
   ]
-  const view = impactView(site, records, [], 'ready', null, now)
+  const view = impactView(site, records, [], 'ready', null, now, true)
   assert.equal(view.connection, 'ready')
   assert.deepEqual(
     view.measurements.map((m) => m.state),
@@ -185,6 +229,7 @@ await test('impact by agent counts only finished 28-day windows', () => {
   assert.deepEqual(view.byAgent, [
     { agentId: maker, live: 1, previousLive: 1, clicksChange: 20, cents: 30 },
   ])
+  assert.equal(view.costs, true)
   assert.equal(view.costPerFixCents, 20)
   // Terms and sums come from finished results, never from interim values.
   assert.deepEqual(
@@ -242,9 +287,11 @@ await test('the impact of a free period compares, splits and names the agents', 
 
 await test('the customer role sees no costs in the impact', () => {
   const records = [measured('done', Date.UTC(2026, 11, 10), 100, 120, null)]
-  const view = impactView(site, records, [], 'missing', null, now)
+  const view = impactView(site, records, [], 'missing', null, now, false)
   assert.equal(view.costPerFixCents, null)
   assert.equal(view.byAgent[0]?.cents, null)
+  assert.equal(view.costs, false)
+  assert.equal(impactView(site, [], [], 'missing', null, now, false).costs, false)
 })
 
 function result(dueAt: number, before: number, after: number, charged: number) {
@@ -258,7 +305,7 @@ await test('a page counts once per sum, however many tasks changed it', () => {
     // Search Console reads these addresses as one page, so the sums do as well.
     pages: ['http://www.garten.example/beete/'],
   }
-  const view = impactView(site, [beds, links], [], 'ready', null, now)
+  const view = impactView(site, [beds, links], [], 'ready', null, now, true)
   // Both tasks went live in November. The page gained 100 clicks, not 200.
   const clicks = (v: typeof view) => v.months.map((m) => m.clicks).filter((n) => n !== null)
   assert.deepEqual(clicks(view), [100])
@@ -278,7 +325,7 @@ await test('a page counts once per sum, however many tasks changed it', () => {
   )
   const total = impactOnce(all).reduce((n, r) => n + r.after.clicks - r.before.clicks, 0)
   assert.equal(
-    clicks(impactView(site, all, [], 'ready', null, now)).reduce((n, c) => n + c, 0),
+    clicks(impactView(site, all, [], 'ready', null, now, true)).reduce((n, c) => n + c, 0),
     total,
   )
 
@@ -301,7 +348,7 @@ await test('the cost per fix counts only tasks an agent worked on', () => {
   const own = measured('done', december, 10, 10, 0)
   const manual = [1, 2, 3].map(() => measured('done', december, 10, 10, 0))
   const cost = (records: (typeof paid)[], runs: { packageId: PackageId | null }[] = []) =>
-    impactView(site, records, runs, 'ready', null, now)
+    impactView(site, records, runs, 'ready', null, now, true)
   const view = cost([paid, ...manual])
   assert.equal(view.costPerFixCents, 400)
   assert.deepEqual(

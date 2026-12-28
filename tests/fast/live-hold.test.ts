@@ -90,8 +90,8 @@ await test('a held page stops an outdated read only when the next one follows', 
     const command = Promise.withResolvers<void>()
     const held = feed.hold(() => command.promise)
     changed()
-    // An ordinary refresh follows after 250 ms at the latest.
-    await delay(400)
+    // An ordinary refresh follows within 1.4 s, even during an outage.
+    await delay(1500)
     assert.deepEqual([reads, stopped], [1, 0])
     command.resolve()
     await held

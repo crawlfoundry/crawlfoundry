@@ -38,6 +38,14 @@ export const LinkedUmami = z.strictObject({
     .regex(/^[!-~]+$/),
 })
 export type LinkedUmami = z.infer<typeof LinkedUmami>
+export const LinkedSites = z
+  .array(LinkedUmami)
+  .min(1)
+  .refine(
+    (sites) =>
+      new Set(sites.map((s) => s.workspaceId)).size === sites.length &&
+      new Set(sites.map((s) => s.address + '/' + s.id)).size === sites.length,
+  )
 const linkedContext = Buffer.from('crawl-foundry/linked-umami/v1')
 export function sealLinkedUmami(key: Buffer, input: unknown) {
   return seal(key, LinkedUmami.parse(input), linkedContext)
@@ -72,9 +80,8 @@ export function adapters(
   const remote = () => externalSend ?? providerHttp()
   const atGoogle =
     googleNetwork ?? ((authorize?: () => Promise<boolean>) => transportFor(authorize)(externalSend))
-  const linked = z.array(LinkedUmami).parse(options.linkedUmami ?? [])
-  if (new Set(linked.map((site) => site.workspaceId)).size !== linked.length)
-    throw new Error('Duplicate linked Umami workspace')
+  const linked = options.linkedUmami?.length ? LinkedSites.parse(options.linkedUmami) : []
+  const linkedOnly = !external && linked.length > 0
   const link = (identity: { site: string; domain: string }) =>
     linked.find((site) => site.workspaceId === identity.site && site.domain === identity.domain)
   function own(
@@ -83,7 +90,10 @@ export function adapters(
     target: string,
     send: Transport,
   ) {
-    if (login.auth.kind !== 'linked') return umami(login.auth, send)
+    if (login.auth.kind !== 'linked') {
+      if (!external) throw new ProviderError('setup')
+      return umami(login.auth, send)
+    }
     const site = link(identity)
     if (!site || target !== site.id) throw new ProviderError('mismatch')
     return umami({ kind: 'session', address: site.address, token: site.token }, send)
@@ -91,9 +101,11 @@ export function adapters(
   const providers: Provider[] = []
   if (tracking) providers.push('tracking')
   if (external) providers.push('umami', 'matomo', 'plausible', 'cloudflare')
+  if (linkedOnly) providers.push('umami')
   if (external && options.google) providers.push('gsc', 'ga4')
   const candidates: SourceRuntime['candidates'] = async (login, identity, token) => {
-    if (!external) throw new ProviderError('setup')
+    if (!external && !(linkedOnly && login.provider === 'umami' && login.auth.kind === 'linked'))
+      throw new ProviderError('setup')
     if (login.provider === 'gsc' && token && options.google)
       return searchConsole(token, atGoogle()).sites(identity.domain)
     if (login.provider === 'ga4' && token && options.google)
@@ -127,7 +139,7 @@ export function adapters(
       return plausible(login, guarded(externalSend)).report(target, identity.domain, now)
     if (external && login.provider === 'cloudflare')
       return cloudflare(login, guarded(externalSend)).report(target, identity.domain, now)
-    if (login.provider === 'umami' && external)
+    if (login.provider === 'umami')
       return own(login, identity, target, guarded(externalSend)).report(
         target,
         identity.domain,
@@ -151,7 +163,7 @@ export function adapters(
         path,
       )
     }
-    if (external && login.provider === 'umami')
+    if (login.provider === 'umami')
       return own(login, identity, target, remote()).vitals(target, identity.domain, false, now, path)
     throw new ProviderError('setup')
   }
@@ -176,7 +188,7 @@ export function adapters(
         span,
       )
     }
-    if (external && login.provider === 'umami')
+    if (login.provider === 'umami')
       return own(login, identity, target, guarded(externalSend)).history(
         target,
         identity.domain,
@@ -252,7 +264,7 @@ export function adapters(
         now,
         offset,
       )
-    if (external && login.provider === 'umami')
+    if (login.provider === 'umami')
       return own(login, identity, target, guarded(externalSend)).current(
         target,
         identity.domain,
@@ -304,8 +316,8 @@ export function adapters(
     impact,
     termDays,
     check,
-    linkedSite: (identity: { site: string; domain: string }) =>
-      external ? link(identity)?.id : undefined,
+    linkedOnly,
+    linkedSite: (identity: { site: string; domain: string }) => link(identity)?.id,
   }
 }
 

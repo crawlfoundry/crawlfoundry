@@ -11,7 +11,7 @@ import { openDatabase } from '@crawlfoundry/database'
 import { Client } from 'pg'
 import { ProviderResponse } from '../../packages/core/src/providers/provider-http.ts'
 import { featureClient, ok } from '../features.ts'
-import { gemini, simulatedSuppliers } from '../visibility-suppliers.ts'
+import { distantTime, gemini, simulatedSuppliers } from '../visibility-suppliers.ts'
 import { product } from './product.ts'
 import { saleClosed } from './sale-closed.ts'
 
@@ -131,6 +131,8 @@ await test('one schedule for all questions and providers', async () => {
   )
   await accept('Weiter')
   await dialog.getByText('Voraussichtlich je Messung').waitFor()
+  const hour = await page.evaluate(() => new Date().getHours())
+  await dialog.getByRole('combobox', { name: 'Uhrzeit' }).selectOption(distantTime(hour))
   await both('vs-setup')
   const start = dialog.getByRole('button', { name: /im Monat$/u })
   await dialog.getByLabel('Höchstens je Messung').fill('0,01')

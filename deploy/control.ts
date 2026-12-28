@@ -623,6 +623,8 @@ export function installRenderer(i: Installation, offline: boolean) {
 
 export function setProviders(i: Installation, input: ProviderSettings | undefined, confirmed = false) {
   if (!input && !i.providers) return
+  if (input?.linkedUmami && !confirmed)
+    throw new Error('Review the existing Umami sites and repeat with --confirm')
   if (input?.cloudMetrics && (!confirmed || !i.cloud))
     throw new Error('Enable Cloud metrics only on a dedicated Cloud installation with --confirm')
   if (i.cloud && (input?.external || input?.connect || input?.marketLibrary))
@@ -932,6 +934,7 @@ export function diagnose(i: Installation) {
   if (i.providers)
     results.providers = {
       external: i.providers.external,
+      ...(i.providers.linkedUmami && { linkedUmami: true }),
       google: i.providers.google,
       suggestions: i.providers.suggestions,
       ...(i.providers.cloudMetrics && { cloudMetrics: true }),

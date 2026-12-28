@@ -107,7 +107,7 @@ await test('a supplier invoice is checked against the sales of a lasting link', 
   ] as const) {
     await sql.query(
       `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,evidence_hash,starts_at,created_at)
-       VALUES($1,'connect',$2,$3,$4,'{connect,wallet}',$5,$6,$7,$7)`,
+       VALUES($1,'connect',$2,$3,$4,'{connect,wallet,app,export}',$5,$6,$7,$7)`,
       [epoch, supplier, config.accounts[supplier], sold, 'test-' + supplier, hash(supplier), at],
     )
     await sql.query("SELECT billing.set_purchase_channel('connect',$1,true,'test')", [supplier])

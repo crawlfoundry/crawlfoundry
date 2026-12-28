@@ -1,6 +1,7 @@
 // Run with "smoke" for eight open views or "full" for 300. Only this
 // disposable installation is used. Add "fallback" for sustained polling
-// with concurrent writes. No developer data, browsers or providers.
+// with concurrent writes. For a growing history use "full fallback 900".
+// No developer data, browsers or providers.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -12,7 +13,13 @@ import { login } from '../tests/client.ts'
 
 const profile = z.enum(['smoke', 'full']).parse(process.argv[2] ?? 'smoke')
 const scenario = z.enum(['normal', 'fallback']).parse(process.argv[3] ?? 'normal')
-const seconds = profile === 'full' ? 20 : 8
+if (
+  process.argv.length > 5 ||
+  (process.argv[4] != null && (profile !== 'full' || scenario !== 'fallback'))
+)
+  throw new Error('Only full fallback accepts a duration in seconds')
+const duration = z.coerce.number().int().min(20).max(900)
+const seconds = profile === 'full' ? duration.parse(process.argv[4] ?? 20) : 8
 const budget = scenario === 'fallback' ? seconds * 4 : 4
 const count = profile === 'full' ? 150 : 4
 await using t = await local()

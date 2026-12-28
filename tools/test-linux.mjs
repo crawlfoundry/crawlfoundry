@@ -4,12 +4,14 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile, utimes } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const root = resolve(import.meta.dirname, '..')
+const verify = process.argv.includes('--verify')
+if (verify && process.argv.length !== 3) throw new Error('Use --verify alone')
 const staging = join(root, '.agent-work', 'staging', 'tests')
 await mkdir(staging, { recursive: true })
 const list = (...args) =>
@@ -97,15 +99,25 @@ const line = join(staging, 'queue')
 await mkdir(line, { recursive: true })
 const ticket = Date.now() + '-' + process.pid
 await writeFile(join(line, ticket), '')
-const waits = (name) => {
+// A stale ticket can have the PID of a different process after a reboot.
+const waits = async (name) => {
   try {
-    return process.kill(Number(name.split('-')[1]), 0)
+    process.kill(Number(name.split('-')[1]), 0)
+    return Date.now() - (await stat(join(line, name))).mtimeMs < 60_000
   } catch {
     return false
   }
 }
 for (const needed = parallel ? 1 : ports.length; slots.length < needed;) {
-  const first = (await readdir(line)).sort().find(waits)
+  const now = new Date()
+  await utimes(join(line, ticket), now, now)
+  let first
+  for (const name of (await readdir(line)).sort()) {
+    if (await waits(name)) {
+      first = name
+      break
+    }
+  }
   if (first === ticket)
     for (const port of ports)
       if (slots.length < needed && !slots.some((slot) => slot.address().port === port))
@@ -191,10 +203,10 @@ const child = spawn(
     ...['--mount', `type=bind,source=${staging},target=/sources,readonly`],
     // Chromium keeps its own sandbox on, which needs user namespaces.
     ...['--security-opt', 'seccomp=unconfined', image, 'bash', '-c'],
-    `tar xf /sources/${base.archive} && tar xf /sources/${basename(delta)} && xargs -0r rm -f < ${removed} && { [ ! -d /with ] || cp -r /with/. .; } && git init -q . && git add -N . 2>/dev/null
+    `tar xf /sources/${base.archive} && tar xf /sources/${basename(delta)} && xargs -0r rm -f < ${removed} && { [ ! -d /with ] || cp -r /with/. .; } && git init -q . && git add -N . 2>/dev/null || exit 1
     out=.agent-work/staging/tests; mkdir -p $out; cp /results/times.json $out 2>/dev/null
-    node tools/test.mjs --web "$@"; code=$?
-    cp -r $out/logs $out/times.json /results; exit $code`,
+    ${verify ? 'pnpm verify:all' : 'node tools/test.mjs --web "$@"'}; code=$?
+    if [ -d $out/logs ]; then cp -r $out/logs $out/times.json /results; fi; exit $code`,
     'tests',
     ...process.argv.slice(2).filter((arg) => !/^--(with|parallel)=/.test(arg)),
     ...(parallel ? ['--parallel=' + parallel] : []),

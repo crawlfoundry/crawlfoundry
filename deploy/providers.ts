@@ -14,6 +14,7 @@ import { BlockList, isIP } from 'node:net'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { GoogleConfig } from '@crawlfoundry/contracts/google'
+import { LinkedSites } from '@crawlfoundry/core/providers'
 import { DirectAutocomplete } from '@crawlfoundry/contracts/keywords'
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
 import { localFile } from './files.ts'
@@ -29,6 +30,7 @@ const { AllowedOrigin } = outboundPolicy({ BlockList, isIP })
 const Settings = z
   .strictObject({
     external: z.boolean().optional(),
+    linkedUmami: LinkedSites.optional(),
     connect: ConnectSelection.optional(),
     cloudMetrics: z.literal(true).optional(),
     marketLibrary: z.literal(true).optional(),
@@ -51,12 +53,13 @@ const Settings = z
   .refine(
     (value) =>
       (value.external ||
+        !!value.linkedUmami ||
         !!value.connect ||
         !!value.autocomplete ||
         value.marketLibrary === true ||
         value.cloudMetrics === true) &&
       !(value.cloudMetrics && (value.external || value.connect || value.marketLibrary)) &&
-      !(value.connect && value.external) &&
+      !(value.connect && (value.external || value.linkedUmami)) &&
       ((!value.google && !value.marketSupplier) || value.external),
   )
 
@@ -67,6 +70,7 @@ export const ProviderSet = z
   .strictObject({
     id: z.uuid(),
     external: z.boolean(),
+    linkedUmami: z.literal(true).optional(),
     connect: ConnectMount.optional(),
     google: z.boolean(),
     suggestions: z.boolean(),
@@ -78,12 +82,13 @@ export const ProviderSet = z
   .refine(
     (value) =>
       (value.external ||
+        !!value.linkedUmami ||
         !!value.connect ||
         value.suggestions ||
         value.marketLibrary === true ||
         value.cloudMetrics === true) &&
       !(value.cloudMetrics && (value.external || value.connect || value.marketLibrary)) &&
-      !(value.connect && value.external) &&
+      !(value.connect && (value.external || value.linkedUmami)) &&
       ((!value.google && !value.marketSupplier) || value.external) &&
       (!value.direct || value.suggestions),
   )
@@ -93,6 +98,7 @@ export function providerTemplates(set?: ProviderSet) {
   return [
     ...(set?.cloudMetrics ? ['cloud-metrics.yaml', 'cloud-supplier.yaml'] : []),
     ...(set?.external ? ['providers.yaml'] : []),
+    ...(set?.linkedUmami ? ['linked-umami.yaml'] : []),
     ...(set?.connect ? ['connect-' + set.connect.side + '.yaml'] : []),
     ...(set?.marketLibrary ? ['market-library.yaml'] : []),
     // A file profile, otherwise the DataForSEO account from the installation settings.
@@ -132,6 +138,7 @@ type Secret =
   | 'cloud-card'
   | 'cloud-supplier'
   | 'providers'
+  | 'linked-umami'
   | 'suggestions'
   | 'market-library'
   | 'market-supplier'
@@ -147,6 +154,7 @@ export function providerFiles(home: string, set?: ProviderSet) {
       : []),
     ...(set.connect ? [path(home, 'connect', set.id)] : []),
     ...(set.external ? [path(home, 'providers', set.id)] : []),
+    ...(set.linkedUmami ? [path(home, 'linked-umami', set.id)] : []),
     ...(set.marketLibrary ? [path(home, 'market-library', set.id)] : []),
     ...(set.marketSupplier ? [path(home, 'market-supplier', set.id)] : []),
     ...(set.suggestions ? [path(home, 'suggestions', set.id)] : []),
@@ -237,6 +245,7 @@ export function prepareAutocomplete(
   if (
     !enabled &&
     !current?.external &&
+    !current?.linkedUmami &&
     !current?.marketLibrary &&
     !current?.connect &&
     !current?.cloudMetrics
@@ -251,6 +260,15 @@ export function prepareAutocomplete(
     marketLibrary: current?.marketLibrary,
     marketSupplier: current?.marketSupplier,
     autocomplete: enabled ? { direct: 'google-web' } : undefined,
+  }
+  if (current?.linkedUmami) {
+    try {
+      input.linkedUmami = z
+        .strictObject({ ...binding(instance, current), sites: LinkedSites })
+        .parse(readPrivateJson(path(instance.home, 'linked-umami', current.id), 32768, 0o022)).sites
+    } catch {
+      throw new Error('Unable to prepare private provider files')
+    }
   }
   if (current?.external) {
     try {
@@ -287,6 +305,7 @@ function stage(instance: Target, input: ProviderSettings, previous?: ProviderSet
     id,
     ...(connect && { connect: connect.mount }),
     external: !!external,
+    ...(input.linkedUmami && { linkedUmami: true }),
     google: !!google,
     suggestions: !!autocomplete,
     ...(input.cloudMetrics && { cloudMetrics: true }),
@@ -308,6 +327,8 @@ function stage(instance: Target, input: ProviderSettings, previous?: ProviderSet
     }
     if (connect) save('connect', connect.config)
     if (external) save('providers', { id, epoch, origin, external, google })
+    if (input.linkedUmami)
+      save('linked-umami', { id, epoch, origin, sites: LinkedSites.parse(input.linkedUmami) })
     if (autocomplete) save('suggestions', autocomplete)
     if (input.marketSupplier) {
       const config = previous

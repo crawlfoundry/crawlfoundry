@@ -45,7 +45,7 @@ Gib statt einer Domain eine Adresse wie `example.com/blog` ein und wähle den Um
 
 **Alles abrufen** holt alle fehlenden oder veralteten Bereiche auf einmal, **Abrufen** einen einzelnen. Der Dialog zeigt vorher jeden Bereich mit Zeilen und Preis. Noch aktuelle Bereiche werden kostenlos wiederverwendet. Bestätige mit **Kostenpflichtig abrufen**.
 
-- Eine Website mit und ohne www. zählt als dieselbe Domain. Die Werte gelten für ein Land auf dem Desktop, Links weltweit.
+- Eine Website mit und ohne `www.` zählt als dieselbe Domain. Die Werte gelten für ein Land auf dem Desktop, Links weltweit.
 - Listen sind Ausschnitte bis zur gewählten Zeilenzahl. Keyword-Listen beginnen mit den Keywords, die den meisten Traffic bringen. Gesamtwerte kommen vom Anbieter und zählen alles.
 - Für Rankings fragen wir 18 volle Monate an. So kannst du sechs Monate mit dem Vorjahr vergleichen. Bei Links sind es zwölf Monate. Die Vorschau zeigt die tatsächliche Menge und den Höchstpreis. Kürzere Verläufe bleiben lesbar. Rankings reichen bis Oktober 2020 zurück, Links bis Januar 2019. Fehlende Monate bleiben leer.
 - Eine Aktualisierung kostet den vollen Preis, auch wenn sich nichts geändert hat.

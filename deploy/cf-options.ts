@@ -75,6 +75,7 @@ const helpText =
   '  node cf.mjs probe-seranking --home DIR --channel cloud|connect [--confirm] < private.json\n' +
   '    Preview one keyword export. Add maximumCents, validUntil and --confirm to buy. See docs/public/market-supplier.md.\n' +
   '    Preis für ein Keyword prüfen. Mit maximumCents, validUntil und --confirm kaufen. Siehe docs/public/de/market-supplier.md.\n' +
+  '  node cf.mjs check-agreement --receipt FILE < agreement.json\n' +
   '  node cf.mjs record-agreement --home DIR --receipt FILE --confirm < agreement.json\n' +
   '    Record a written supplier agreement for as long as the contract lasts. See docs/cloud-operator.md.\n' +
   '  node cf.mjs end-agreement --home DIR --grant ID --confirm\n' +

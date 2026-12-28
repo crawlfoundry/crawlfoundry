@@ -44,7 +44,7 @@ import {
   withdrawResult,
   workSummary,
 } from '@crawlfoundry/core/task-work'
-import { workImpact } from '@crawlfoundry/core/agent-impact'
+import { agentImpact, workImpact } from '@crawlfoundry/core/agent-impact'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import type { PackageId } from '@crawlfoundry/contracts/access'
@@ -353,6 +353,9 @@ await test('tasks with an own agent', async (suite) => {
       )
       await assert.rejects(readAgentRun(t.app, other, c, run.runId), { code: 'not_found' })
       const period = { from: '2026-01-01', to: '2027-01-01' }
+      const website = await agentImpact(t.app, reader, a)
+      assert.deepEqual([website.search, website.previousPeriod], [null, null])
+      await assert.rejects(agentImpact(t.app, other, a), { code: 'not_found' })
       const impact = await workImpact(t.app, reader, a, { period, interval: 'month' })
       assert.deepEqual([impact.current.live, impact.series?.length], [0, 13])
 

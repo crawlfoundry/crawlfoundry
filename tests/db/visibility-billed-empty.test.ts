@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { VisibilityAction } from '@crawlfoundry/contracts/visibility'
@@ -346,4 +347,31 @@ await test('verified Live costs without an AI answer close only the operator res
       assert.deepEqual(unexpected, [])
     },
   )
+  await suite.test('both Google lines wait for the account before locking its settings', async () => {
+    const meter = installationMeter(t.app)
+    const reserve = (id: string, maximum = 1) => meter.reserve('dataforseo', id, maximum, binding)
+    const first = randomUUID()
+    await t.admin.query('BEGIN')
+    await t.admin.query("SELECT pg_advisory_xact_lock(hashtext('cf.provider.dataforseo'))")
+    const pending = Promise.all([reserve(first), reserve(randomUUID())])
+    try {
+      for (let i = 0; ; i++) {
+        const { rowCount } = await t.admin.query(
+          `SELECT FROM pg_locks WHERE locktype='advisory' AND NOT granted
+           AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`,
+        )
+        if (rowCount === 2) break
+        assert.ok(i < 100, 'both reservations must wait for the account lock')
+        await sleep(20)
+      }
+      // A settings writer holding the account lock must still be able to take the row.
+      await t.admin.query("SELECT FROM app.provider_setting WHERE kind='dataforseo' FOR UPDATE NOWAIT")
+    } finally {
+      await t.admin.query('ROLLBACK')
+    }
+    assert.deepEqual(await pending, ['ok', 'ok'])
+    assert.equal(await reserve(first), 'ok')
+    assert.equal(await reserve(first, 2), 'conflict')
+    assert.equal(await reserve(randomUUID(), 201), 'limit')
+  })
 })

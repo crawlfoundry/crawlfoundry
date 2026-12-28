@@ -29,10 +29,6 @@ export function liveSupplier(
   const lookup = t.mock.method(dns, 'lookup', () => Promise.resolve([{ address: '8.8.8.8', family: 4 }]))
   // The transport imports lookup by name.
   syncBuiltinESMExports()
-  t.after(() => {
-    lookup.mock.restore()
-    syncBuiltinESMExports()
-  })
   const calls: string[] = []
   const request = (options: RequestOptions, done: (response: IncomingMessage) => void) => {
     const sent = new EventEmitter()
@@ -61,7 +57,13 @@ export function liveSupplier(
     }
     return Object.assign(sent, { end })
   }
-  t.mock.method(https, 'request', request as typeof https.request)
+  const mockedRequest = t.mock.method(https, 'request', request as typeof https.request)
+  t.after(() => {
+    // Syncing while request is mocked leaks that named export into the next test file.
+    mockedRequest.mock.restore()
+    lookup.mock.restore()
+    syncBuiltinESMExports()
+  })
   return {
     pass,
     elapsed: () => now,

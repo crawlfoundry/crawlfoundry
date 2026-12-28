@@ -242,6 +242,8 @@ function installClients() {
   Object.defineProperties(globalThis, {
     document: { get: () => active.getStore()?.document ?? { querySelector: () => null } },
     window: { get: () => active.getStore()?.window },
+    // Each simulated page starts with no saved language preference.
+    localStorage: { value: { getItem: () => null }, configurable: true },
     EventSource: { value: Stream },
     fetch: {
       value: (path: string, init?: RequestInit) => {

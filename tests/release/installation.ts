@@ -2,6 +2,7 @@ import {
   verifiedAutomaticArchive,
   call,
   docker,
+  fixtureDirectory,
   checkEntrypoints,
   checkOperatorSlot,
 } from './commands.ts'
@@ -10,6 +11,8 @@ import { spawnSync } from 'node:child_process'
 import { interruptAfterMigration, interruptUpdate } from './interrupt.ts'
 import { channelRequest, exerciseChannel } from './channel.ts'
 import { recover } from './recover.ts'
+import { localFile } from '../../deploy/files.ts'
+import { ProviderSet, providerTemplates } from '../../deploy/providers.ts'
 import { releaseChannel } from '../../tools/release-update.ts'
 import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import {
@@ -92,6 +95,8 @@ const config = (dir: string) =>
       id: z.string().regex(/^cf[a-f0-9]{16}$/),
       epoch: z.uuid(),
       mode: z.enum(['nginx', 'caddy']),
+      providers: ProviderSet.optional(),
+      github: z.literal(true).optional(),
       preview: z.object({ slot: z.int() }).optional(),
     })
     .parse(JSON.parse(readFileSync(join(dir, 'instance.json'), 'utf8')))
@@ -110,8 +115,15 @@ function removeContainers(dir: string, volumes: 'keep' | 'discard') {
       'compose.yaml',
       '-f',
       i.mode + '.yaml',
+      ...providerTemplates(i.providers).flatMap((file) => ['-f', file]),
       ...(i.preview ? ['-f', 'preview.yaml'] : []),
+      ...(i.github ? ['-f', 'github.yaml'] : []),
+      // Compose skips inactive profiles even with --remove-orphans.
+      '--profile',
+      'backup',
       'down',
+      // Optional provider workers can still belong to this disposable project.
+      '--remove-orphans',
       ...(volumes === 'discard' ? ['--volumes'] : []),
     ],
     { cwd: dir },
@@ -335,16 +347,14 @@ const exported = join(home, 'export')
 const address = 'http://studio.example'
 const pageFile = join(exported, 'news', 'index.html')
 function makeExport() {
-  mkdirSync(exported, { mode: 0o755 })
-  mkdirSync(dirname(pageFile), { mode: 0o755 })
-  writeFileSync(
+  fixtureDirectory(exported)
+  fixtureDirectory(dirname(pageFile))
+  localFile(
     join(exported, 'index.html'),
     '<html lang="en"><title>Home</title><h1>Home</h1><meta name="description" content="Home"><a href="/news/">News</a>',
-    { mode: 0o644 },
+    0o644,
   )
-  writeFileSync(pageFile, '<html lang="en"><h1>News</h1><meta name="description" content="New">', {
-    mode: 0o644,
-  })
+  localFile(pageFile, '<html lang="en"><h1>News</h1><meta name="description" content="New">', 0o644)
 }
 async function connect(dir: string, cookie: string, organization: string) {
   const args = [
@@ -503,7 +513,7 @@ async function measureHttp(cookie: string, id: string) {
     '<html lang="en"><title>Updates</title><h1>Updates</h1><meta name="description" content="Updates">' +
     menu
   try {
-    for (const page of pages) writeFileSync(join(exported, page), body, { mode: 0o644 })
+    for (const page of pages) localFile(join(exported, page), body, 0o644)
     writeFileSync(html, body)
     const start = Date.now()
     const { report } = await readAudit(cookie, id)
@@ -691,8 +701,7 @@ async function exercise() {
       : 'previous-' + randomUUID() + '.js'
   assert.ok(priorAsset)
   // An extra retained asset can only return from the archive, never from a clean image.
-  if (!lab || rollback)
-    writeFileSync(join(assetsDir, priorAsset), 'export const previous=true', { flag: 'wx' })
+  if (!lab || rollback) localFile(join(assetsDir, priorAsset), 'export const previous=true', 0o644)
   const original = readFileSync(join(assetsDir, priorAsset))
   async function checkPrior() {
     const response = await get(origin + '/assets/' + priorAsset)
@@ -725,7 +734,8 @@ async function exercise() {
     '/srv/crawl/bridge',
   )
   step('TLS, assets and isolation passed. Claiming the first account')
-  const user = { code, email, organization: 'River & Sea', password: initial }
+  // The account language overrides the browser locale after login.
+  const user = { code, email, organization: 'River & Sea', password: initial, language: 'de' }
   const claimed = await post('/setup', user)
   assert.equal(claimed.status, 200)
   const cookie = cookies(claimed)

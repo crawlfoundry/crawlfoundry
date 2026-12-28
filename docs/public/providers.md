@@ -173,3 +173,9 @@ Each call replaces the whole selection, so always include every source you want 
 | `marketLibrary`  | [Licensed market data](market-library.md)                                                                                                                                                      |
 
 An account saved under **Settings** → **Operator** → **Providers** takes precedence over a file. Never pass keys as command arguments.
+
+### Keep an existing Umami history
+
+Add a `linkedUmami` array to the complete private file. Each entry needs the new `workspaceId`, its exact `domain`, the existing Umami website `id`, the API server origin `address`, the tracker origin `scriptOrigin` and a read-only session `token`. Use HTTPS origins without a path. Each workspace and each Umami website can appear only once. You can leave `external` off. This option cannot be combined with Connect.
+
+Check the assignments, then run `node dist/cf.mjs providers --home DIR --confirm < PRIVATE_FILE`. In the website's visitor settings select Umami and **Set up by the operator**. Compare a completed period with the original history. Keep one tracker on the page and check that one visit arrives once. Linking reads the existing data. It does not move scripts, collection routes or events.

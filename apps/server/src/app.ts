@@ -522,7 +522,25 @@ export async function createApp(options: ServerOptions) {
     await next()
   })
   const bounded = (maxSize: number) =>
-    bodyLimit({ maxSize, onError: (c) => problem(c, new Fault('too_large')) })
+    bodyLimit({
+      maxSize,
+      onError: async (c) => {
+        // A proxy still forwarding an import can turn an early close into a 502. Discard
+        // modest overruns without buffering. Never wait for an unbounded or stalled upload.
+        const body = c.req.raw.body
+        if (
+          maxSize === exportBytes &&
+          body &&
+          !body.locked &&
+          Number(c.req.header('Content-Length') ?? Infinity) <= 2 * exportBytes
+        )
+          await body
+            .pipeTo(new WritableStream(), { signal: AbortSignal.timeout(5000), preventCancel: true })
+            .catch(() => undefined)
+        c.header('Connection', 'close')
+        return problem(c, new Fault('too_large'))
+      },
+    })
   const normal = bounded(65536),
     documents = bounded(2097152),
     records = bounded(agentRequestBytes),
@@ -833,7 +851,7 @@ export async function createApp(options: ServerOptions) {
   const dailyTimer =
     options.connectionKey &&
     options.providers &&
-    (options.providers.tracking || options.providers.external)
+    (options.providers.tracking || options.providers.external || options.providers.linkedUmami?.length)
       ? setInterval(() => {
           running ??= sources
             .runDaily(halt.signal)

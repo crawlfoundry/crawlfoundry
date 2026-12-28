@@ -132,11 +132,11 @@ export function liveDashboard(queries: QueryClient) {
     if (!(error instanceof RequestError && error.code === 'update')) startFallback()
   }
   const held = () => holds > 0 && state.phase === 'ready'
-  // Spread ordinary data refreshes across tabs. Access changes, writes and
-  // focus checks always bypass the timer. A second hint never resets it.
+  // Give a short burst of revisions time to settle, then spread the reads across
+  // tabs. Access changes, writes and focus checks bypass this timer.
   function schedule() {
     if (scheduled === undefined)
-      scheduled = window.setTimeout(refresh, held() ? 5000 : 25 + Math.floor(Math.random() * 225))
+      scheduled = window.setTimeout(refresh, held() ? 5000 : 125 + Math.floor(Math.random() * 1250))
   }
   // A command of many requests changes the site with each of them. The page behind it
   // would reload every time and slow the command down, so it follows at a calmer pace.
@@ -231,6 +231,22 @@ export function liveDashboard(queries: QueryClient) {
             results.has(key[0]) && !key.includes('measure-price') && key.some((part) => moved.has(part)),
         })
         .catch(() => undefined)
+  }
+  // A browser choice made after this write belongs to the confirmed version.
+  // Leave any newer default from another device in place.
+  function applyAppearance(
+    session: string,
+    expected: string | null,
+    appearance: Dashboard['appearance'],
+  ) {
+    if (
+      state.phase === 'ready' &&
+      state.data.identity.session === session &&
+      (state.data.appearance?.version ?? null) === expected &&
+      appearance
+    )
+      emit({ ...state, data: { ...state.data, appearance } })
+    refresh()
   }
   function refresh() {
     window.clearTimeout(scheduled)
@@ -421,6 +437,6 @@ export function liveDashboard(queries: QueryClient) {
       }
     }
   }
-  return { getSnapshot: () => state, subscribe, refresh, hold, own, restart, fail }
+  return { getSnapshot: () => state, subscribe, applyAppearance, refresh, hold, own, restart, fail }
 }
 export type Feed = ReturnType<typeof liveDashboard>

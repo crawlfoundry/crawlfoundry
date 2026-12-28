@@ -277,7 +277,7 @@ node dist/cf.mjs check-recovery --home "$HOME/crawl/instance"
 - `backup` checks the source before export. Among manual commands, only `snapshot` and `verify-backup` also check the restored data.
 - `check-recovery` reports `clear` when no open operation blocks a restore. `blocked` names the first reason and the next step. `unknown` indicates missing or inconsistent evidence. Both exit with 2. The command only reads.
 - Replace an archive older than 24 hours, even if you verified it recently.
-- The package includes systemd examples for daily backups in `templates/`. For signed installations set `CF_RELEASE_PUBLIC_KEY` and `CF_RELEASE_EVIDENCE` there. After an update that changes the schema or the protocol, point the timer to the installed version.
+- The package includes systemd examples for daily backups in `templates/`. For signed installations set `CF_RELEASE_PUBLIC_KEY` and `CF_RELEASE_EVIDENCE` there. After an update of a signed package that changes the schema or the protocol, point the timer to the installed version. In a source folder `dist/cf.mjs` stays the right path, also after updates and with several installations.
 
 ### Update from source
 
@@ -292,10 +292,24 @@ The second command builds the new package beside the current one. Then it writes
 
 - If the trial fails, the installed version keeps running with unchanged data.
 - If the update stops later, fix the reported cause and repeat the same command. It continues with the same package and the same backup.
-- The backup lies in the folder `backups` beside the installation, the prior package in `.build/previous`. With them you can [return to the previous version](recovery.md#return-to-the-previous-version). The next update replaces the prior package. Delete old backups yourself.
+- The backup lies in the folder `backups` beside the installation. The command prints its path and the package that belongs to it. With both you can [return to the previous version](recovery.md#return-to-the-previous-version).
+- Several installations can share one checkout. `dist` holds a copy of the package you built, started or updated last. A command through `dist/cf.mjs` finds the package of the installation you name with `--home` and continues there.
 - The newer source must contain the installed commit. An older source or a separate branch is refused. Without Git an update only works if the newer source brings a higher version or new database steps.
 - The package is valid only for this installation in exactly this state. Other installations refuse it.
+- The update stops if you changed a service file yourself, and names the file. It also stops when the newer source brings another PostgreSQL image, or another Umami image while visitor tracking is on. Nothing changes then, and the installed version keeps running.
 - `node deploy/start.mjs` without `--update` always starts the installed version, also after `git pull`.
+
+Old packages, Docker images and backups stay until you delete them. A package takes about 25 MB in `.build/packages`. Its folder has the name that `source.json` in the directory of the installation lists as `build`. Delete only packages that no installation and no backup you keep needs. The following command removes old images. Docker keeps every image that a running or stopped installation uses, and a restore builds a missing one again from its package. Do not run it while an update is unfinished.
+
+```sh
+docker image prune --all --filter "label=org.crawlfoundry.source"
+```
+
+Installations older than this command have no record of their commit and their original files. The first update adds it. Until then the following applies.
+
+- The update needs new database steps, a higher version or unchanged programs. Otherwise nothing shows that the source is newer, and the installed version keeps running.
+- It takes the original service files from the package you installed with. If that package is missing, check out the commit you installed from, run `corepack pnpm install --frozen-lockfile`, `corepack pnpm build` and `corepack pnpm package`, return to the new commit and repeat the update.
+- As long as `dist` holds such an old package, its commands do not find the package of another installation. Update this installation first if several share the folder.
 
 ### Install a signed package
 

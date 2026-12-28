@@ -1,24 +1,43 @@
 // One command from a source checkout to the sign-in page. It runs before the
 // dependencies are installed and therefore uses Node built-ins only.
+//
+// Every package this checkout builds stays in .build/packages under its own identity. An
+// installation records which one it runs, and only that one ever starts it. dist is a copy.
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { checkout, readJson, replacement } from './source-state.mjs'
+
+const [major, minor] = process.versions.node.split('.').map(Number)
+if (major !== 24 || minor < 15) {
+  console.error('Use Node.js 24.15 or a newer 24 release. This is ' + process.versions.node + '.')
+  process.exit(1)
+}
+// Only a supported Node.js reads these files without a build.
+const { localLock } = await import('../apps/external-agent/src/local-lock.ts')
+const {
+  checkout,
+  installed,
+  instance,
+  journal,
+  packageIn,
+  packageOf,
+  packages,
+  packageStore,
+  replacement,
+} = await import('./source-state.ts')
 
 const root = resolve(import.meta.dirname, '..')
 const windows = process.platform === 'win32'
 const dist = join(root, 'dist')
-// An update is built beside the installed package and takes its place only after it succeeded.
-const next = join(root, '.build', 'update')
-const previous = join(root, '.build', 'previous')
 
 const usage = `node deploy/start.mjs [--port 3100] [--home DIR] [--offline] [--no-browser] [--update | --build | --check]
   Builds Crawl Foundry when needed, installs or starts it and opens the sign-in page.
   --update moves the installation to the checked out source and keeps its data. Run git pull first.
-  --build only builds the package in dist, for an installation with its own domain.
+  --build only builds a package and copies it to dist, for an installation with its own domain.
   --check only tests Node.js and Docker.`
 
 function run(command, args, options = {}) {
@@ -102,6 +121,15 @@ function pullBaseImages() {
   )
 }
 
+// Two runs would build in the same folders. The kernel releases the lock when this process ends.
+async function onlyRun() {
+  const lock = await localLock('installation', 'source ' + (windows ? root.toLowerCase() : root))
+  if (lock === 'busy')
+    throw new Error('Another "node deploy/start.mjs" works in this folder. Wait until it has finished.')
+  // Without support for such locks the controller refuses later and says so.
+  if (lock !== 'unavailable') lock.unref()
+}
+
 async function build(offline, home) {
   const pulls = offline ? undefined : pullBaseImages()
   pnpm('install dependencies', 'install --frozen-lockfile')
@@ -109,6 +137,11 @@ async function build(offline, home) {
   const args = home ? ['--update', home] : ['--source']
   run(process.execPath, [join(root, 'tools', 'package.mjs'), ...args], { step: 'build the package' })
   await pulls
+  const built = packageIn(join(root, '.build', 'package'))
+  const folder = join(packageStore(root), built.source.build)
+  mkdirSync(packageStore(root), { recursive: true })
+  await move(built.folder, folder)
+  return packageIn(folder)
 }
 
 // Windows refuses to move a folder while a virus scanner still reads the new files.
@@ -124,45 +157,108 @@ async function move(from, to) {
     }
 }
 
-// The installation records the build it runs. That build becomes the package in dist, also when an
-// earlier attempt stopped halfway.
-async function adopt(home) {
-  const built = readJson(join(next, 'source.json'))?.build
-  if (!built || built !== readJson(join(home, 'source.json'))?.build) return
-  if (existsSync(join(home, 'update.json'))) return
-  if (existsSync(dist)) {
-    rmSync(previous, { recursive: true, force: true, maxRetries: 3 })
-    await move(dist, previous)
-  }
-  await move(next, dist)
-}
+const same = (a, b) =>
+  ['source.json', 'images/release.json', 'cf.mjs'].every((name) => {
+    const [one, two] = [a, b].map((pack) => join(pack.folder, name))
+    return (
+      existsSync(one) === existsSync(two) &&
+      (!existsSync(one) || readFileSync(one).equals(readFileSync(two)))
+    )
+  })
 
-async function update(home, offline, again) {
-  const journal = join(home, 'update.json')
-  const saved = readJson(journal)
-  const { installation, commit } = replacement(root, home)
-  const now = checkout(root)
-  const runs = readJson(join(home, 'source.json'))
-  if (!saved && commit && commit === now.commit && !now.changed && !runs.changed)
-    return console.log('The installation already runs commit ' + commit.slice(0, 12) + '.')
-  // An interrupted update continues with the package it began with.
-  if (!saved || readJson(join(next, 'source.json'))?.replaces?.installation !== installation)
-    await build(offline, home)
-  const archive = saved?.path ?? join(dirname(home), 'backups', installation + '-' + Date.now() + '.cfb')
-  const args = ['update', '--home', home, '--archive', archive, ...(offline ? ['--offline'] : [])]
-  console.log('Backing up and updating. Crawl Foundry can pause for a few minutes.')
+// The guides name dist, so it holds the package of the installation that was handled last. What
+// only lies there is kept, because another installation may run it.
+async function expose(pack) {
+  const current = packageIn(dist)
+  if (current && same(current, pack)) return
+  const [copy, old] = ['dist-next', 'dist-old'].map((name) => join(root, '.build', name))
+  const others = packages(root).filter(({ folder }) => folder !== dist)
+  const kept = !current || others.some((other) => same(other, current))
   try {
-    run(process.execPath, [join(next, 'cf.mjs'), ...args], { step: 'update' })
-  } catch {
-    throw new Error(
-      existsSync(journal)
-        ? 'The update is not finished. Fix the reported problem and run "' + again + '" again.'
-        : 'The update was not applied. The installed version and its data are unchanged. See above.',
+    for (const folder of [copy, old]) rmSync(folder, { recursive: true, force: true, maxRetries: 3 })
+    cpSync(pack.folder, copy, { recursive: true })
+    mkdirSync(packageStore(root), { recursive: true })
+    if (existsSync(dist))
+      await move(dist, kept ? old : join(packageStore(root), current.source?.build ?? randomUUID()))
+    await move(copy, dist)
+    rmSync(old, { recursive: true, force: true, maxRetries: 3 })
+  } catch (error) {
+    console.log(
+      error.message + '\nUntil then use ' + join(pack.folder, 'cf.mjs') + ' in place of dist/cf.mjs.',
     )
   }
-  await adopt(home)
-  if (existsSync(archive))
-    console.log('Backup from before the update: ' + archive + '\nThe previous package: ' + previous)
+}
+
+// Says how to get a package back that is no longer in this folder.
+function rebuild({ source }) {
+  if (source?.commit && !source.changed)
+    return 'Check out commit ' + source.commit.slice(0, 12) + ' and run "node deploy/start.mjs --build".'
+  if (source)
+    return (
+      'It was built ' +
+      (source.commit
+        ? 'from commit ' + source.commit.slice(0, 12) + ' with local changes'
+        : 'without Git') +
+      ' and cannot be built again with certainty. Restore the folder .build from a copy.'
+    )
+  return (
+    'The installation has no record of its commit. Check out the commit you installed from and run ' +
+    '"corepack pnpm install --frozen-lockfile", "corepack pnpm build" and "corepack pnpm package".'
+  )
+}
+
+// Returns whether the update has started the services. A second start would only interrupt the
+// automatic backup that begins right after it.
+async function update(home, offline, again) {
+  const saved = journal(home)
+  const before = installed(home)
+  replacement(root, home)
+  const now = checkout(root)
+  const { commit, changed } = before.source ?? {}
+  if (!saved && commit && commit === now.commit && !now.changed && !changed) {
+    console.log('The installation already runs commit ' + commit.slice(0, 12) + '.')
+    return false
+  }
+  // An interrupted update continues with the package it began with.
+  const began = saved?.builds?.to
+  let pack = began && packages(root).find(({ source }) => source?.build === began.build)
+  if (began?.commit && !pack && began.commit !== now.commit)
+    throw new Error(
+      'The package of the interrupted update is missing in this folder. Check out commit ' +
+        began.commit.slice(0, 12) +
+        ' and run "' +
+        again +
+        '" again.',
+    )
+  pack ??= await build(offline, home)
+  const archive = saved?.path ?? join(dirname(home), 'backups', before.id + '-' + Date.now() + '.cfb')
+  const args = ['update', '--home', home, '--archive', archive, ...(offline ? ['--offline'] : [])]
+  let complete = true
+  console.log('Backing up and updating. Crawl Foundry can pause for a few minutes.')
+  try {
+    run(process.execPath, [join(pack.folder, 'cf.mjs'), ...args], { step: 'update' })
+  } catch {
+    if (journal(home))
+      throw new Error(
+        'The update is not finished. Fix the reported problem and run "' + again + '" again.',
+      )
+    if (installed(home).source?.build !== pack.source.build)
+      throw new Error(
+        'The update was not applied. The installed version and its data are unchanged. See above.',
+      )
+    complete = false
+    console.log('The update is applied. Only a later step failed, see above. Starting the new version.')
+  }
+  await expose(pack)
+  // Without a changed program, schema or service file there was neither a backup nor a restart.
+  if (!existsSync(archive)) return false
+  // A backup is restored with the package that wrote its data.
+  const old = packageOf(root, before)
+  console.log('Backup from before the update: ' + archive)
+  console.log(
+    old ? 'Its package: ' + old.folder : 'Its package is missing in this folder. ' + rebuild(before),
+  )
+  return complete
 }
 
 function openBrowser(origin) {
@@ -191,16 +287,16 @@ async function main() {
     },
   })
   if (v.help) return console.log(usage)
-  const [major, minor] = process.versions.node.split('.').map(Number)
-  if (major !== 24 || minor < 15)
-    throw new Error('Use Node.js 24.15 or a newer 24 release. This is ' + process.versions.node + '.')
-  if (v.build) return await build(v.offline)
+  if (v.build) {
+    await onlyRun()
+    return await expose(await build(v.offline))
+  }
   await requireDocker(v.check)
   if (v.check) return console.log('Node.js and the local Docker engine are ready.')
+  await onlyRun()
 
   const home = resolve(v.home ?? join(root, '.local', 'crawlfoundry'))
-  const file = join(home, 'instance.json')
-  const saved = readJson(file)?.origin
+  const saved = instance(home)?.origin
   const wanted = v.port && 'http://127.0.0.1:' + v.port
   if (saved && wanted && saved !== wanted)
     throw new Error(
@@ -216,30 +312,46 @@ async function main() {
   const started = saved && !existsSync(join(home, 'initializing'))
   const again = 'node deploy/start.mjs --update' + (v.home ? ' --home "' + home + '"' : '')
   if (v.update && !started) throw new Error('There is no finished installation in ' + home + '.')
-  if (started) await adopt(home)
-  if (v.update) await update(home, v.offline, again)
-  else if (existsSync(join(home, 'update.json')))
-    throw new Error('An update was interrupted. Finish it with "' + again + '".')
+  let running = false
+  if (v.update) running = await update(home, v.offline, again)
+  else if (journal(home)) throw new Error('An update was interrupted. Finish it with "' + again + '".')
   const { commit } = checkout(root)
-  const runs = readJson(join(started ? home : dist, 'source.json'))
-  // A package from an earlier pull must not become a new installation.
-  if (!existsSync(join(dist, 'cf.mjs')) || (!saved && (!runs || runs.commit !== commit)))
-    await build(v.offline)
-  else if (started && commit && runs?.commit !== commit)
-    console.log('Starting the installed build. Install the checked out source with "' + again + '".')
-  // A backup from before an update is restored with the previous package, which then stays in charge.
-  const older = started && runs && readJson(join(previous, 'source.json'))?.build === runs.build
-  run(
-    process.execPath,
-    [
-      join(older ? previous : dist, 'cf.mjs'),
-      ...(started
-        ? ['start', '--home', home]
-        : ['install', '--home', home, '--origin', origin, '--mode', 'caddy']),
-      ...(v.offline && !started ? ['--offline'] : []),
-    ],
-    { step: started ? 'start' : 'install' },
-  )
+  let pack
+  if (saved) {
+    const state = installed(home)
+    pack = packageOf(root, state)
+    if (!pack && state.images.CF_APP_IMAGE.includes('@'))
+      throw new Error(
+        'This installation uses a signed release. Start it with "start" of its signed package.',
+      )
+    if (!pack)
+      throw new Error(
+        'The package this installation runs is missing in this folder. ' +
+          rebuild(state) +
+          ' Then start again.' +
+          (started ? ' "' + again + '" moves the installation to the checked out source instead.' : ''),
+      )
+    if (started && commit && pack.source?.commit !== commit)
+      console.log('Starting the installed build. Install the checked out source with "' + again + '".')
+  } else {
+    // A package from an earlier pull must not become a new installation.
+    const last = packageIn(dist)
+    pack = commit && last?.source?.commit === commit ? last : await build(v.offline)
+  }
+  await expose(pack)
+  const target = started
+    ? ['start', '--home', home]
+    : [
+        'install',
+        '--home',
+        home,
+        '--origin',
+        origin,
+        '--mode',
+        'caddy',
+        ...(v.offline ? ['--offline'] : []),
+      ]
+  if (!running) run(process.execPath, [join(pack.folder, 'cf.mjs'), ...target], { step: target[0] })
   const ready = () =>
     fetch(origin + '/health', { signal: AbortSignal.timeout(5000) }).then(
       (response) => response.status === 204,

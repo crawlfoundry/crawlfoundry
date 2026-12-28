@@ -36,6 +36,8 @@
     "seo-evidence:check": "node tools/sync-seo-evidence.mjs --check",
     "check": "prettier --check . && pnpm types && node tools/lint.mjs && pnpm seo-evidence:check && node tools/test.mjs fast",
     "verify": "pnpm check && pnpm build && pnpm test:contracts && pnpm test:db && pnpm test:browser",
+    "verify:local": "gitleaks git --redact --no-banner && pnpm check:source && node tools/test-linux.mjs --verify",
+    "verify:all": "pnpm check:licenses && pnpm measure:types && pnpm types:reference && pnpm verify && node tools/test.mjs --upgrade contracts db browser",
     "test": "node tools/test.mjs",
     "test:linux": "node tools/test-linux.mjs",
     "test:contracts": "node tools/test.mjs contracts",

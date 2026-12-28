@@ -53,6 +53,8 @@ The text and feed are for discovery. The signature covers the source files in th
 
 ### First installation without an eligible predecessor
 
+Set `CF_RELEASE_INSTALLER` to a new directory outside the distribution and the evidence directory before running `corepack pnpm test:release`. After a successful review the command rechecks the signatures on the copied files and builds `crawlfoundry-VERSION-operator.tar.gz` there. It includes the distribution and the five public proofs. Keep the measurements private and distribute the public key independently.
+
 For the first signed installation package, leave both `CF_PREDECESSOR_*` variables unset. The build uses the local 0.0.0 upgrade fixture. Run the existing fresh installation, proxy and recovery tests on disposable machines and obtain the full signed evidence for the package. Run `corepack pnpm test:release` against those inputs. Distribute this package separately after review. The fixture cannot enter a stable index. A later channel test requires a real signed predecessor whose CLI supports channel operations.
 
 ## Separate signing and verification
@@ -116,17 +118,21 @@ node tools/release-images.mjs --registry localhost:5000/crawlfoundry --tag 0.0.0
 
 ## Load and endurance
 
+Use the [Linux workload controller](release-soak.md) to check the lab and start the recorder with the measured workloads.
+
 The private evidence for one build is a continuous version 1 `measurements.jsonl` with [these events](../tools/release-load.ts). A separate workload controller must observe the actual isolated Linux amd64 installation. Keep its process, clock and output pipe running through all worker restarts. Confirm the machine limits and running image digests independently. The recorder can verify the event sequence, identities and arithmetic. The lab operator remains responsible for accurate probes and the completeness of the observed events.
 
 ### Capture
 
-Prepare `build.json` with the exact `commit`, `version`, `lock`, `web`, `migrations`, `bundle`, `schema`, `platform` and six `images` fields of the upcoming [signed record](../deploy/attestation.ts). Compare the fingerprint with the one produced from the running deployment. Abort on any build change.
+In a clean checkout build the distribution and preload the images. Supply a private JSON object mapping `app`, `worker`, `browser`, `postgres`, `valkey` and `proxy` to their six pinned registry references with digests. Use a new directory outside the checkout for each output. Compare the printed fingerprint with the one from the running deployment. Abort on any build change.
 
 ```sh
-node tools/release-observations.ts --id build.json
-CF_ISOLATED_INSTALL_TEST=yes node tools/release-observations.ts --record build.json "$CF_RELEASE_EVIDENCE" < "$LAB_EVENT_PIPE"
-node tools/release-observations.ts --summary build.json "$CF_RELEASE_EVIDENCE"
+node tools/release.ts --lab "$IMAGES" "$LAB"
+CF_ISOLATED_INSTALL_TEST=yes node tools/release-observations.ts --record "$LAB/build.json" "$LAB" < "$LAB_EVENT_PIPE"
+node tools/release-observations.ts --summary "$LAB/build.json" "$LAB"
 ```
+
+After independent acceptance put only the observed `independentInstaller`, `caddy`, `nginx`, `restore`, `isolatedNetwork` and `mcp` fields of the [record](../deploy/attestation.ts) in `$LAB/checks.json`. Run `node tools/release.ts --signing-request "$IMAGES" "$NEW_REQUEST" "$LAB/checks.json"`. This rechecks the build against the full measurement stream and derives the load summary. It never signs. Have the offline signer review and sign the exact bytes of `release.json`, `app.target`, `worker.target` and `browser.target` with Ed25519. Place the original `release.json` and the four raw signatures (`release.sig`, `app.sig`, `worker.sig`, `browser.sig`) beside the measurements. Set `CF_RELEASE_EVIDENCE` to that directory, supply the public key independently and run `corepack pnpm test:release`. Keep the lab directory private.
 
 Connect a private, live pipe to the workload controller. Use `labProbe(runningBuild, writeLine)` from [the recorder](../tools/release-observations.ts). Send each event with `probe.report(event)`. Run interactive reads through `await probe.read(mode, query, checkedRequest)`. Resolve the callback only after validating the response and tenant scope. Abort on an error. Only timing and query type enter the pipe. Other controllers can send the same compact JSON objects with fields `build` (fingerprint) and `event`, one LF-terminated line each. Never send credentials, URLs, response content or customer data.
 

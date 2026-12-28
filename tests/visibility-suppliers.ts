@@ -107,6 +107,7 @@ export function simulatedSuppliers() {
   return { calls, reply, config }
 }
 
-// Half a day away from now in Berlin. Tests set the date of a run to one hour ago. If the chosen time
-// lay in that hour, the planner would count the date as missed.
-export const distantTime = () => `${String((new Date().getUTCHours() + 13) % 24).padStart(2, '0')}:00`
+// Keep the regular slot outside the last hour used by simulated runs. Database tests
+// use Berlin time (UTC+1 or +2). The browser supplies its own local hour.
+export const distantTime = (hour = new Date().getUTCHours() + 1) =>
+  `${String((hour + 12) % 24).padStart(2, '0')}:00`

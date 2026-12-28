@@ -126,21 +126,21 @@ function answerCoverage(hub: ProviderHub, linkId: string | undefined) {
 }
 
 function offersFor(
-  available: boolean,
+  live: boolean,
   link: ConnectOverview['link'],
   answers: boolean,
   released: { agents: boolean; texts: boolean },
 ): Sources['offers'] {
+  // A trusted relay can pair installations before it sells any products.
+  if (!live || !link) return { seo: false, answers: false, texts: false, agents: false, mail: false }
   return {
     seo:
-      available &&
       connectOffers.seo &&
-      (!link || link.products.some((p) => p !== 'visibility' && ConnectProduct.safeParse(p).success)),
-    answers:
-      available && connectOffers.answers && (!link || (link.products.includes('visibility') && answers)),
-    texts: available && connectOffers.texts && released.texts,
-    agents: available && connectOffers.agents && (!link || released.agents),
-    mail: available && connectOffers.mail,
+      link.products.some((p) => p !== 'visibility' && ConnectProduct.safeParse(p).success),
+    answers: connectOffers.answers && link.products.includes('visibility') && answers,
+    texts: connectOffers.texts && released.texts,
+    agents: connectOffers.agents && released.agents,
+    mail: connectOffers.mail,
   }
 }
 
@@ -148,13 +148,11 @@ async function suppliersFor(
   db: Database,
   actor: Principal,
   offered: boolean,
-  linked: boolean,
 ): Promise<Sources['offersSuppliers']> {
   if (!offered) return []
-  if (!linked) return [...connectSuppliers]
   // The second supplier is offered while its signed price holds. An own access to it comes first.
   const { metricsOnly } = await db.read(actor, (tx) => dataSuppliers.sources(tx, null))
-  return metricsOnly ? ['dataforseo', 'seranking'] : ['dataforseo']
+  return metricsOnly ? [...connectSuppliers, 'seranking'] : [...connectSuppliers]
 }
 
 async function sources(
@@ -181,7 +179,7 @@ async function sources(
     data.validUntil > Date.now() &&
     !!(data.settings.keywords || data.settings.domainRows || data.settings.linkRows)
   const answers = answerCoverage(hub, link?.id)
-  const offers = offersFor(available, connected ? link : null, answers.offered, released)
+  const offers = offersFor(live, link ?? null, answers.offered, released)
   const linkedSeo = live && offers.seo && view.sources.data.source === 'connect' && hub.linked() && seo
   const ownTexts = channelOf(db) !== 'connect' && !!platformGateway(hub.profile).eurPerUsd?.()
   const ownSeo =
@@ -192,8 +190,8 @@ async function sources(
     available,
     connected,
     offers,
-    offersModels: offers.answers && (!connected || answers.models) ? relayProviders : [],
-    offersSuppliers: await suppliersFor(db, actor, offers.seo, connected),
+    offersModels: offers.answers && answers.models ? relayProviders : [],
+    offersSuppliers: await suppliersFor(db, actor, offers.seo),
     uses: {
       seo: coverage(linkedSeo, ownSeo),
       answers: coverage(live && offers.answers, answers.own),

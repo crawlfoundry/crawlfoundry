@@ -12,9 +12,12 @@ export { purchaseProducts, SupplierAgreement }
 // Only the digest of the signed document enters the database, never the file.
 export async function recordAgreement(db: Client, input: SupplierAgreement, evidence: string) {
   const a = SupplierAgreement.parse(input)
+  // Connect publishes signed rights in recording order. An entry cannot wait for a future date.
   const result = await db.query<{ id: string }>(
     `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,
-       evidence_hash,starts_at,ends_at,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1) RETURNING id`,
+       evidence_hash,starts_at,ends_at,created_at)
+     SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1
+     WHERE $2 <> 'connect' OR $9 <= billing.now_ms() RETURNING id`,
     [
       a.epoch,
       a.channel,
@@ -28,6 +31,7 @@ export async function recordAgreement(db: Client, input: SupplierAgreement, evid
       a.endsAt,
     ],
   )
+  if (!result.rows.length) throw new Error('Record a Connect agreement only after it starts')
   return z.uuid().parse(result.rows[0]?.id)
 }
 

@@ -56,7 +56,7 @@ async function prepare(stack: AsyncDisposableStack, kind: 'code' | 'link') {
     // What a sale over a link needs besides the balance.
     await sql.query(
       `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,evidence_hash,starts_at,created_at)
-       VALUES($1,'connect','dataforseo',$2,'{organic}','{connect,wallet}','test-agreement',$3,$4,$4)`,
+       VALUES($1,'connect','dataforseo',$2,'{organic}','{connect,wallet,app,export}','test-agreement',$3,$4,$4)`,
       [epoch, hash('account'), hash('agreement'), at],
     )
     await sql.query("SELECT billing.set_purchase_channel('connect','dataforseo',true,'test')")

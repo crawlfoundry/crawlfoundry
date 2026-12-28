@@ -112,6 +112,7 @@ function demoAccount() {
 }
 export function local(
   options: LocalOptions & {
+    linkedSite?: string
     marketLibrary?: readonly (DomainSnapshot | MarketLinks)[]
     marketGateway?: NonNullable<LocalOptions['providers']>['externalSend']
     marketPurchases?: true | { manual: true }
@@ -119,7 +120,8 @@ export function local(
     connectTest?: ServerOptions['connectTest']
   } = {},
 ) {
-  const { simulateKeywords, marketLibrary, marketGateway, marketPurchases, ...config } = options
+  const { simulateKeywords, marketLibrary, marketGateway, marketPurchases, linkedSite, ...config } =
+    options
   if (
     config.connectTest &&
     (simulateKeywords ||
@@ -151,6 +153,22 @@ export function local(
   const initial: StartOptions = { ...config, simulatedRates }
   return environment(initial, true, async (url, epoch, origin) => {
     const user = await seed(url, epoch, { origin, passwordHash: await demoAccount().hash })
+    if (linkedSite) {
+      if (!config.providers?.externalSend) throw new Error('Use a simulated Umami')
+      initial.providers = {
+        ...config.providers,
+        linkedUmami: [
+          {
+            workspaceId: user.a,
+            domain: 'garten.example',
+            id: linkedSite,
+            address: 'https://metrics.example',
+            scriptOrigin: 'https://tracker.example',
+            token: 'synthetic',
+          },
+        ],
+      }
+    }
     if (simulatedRates || marketPurchases) {
       // Fund only the fictional payer. The sample audit remains free.
       const db = new Client({ connectionString: url })

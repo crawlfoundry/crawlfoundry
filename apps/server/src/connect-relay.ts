@@ -21,8 +21,9 @@ import {
   relayMail,
   unsubscribePath,
   signed,
+  supplierAccount,
   verified,
-  type RelayConfig,
+  type RelayProfile,
   type SupplierAccount,
 } from '@crawlfoundry/core/connect-relay'
 import { connectLinks, type Database } from '@crawlfoundry/database'
@@ -44,24 +45,27 @@ export function createRelay({
   parallel,
   clock = Date.now,
 }: {
-  config: RelayConfig
+  config: RelayProfile
   db: Database
   store: RelayStore
-  supplier: SupplierAccount
+  supplier?: SupplierAccount
   patience?: number
   mailSender?: Parameters<typeof relayMail>[3]
   parallel?: [number, number]
   clock?: () => number
 }) {
-  const mail = relayMail(config, store, db, mailSender)
-  const shop = purchases({
-    config,
-    db,
-    store,
-    supplier,
-    ...(patience !== undefined && { patience }),
-    ...(parallel && { parallel }),
-  })
+  const sales = 'mode' in config ? null : config
+  const mail = relayMail(sales ?? {}, store, db, mailSender)
+  const shop =
+    sales &&
+    purchases({
+      config: sales,
+      db,
+      store,
+      supplier: supplier ?? supplierAccount(sales),
+      ...(patience !== undefined && { patience }),
+      ...(parallel && { parallel }),
+    })
   // Per address before a signature is proven, per link afterwards.
   const strangers = limiter(60, 600_000)
   const addresses = limiter(3000, 60_000)
@@ -80,15 +84,18 @@ export function createRelay({
 
   async function status(caller: Caller, confirmed: boolean) {
     const state = await store.seen(caller, confirmed)
-    const { slug, products, rights, supplyCents, ...rest } = await store.status(caller, shop.offers())
+    const { slug, products, rights, supplyCents, ...rest } = await store.status(
+      caller,
+      shop?.offers() ?? [],
+    )
     return LinkStatus.parse({
       state,
       ...rest,
-      sellableCents: shop.sellable(supplyCents, rest),
+      sellableCents: shop ? shop.sellable(supplyCents, rest) : 0,
       fundsUrl: `${config.cloud}/o/${slug}/funds?connect=${caller.link}`,
-      tariff: shop.tariff(),
-      products,
-      rights: rights
+      tariff: shop?.tariff() ?? null,
+      products: shop ? products : [],
+      rights: (shop ? rights : [])
         .filter(
           ({ product }) =>
             (product !== 'text' && product !== 'agent') ||
@@ -103,31 +110,33 @@ export function createRelay({
   }
 
   async function uses(caller: Caller) {
-    const stated = await store.uses(caller, shop.offers())
+    const stated = shop ? await store.uses(caller, shop.offers()) : []
     return LinkUses.parse({
       uses: stated.map((use) => ({ use, signature: signed(config.identity, contexts.use, use) })),
     })
   }
 
   async function run(caller: Caller, call: LinkCall) {
+    if (call.action === 'status') return status(caller, call.confirmedEpoch === true)
+    if (call.action === 'uses') return uses(caller)
+    if (call.action === 'rotate')
+      return { state: await store.rotate(caller, keyHash(call.publicKey), call.publicKey) }
+    if (call.action === 'leave') return { state: await store.leave(caller) }
+    if (call.action === 'mail-ready') return mail.offered(caller)
+    if (call.action === 'mail') return mail.deliver(caller, call)
+    if (!shop) {
+      if (call.action === 'agent-models' || call.action === 'ranking') return null
+      // A purchase started by a selling relay must be reconciled by that relay.
+      // Never tell a retry that an earlier dispatch was refused.
+      if ('operation' in call && (await store.sale(caller, call.operation))) return undefined
+      return { state: 'refused', reason: 'blocked' }
+    }
     switch (call.action) {
-      case 'status':
-        return status(caller, call.confirmedEpoch === true)
-      case 'mail-ready':
-        return mail.offered(caller)
-      case 'mail':
-        return mail.deliver(caller, call)
       case 'agent-models':
         if ((await store.seen(caller, false)) !== 'active') throw new Denied()
         return relayModels(db)
       case 'ranking':
         return (await store.seen(caller, false)) === 'active' ? shop.ranking() : null
-      case 'uses':
-        return uses(caller)
-      case 'rotate':
-        return { state: await store.rotate(caller, keyHash(call.publicKey), call.publicKey) }
-      case 'leave':
-        return { state: await store.leave(caller) }
       case 'price':
         return shop.price(call)
       // A restored copy of the installation must not buy, see connect_link_seen.
@@ -267,6 +276,7 @@ export function createRelay({
       // Every action may be repeated without harm. This only stops a recorded one.
       if (!fresh(nonce)) return c.json({ error: 'repeated' }, 409)
       const body = await run(caller, call)
+      if (body === undefined) return c.json({ error: 'unavailable' }, 503)
       logEvent('info', 'connect.call', { route: call.action, status: 200, ms: Date.now() - started })
       return c.json(answer(nonce, body))
     } catch (error) {
@@ -281,5 +291,5 @@ export function createRelay({
     logError('connect.request_failed', error)
     return c.json({ error: 'unavailable' }, 503)
   })
-  return { app, sweep: shop.sweep }
+  return { app, sweep: shop?.sweep ?? (() => Promise.resolve()) }
 }

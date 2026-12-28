@@ -22,9 +22,8 @@ import { connectCloud, value } from './connect-link-fixture.ts'
 
 // The key of Crawl Foundry. A test may sign a statement of its own with it.
 export const secret = identity()
-const cloudOrigin = 'https://app.crawlfoundry.com'
-const settings = {
-  cloud: cloudOrigin,
+export const relaySettings = {
+  cloud: 'https://app.crawlfoundry.com',
   key: exportKey(secret.privateKey),
   nextPublicKey: null,
   priceVersion: 2,
@@ -75,9 +74,8 @@ export async function linkedInstallation(
   // The access of Crawl Foundry to the second supplier.
   seranking?: { account: string; apiKey: string },
 ) {
-  const config = relayConfig({ ...settings, seranking })
+  const config = relayConfig({ ...relaySettings, seranking })
   const cloud = stack.use(await connectCloud())
-  const own = stack.use(await setup())
   const { org, owner } = cloud.fixture
   const cloudDb = await openDatabase({
     url: cloud.urls.app,
@@ -105,6 +103,19 @@ export async function linkedInstallation(
       )
   }
   await agree(uses)
+  return { cloud, agree, ...(await pairInstallation(stack, cloud, cloudDb, config, send)) }
+}
+
+// Also used with a normally funded Cloud where the operator controls the sale.
+export async function pairInstallation(
+  stack: AsyncDisposableStack,
+  cloud: Pick<TestSystem, 'admin' | 'fixture'>,
+  cloudDb: TestSystem['app'],
+  config: ReturnType<typeof relayConfig>,
+  send: Transport,
+) {
+  const { org, owner } = cloud.fixture
+  const own = stack.use(await setup())
   const relay = createRelay({
     config,
     db: cloudDb,
@@ -127,7 +138,7 @@ export async function linkedInstallation(
   const address = 'http://127.0.0.1:' + String((server.address() as AddressInfo).port)
   const before = { relay: process.env.CF_CONNECT_RELAY, keys: process.env.CF_CONNECT_RELAY_KEYS }
   process.env.CF_CONNECT_RELAY = address
-  process.env.CF_CONNECT_RELAY_KEYS = secret.publicKey
+  process.env.CF_CONNECT_RELAY_KEYS = config.identity.publicKey
   stack.defer(() => {
     if (before.relay === undefined) delete process.env.CF_CONNECT_RELAY
     else process.env.CF_CONNECT_RELAY = before.relay
@@ -141,7 +152,7 @@ export async function linkedInstallation(
   const worker = await own.worker()
   stack.defer(() => worker.close())
   const connectionKey = randomBytes(32)
-  const access = { keys: [secret.publicKey], cloud: cloudOrigin, post: relayPost(address) }
+  const access = { keys: [config.identity.publicKey], cloud: config.cloud, post: relayPost(address) }
   const hub = providerHub(own.app, connectionKey)
   const service = connectService(
     own.app,
@@ -203,9 +214,8 @@ export async function linkedInstallation(
   // The operator asks for the current state on the page of the connection.
   const refresh = () => service.act(operator, { action: 'refresh' })
   return {
-    ...{ agree, refresh, link, connectionKey, cloudDb, hub, service },
+    ...{ refresh, link, connectionKey, cloudDb, hub, service },
     own,
-    cloud,
     team,
     worker,
     profile,

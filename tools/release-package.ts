@@ -8,6 +8,8 @@ import { sourceDigest } from '../deploy/hash.ts'
 import { repositoryTemplates } from '../deploy/sandbox/check-inputs.ts'
 import { pinnedReference, Release, Upstream } from '../deploy/manifest.ts'
 import { verifiedPublication } from './release-notes.ts'
+import type { z } from 'zod'
+import type { build } from './release-load.ts'
 import { files } from '../packages/database/src/history.ts'
 import { compactFile, compactLevel, verifiedCompact } from '../packages/database/src/compact.ts'
 
@@ -106,11 +108,23 @@ export function verifyPackage(
   const images = join(bundle, 'images')
   const manifest = Release.parse(JSON.parse(readFileSync(join(images, 'release.json'), 'utf8')))
   const verified = verifiedPublication(directory, publicKey, bundle, manifest)
-  const { record } = verified
+  verifyInputs(manifest, verified.record, inspect)
+  return verified
+}
+
+export function verifyInputs(
+  manifest: z.infer<typeof Release>,
+  record: z.infer<typeof build>,
+  inspect: (ref: string, field: string) => string | undefined,
+) {
+  const bundle = 'dist'
+  const images = join(bundle, 'images')
   verifyDistribution(bundle)
   const predecessors = packagePredecessors(manifest.version, manifest.migrations, bundle, process.env)
   if (
     !isDeepStrictEqual(manifest.predecessors, predecessors) ||
+    manifest.version !== record.version ||
+    manifest.schema !== record.schema ||
     manifest.migrations.length !== record.schema ||
     manifest.web !== sourceDigest('apps/web/dist') ||
     manifest.web !== sourceDigest(join(images, 'app', 'web'))
@@ -124,8 +138,9 @@ export function verifyPackage(
   )
   for (const service of ['app', 'worker', 'browser'] as const) {
     if (
+      sourceDigest(join(images, service)) !== manifest.images[service] ||
       inspect(record.images[service], '{{index .Config.Labels "org.crawlfoundry.source"}}') !==
-      manifest.images[service]
+        manifest.images[service]
     )
       throw new Error('Unexpected service image')
   }
@@ -140,5 +155,8 @@ export function verifyPackage(
     const ref = record.images[name]
     if (!pinnedReference(expected, ref, inspect(ref, '{{.Id}}'))) throw new Error('Base image mismatch')
   }
-  return verified
+  for (const ref of Object.values(record.images)) {
+    if (inspect(ref, '{{.Os}}/{{.Architecture}}') !== 'linux/amd64')
+      throw new Error('Missing local amd64 image')
+  }
 }

@@ -2,6 +2,8 @@ import { outsideDistribution, verifyPackage } from './release-package.ts'
 import { writePublication } from './release-notes.ts'
 import { verifyObservations } from './release-observations.ts'
 import { releaseChannel } from './release-update.ts'
+import { prepareRequest } from './release-request.ts'
+import { installationPackage } from './release-operator.ts'
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -39,6 +41,10 @@ if (output('docker', ['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'])
 if (!output('docker', ['compose', 'version', '--short'])) fail('Docker Compose unavailable')
 const keys = process.env.CF_RELEASE_PUBLIC_KEY
 const dir = process.env.CF_RELEASE_EVIDENCE
+const [action, channel, folder, checks] = process.argv.slice(2)
+const request = action === '--lab' || action === '--signing-request'
+const inspect = (ref: string, field: string) =>
+  output('docker', ['image', 'inspect', '--format', field, ref])
 let verified: ReturnType<typeof verifyPackage> | undefined
 try {
   const { version } = z
@@ -53,14 +59,20 @@ try {
     migrations: tree('packages/database/migrations'),
     lock: hash('pnpm-lock.yaml'),
   }
-  if (!dir || !keys) {
+  if (request) {
+    if (!channel || !folder || process.argv.length !== (action === '--lab' ? 5 : 6) || checks === '')
+      fail('Use --lab IMAGES NEW_DIR or --signing-request IMAGES NEW_DIR CHECKS')
+    if (!gaps.length && channel && folder)
+      console.log(
+        'Unsigned inputs for build ' +
+          (await prepareRequest(expected, inspect, channel, folder, checks)),
+      )
+  } else if (!dir || !keys) {
     fail('Provide a signed release record and its independent verification key')
     fail('Missing installation, upgrade, both proxies, network and restore evidence')
     fail('Missing tested client, load and seven-day endurance evidence')
   } else {
-    verified = verifyPackage(dir, keys, (ref, field) =>
-      output('docker', ['image', 'inspect', '--format', field, ref]),
-    )
+    verified = verifyPackage(dir, keys, inspect)
     const data = verified.record
     if (
       data.commit !== expected.commit ||
@@ -75,20 +87,17 @@ try {
     } catch {
       fail('Raw load observations are incomplete, invalid or inconsistent with the signed build')
     }
-    for (const [name, ref] of Object.entries(data.images)) {
-      if (
-        output('docker', ['image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', ref]) !==
-        'linux/amd64'
-      )
-        fail('Missing local image for ' + name)
-    }
   }
 } catch {
-  fail('Check signed release inputs, complete bilingual notes and optional security notices')
+  fail(
+    request
+      ? 'Check package, images, notes, evidence and new output directory'
+      : 'Check signed release inputs, complete bilingual notes and optional security notices',
+  )
 }
-const [action, channel] = process.argv.slice(2)
 const preparing = process.argv.length === 2
 if (
+  !request &&
   !preparing &&
   ((action !== '--channel' && action !== '--manual-channel') || !channel || process.argv.length !== 4)
 )
@@ -111,6 +120,9 @@ if (!gaps.length && action === '--channel' && channel) {
   }
 }
 const destination = process.env.CF_RELEASE_PUBLICATION
+const installer = process.env.CF_RELEASE_INSTALLER
+if (!gaps.length && preparing && verified && dir && keys && installer)
+  installationPackage('dist', dir, keys, installer, verified.record)
 if (!gaps.length && verified && destination) {
   const folder = resolve(destination)
   for (const input of [
@@ -126,7 +138,7 @@ if (!gaps.length && verified && destination) {
 if (gaps.length) {
   for (const reason of gaps) console.error('BLOCKED · ' + reason)
   process.exitCode = 1
-} else
+} else if (!request)
   console.log(
     preparing
       ? 'Signed installation package checked. No update channel approved.'

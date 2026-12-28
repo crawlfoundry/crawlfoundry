@@ -128,6 +128,18 @@ await test('from "done" to the result after 28 days without another click', asyn
     }
     return ok(await who.call(path))
   }
+  await suite.test('website impact returns the delivered periods and totals', async () => {
+    const view = ImpactView.parse(await load('impact'))
+    assert.ok(snapshot.previous)
+    const delivered = (s: typeof snapshot.current) => ({
+      from: s.availableFrom ?? s.period.from,
+      to: s.availableTo ?? s.period.to,
+    })
+    assert.deepEqual(view.period, delivered(snapshot.current))
+    assert.deepEqual(view.previousPeriod, delivered(snapshot.previous))
+    assert.equal(view.search?.clicks.current, snapshot.current.values.clicks)
+    assert.equal(view.search?.clicks.previous, snapshot.previous.values.clicks)
+  })
   const read = async () => TaskImpact.parse(await load(impact))
   const until = async (seen: (value: TaskImpact) => boolean) => {
     for (let attempt = 0; attempt < 100; attempt++) {

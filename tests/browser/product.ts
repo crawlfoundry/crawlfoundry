@@ -31,6 +31,7 @@ export async function product(
     | 'payments'
     | 'mail'
     | 'marketLibrary'
+    | 'linkedSite'
     | 'marketGateway'
     | 'marketPurchases'
     | 'discovery'

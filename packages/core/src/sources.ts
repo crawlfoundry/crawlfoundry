@@ -82,6 +82,7 @@ export type SourceRead = {
   login: Login | { provider: 'tracking' }
 }
 export type SourceRuntime = {
+  linkedOnly?: boolean
   linkedSite?: (identity: Pick<SourceIdentity, 'site' | 'domain'>) => string | undefined
   live?: (
     input: SourceRead,
@@ -247,11 +248,13 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     return moduleQuery(module, db, actor, site, SourceState, async (tx, s) => {
       const source = await sources.status(tx, s, module)
       const canManage = await settings.manages(tx, s)
+      const linkedSite = module === 'monitoring' && canManage ? runtime.linkedSite?.(s) : undefined
       const canRefresh =
         canManage &&
         !!source &&
         !source.restored &&
         providers.includes(source.provider) &&
+        (source.provider !== 'umami' || !runtime.linkedOnly || source.target === linkedSite) &&
         ((source.provider !== 'ga4' && source.provider !== 'gsc') ||
           !!(await google.source(tx, s, source.provider, source.id)))
       const install =
@@ -268,10 +271,10 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
       return {
         workspaceId: site,
         feature: module,
-        providers: providers.filter((p) => sourceFeature(p) === module),
-        ...(canManage && module === 'monitoring' && runtime.linkedSite?.(s)
-          ? { linkedSite: runtime.linkedSite(s) }
-          : {}),
+        providers: providers.filter(
+          (p) => sourceFeature(p) === module && (p !== 'umami' || !runtime.linkedOnly || !!linkedSite),
+        ),
+        ...(linkedSite && { linkedSite, ...(runtime.linkedOnly && { linkedOnly: true as const }) }),
         canManage,
         canRefresh,
         source,

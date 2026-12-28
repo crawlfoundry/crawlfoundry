@@ -436,8 +436,7 @@ export const connectOffers: z.infer<typeof Offers> = {
   agents: false,
   mail: false,
 }
-// Who delivers SEO data through Connect before a link says so itself. SE Ranking joins once its sale
-// is open.
+// Default supplier for a confirmed SEO offer. Additional suppliers need a current signed price.
 export const connectSuppliers: readonly DataSupplier[] = ['dataforseo']
 export const SetupSources = z.strictObject({
   available: z.boolean(),

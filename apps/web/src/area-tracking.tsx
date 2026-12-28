@@ -77,11 +77,13 @@ function useOverview(surface: LocalSurface, { place, document }: Ask) {
 
 // The chosen place, the opened keyword and its measurement, as the address and the last clicks say.
 function useOpened(surface: LocalSurface) {
-  const { search, path, go } = usePage()
+  const { search, path, go, site } = usePage()
   // Opened from the list before its first measurement has an address.
   const [phrase, choose] = useState<string>()
   // Which place an opened measurement belongs to, so its keywords stay on screen.
   const [owners, own] = useState<Record<string, string>>({})
+  // The list can still point at a deleted measurement before the next revision starts loading.
+  const [removed, forget] = useState<{ id: string; revision: number }>()
   const { areaDoc } = search
   const place = search.arPlace ?? (areaDoc && owners[areaDoc])
   const query = useOverview(surface, { place, document: place ? undefined : areaDoc })
@@ -93,12 +95,17 @@ function useOpened(surface: LocalSurface) {
     wanted === undefined || query.isPlaceholderData
       ? undefined
       : (rows.find((row) => row.phrase === wanted) ?? rows[0])
-  const id = areaDoc ?? sought?.id ?? undefined
+  const available = (row?: LocalOverviewRow) =>
+    !row?.id || query.isFetching || (removed?.id === row.id && removed.revision === site.revision)
+      ? undefined
+      : row.id
+  const arrived = available(sought)
+  const id = areaDoc ?? arrived
   const record = useLocalDocument(surface, id)
   // The measurement before stays until the next one is there, so nothing jumps.
   const kept = useRef<LocalDocument>(undefined)
-  if (record.data) kept.current = record.data
-  const doc = record.data ?? (id || query.isPlaceholderData ? kept.current : undefined)
+  if (record.data && !record.isPlaceholderData) kept.current = record.data
+  const doc = id || query.isPlaceholderData ? kept.current : undefined
   const shown = doc && doc.id === id ? doc.body.phrase : (sought?.phrase ?? doc?.body.phrase ?? wanted)
 
   const move = (next: Partial<Search>, replace = false) =>
@@ -109,7 +116,6 @@ function useOpened(surface: LocalSurface) {
     move({ areaDoc: next }, replace)
   }
   // The first finished measurement of a keyword, or the one of another device or place.
-  const arrived = wanted === undefined || query.isFetching ? undefined : (sought?.id ?? undefined)
   const arrive = useRef(openDocument)
   arrive.current = openDocument
   useEffect(() => {
@@ -117,11 +123,13 @@ function useOpened(surface: LocalSurface) {
   }, [arrived])
   return {
     ...{ surface, areaDoc, query, record, current, rows, doc, shown, move, openDocument, choose },
+    forget,
     inside: areaDoc !== undefined || wanted !== undefined,
     waits: query.isPlaceholderData || (id !== undefined && doc?.id !== id),
     openRow: (next: LocalOverviewRow) => {
       // While the list is renewed its measurement can already be gone. The keyword finds the next one.
-      if (next.id && !query.isFetching) openDocument(next.id)
+      const nextId = available(next)
+      if (nextId) openDocument(nextId)
       else {
         choose(next.phrase)
         if (areaDoc && current) move({ arPlace: placeCode(current.key) })
@@ -304,7 +312,7 @@ function Content({
 
 function Windows({
   open,
-  opened: { surface, query, record, doc, choose, move, back },
+  opened: { surface, query, record, doc, choose, move, back, forget },
   plan,
   show,
 }: {
@@ -348,7 +356,17 @@ function Windows({
     case 'import':
       return site.canStart ? <AreaImport close={close} saved={(areaDoc) => leave({ areaDoc })} /> : null
     case 'remove':
-      return record.data ? <RemoveDocument record={record.data} closed={close} done={back} /> : null
+      return record.data ? (
+        <RemoveDocument
+          record={record.data}
+          closed={close}
+          done={({ id }) => {
+            forget({ id, revision: site.revision })
+            close()
+            back()
+          }}
+        />
+      ) : null
   }
 }
 

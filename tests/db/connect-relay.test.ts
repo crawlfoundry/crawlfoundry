@@ -794,12 +794,18 @@ await test('Connect: two installations, one relay', async (suite) => {
     assert.equal(await one('billing.connect_undelivered($1)', [west.org]), false)
   })
 
-  const agree = (reference: string, uses: string[]) =>
-    admin.query(
+  const agree = async (reference: string, uses: string[], startsAt = 1) => {
+    const { rows } = await admin.query<{ created_at: string }>(
       `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,evidence_hash,starts_at,created_at)
-      VALUES($1,'connect','dataforseo',$2,ARRAY['organic'],$3,$4,$5,1,1)`,
-      [epoch, config.accounts.dataforseo, uses, reference, 'e'.repeat(64)],
+      VALUES($1,'connect','dataforseo',$2,ARRAY['organic'],$3,$4,$5,$6,1) RETURNING created_at`,
+      [epoch, config.accounts.dataforseo, uses, reference, 'e'.repeat(64), startsAt],
     )
+    // The trigger stamps each agreement in milliseconds. Ties are ordered by UUID.
+    await suite.waitFor(
+      async () => assert.ok(await one<boolean>('billing.now_ms() > $1', [rows[0]!.created_at])),
+      { interval: 1 },
+    )
+  }
   await suite.test('data rights follow the agreement', async () => {
     const rights = async () =>
       (await a.client.status()).rights.map(({ right }) => [
@@ -848,6 +854,9 @@ await test('Connect: two installations, one relay', async (suite) => {
         effectiveFrom: 0,
       })
       await admin.query("SELECT billing.set_purchase_channel('connect','dataforseo',true,'test')")
+      const license = () =>
+        one("billing.purchase_block('connect','dataforseo',NULL,$1)", [config.accounts.dataforseo])
+      assert.equal(await license(), null)
       assert.deepEqual(
         (await a.client.status()).products.filter((p) => !p.blocked),
         [{ product: 'organic', supplier: 'dataforseo', blocked: false }],
@@ -862,6 +871,27 @@ await test('Connect: two installations, one relay', async (suite) => {
         state: 'refused',
         reason: 'balance',
       })
+      await admin.query(
+        `UPDATE billing.supplier_agreement SET revoked_at=created_at
+         WHERE reference IN ('agreement-2','organic-sale')`,
+      )
+      const noSale = async () => {
+        assert.equal(await license(), 'agreement')
+        const status = await a.client.status()
+        assert.ok(status.products.find((p) => p.product === 'organic')?.blocked)
+        assert.deepEqual((await buy(a.client, 'organic', '0.01')).reply, {
+          state: 'refused',
+          reason: 'blocked',
+        })
+        return status.rights.map(({ right }) => right)
+      }
+      // The wallet agreements remain valid. They cannot borrow rights from signed history.
+      assert.deepEqual(
+        await noSale(),
+        blocked.rights.map(({ right }) => right),
+      )
+      await agree('old-preview', ['wallet', 'connect', 'app', 'export'], Date.now() + 86400000)
+      assert.equal((await noSale()).length, 5)
     },
   )
 })

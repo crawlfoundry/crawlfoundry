@@ -105,10 +105,25 @@ await test('personal profile, security, language and theme work across two indep
     await page.setViewportSize({ width: 375, height: 814 })
     // The setup left its language as the default of the account. From here every browser decides.
     await main.getByText(/^Deutsch · Helle Darstellung\./).waitFor()
-    await click('Nur diesen Browser verwenden')
-    await text('Kontovorgabe entfernt. Jeder Browser verwendet wieder seine eigene Auswahl.')
-    await click('English')
-    await click('Dark theme')
+    // The local choice must survive the dashboard read after removing the account default.
+    const dashboard = endpoint + '/dashboard'
+    const resume = Promise.withResolvers<void>()
+    await page.route(dashboard, async (route) => {
+      await resume.promise
+      await route.continue()
+    })
+    try {
+      const read = page.waitForRequest(dashboard)
+      await click('Nur diesen Browser verwenden')
+      await read
+      await text('Kontovorgabe entfernt. Jeder Browser verwendet wieder seine eigene Auswahl.')
+      await click('English')
+      await click('Dark theme')
+      assert.equal(await main.getByRole('button', { name: 'Save as account default' }).count(), 1)
+    } finally {
+      resume.resolve()
+      await page.unrouteAll({ behavior: 'wait' })
+    }
     await verifyLayout(page, 'Profile EN mobile')
     const second = await other.newPage()
     second.setDefaultTimeout(20_000)

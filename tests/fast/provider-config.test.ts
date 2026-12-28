@@ -21,6 +21,7 @@ import { adapters } from '@crawlfoundry/core/providers'
 import { productionProviders } from '../../apps/server/src/production-providers.ts'
 import {
   prepareProviders,
+  prepareAutocomplete,
   ProviderSet,
   providerServices,
   providerTemplates,
@@ -61,6 +62,44 @@ async function fixture() {
     },
   }
 }
+
+await test('existing Umami connections stay app-only and cannot enable general Cloud providers', async () => {
+  await using f = await fixture()
+  const site = {
+    workspaceId: randomUUID(),
+    domain: 'garten.example',
+    id: randomUUID(),
+    address: 'https://metrics.example',
+    scriptOrigin: 'https://site.example',
+    token: randomBytes(32).toString('hex'),
+  }
+  const input = { linkedUmami: [site] }
+  await assert.rejects(parse({ linkedUmami: [site, { ...site, workspaceId: randomUUID() }] }))
+  await assert.rejects(parse({ ...input, cloudMetrics: true, external: true }))
+  assert.ok((await parse({ ...input, cloudMetrics: true })).cloudMetrics)
+  const first = prepareProviders(f, await parse(input))
+  const next = prepareAutocomplete({ ...f, providers: first }, true)!
+  assert.notEqual(next.id, first.id)
+  assert.deepEqual(providerTemplates(first), ['linked-umami.yaml'])
+  assert.deepEqual(providerServices(first), [])
+  assert.ok(!JSON.stringify(next).includes(site.token))
+  removeProviderFiles(f.home, first)
+  await copyFile(join(f.secrets, 'linked-umami-' + next.id), join(f.mounts, 'linked-umami'))
+  const env = { CF_LINKED_UMAMI: next.id, CF_SERVICE_MODE: 'cloud' }
+  const options = await productionProviders(origin, epoch, env, f.mounts)
+  assert.deepEqual(options, input)
+  assert.deepEqual(adapters(options).providers, ['umami'])
+  await assert.rejects(
+    productionProviders(origin, epoch, { ...env, CF_PROVIDER_SET: next.id }, f.mounts),
+  )
+  await assert.rejects(productionProviders(origin, randomUUID(), env, f.mounts))
+  await assert.rejects(productionProviders('https://another.example', epoch, env, f.mounts))
+  await assert.rejects(
+    productionProviders(origin, epoch, { ...env, CF_LINKED_UMAMI: first.id }, f.mounts),
+  )
+  removeProviderFiles(f.home, next)
+  assert.deepEqual(await readdir(f.secrets), [])
+})
 
 await test('unconfigured installations ignore ambient credentials and never delegate visitor trust', async () => {
   await using f = await fixture()

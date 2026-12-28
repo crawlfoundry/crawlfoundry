@@ -2,6 +2,7 @@ import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
+import { roomy } from './keyword-library.ts'
 import { ownHost, ownSql, span, type RowsInput } from './rankings.ts'
 import { selected } from './rankings-depth.ts'
 
@@ -81,6 +82,8 @@ const Groups = z.array(
 )
 
 export async function standing(tx: Tx, s: Scope, q: Selection) {
+  // Both comparisons join the entire selection, even before a new import has statistics.
+  await roomy(tx)
   const w = span(q.period)
   const own = ownSql(s, sql`f.host`)
   const result = await tx.execute(sql`WITH ${selected(s, rows(q), true)}, ${pool(s)}, ${newest(s)},
@@ -274,6 +277,7 @@ export async function duel(
   b: string | null,
   limit: number,
 ) {
+  await roomy(tx)
   const w = span(q.period)
   const side = (host: string | null) =>
     host === null

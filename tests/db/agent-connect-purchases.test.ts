@@ -190,12 +190,14 @@ await test('earlier purchases open for free, and an ended agreement closes them 
     await linked.agree(null)
     await linked.refresh()
     await shut()
-    await linked.agree([...base, 'api', 'mcp'], Date.now() + 1500)
+    // Both programs must complete their reads and previews before the signed deadline.
+    const end = Date.now() + 15_000
+    await linked.agree([...base, 'api', 'mcp'], end)
     await linked.refresh()
     await open()
     // The known end counts even without another contact.
     linked.wire.line = garbled
-    await new Promise((done) => setTimeout(done, 1600))
+    await new Promise((done) => setTimeout(done, Math.max(0, end - Date.now())))
     await shut()
     linked.wire.line = straight
   })

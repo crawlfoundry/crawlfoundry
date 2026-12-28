@@ -275,11 +275,11 @@ function crawlPrices(value: unknown, sample: unknown) {
   }
 }
 export async function overview(tx: Tx, s: Scope) {
-  // PostgreSQL may reuse the plan, never the bound identity or a result.
+  // Keep the statement unnamed. A generic plan cached on an empty installation
+  // can keep checking publication rights for every audit as the history grows.
   const [record] = await tx
     .select({ value: sql<Record<string, unknown>>`row_to_json(overview)` })
     .from(overviewQuery)
-    .prepare('cf_dashboard_site')
     .execute({ site: s.site })
   const row = record?.value
   if (!row?.features) throw new StorageError('forbidden')

@@ -109,12 +109,14 @@ await test('interim values, results and gaps of implemented tasks stay apart', a
   const iso = (at: number) => new Date(at).toISOString().slice(0, 10)
   // One change went live this month after two in the month before.
   let live = [0, 0, 0, 1, 2, 1]
-  // The website over the last 28 days, 1,540 clicks after 1,400.
+  // Three open days at the end of each report period.
+  const period = { from: iso(now - 30 * day), to: iso(now - 4 * day) }
+  const previousPeriod = { from: iso(now - 60 * day), to: iso(now - 34 * day) }
   const week = [2, 4, 3, 1, 0, -6, -4]
   const kpi = (current: number, previous: number, swing: number) => ({
-    current: current * 28,
-    previous: previous * 28,
-    series: Array.from({ length: 28 }, (_, i) => ({
+    current: current * 27,
+    previous: previous * 27,
+    series: Array.from({ length: 27 }, (_, i) => ({
       day: iso(now - (30 - i) * day),
       current: current + (week[i % 7] ?? 0) * swing,
       previous: previous + (week[(i + 1) % 7] ?? 0) * swing,
@@ -131,8 +133,9 @@ await test('interim values, results and gaps of implemented tasks stay apart', a
     ctr: flat(0.05, 0.05),
     position: flat(8.2, 8.9),
   }
-  const shown: Pick<ImpactView, 'connection' | 'search' | 'measurements'> = {
+  const shown: Pick<ImpactView, 'connection' | 'search' | 'measurements' | 'costs'> = {
     connection: 'ready',
+    costs: true,
     search,
     measurements,
   }
@@ -140,8 +143,15 @@ await test('interim values, results and gaps of implemented tasks stay apart', a
     const response = await route.fetch()
     const view = ImpactView.parse(await response.json())
     const months = view.months.map((row, i) => ({ ...row, live: live[i] ?? 0 }))
-    const period = { from: iso(now - 30 * day), to: iso(now - 3 * day) }
-    const json = ImpactView.parse({ ...view, ...shown, months, period, byAgent, fixes })
+    const json = ImpactView.parse({
+      ...view,
+      ...shown,
+      months,
+      period,
+      previousPeriod: shown.search ? previousPeriod : null,
+      byAgent,
+      fixes,
+    })
     await route.fulfill({ response, json })
   })
   await page.route('**/workspaces/' + site.fixture.a + '/work-packages', async (route) => {
@@ -154,6 +164,30 @@ await test('interim values, results and gaps of implemented tasks stay apart', a
   const rows = page.locator('.ac-measures li')
   await rows.first().waitFor()
   assert.equal(await rows.count(), 4)
+  const tiles = page.locator('.ac-brought .ac-tile')
+  const texts = async (selector: string) =>
+    (await tiles.locator(selector).allTextContents()).map((s) => s.replace(/\s+/g, ' '))
+  assert.deepEqual(await texts('strong'), ['1.485', '29.700', '5 %', '8,2'])
+  assert.deepEqual(await texts('.ac-kpi-note .sub'), [
+    'Vorher: 1.350',
+    'Vorher: 27.000',
+    'Vorher: 5 %',
+    'Vorher: 8,9',
+  ])
+  const date = (value: string) =>
+    new Date(value).toLocaleDateString('de', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+  const range = ({ from, to }: typeof period) => date(from) + ' bis ' + date(to)
+  await visible('Google-Suche · ' + range(period) + ' gegen ' + range(previousPeriod))
+  const slider = page.locator('.ac-compare input[type="range"]').first()
+  await slider.press('Home')
+  const earlier = new Date(previousPeriod.from).toLocaleDateString('de', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+  assert.ok((await page.locator('.ac-compare .monitor-tooltip .compare').innerText()).includes(earlier))
+  await slider.press('Escape')
   const text = async (index: number) => (await rows.nth(index).innerText()).replace(/\s+/g, ' ')
   const [done, interim, gaps, none] = [await text(0), await text(1), await text(2), await text(3)]
   assert.match(done, /280 → 350/)
@@ -239,5 +273,19 @@ await test('interim values, results and gaps of implemented tasks stay apart', a
   assert.match(await trend.innerText(), /^\+1 gegenüber/)
   assert.equal(await trend.getAttribute('data-tone'), 'good')
   assert.equal(await connect.count(), 0)
+  Object.assign(shown, { search, measurements: [] })
+  Object.assign(fixes, { live: 0, measuring: 0 })
+  const costNote = page
+    .locator('.ac-kpi')
+    .filter({ hasText: 'Kosten je Behebung' })
+    .locator('.ac-kpi-note')
+  await page.reload()
+  await tiles.first().waitFor()
+  assert.match(await clicks.innerText(), /Noch nichts umgesetzt/)
+  assert.equal(await costNote.innerText(), 'Noch nichts umgesetzt')
+  shown.costs = false
+  await page.reload()
+  await tiles.first().waitFor()
+  assert.equal(await costNote.innerText(), '')
   p.clean()
 })

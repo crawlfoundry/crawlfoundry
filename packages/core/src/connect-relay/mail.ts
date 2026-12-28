@@ -37,7 +37,7 @@ const messages = {
 
 export const unsubscribePath = '/v1/mail/unsubscribe'
 export function relayMail(
-  config: RelayConfig,
+  config: Pick<RelayConfig, 'mail'>,
   store: connectLinks.RelayStore,
   db: Database,
   send = sendSmtp,

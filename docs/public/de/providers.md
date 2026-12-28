@@ -173,3 +173,9 @@ Jeder Aufruf ersetzt die ganze Auswahl. Gib deshalb immer alle Quellen an, die d
 | `marketLibrary`  | [Lizenzierte Marktdaten](market-library.md)                                                                                                                                                            |
 
 Ein unter **Einstellungen** → **Betreiber** → **Anbieter** gespeichertes Konto hat Vorrang vor einer Datei. Übergib Schlüssel nie als Befehlsargumente.
+
+### Bisherigen Umami-Verlauf behalten
+
+Ergänze die vollständige private Datei um die Liste `linkedUmami`. Jeder Eintrag enthält die neue `workspaceId`, die genaue `domain`, die bisherige Website-ID `id` in Umami, die Serveradresse `address`, die Adresse des Trackers `scriptOrigin` und ein Sitzungstoken `token` mit Leserechten. Gib beide Adressen mit HTTPS und ohne Pfad an. Jede Website in Umami und jeder Arbeitsbereich dürfen nur einmal vorkommen. `external` kann ausgeschaltet bleiben. Mit Connect lässt sich diese Auswahl nicht kombinieren.
+
+Prüfe die Zuordnung und führe `node dist/cf.mjs providers --home DIR --confirm < PRIVATE_FILE` aus. Wähle bei den Besuchern der Website Umami und **Vom Betreiber eingerichtet**. Vergleiche einen abgeschlossenen Zeitraum mit dem bisherigen Verlauf. Lass nur einen Tracker auf der Seite und prüfe, ob ein Besuch genau einmal ankommt. Die Verbindung liest die vorhandenen Daten. Skripte, Empfangspfade und Ereignisse bleiben an ihrem bisherigen Ort.

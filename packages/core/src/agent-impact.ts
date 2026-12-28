@@ -5,7 +5,6 @@ import {
   ImpactMeasurement,
   ImpactView,
   TaskImpact,
-  impactDays,
   impactOnce,
   type ImpactConnection,
 } from '@crawlfoundry/contracts/agents'
@@ -13,8 +12,9 @@ import { searchSummary, type Window } from '@crawlfoundry/contracts/analytics'
 import { searchCoverage } from '@crawlfoundry/contracts/content-signals'
 import {
   dailyReadings,
+  periodWindow,
   shiftDay,
-  windowEnding,
+  windowDays,
   type GoogleReport,
 } from '@crawlfoundry/contracts/monitoring'
 import { intervals } from '@crawlfoundry/contracts/periods'
@@ -32,14 +32,7 @@ import {
 import { Fault } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
-// What the agents' work brought (ADR 0012, round 4 "Impact"). The search tiles
-// reuse the stored Search Console snapshot: the last 28 delivered days against
-// the 28 days before. Click rate is a share (0..1), the page shows its change in
-// percentage points. A lower position is better. Measurements of single tasks
-// come from data.impact_list. "By agent" counts only finished 28-day windows.
-
-const day = 86_400_000
-const span = impactDays
+// Website totals follow the delivered report. Individual tasks keep their own windows.
 const iso = (at: number) => new Date(at).toISOString().slice(0, 10)
 type Summary = ReturnType<typeof searchSummary>
 type Measured = z.infer<typeof agents.ImpactRecord>
@@ -51,60 +44,60 @@ type Finished = Measured & {
 const finished = (r: Measured): r is Finished =>
   r.state === 'done' && r.before !== null && r.after !== null
 
-export function searchImpact(report: GoogleReport | null, now: number) {
-  const end = report ? Date.parse(report.current.availableTo ?? report.current.period.to) : now - day
-  const { current: period, previous } = windowEnding(end, span)
-  if (!report || period.to < report.current.period.from || period.to > report.current.period.to)
-    return { period, search: null }
+type Series = GoogleReport['current']
 
-  const windows = [report.current]
-  if (report.previous && report.previous.period.to < report.current.period.from)
-    windows.push(report.previous)
-  const observed = windows.flatMap(({ days, period, availableFrom, availableTo }) =>
-    days.filter(
-      ({ date }) =>
-        date >= period.from &&
-        date <= period.to &&
-        (!availableFrom || date >= availableFrom) &&
-        (!availableTo || date <= availableTo),
-    ),
-  )
-  // A direct total is evidence only for the exact delivered range. Otherwise
-  // all 28 distinct days are required. Preserve every available chart point.
-  const windowData = (range: Window) => {
-    const rows = dailyReadings(observed, range.from, span)
+function delivered(source: Series) {
+  const from = source.availableFrom ?? source.period.from
+  const to = source.availableTo ?? source.period.to
+  return from >= source.period.from && to <= source.period.to && from <= to ? { from, to } : null
+}
+
+export function searchImpact(report: GoogleReport | null, now: number) {
+  const period = report && delivered(report.current)
+  if (!period || !report)
+    return {
+      period: report?.current.period ?? periodWindow(30, now).current,
+      previousPeriod: null,
+      search: null,
+    }
+
+  const size = windowDays(period)
+  const windowData = (source: Series, range: Window) => {
+    const rows = dailyReadings(source.days, range.from, size)
     const days = rows.map((row) => row && searchSummary([row]))
-    const exact = windows.find(
-      (source) =>
-        source.period.from <= range.from &&
-        source.period.to >= range.to &&
-        (source.availableFrom ?? source.period.from) === range.from &&
-        (source.availableTo ?? source.period.to) === range.to,
-    )
-    const allowed = range.from >= report.current.period.from || searchCoverage(report, 'previous')
     let total: Summary | undefined
-    if (allowed && exact && report.totals === 'direct') total = searchSummary([exact.values])
-    else if (allowed && searchCoverage(report, 'date') && rows.every((row) => row !== undefined))
+    if (report.totals === 'direct') total = searchSummary([source.values])
+    else if (searchCoverage(report, 'date') && rows.every((row) => row !== undefined))
       total = searchSummary(rows)
     return { days, total }
   }
-  const current = windowData(period)
-  if (!current.total && !current.days.some(Boolean)) return { period, search: null }
-  const prior = windowData(previous)
-  function kpi(pick: (s: Summary) => number | null) {
+  const current = windowData(report.current, period)
+  if (!current.total && !current.days.some(Boolean))
+    return { period, previousPeriod: null, search: null }
+  const previous = report.previous && delivered(report.previous)
+  const previousPeriod =
+    previous &&
+    previous.to < period.from &&
+    windowDays(previous) === size &&
+    searchCoverage(report, 'previous')
+      ? previous
+      : null
+  const prior = previousPeriod && report.previous ? windowData(report.previous, previousPeriod) : null
+  const kpi = (pick: (s: Summary) => number | null) => {
     const read = (row: Summary | undefined) => (row ? pick(row) : null)
     return {
       current: read(current.total),
-      previous: read(prior.total),
+      previous: read(prior?.total),
       series: current.days.map((row, i) => ({
         day: shiftDay(period.from, i),
         current: read(row),
-        previous: read(prior.days[i]),
+        previous: read(prior?.days[i]),
       })),
     }
   }
   return {
     period,
+    previousPeriod,
     search: {
       clicks: kpi((s) => s.clicks),
       impressions: kpi((s) => s.impressions),
@@ -133,11 +126,12 @@ export function impactView(
   connection: ImpactConnection,
   report: GoogleReport | null,
   now: number,
+  canSeeCosts: boolean,
 ): ImpactView {
   // A change that was taken back is not live.
   const records = all.filter((r) => r.state !== 'ended')
   // The customer role receives every charge as null.
-  const costs = records.every((r) => r.chargedCents !== null)
+  const costs = canSeeCosts && records.every((r) => r.chargedCents !== null)
   const done = records.filter(finished)
   const counted = impactOnce(done)
   const ran = new Set(runs.map((run) => run.packageId))
@@ -158,6 +152,7 @@ export function impactView(
   return ImpactView.parse({
     workspaceId,
     connection,
+    costs,
     ...searchImpact(report, now),
     fixes: {
       live: records.length,
@@ -204,8 +199,8 @@ async function connection(tx: Tx, s: Scope): Promise<[ImpactConnection, GoogleRe
 export function agentImpact(db: Database, actor: Principal, site: WorkspaceId) {
   return moduleQuery('agents', db, actor, WorkspaceId.parse(site), ImpactView, async (tx, s) => {
     const records = await agents.impact(tx, s)
-    const { runs } = await agents.runs(tx, s, 200)
-    return impactView(s.site, records, runs, ...(await connection(tx, s)), Date.now())
+    const { runs, costs } = await agents.runs(tx, s, 200)
+    return impactView(s.site, records, runs, ...(await connection(tx, s)), Date.now(), costs)
   })
 }
 // The same measurements over a free period. The course of the whole website in

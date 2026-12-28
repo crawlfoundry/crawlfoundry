@@ -27,7 +27,7 @@ type Inputs = {
 
 // Only the five public proofs leave the evidence directory. In particular, keep the raw
 // measurements, the independently distributed key and all signing inputs off the channel.
-function collectFiles(bundle: string, evidence: string) {
+export function collectFiles(bundle: string, evidence: string) {
   const files: UpdateFiles = []
   let size = 0
   function add(path: string, file: string) {

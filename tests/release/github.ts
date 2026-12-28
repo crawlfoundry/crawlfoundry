@@ -34,8 +34,9 @@ export function githubService(home: string, id: string) {
       command(controller)
       kept()
       command(controller, '--disable')
-      // The scenario continues without GitHub and discards only the volumes it names.
+      // The final Compose teardown no longer includes this disposable profile.
       docker('volume', 'rm', id + '_github-store', id + '_github-socket')
+      docker('network', 'rm', id + '_github-outbound')
     },
   }
 }

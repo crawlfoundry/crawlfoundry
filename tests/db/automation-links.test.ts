@@ -15,6 +15,7 @@ import { marketProcessor } from '@crawlfoundry/worker/market'
 import { marketSupplier } from './market-channel-fixture.ts'
 import { checkFunctionAccess } from './migration-catalog.ts'
 import { setSetupModules, setup } from '../setup.ts'
+import { distantTime } from '../visibility-suppliers.ts'
 
 const day = 86_400_000
 const price = 7
@@ -67,7 +68,7 @@ await test('scheduled backlink checks', async (suite) => {
     rhythm: {
       frequency: 'weekly',
       weekdays: [1],
-      timeOfDay: '07:00',
+      timeOfDay: distantTime(),
       timezone: 'Europe/Berlin',
       startDate: new Date().toISOString().slice(0, 10),
     },

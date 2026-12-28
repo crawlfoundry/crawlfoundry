@@ -14,6 +14,7 @@ import { listScopes } from '@crawlfoundry/database'
 import { marketProcessor } from '@crawlfoundry/worker/market'
 import { agreedCloud } from '../cloud-purchase.ts'
 import { setup, type TestSystem } from '../setup.ts'
+import { distantTime } from '../visibility-suppliers.ts'
 import { market, marketSupplier } from './market-channel-fixture.ts'
 
 const bare = 'garden.example'
@@ -62,7 +63,7 @@ async function linkChecks({ app, admin, owner, worker, site, getMarket }: Checks
     rhythm: {
       frequency: 'weekly',
       weekdays: [1],
-      timeOfDay: '07:00',
+      timeOfDay: distantTime(),
       timezone: 'Europe/Berlin',
       startDate: date(0),
     },

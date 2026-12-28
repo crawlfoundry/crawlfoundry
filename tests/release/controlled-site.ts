@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pageHtmlBytes } from '@crawlfoundry/contracts/fetch'
-import { call, docker } from './commands.ts'
+import { localFile } from '../../deploy/files.ts'
+import { call, docker, fixtureDirectory } from './commands.ts'
 
 export async function withControlledSite(
   source: string,
@@ -24,11 +25,10 @@ export async function withControlledSite(
   ]
   const up = ['up', '-d', '--wait', '--no-deps', 'preview-dns', 'preview-site']
   const fixtures = join(source, 'fixtures')
-  mkdirSync(fixtures, { mode: 0o755 })
-  const mode = (test: string) => writeFileSync(join(fixtures, 'mode'), test, { mode: 0o644 })
-  writeFileSync(join(fixtures, 'origin.mjs'), readFileSync('tests/release/controlled-origin.mjs'), {
-    mode: 0o644,
-  })
+  fixtureDirectory(fixtures)
+  const choice = join(fixtures, 'mode')
+  localFile(choice, 'redirect', 0o644)
+  localFile(join(fixtures, 'origin.mjs'), readFileSync('tests/release/controlled-origin.mjs'), 0o644)
   writeFileSync(
     join(source, 'controlled.yaml'),
     `services:
@@ -40,10 +40,9 @@ export async function withControlledSite(
     volumes: ['./fixtures:/lab:ro']
 `,
   )
-  mode('redirect')
   call('docker', [...base, '-f', 'controlled.yaml', ...up], { cwd: source })
   try {
-    await check(mode)
+    await check((name) => writeFileSync(choice, name))
     const logs = (name: string) => docker('logs', settings.id + '-preview-' + name + '-1')
     const dns = logs('dns')
     const site = logs('site')

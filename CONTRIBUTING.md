@@ -32,11 +32,14 @@ Optional sources are private files in the same directory. Restart after a change
 
 ## Checks
 
+Run `corepack pnpm verify:local` with Docker (Linux containers) and Gitleaks 8.30.1 on PATH. GitHub runs verification on demand while the repository is private and also on pull requests once public. Pushes do not start a run.
+
 | Command                             | Scope                                                                                                                                                  |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `pnpm check`                        | Formatting, strict TypeScript, type-aware lint, documentation links, resolved imports, negative compiler, lint and bundler cases                       |
 | `pnpm types`                        | Strict TypeScript with the fast `tsc-rs`, also part of `pnpm check`. `pnpm types:reference` repeats the check with the original compiler, as CI does.  |
 | `pnpm verify`                       | Fast checks, production web bundle, HTTP and MCP contracts, database and browser suites                                                                |
+| `pnpm verify:local`                 | Full verification plus history and source scans, licenses, compiler comparison and all three upgrade suites in an isolated Linux container.            |
 | `pnpm test:db`                      | Snapshot drift, migrations, isolated PostgreSQL clusters, contention, termination, authorization and recovery                                          |
 | `pnpm test:restore`                 | Rebuild and replay the integration suites on a copy of the previous schema. A separate populated backup checks revoked identities and removed records. |
 | `pnpm test:install:fresh`           | Clean Linux installation. `pnpm test:install:browser` adds an upgrade behind both proxies.                                                             |

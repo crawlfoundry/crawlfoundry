@@ -19,7 +19,7 @@ import {
 import { join, dirname, resolve } from 'node:path'
 import { sourceDigest } from '../deploy/hash.ts'
 import { SourceBuild } from '../deploy/source-build.ts'
-import { checkout, replacement } from '../deploy/source-state.mjs'
+import { checkout, replacement } from '../deploy/source-state.ts'
 import { externalAgentPackage } from './external-agent-package.ts'
 import { lean } from './lean-build.mjs'
 import { packagePredecessors } from './release-package.ts'
@@ -30,8 +30,9 @@ const { values: options } = parseArgs({
   options: {
     'test-predecessor': { type: 'boolean' },
     // A package for this computer records its commit. A release has its signed record instead.
+    // deploy/start.mjs moves it to its place among the packages of this checkout.
     source: { type: 'boolean' },
-    // Built beside the installed package and valid for this installation only.
+    // The same, valid for the update of this installation only.
     update: { type: 'string' },
   },
 })
@@ -46,8 +47,8 @@ const source =
     : undefined
 const dist = previous
   ? join(root, '.agent-work', 'staging', 'test-predecessor')
-  : options.update
-    ? join(root, '.build', 'update')
+  : source
+    ? join(root, '.build', 'package')
     : join(root, 'dist')
 await mkdir(dist, { recursive: true })
 await rm(join(dist, 'source.json'), { force: true })

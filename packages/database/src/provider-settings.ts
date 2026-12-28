@@ -403,17 +403,16 @@ export function reserve(
   maximumCents: number,
   binding?: PriceBinding,
 ) {
-  return system(db, async (tx) =>
-    z
-      .enum(['ok', 'limit', 'not_configured', 'conflict'])
-      .parse(
-        (
-          await tx.execute(
-            sql`SELECT app.reserve_provider_usage(${kind},${z.uuid().parse(ref)},${maximumCents},${JSON.stringify(binding ?? null)}::jsonb) AS value`,
-          )
-        ).rows[0]?.value,
-      ),
-  )
+  return system(db, async (tx) => {
+    // Take the account lock before the settings row, as settings writers do.
+    // Once it holds the row, the reservation can only try the lock or refuse a parallel line.
+    if (kind === 'dataforseo')
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('cf.provider.dataforseo'))`)
+    const result = await tx.execute(
+      sql`SELECT app.reserve_provider_usage(${kind},${z.uuid().parse(ref)},${maximumCents},${JSON.stringify(binding ?? null)}::jsonb) AS value`,
+    )
+    return z.enum(['ok', 'limit', 'not_configured', 'conflict']).parse(result.rows[0]?.value)
+  })
 }
 export function settle(db: Database, ref: string, costCents: number) {
   return system(

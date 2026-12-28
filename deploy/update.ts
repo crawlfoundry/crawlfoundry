@@ -33,7 +33,7 @@ import {
   refreshAgentRole,
 } from './control.ts'
 import { matchesSource, sourceInstructions } from './source-release.ts'
-import { localPredecessor, recordSource } from './source-build.ts'
+import { installedSource, localPredecessor, recordSource, Source, sourceOf } from './source-build.ts'
 import { checkTracking } from './tracking-control.ts'
 import {
   buildImages,
@@ -46,8 +46,10 @@ import {
 } from './docker.ts'
 import { backup, verifyArchive } from './recovery.ts'
 import {
+  changedServices,
   currentServices,
   installedBundle,
+  renewDelivered,
   sameServices,
   updateBlocker,
   upgradeServices,
@@ -63,6 +65,8 @@ const Upgrade = z.strictObject({
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
+  // A build from source is resumed with the package it began with.
+  builds: z.strictObject({ from: Source.optional(), to: Source }).optional(),
   at: z.int().positive(),
   fingerprint: z
     .string()
@@ -70,13 +74,34 @@ const Upgrade = z.strictObject({
     .optional(),
 })
 type Upgrade = z.infer<typeof Upgrade>
+const installedBuild = (home: string) => {
+  const source = installedSource(home)
+  return source && sourceOf(source)
+}
 const stateFile = (i: Installation) => join(i.home, 'update.json')
 export const updating = (i: Installation) => existsSync(stateFile(i))
 
-type Source = { version: string; schema: number } | undefined
+type Predecessor = { version: string; schema: number } | undefined
 
-function plan(i: Installation, source: Source, path: string, offline: boolean): Upgrade {
+// Names what stops the update of a source build before anything is checked for a single service.
+function requireDelivered(i: Installation) {
+  const delivered = deliveredServices(i)
+  const changed = changedServices(i, templates, delivered)
+  if (!changed.length) return
+  throw new Error(
+    'Review changed service definitions before updating: ' +
+      changed.join(', ') +
+      (Object.keys(delivered).length
+        ? '. Move your own changes out of these files.'
+        : '. The installation has no record of its original files and the package it was installed with is missing. ' +
+          'Check out the commit you installed from, run "corepack pnpm install --frozen-lockfile", ' +
+          '"corepack pnpm build" and "corepack pnpm package", return to the new commit and repeat the update.'),
+  )
+}
+
+function plan(i: Installation, source: Predecessor, path: string, offline: boolean): Upgrade {
   const { home, ...before } = i
+  if (source && localBuild?.replaces) requireDelivered(i)
   checkProviderFiles(i)
   checkTracking(i)
   if (!source)
@@ -117,6 +142,7 @@ function plan(i: Installation, source: Source, path: string, offline: boolean): 
     path,
     at: Date.now(),
     phase: 'prepare',
+    ...(localBuild && { builds: { from: installedBuild(home), to: sourceOf(localBuild) } }),
     ...(after.images.CF_APP_IMAGE.includes('@') && { bundle: sourceDigest(import.meta.dirname) }),
   })
 }
@@ -124,7 +150,7 @@ function plan(i: Installation, source: Source, path: string, offline: boolean): 
 function validateUpgrade(
   i: Installation,
   state: Upgrade,
-  source: Source,
+  source: Predecessor,
   path: string,
   offline: boolean,
 ) {
@@ -218,6 +244,7 @@ export async function update(
     isDeepStrictEqual(state.before.images, state.after.images) &&
     currentServices(i, templates)
   ) {
+    renewDelivered(home, templates, deliveredServices(i))
     recordSource(home, localBuild, templates)
     return { from: old.version, version: current.version, schema: local.schema, unchanged: true }
   }

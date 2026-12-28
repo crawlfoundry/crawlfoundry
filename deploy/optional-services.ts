@@ -29,14 +29,17 @@ export function withoutService(i: Profiles, name: 'umami' | 'suggestions' | 'mar
   // A failed file profile falls back to the installation account. Its overlay
   // stays in the runtime, but nothing waits for it and it is not started again.
   if (name === 'market' && p?.cloudMetrics)
-    return { ...i, providers: p.suggestions ? { ...p, cloudMetrics: undefined } : undefined }
+    return {
+      ...i,
+      providers: p.suggestions || p.linkedUmami ? { ...p, cloudMetrics: undefined } : undefined,
+    }
   if (name === 'market')
     return p?.marketSupplier ? { ...i, providers: { ...p, marketSupplier: undefined } } : i
   if (!p?.suggestions) return i
   return {
     ...i,
     providers:
-      p.external || p.marketLibrary || p.connect || p.cloudMetrics
+      p.external || p.linkedUmami || p.marketLibrary || p.connect || p.cloudMetrics
         ? { ...p, suggestions: false, direct: undefined }
         : undefined,
   }

@@ -4,7 +4,7 @@ import { archiveName } from '../../deploy/backup-files.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, statSync, readFileSync } from 'node:fs'
+import { chmodSync, chownSync, mkdirSync, statSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 export function call(
@@ -35,6 +35,19 @@ export function call(
   return run.stdout.trim()
 }
 export const docker = (...args: string[]) => call('docker', args)
+
+// The parent stays private. A non-root container traverses only the mounted fixture,
+// even on a host where the operator runs the installer with umask 077.
+export function fixtureDirectory(path: string) {
+  mkdirSync(path)
+  chmodSync(path, 0o755)
+}
+
+// Both backup and backup-export write as the image user, including in a root-run lab.
+function backupDirectory(path: string) {
+  mkdirSync(path, { mode: 0o700 })
+  if (process.getuid?.() === 0) chownSync(path, 1000, 1000)
+}
 
 // A successful health check or a matching label cannot prove that Docker
 // received changed files with the same name, length and timestamp.
@@ -118,7 +131,7 @@ export async function verifiedAutomaticArchive(
     't',
   )
   const second = join(home, 'second')
-  mkdirSync(second, { mode: 0o700 })
+  backupDirectory(second)
   cli('backup-auto', ['--disable'])
   assert.equal(AutomaticBackup.parse(await read()).state, 'off')
   cli('backup-auto', ['--directory', second])
@@ -137,7 +150,7 @@ export async function verifiedAutomaticArchive(
     assert.equal(status.copyState, 'ok')
     assert.equal(status.copyReason, null)
     const dir = join(home, 'automatic')
-    mkdirSync(dir, { mode: 0o700 })
+    backupDirectory(dir)
     cli('backup-export', ['--directory', dir])
     cli('backup-export', ['--directory', dir])
     const file = join(dir, archiveName(id, status.backupAt))

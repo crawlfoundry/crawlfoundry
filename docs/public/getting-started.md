@@ -63,6 +63,8 @@ Paid data needs an account of the installation or your balance. Every purchase s
 
 Choose **Create task** in the **Action Center**, or **Agents** there if an agent has nothing to do. Say what should happen, on which page and who does it. Title, clicks, position and open findings of the page are added on their own. An agent starts only after you approve it.
 
+Under **Action Center → Impact**, the four Google Search figures cover the dates shown. The comparison uses as many days from the previous period. Gaps in the chart mean daily figures are missing. Google can still supply a total for the whole period.
+
 ## Report to clients
 
 Under **Reports**, choose **Check coverage** first. Every source ends on its own last measured day. Then create the report, review it and share it. Saved reports keep their figures and dates. **Completed work** counts confirmed corrections and their latest recheck. It also compares the Google clicks 28 days before and after each correction, or says why there is no figure yet.

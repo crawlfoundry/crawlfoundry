@@ -20,6 +20,18 @@ export function spawnSync(command: string, args: string[], options: { input?: st
     writeFileSync(file, JSON.stringify(state))
   }
   const last = args.at(-1) ?? ''
+  // A command that continues in another package runs as the real program there.
+  if (command === process.execPath) {
+    const real = process.getBuiltinModule('node:child_process')
+    const { status, stdout, stderr } = real.spawnSync(command, args, {
+      env: process.env,
+      encoding: 'utf8',
+      windowsHide: true,
+    })
+    process.stdout.write(stdout)
+    process.stderr.write(stderr)
+    return { status }
+  }
   // The archive of a build context. The simulated engine does not read it.
   if (command === 'tar') return ok('archive')
   if (args[0] === 'build') {

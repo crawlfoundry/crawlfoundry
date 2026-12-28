@@ -77,10 +77,12 @@ export function SourcedValue({
     const close = () => setOpen(false)
     document.addEventListener('keydown', leave)
     document.addEventListener('pointerdown', leave)
+    document.addEventListener('focusin', leave)
     addEventListener('scroll', close, true)
     return () => {
       document.removeEventListener('keydown', leave)
       document.removeEventListener('pointerdown', leave)
+      document.removeEventListener('focusin', leave)
       removeEventListener('scroll', close, true)
     }
   }, [open])

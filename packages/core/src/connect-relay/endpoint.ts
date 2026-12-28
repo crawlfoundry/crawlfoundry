@@ -4,10 +4,10 @@ import { asJson, providerHttp, ProviderResponse } from '../providers/provider-ht
 import { RelayUnavailable, type Post } from './client.ts'
 
 const relayOrigin = 'https://connect.crawlfoundry.com'
-export const cloudOrigin = 'https://crawlfoundry.com'
+export const cloudOrigin = 'https://app.crawlfoundry.com'
 // The public keys of the relay, the current one and its successor. Without one
 // no reply can be verified, so Connect stays unavailable.
-const relayKeys: readonly string[] = []
+const relayKeys: readonly string[] = ['MCowBQYDK2VwAyEAJxl2dh_Uz2rfTGSlNeiWXxnKBzzs_bFwbcblP1zaWy4']
 
 const Keys = z.array(z.string().min(40).max(200)).max(4)
 // Both can be replaced together for a test relay, never one of them alone.

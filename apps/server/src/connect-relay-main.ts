@@ -6,13 +6,7 @@ import { finishPurchases, untilStop, waitForCleanup } from '@crawlfoundry/core/p
 import { connectLinks, openDatabase, setDatabaseLog, type Database } from '@crawlfoundry/database'
 import { configuration } from '@crawlfoundry/database/runtime'
 import { logError, logEvent } from '@crawlfoundry/core/log'
-import {
-  exportKey,
-  identity,
-  mountedConfig,
-  RelaySettingsError,
-  supplierAccount,
-} from '@crawlfoundry/core/connect-relay'
+import { exportKey, identity, mountedConfig, RelaySettingsError } from '@crawlfoundry/core/connect-relay'
 import { createRelay } from './connect-relay.ts'
 
 async function start() {
@@ -48,7 +42,6 @@ async function start() {
     config,
     db,
     store: connectLinks.relayStore(db),
-    supplier: supplierAccount(config),
   })
   const server = serve({ fetch: relay.app.fetch, port: 8360, hostname: '0.0.0.0' })
   await once(server, 'listening')
@@ -81,7 +74,10 @@ if (process.argv[2] === 'keys') {
   await mountedConfig().then(
     (config) =>
       process.stdout.write(
-        JSON.stringify({ publicKey: config.identity.publicKey, accounts: config.accounts }) + '\n',
+        JSON.stringify({
+          publicKey: config.identity.publicKey,
+          ...('mode' in config ? { mode: config.mode } : { accounts: config.accounts }),
+        }) + '\n',
       ),
     (error: unknown) => {
       process.stderr.write(

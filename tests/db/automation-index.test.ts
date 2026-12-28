@@ -10,6 +10,7 @@ import { listScopes, type Principal } from '@crawlfoundry/database'
 import { answer, connectSearch, watchPages } from './index-fixture.ts'
 import { checkFunctionAccess } from './migration-catalog.ts'
 import { setup } from '../setup.ts'
+import { distantTime } from '../visibility-suppliers.ts'
 
 const day = 86_400_000
 
@@ -57,7 +58,7 @@ await test('index alerts', async (suite) => {
     scope: { kind: 'index' },
     rhythm: {
       frequency: 'daily',
-      timeOfDay: '07:00',
+      timeOfDay: distantTime(),
       timezone: 'Europe/Berlin',
       startDate: new Date().toISOString().slice(0, 10),
     },

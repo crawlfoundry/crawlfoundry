@@ -63,6 +63,8 @@ Bezahlte Daten brauchen ein Konto der Installation oder dein Guthaben. Jeder Kau
 
 Wähle im **Action Center** **Aufgabe anlegen** oder dort unter **Agenten**, wenn ein Agent nichts zu tun hat. Sag, was passieren soll, auf welcher Seite und wer es macht. Titel, Klicks, Position und offene Funde der Seite kommen von allein dazu. Ein Agent startet erst nach deiner Freigabe.
 
+Unter **Action Center → Wirkung** siehst du die vier Werte der Google-Suche für den angezeigten Zeitraum. Der Vergleich umfasst genauso viele Tage im Zeitraum davor. Lücken im Verlauf bedeuten, dass Tageswerte fehlen. Google kann trotzdem einen Gesamtwert für den Zeitraum liefern.
+
 ## Kunden berichten
 
 Wähle unter **Berichte** zuerst **Messstand prüfen**. Jede Quelle endet an ihrem letzten gemessenen Tag. Erstelle danach den Bericht, prüfe ihn und gib ihn frei. Gespeicherte Berichte behalten ihre Werte und Zeiträume. **Erledigte Arbeiten** zählt bestätigte Korrekturen und ihre jüngste Nachprüfung. Das Kapitel vergleicht auch die Google-Klicks 28 Tage vor und nach jeder Korrektur oder nennt den Grund, warum ein Wert noch fehlt.

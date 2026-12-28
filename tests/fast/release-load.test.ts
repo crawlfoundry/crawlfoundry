@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { build, buildId, observation, ReleaseLoad, type Observation } from '../../tools/release-load.ts'
 import { labProbe, matchLoad, measurements } from '../../tools/release-observations.ts'
+import { signingFiles } from '../../tools/release-request.ts'
+import { signedTarget } from '../../deploy/attestation.ts'
 
 const hex = 'f'.repeat(64)
 const image = (name: string) => 'example.test/' + name + '@sha256:' + hex
@@ -193,6 +195,37 @@ await test('the private raw record derives every signed metric and hash for one 
     assert.throws(() => matchLoad(compared, { ...identity, load: changed }), key)
   }
   const other = { ...identity, images: { ...identity.images, worker: image('other-worker') } }
+  const proxy = { freshInstall: true, upgrade: true, openTab: true, revocation: true, stream: true }
+  const checks = {
+    independentInstaller: 'fixture',
+    caddy: proxy,
+    nginx: proxy,
+    isolatedNetwork: true,
+    restore: { files: true, newEpoch: true, revocations: true, pausedDispatch: true },
+    mcp: [
+      { client: 'fixture', version: '1', protocol: '2025-11-25', revocation: true, reconnect: true },
+    ],
+  }
+  const manifest = {
+    images: { app: hex, worker: hex, browser: hex },
+    predecessors: [{ version: '0.0.0', schema: 1, fixture: true, webCompatible: true }],
+  }
+  assert.throws(() => signingFiles(identity, manifest, checks, data))
+  assert.throws(() => signingFiles(other, manifest, checks, compared))
+  assert.throws(() => signingFiles(identity, manifest, { ...checks, load }, compared))
+  assert.throws(() => signingFiles(identity, manifest, { ...checks, nginx: null }, compared))
+  const files = signingFiles(identity, manifest, checks, compared)
+  assert.deepEqual([...files.keys()], ['release.json', 'app.target', 'worker.target', 'browser.target'])
+  assert.deepEqual(
+    files.get('worker.target'),
+    signedTarget({ ...identity, service: 'worker', source: hex, ref: identity.images.worker }),
+  )
+  assert.deepEqual(JSON.parse(files.get('release.json')!.toString()), {
+    ...identity,
+    ...checks,
+    previousVersion: '0.0.0',
+    load,
+  })
   await assert.rejects(measurements(path, other))
   assert.throws(() => matchLoad(compared, { ...other, load }))
 })

@@ -594,7 +594,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await page.goto(site.origin + '/#/action?site=' + workspaceId + '&action=wirkung')
   const chart = page.locator('.monitor-plot')
   await chart.locator('svg .monitor-event').waitFor()
-  // The current total covers exactly 28 delivered days. The earlier series has a gap.
+  // Both periods have direct totals. A gap in the daily series must not hide them.
   const tiles = page.locator('.ac-tiles')
   assert.equal(
     await tiles
@@ -603,7 +603,14 @@ await test('content links observed HTML, query and page evidence and saved ranki
       .innerText(),
     '19',
   )
-  assert.equal(await tiles.locator('.ac-kpi-note b').count(), 0)
+  assert.equal(await tiles.locator('.ac-kpi-note b').count(), 4)
+  assert.equal(
+    await tiles
+      .getByRole('button', { name: /Klicks/ })
+      .locator('.ac-kpi-note .sub')
+      .innerText(),
+    'Vorher: 38',
+  )
   assert.equal(await chart.locator('svg .monitor-event').count(), 1)
   const slider = chart.getByRole('slider')
   await slider.press('Home')

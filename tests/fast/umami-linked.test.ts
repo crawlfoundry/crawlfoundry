@@ -97,6 +97,12 @@ await test('a linked Umami site can predate its registration but never a reset o
     target: remote,
     login: { provider: 'umami', auth: { kind: 'linked' } },
   } as const
+  const restricted = adapters({ linkedUmami: [binding], externalSend: send, now: () => now })
+  const otherLogin = { provider: 'umami', auth: { kind: 'cloud', token: 'unrelated' } } as const
+  await assert.rejects(restricted.candidates(otherLogin, identity))
+  await assert.rejects(restricted.read({ ...request, login: otherLogin }))
+  await assert.rejects(restricted.read({ ...request, target: otherSite }))
+  await assert.rejects(restricted.read({ ...request, identity: { ...identity, ...other } }))
   await assert.rejects(
     api.read({ ...request, identity: { ...identity, site: WorkspaceId.parse(randomUUID()) } }),
   )
@@ -112,6 +118,10 @@ await test('a linked Umami site can predate its registration but never a reset o
   assert.equal(api.linkedSite(other), otherSite)
   assert.equal(api.linkedSite({ site: other.site, domain: identity.domain }), undefined)
   const data = TrafficReport.parse(await api.read(request))
+  assert.deepEqual(await restricted.candidates(request.login, identity), [
+    { id: remote, name: identity.domain, domain: identity.domain },
+  ])
+  assert.deepEqual(TrafficReport.parse(await restricted.read(request)), data)
   assert.equal(data.current.availableFrom, undefined)
   assert.deepEqual(data.current.period, { from: '2026-03-01', to: '2026-03-30' })
   assert.equal(data.previous?.days.length, 30)

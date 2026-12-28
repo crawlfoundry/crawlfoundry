@@ -45,7 +45,7 @@ Enter an address such as `example.com/blog` instead of a domain and choose its s
 
 **Fetch everything** gets all missing or outdated sections at once, **Fetch** a single one. The dialog lists every section with rows and price first. Sections that are still up to date are reused at no cost. Confirm with **Buy and fetch**.
 
-- A website with and without www. counts as the same domain. The figures cover one country on desktop, links worldwide.
+- A website with and without `www.` counts as the same domain. The figures cover one country on desktop, links worldwide.
 - Lists are excerpts up to the number of rows you choose. Keyword lists start with the keywords that bring the most traffic. Totals come from the provider and count everything.
 - Ranking history requests 18 complete months by default so you can compare six months with the previous year. Link history requests 12. The preview shows the actual quantity and maximum price. Shorter histories stay available. Coverage starts in October 2020 for rankings and January 2019 for links. Missing months stay blank.
 - An update costs the full price even if nothing has changed.
