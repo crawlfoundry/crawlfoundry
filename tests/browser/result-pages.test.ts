@@ -156,6 +156,7 @@ await test('result pages: reading without a jump, buying, removing and layout', 
     .getByRole('textbox', { name: 'Phrasen, je Zeile eine' })
     .fill('Frühbeet kaufen\nhochbeet kaufen, frühbeet kaufen\nfrühbeet holz')
   await dialog.getByText('3 Phrasen').waitFor()
+  await dialog.getByText('Die Ortsliste ist noch nicht geladen.', { exact: true }).waitFor()
   const size = async () => {
     const box = await dialog.boundingBox()
     return [Math.round(box?.width ?? 0), Math.round(box?.height ?? 0)]

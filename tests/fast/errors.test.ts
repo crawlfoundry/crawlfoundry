@@ -13,6 +13,7 @@ import {
 } from '@crawlfoundry/contracts/errors'
 import { Fault } from '@crawlfoundry/core'
 import { logError, logEvent, logOutput, withLogContext } from '@crawlfoundry/core/log'
+import { release } from '../../apps/server/src/app.ts'
 import { input, problem, requestContext } from '../../apps/server/src/transport.ts'
 import { toolFailure } from '../../apps/server/src/mcp-errors.ts'
 import { failureView } from '../../apps/web/src/failure-view.ts'
@@ -302,7 +303,7 @@ await test('the web client keeps retry rules and the last three refusals without
     Promise.resolve(
       new Response(JSON.stringify(body), {
         status,
-        headers: { 'Content-Type': 'application/problem+json' },
+        headers: { 'Content-Type': 'application/problem+json', 'X-Crawl-Release': release },
       }),
     )
   Object.assign(globalThis, { location: { pathname: '/tools/prompts', search: '?q=secret' } })

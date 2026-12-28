@@ -148,13 +148,11 @@ await test('Connect recovers an interrupted start, checks a visit and retires a 
   const id = randomUUID()
   const websiteId = randomUUID()
   let now = Date.now()
-  await page.clock.install({ time: now })
+  // Advance the mock service clock without expiring the live dashboard while HTTP is in flight.
+  await page.clock.setFixedTime(now)
   const advance = async () => {
     now += 31000
-    await page.clock.fastForward(31000)
-    // fastForward can fire only one timer. Let the newly mounted countdown
-    // finish a complete tick, including after the retry replaced the dialog.
-    await page.clock.runFor(1100)
+    await page.clock.setFixedTime(now)
   }
   const empty = SourceState.parse({
     workspaceId,

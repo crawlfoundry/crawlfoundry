@@ -189,9 +189,12 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   // The report names the task by its readable number, never by its internal ID.
   assert.match(new URLSearchParams(page.url().split('?').at(-1)).get('task') ?? '', /^\d+$/)
   assert.ok(!page.url().includes(task.packageId))
-  const evidence = page.waitForResponse(
-    t.origin + '/api/v1/workspaces/' + task.workspaceId + '/work-packages/' + task.packageId,
-  )
+  const evidenceUrl =
+    t.origin + '/api/v1/workspaces/' + task.workspaceId + '/work-packages/' + task.packageId
+  // Ignore responses from the previous document while it is being unloaded.
+  const evidence = page
+    .waitForEvent('framenavigated', (frame) => frame === page.mainFrame())
+    .then(() => page.waitForResponse(evidenceUrl))
   await page.reload()
   const linked = ActionPackage.parse(await (await evidence).json())
   assert.ok(linked.kind !== 'search' && linked.after?.state === 'retained' && linked.after.snapshot)
@@ -341,7 +344,10 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   }
   await accessibility(page)
   await delta.getByRole('button', { name: '/shop/13.html' }).click()
-  await page.getByRole('heading', { name: '/shop/13.html' }).first().waitFor()
+  await page
+    .getByRole('heading', { name: 'Sortiment', exact: true })
+    .getByTitle('/shop/13.html', { exact: true })
+    .waitFor()
   assert.equal(sent, 5)
   await page.goto(savedReport)
   await report.getByRole('heading', { name: title, level: 1 }).waitFor()
