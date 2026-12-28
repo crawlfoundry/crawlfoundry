@@ -1,5 +1,7 @@
 # Crawl Foundry
 
+[Website](https://crawlfoundry.com) · [Documentation](https://docs.crawlfoundry.com/getting-started/quickstart) · [Dokumentation auf Deutsch](https://docs.crawlfoundry.com/de/getting-started/quickstart)
+
 Crawl Foundry is a self-hostable SEO platform for agencies and people who work on websites with AI agents. It crawls websites, keeps each finding with its evidence, turns it into a work package and checks after the correction whether it worked. Rankings, keywords, backlinks, analytics and reports use the same data. Everything is available in the web app, over REST and over MCP.
 
 [Get started](docs/public/getting-started.md) · [Deutsch](docs/public/de/getting-started.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

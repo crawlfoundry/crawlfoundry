@@ -1,7 +1,42 @@
 {
   "version": "0.0.2",
-  "published": "YYYY-MM-DD",
+  "published": "2026-12-28",
   "automation": "manual",
-  "en": { "features": [], "fixes": [], "security": [], "breaking": [], "steps": [] },
-  "de": { "features": [], "fixes": [], "security": [], "breaking": [], "steps": [] }
+  "downtimeMinutes": 0,
+  "en": {
+    "features": [
+      "Turn a site audit finding into a work package. After you fix the page, run the check again and compare the results.",
+      "In Action Center, compare clicks on changed pages over the four weeks before and after the change. See how many days Search Console has reported so far.",
+      "Link a website to its existing Umami history while keeping other external connections disabled."
+    ],
+    "fixes": [
+      "When a visitor renews consent, the tracker resumes counting clicks and scroll depth without counting the page view twice."
+    ],
+    "security": [
+      "Review which programs and keys have access to a website, check their permissions and last use, and revoke access when needed."
+    ],
+    "breaking": [],
+    "steps": [
+      "The date above is when the source code became public. Verify the installation package with an independently obtained public key before running it.",
+      "Use a new directory for the first installation. The downtime estimate assumes that existing services keep running separately."
+    ]
+  },
+  "de": {
+    "features": [
+      "Erstelle aus einem Befund im Site Audit ein Arbeitspaket. Prüfe die Seite nach der Korrektur erneut und vergleiche die Ergebnisse.",
+      "Vergleiche im Action Center die Klicks auf geänderte Seiten in den vier Wochen vor und nach der Änderung. Du siehst, für wie viele Tage Daten aus der Search Console vorliegen.",
+      "Verbinde eine Website mit ihrem bisherigen Umami-Verlauf. Andere externe Verbindungen können gesperrt bleiben."
+    ],
+    "fixes": [
+      "Nach erneuter Einwilligung erfasst der Tracker wieder Klicks und Scrolltiefe, ohne den Seitenaufruf doppelt zu zählen."
+    ],
+    "security": [
+      "Prüfe für jede Website, welche Programme und Schlüssel Zugriff haben, was sie dürfen und wann sie zuletzt aktiv waren. Bei Bedarf kannst du den Zugriff widerrufen."
+    ],
+    "breaking": [],
+    "steps": [
+      "Das Datum gibt an, wann der Quellcode öffentlich wurde. Prüfe das Installationspaket vor dem Start mit einem unabhängig bezogenen öffentlichen Schlüssel.",
+      "Verwende für die Erstinstallation ein neues Verzeichnis. Die geschätzte Ausfallzeit setzt voraus, dass bestehende Dienste getrennt weiterlaufen."
+    ]
+  }
 }
