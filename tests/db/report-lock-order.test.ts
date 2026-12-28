@@ -8,9 +8,23 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { sql } from 'drizzle-orm'
 import { presetRights, type ChangeConnection } from '@crawlfoundry/contracts/agent/connections'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
-import { agentConnections, sharedReports, storeDocument } from '@crawlfoundry/core'
-import { bind, listScopes, modules, reportDelivery, type Principal } from '@crawlfoundry/database'
+import {
+  agentConnections,
+  organizationService,
+  registerSite,
+  sharedReports,
+  storeDocument,
+} from '@crawlfoundry/core'
+import {
+  bind,
+  listScopes,
+  modules,
+  organizations,
+  reportDelivery,
+  type Principal,
+} from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
+import { counted } from './lock-fixture.ts'
 
 await test('a release and a deleted account let work on the website finish', async (suite) => {
   const hash = randomBytes(64).toString('hex')
@@ -65,14 +79,10 @@ await test('a release and a deleted account let work on the website finish', asy
     for (const action of ['release', 'withdraw'] as const) {
       const { version, siteRevision } = await sharedReports.state(t.app, manager, a, id)
       // One answer of the database, so a repeated release would show.
-      let tries = 0
-      const db: typeof t.app = {
-        ...t.app,
-        write: (actor, run) => t.app.write(actor, (tx, queue) => (tries++, run(tx, queue))),
-      }
+      const { db, tries } = counted(t.app)
       const command = { id, version, siteRevision, action, confirmed: true as const }
       const state = await meet(editor, () => sharedReports.change(db, manager, a, command))
-      assert.equal(tries, 1)
+      assert.equal(tries.count, 1)
       assert.equal((state as { releasedAt: number | null }).releasedAt !== null, action === 'release')
     }
     // Who may not release cannot hold the organization either.
@@ -101,17 +111,42 @@ await test('a release and a deleted account let work on the website finish', asy
     )
     const changes: ChangeConnection[] = [{ label: 'Neu' }, { selection: 'allCurrent' }]
     for (const change of changes) {
-      let tries = 0
-      const db: typeof t.app = {
-        ...t.app,
-        write: (actor, run) => t.app.write(actor, (tx, queue) => (tries++, run(tx, queue))),
-      }
+      const { db, tries } = counted(t.app)
       const changed = await meet(editor, () =>
         agentConnections.changeConnection(db, owner, org, connection.id, change),
       )
-      assert.equal(tries, 1)
+      assert.equal(tries.count, 1)
       assert.partialDeepStrictEqual(changed, change)
     }
+  })
+
+  await suite.test('an owner saves a report recipient while inviting a team member', async () => {
+    const info = await t.app.read(owner, (tx) => organizations.info(tx, org))
+    assert.ok(info)
+    const { db, tries } = counted(t.app)
+    const team = organizationService(db, randomBytes(32))
+    await meet(owner, async () => {
+      const result = await team.change({ ...owner, expectedAccess: info.accessRevision }, org, {
+        revision: info.revision,
+        change: {
+          action: 'invite',
+          email: 'gast@kunde.example',
+          permission: { role: 'member', level: 'read', scope: 'site', targets: [a], billing: false },
+        },
+      })
+      assert.ok('invitation' in result && result.invitation)
+    })
+    assert.equal(tries.count, 1)
+  })
+
+  await suite.test('an owner saves a report recipient while registering another site', async () => {
+    const { db, tries } = counted(t.app)
+    const domain = 'zweite.example'
+    const site = await meet(owner, () =>
+      registerSite(db, owner, a, { organizationId: org, domain, confirmed: true }),
+    )
+    assert.partialDeepStrictEqual(site, { organizationId: org, domain })
+    assert.equal(tries.count, 1)
   })
 
   await suite.test('somebody works in one window and deletes the account in another', async () => {

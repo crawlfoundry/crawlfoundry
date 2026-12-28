@@ -701,7 +701,7 @@ const readers = {
     'app.activity_entries',
     'app.activity_rows',
     'app.agent_bound',
-    'app.agent_manager',
+    'app.agent_management_actor',
     'app.change_report_release',
     'app.connected_customer',
     'app.connection_overview',

@@ -5,6 +5,7 @@ export type ExpectedScript = {
   domain: string
   id: string
   url: string
+  previousUrl?: string
   proof?: string
   linked?: boolean
 }
@@ -33,7 +34,7 @@ export function checkScript(markup: string, expected: ExpectedScript): CheckResu
           continue
         count++
         if (
-          attrs.get('src') !== expected.url ||
+          (attrs.get('src') !== expected.url && attrs.get('src') !== expected.previousUrl) ||
           attrs.get('data-website-id') !== expected.id ||
           attrs.get('data-cf-host') !== expected.domain
         )

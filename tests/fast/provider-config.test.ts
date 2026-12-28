@@ -89,6 +89,12 @@ await test('existing Umami connections stay app-only and cannot enable general C
   const options = await productionProviders(origin, epoch, env, f.mounts)
   assert.deepEqual(options, input)
   assert.deepEqual(adapters(options).providers, ['umami'])
+  const id = randomUUID()
+  const tracking = { id, origin, epoch, password: randomBytes(32).toString('hex') }
+  await writeFile(join(f.mounts, 'tracking'), JSON.stringify(tracking), { mode: 0o600 })
+  const both = await productionProviders(origin, epoch, { ...env, CF_TRACKING_ID: id }, f.mounts)
+  assert.deepEqual(adapters(both).providers, ['tracking', 'umami'])
+  assert.deepEqual(both.linkedUmami, input.linkedUmami)
   await assert.rejects(
     productionProviders(origin, epoch, { ...env, CF_PROVIDER_SET: next.id }, f.mounts),
   )

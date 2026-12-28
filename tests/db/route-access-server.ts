@@ -12,9 +12,6 @@ import type { Person } from './route-access-fixture.ts'
 import type { Send } from './route-access-objects.ts'
 import type { RouteRequest } from './route-access-requests.ts'
 
-const origin = 'http://127.0.0.1:3100'
-const host = '127.0.0.1:3100'
-
 // A route key names the website and the organization in short, as the table writes them.
 const shorten = (path: string) =>
   path
@@ -74,18 +71,23 @@ export async function accessServer(
   t: TestSystem,
   db: Database,
   sessions: Record<Exclude<Person, 'guest'>, Session>,
-  profile: 'full' | 'connect',
+  profile: 'full' | 'connect' | 'cloud',
 ) {
   const { a, org, customerA } = t.fixture
+  const cloud = profile === 'cloud'
+  const origin = cloud ? 'https://cloud.example' : 'http://127.0.0.1:3100'
+  const host = new URL(origin).host
   const demo = () => Promise.resolve([])
   const server = await createApp({
     mail: { resolve: () => Promise.resolve('127.0.0.1'), plaintext: true },
-    db,
+    db: cloud ? { ...db, serviceMode: 'cloud' } : db,
     origin,
-    demo,
+    ...(!cloud && { demo }),
     auth: cookies(sessions),
-    ...(profile === 'connect'
-      ? { connectTest: connectTestCloud(() => Promise.reject(new Fault('unavailable'))) }
+    ...(profile !== 'full'
+      ? cloud
+        ? { providers: { ...analyticsFixture().providers, external: false } }
+        : { connectTest: connectTestCloud(() => Promise.reject(new Fault('unavailable'))) }
       : {
           github,
           computer: { package: 'oci://registry.example/computer:1.0.0', subscription: false },

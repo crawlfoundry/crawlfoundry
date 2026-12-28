@@ -4,6 +4,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ## Unreleased
 
+- Team members can work with a shared Google account while a scheduled check starts. New Cloud tracking snippets use a separate script address so existing Umami installations can keep theirs.
+
 - [Measure visits over Connect](docs/public/connect.md#measure-visitors-with-connect) while your own installation stays private. Review the domain and data location before confirming. Existing sources and their history stay in place.
 
 - Polar payment confirmations work with both signing formats. Returning from checkout removes the customer portal token before the app loads. A refund arriving before the payment notification is counted once.
@@ -239,6 +241,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - The interface and the guides are available in English and German.
 
 ## Unveröffentlicht
+
+- Im Team lässt sich ein gemeinsames Google-Konto auch dann nutzen, wenn gleichzeitig eine geplante Prüfung startet. Neue Cloud-Zähler erhalten eine eigene Skriptadresse. Bestehende Umami-Installationen können ihre Adresse behalten.
 
 - [Besucher mit Connect messen](docs/public/de/connect.md#besucher-mit-connect-messen), auch wenn die eigene Installation nur lokal erreichbar ist. Prüfe Domain und Speicherort vor dem Bestätigen. Bestehende Quellen und ihre Verläufe bleiben erhalten.
 

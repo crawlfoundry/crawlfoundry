@@ -840,6 +840,7 @@ const people: readonly Row[] = [
     who: everyone,
     routes: [
       'GET /api/website-analytics/script',
+      'GET /api/website-analytics/managed/script',
       'GET /api/website-analytics/umami.js',
       'POST /api/website-analytics/behavior',
       'POST /api/website-analytics/api/send',

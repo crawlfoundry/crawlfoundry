@@ -92,6 +92,7 @@ export function collector(
   sources: Pick<WebsiteSources, 'accepts' | 'collect'>,
   key: Buffer,
   local: boolean,
+  cloud = false,
 ) {
   const app = new Hono()
   const managed = options.tracking
@@ -105,6 +106,7 @@ export function collector(
   }
   let version: Promise<string> | undefined
   app.get('/script', (c) => script(c, trackingScript))
+  if (cloud) app.get('/managed/script', (c) => script(c, trackingScript))
   app.get('/umami.js', async (c) => {
     version ??= send({ url: managed.address + '/script.js' }).catch(() => {
       version = undefined

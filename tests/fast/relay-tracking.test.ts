@@ -71,6 +71,7 @@ await test('pairing-only offers the public collector over a signed active link o
       enabled ? { mode: 'offer', origin: offer.origin, location: offer.location } : null,
     )
     assert.equal((await app.request(base + '/script')).status, enabled ? 200 : 404)
+    assert.equal((await app.request(base + '/managed/script')).status, 404)
     if (!enabled) continue
     state = 'paused'
     assert.deepEqual(await available(), {

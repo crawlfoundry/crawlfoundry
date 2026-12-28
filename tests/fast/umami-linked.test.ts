@@ -116,6 +116,21 @@ await test('a linked Umami site can predate its registration but never a reset o
   assert.equal(calls, 0)
   assert.equal(api.linkedSite(identity), remote)
   assert.equal(api.linkedSite(other), otherSite)
+  const proof = 'a'.repeat(64)
+  const url = binding.scriptOrigin + '/api/website-analytics/script'
+  let html = `<script src="${url}" data-website-id="${remote}" data-cf-host="${identity.domain}" data-cf-audit-verification="${proof}" integrity="sha384-fixture"></script>`
+  const linked = adapters({
+    ...providers,
+    linkedUmami: [binding],
+    externalSend: () => Promise.resolve(html),
+  })
+  const check = () =>
+    linked.check(request, { url: url.replace('/script', '/managed/script'), proof }, () =>
+      Promise.resolve(true),
+    )
+  assert.equal(await check(), 'script')
+  html = html.replace('/script', '/managed/script')
+  assert.equal(await check(), 'missing')
   assert.equal(api.linkedSite({ site: other.site, domain: identity.domain }), undefined)
   const data = TrafficReport.parse(await api.read(request))
   assert.deepEqual(await restricted.candidates(request.login, identity), [

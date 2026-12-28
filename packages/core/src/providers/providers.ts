@@ -317,6 +317,7 @@ export function adapters(
     termDays,
     check,
     linkedOnly,
+    linkedOrigin: (origin: string) => linked.some((site) => site.scriptOrigin === origin),
     linkedSite: (identity: { site: string; domain: string }) => link(identity)?.id,
   }
 }

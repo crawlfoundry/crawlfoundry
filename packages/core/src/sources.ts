@@ -89,6 +89,7 @@ export type SourceRead = {
 export type SourceRuntime = {
   tracking?: TrackingPort
   linkedOnly?: boolean
+  linkedOrigin?: (origin: string) => boolean
   linkedSite?: (identity: Pick<SourceIdentity, 'site' | 'domain'>) => string | undefined
   live?: (
     input: SourceRead,
@@ -98,7 +99,7 @@ export type SourceRuntime = {
   ) => Promise<RealTime | null>
   check?: (
     input: SourceRead,
-    expected: { url: string; proof: string } | null,
+    expected: { url: string; previousUrl?: string; proof: string } | null,
     authorize: () => Promise<boolean>,
   ) => Promise<CheckResult['status']>
   origin: string
@@ -260,6 +261,16 @@ export function websiteSources(db: Database, base: SourceRuntime) {
   const runtime = tracking ? connectedRuntime(db, base, tracking) : base
   const { origin, key, providers } = runtime
   const local = !AllowedOrigin.safeParse(origin).success
+  // A linked site may own the original path for the entire origin. Keep new Cloud
+  // snippets stable even after the last such site is unlinked.
+  const previousUrl = origin + '/api/website-analytics/script'
+  const script =
+    db.serviceMode === 'cloud'
+      ? {
+          url: origin + '/api/website-analytics/managed/script',
+          ...(!runtime.linkedOrigin?.(origin) && { previousUrl }),
+        }
+      : { url: previousUrl }
   async function status(actor: Principal, site: WorkspaceId, feature: SourceFeature) {
     const module = SourceFeature.parse(feature)
     const read = () =>
@@ -298,7 +309,7 @@ export function websiteSources(db: Database, base: SourceRuntime) {
                 canManage &&
                 providers.includes('tracking')
               ? {
-                  url: origin + '/api/website-analytics/script',
+                  url: script.url,
                   proof: proof(key, source.id, s.domain),
                   local,
                 }
@@ -895,7 +906,7 @@ export function websiteSources(db: Database, base: SourceRuntime) {
       if (runtime.check)
         status = await runtime.check(
           data,
-          { url: origin + '/api/website-analytics/script', proof: proof(key, id, data.identity.domain) },
+          { ...script, proof: proof(key, id, data.identity.domain) },
           authorize,
         )
     } catch {

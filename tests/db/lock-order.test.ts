@@ -14,31 +14,14 @@ import { runAutomationPlannerTick } from '@crawlfoundry/core/worker'
 import {
   bind,
   domainProfile,
+  google as search,
   listScopes,
   modules,
-  type Database,
   type Principal,
 } from '@crawlfoundry/database'
 import { setup, type TestSystem } from '../setup.ts'
-
-// Counts how often the database had to run the writes of one command.
-function counted(db: Database) {
-  const tries = { count: 0 }
-  const wrapped: Database = {
-    ...db,
-    write: (actor, run) =>
-      db.write(actor, (tx, queue) => {
-        tries.count++
-        return run(tx, queue)
-      }),
-    process: (run) =>
-      db.process((tx) => {
-        tries.count++
-        return run(tx)
-      }),
-  }
-  return { db: wrapped, tries }
-}
+import { connectSearch } from './index-fixture.ts'
+import { counted } from './lock-fixture.ts'
 
 // How many commands wait for a lock. A gate stays inside its transaction, which would
 // keep seeing the first snapshot.
@@ -213,6 +196,50 @@ await test('commands on one website never wait for each other in a circle', asyn
       assert.equal(await lock(other, c, id), false, 'foreign organization')
       assert.equal(await lock(owner, b, id), false, 'another website')
       assert.equal(await lock(owner, a, randomUUID()), false, 'unknown schedule')
+    })
+
+    await suite.test("an admin runs a schedule and uses its owner's shared Google account", async () => {
+      const { id } = await weekly('Bericht und Search Console')
+      await t.admin.query(
+        `INSERT INTO app.membership(user_id,organization_id,role,scope,level,billing)
+         VALUES($1,$2,'admin','all','manage',true)`,
+        [other.subject, org],
+      )
+      const [s] = await t.app.read(other, (tx) => listScopes(tx, a))
+      assert.ok(s)
+      const admin = { ...other, expectedAccess: s.stamp }
+      const source = await connectSearch(t, a, owner.subject)
+      const { rows } = await t.admin.query<{ id: string }>(
+        `UPDATE app.google_account SET shared=true
+         WHERE id=(SELECT account FROM data.google_binding WHERE source=$1) RETURNING id`,
+        [source],
+      )
+      const account = rows[0]?.id
+      assert.ok(account)
+
+      const access = counted(t.app)
+      const press = counted(t.app)
+      const locked = Promise.withResolvers<void>()
+      const use = access.db.write(admin, async (tx) => {
+        await bind(tx, s, 'start')
+        await modules.lock(tx, s, 'googleSearch')
+        // Wait until the schedule has locked the payer and is waiting for this website.
+        // Google must then be able to check the same person's membership.
+        if (access.tries.count === 1) {
+          locked.resolve()
+          await until(async () => {
+            const locks = await tx.execute(sql`SELECT FROM pg_locks WHERE NOT granted
+              AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`)
+            return locks.rowCount === 1
+          })
+        }
+        return search.use(tx, s, { provider: 'gsc', account }, source)
+      })
+      const run = locked.promise.then(() => automationService(press.db).runNow(admin, a, id))
+      const [sealed, receipt] = await Promise.all([use, run])
+      assert.equal(sealed, 'y'.repeat(48))
+      assert.equal(receipt.status, 'started')
+      assert.deepEqual([access.tries.count, press.tries.count], [1, 1])
     })
   } finally {
     await worker.close()

@@ -40,9 +40,12 @@ await test('access to every route', async (ctx) => {
   const objects = await routeObjects(t, sessions, full.send)
   const connect = await accessServer(t, db, sessions, 'connect')
   servers.defer(() => connect.close())
+  const cloud = await accessServer(t, db, sessions, 'cloud')
+  servers.defer(() => cloud.close())
+  const profiles = [full, connect, cloud]
   await using smtp = await fakeSmtp()
   const samples = { ...agentRequests(), ...connectionRequests(objects), ...requests(objects, smtp.port) }
-  const registered = new Set([...full.routes, ...connect.routes])
+  const registered = new Set(profiles.flatMap((server) => server.routes))
   // Path parameters are taken by name from the prepared objects.
   const named = Object.fromEntries(
     Object.entries(objects).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
@@ -50,14 +53,25 @@ await test('access to every route', async (ctx) => {
 
   async function ask(who: Person, key: string, more: RouteRequest = {}): Promise<Reply> {
     const route = routeOf(key)
+    const server = profiles.find((candidate) => candidate.routes.includes(route))
+    assert.ok(server, route)
     const sample = samples[key]
     const request = { ...sample, ...more, at: { ...named, ...sample?.at } }
-    // Two rolled back writes can meet in a deadlock. Only that is worth another try.
-    for (let left = unfinished.includes(key) ? 0 : 2; ; left--) {
-      const reply = await (full.routes.includes(route) ? full : connect).ask(who, route, request)
-      if (reply.status !== 500 || left === 0) return reply
-    }
+    // A user sees the first HTTP response. Do not retry a server error here.
+    return server.ask(who, route, request)
   }
+
+  await ctx.test('only Cloud exposes the extra path for the same managed script', async () => {
+    const base = '/api/website-analytics/'
+    const alias = base + 'managed/script'
+    const original = await cloud.send(null, 'GET', base + 'script')
+    const extra = await cloud.send(null, 'GET', alias)
+    assert.equal(original.status, 200)
+    assert.match(original.text, /crawlFoundryConsent/)
+    assert.deepEqual(extra, original)
+    assert.equal((await cloud.send(null, 'POST', alias)).status, 404)
+    assert.equal((await full.send(null, 'GET', alias)).status, 404)
+  })
 
   await ctx.test('each registered route has one row and no row is left over', () => {
     const known = new Set([...rows.keys()].map(routeOf))

@@ -502,7 +502,13 @@ export async function createApp(options: ServerOptions) {
   if (options.providers?.tracking)
     app.route(
       '/api/website-analytics',
-      collector(options.providers, sources, sourceKey, allowed.protocol === 'http:'),
+      collector(
+        options.providers,
+        sources,
+        sourceKey,
+        allowed.protocol === 'http:',
+        db.serviceMode === 'cloud',
+      ),
     )
   app.use('*', async (c, next) => {
     const from = c.req.header('Origin')
