@@ -5,8 +5,8 @@ Organisationen können Guthaben selbst kaufen, sobald der Betreiber einen Zahlun
 ## Guthaben kaufen
 
 1. Öffne **Team und Guthaben** → **Guthaben** und wähle **Guthaben aufladen**. Das dürfen Inhaber, Admins und Mitglieder mit Zugriff auf die Abrechnung.
-2. Wähle 10, 20, 50, 100 oder 200 € netto und bestätige, dass du für ein Unternehmen kaufst. Privatkunden können zum Start noch kein Guthaben kaufen.
-3. Bezahle auf der Seite des Anbieters. Bei Polar siehst du dort auch die Steuer deines Landes.
+2. Verkauft Polar das Guthaben, kannst du privat oder für ein Unternehmen kaufen. Wähle 5, 10, 20, 50, 100 oder 200 € oder gib einen ganzen Eurobetrag von 5 bis 200 ein. Für einen privaten Kauf brauchst du keine Firma. Bei anderen Zahlungswegen stehen Unternehmen 10, 20, 50, 100 und 200 € zur Auswahl.
+3. Der gewählte Betrag ist dein Nettoguthaben. Polar zeigt vor der einmaligen Zahlung die Steuer und den Gesamtpreis an. Bei 19 % Steuer kosten beispielsweise 5 € Guthaben insgesamt 5,95 €. Bezahle auf der Seite des Anbieters.
 4. Du kommst zurück und siehst, ob das Geld angekommen ist. Bricht die Verbindung ab, geht nichts verloren. Die Zahlung wird spätestens am nächsten Tag gebucht. Bezahle deshalb nicht noch einmal.
 
 Jede Zahlung steht unter **Aufladungen**. Verkauft Polar, liegt dort auch die Rechnung von Polar.

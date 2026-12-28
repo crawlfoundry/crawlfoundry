@@ -7,6 +7,9 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
 }
+.pay-packages.pay-flexible {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .pay-packages legend {
   font-size: 0.94rem;
   font-weight: 520;
@@ -181,10 +184,10 @@
   .pay-packages {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
-  .pay-packages label {
+  .pay-packages:not(.pay-flexible) label {
     grid-column: span 2;
   }
-  .pay-packages label:nth-of-type(n + 4) {
+  .pay-packages:not(.pay-flexible) label:nth-of-type(n + 4) {
     grid-column: span 3;
   }
 }

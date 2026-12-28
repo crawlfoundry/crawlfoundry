@@ -17,6 +17,9 @@ export type Seller = z.infer<typeof Seller>
 export const packages = [1000, 2000, 5000, 10000, 20000] as const
 export const PackageCents = z.literal(packages)
 export type PackageCents = z.infer<typeof PackageCents>
+// Only Polar as merchant accepts custom amounts. The database checks the selected
+// seller and keeps the fixed packages for other providers and bank transfers.
+export const TopUpCents = z.int().min(500).max(20000).multipleOf(100)
 
 const instant = z.int().positive()
 const PaymentSource = z.enum(['polar', 'stripe', 'bank'])
@@ -63,7 +66,7 @@ export type PaymentView = z.infer<typeof PaymentView>
 export const StartPayment = z.strictObject({
   requestId: z.uuid().toLowerCase(),
   accountId: z.uuid(),
-  netCents: PackageCents,
+  netCents: TopUpCents,
   // Only for our own sales: the total the buyer has seen.
   grossCents: Cents.nullable(),
   business: z.boolean(),

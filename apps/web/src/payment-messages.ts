@@ -19,6 +19,16 @@ export const paymentMessages = {
   payTopUp: ['Guthaben aufladen', 'Top up balance'],
   payPurchase: ['Aufladung', 'Top-up'],
   payHowMuch: ['Wie viel möchtest du aufladen?', 'How much do you want to add?'],
+  payCustom: ['Wunschbetrag in Euro (5–200)', 'Custom amount in euros (5–200)'],
+  payCustomRange: [
+    'Gib einen ganzen Eurobetrag von 5 bis 200 ein.',
+    'Enter a whole euro amount from 5 to 200.',
+  ],
+  payCompanyOptional: ['Für ein Unternehmen kaufen', 'Buy for a business'],
+  payCompanyOptionalNote: [
+    'Für einen privaten Kauf lässt du das Feld frei.',
+    'Leave this unchecked for a personal purchase.',
+  ],
   payWith: ['Bezahlen über', 'Pay with'],
   payTest: ['Test', 'Test'],
   payProvider: ['dem Zahlungsanbieter', 'the payment provider'],
@@ -36,10 +46,6 @@ export const paymentMessages = {
     'A test purchase runs through everything, but adds no usable balance.',
   ],
   payBusiness: ['Ich kaufe für ein Unternehmen.', 'I am buying for a business.'],
-  payBusinessNote: [
-    'Privatkunden können zum Start noch kein Guthaben kaufen.',
-    'Private customers cannot buy balance yet.',
-  ],
   payConfirmed: [
     'Mit „Weiter“ bestätigst du, dass du für ein Unternehmen kaufst.',
     'By continuing you confirm that you are buying for a business.',
@@ -54,8 +60,8 @@ export const paymentMessages = {
     'You pay on the page of {provider}. The invoice comes from us.',
   ],
   payPrivate: [
-    'Guthaben gibt es zum Start nur für Unternehmen',
-    'Balance is only available to businesses for now',
+    'Die verfügbaren Zahlungswege sind für Unternehmen',
+    'The available payment methods are for businesses',
   ],
   payPrivateText: [
     'Deine Rechnungsangaben gehören zu einer Privatperson. Kaufst du für ein Unternehmen, trage hier seine Angaben ein.',
@@ -66,8 +72,8 @@ export const paymentMessages = {
     'Topping up is not possible right now. Nothing was charged.',
   ],
   payBlockBusiness: [
-    'Guthaben gibt es zum Start nur für Unternehmen.',
-    'Balance is only available to businesses for now.',
+    'Dieser Zahlungsweg ist nur für Unternehmen verfügbar.',
+    'This payment method is only available to businesses.',
   ],
   payBlockDetails: [
     'Für die Rechnung fehlen noch Name und Anschrift deines Unternehmens.',
@@ -356,8 +362,8 @@ export const paymentMessages = {
     'Bank transfers cannot be booked here right now.',
   ],
   payBankPrivate: [
-    'Diese Organisation hat Rechnungsangaben einer Privatperson. Guthaben gibt es zum Start nur für Unternehmen.',
-    'This organization has the invoice details of a private person. Balance is only available to businesses for now.',
+    'Diese Organisation hat private Rechnungsangaben. Überweisungen sind nur für Unternehmen verfügbar.',
+    'This organization has personal billing details. Bank transfers are only available to businesses.',
   ],
   payBankDetails: [
     'Dieser Organisation fehlen noch die Rechnungsangaben.',

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { policy } from '@crawlfoundry/core'
+import { paymentService, polarSimulator, runPayments } from '@crawlfoundry/core/payments'
 import { openDatabase } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
 import { preparePayments } from './payment-setup.ts'
@@ -9,6 +10,91 @@ import { preparePayments } from './payment-setup.ts'
 await test('payment sales', async (s) => {
   await using t = await setup({}, { own: true })
   await using x = await preparePayments(t)
+
+  await s.test(
+    'a private Polar checkout credits only the net amount and never confirms a business',
+    async () => {
+      const sim = polarSimulator({ taxRate: 7 })
+      const providers = sim.providers()
+      const key = randomBytes(32)
+      const service = paymentService(t.app, { origin: 'https://app.example', key, providers })
+      const accountId = randomUUID()
+      const saved = await service.save(x.other, {
+        id: accountId,
+        version: 0,
+        mode: 'test',
+        provider: 'polar',
+        product: sim.product,
+        key: sim.key,
+      })
+      assert.equal(saved.result, 'ok')
+      const enabled = await service.command(x.other, {
+        action: 'enable',
+        id: accountId,
+        version: saved.board.accounts[0]!.version,
+      })
+      assert.equal(enabled.result, 'ok')
+      const buyer = await x.signed(x.owner)
+      const view = () => service.view(buyer, x.org, 1)
+      const order = {
+        requestId: randomUUID(),
+        accountId,
+        netCents: 1700,
+        grossCents: null,
+        business: false,
+        locale: 'de',
+      } as const
+      const start = Number((await x.state()).balanceCents)
+      await t.admin.query("UPDATE billing.invoice_profile SET kind='private' WHERE organization_id=$1", [
+        x.org,
+      ])
+      try {
+        const before = await view()
+        assert.equal(before.privateBuyer, true)
+        assert.ok(before.accounts.some((a) => a.id === accountId))
+        const made = await service.start(buyer, x.org, order)
+        assert.ok(made.ok)
+        assert.deepEqual(await service.start(buyer, x.org, order), made)
+        for (const change of [{ business: true }, { netCents: 1800 }]) {
+          assert.deepEqual(await service.start(buyer, x.org, { ...order, ...change }), {
+            ok: false,
+            reason: 'conflict',
+          })
+        }
+        assert.equal(
+          sim.requests.filter((r) => r.method === 'POST' && r.path === '/v1/checkouts/').length,
+          1,
+        )
+        const { rows } = await t.admin.query(
+          'SELECT net, tax, gross, business_at FROM billing.checkout WHERE id=$1',
+          [made.id],
+        )
+        assert.deepEqual(rows, [{ net: 1700, tax: null, gross: null, business_at: null }])
+        assert.equal((await x.state()).balanceCents, start)
+        sim.pay(made.url.split('/').at(-1)!)
+        await service.status(buyer, x.org, made.id, true)
+        await runPayments(x.worker, key, providers)
+        const paid = await view()
+        assert.equal(paid.privateBuyer, true)
+        assert.equal(paid.confirmed, false)
+        assert.partialDeepStrictEqual(
+          paid.items.find((i) => i.id === made.id),
+          {
+            netCents: 1700,
+            taxCents: 119,
+            grossCents: 1819,
+            refundableCents: 1700,
+          },
+        )
+        assert.equal((await x.state()).balanceCents, start + 1700)
+      } finally {
+        await t.admin.query(
+          "UPDATE billing.invoice_profile SET kind='business' WHERE organization_id=$1",
+          [x.org],
+        )
+      }
+    },
+  )
 
   await s.test(
     'the operator books a bank transfer without joining the organization, once per bank reference',
@@ -51,7 +137,7 @@ await test('payment sales', async (s) => {
   )
 
   await s.test(
-    'only a business with complete details buys, and nothing real is sold before the tax side is cleared',
+    'only Polar accepts private buyers and custom amounts, and live sales still need approval',
     async () => {
       const live = randomUUID()
       const trial = randomUUID()
@@ -60,9 +146,14 @@ await test('payment sales', async (s) => {
       await x.save(trial, 0, 'polar', 'test', 'org-trial', 'polar')
       await x.enable(trial)
       const mine = await x.signed(x.owner)
-      const buy = (account: string, company = 'true') =>
-        x.run(t.app, mine, 'begin_checkout', x.org, randomUUID(), 1000, account, null, company)
-      const book = () =>
+      const buy = (
+        account: string,
+        company: string | null = 'true',
+        cents = 1000,
+        gross: number | null = null,
+        request = randomUUID(),
+      ) => x.run(t.app, mine, 'begin_checkout', x.org, request, cents, account, gross, company)
+      const book = (cents = 1000) =>
         x.run(
           t.app,
           x.other,
@@ -70,8 +161,8 @@ await test('payment sales', async (s) => {
           x.org,
           x.owner.subject,
           randomUUID(),
-          1000,
-          1190,
+          cents,
+          (cents * 119) / 100,
           '9'.repeat(64),
           Date.now() - 1000,
           'Überweisung',
@@ -95,7 +186,9 @@ await test('payment sales', async (s) => {
           'not_ready',
         )
         assert.deepEqual(await book(), { error: 'unavailable' })
-        const made = (await buy(trial)) as { id: string }
+        const request = randomUUID()
+        const made = (await buy(trial, 'true', 1000, null, request)) as { id: string }
+        assert.deepEqual(await buy(trial, 'false', 1000, null, request), { error: 'conflict' })
         const { rows } = await t.admin.query(
           'SELECT business_at IS NOT NULL AS confirmed FROM billing.checkout WHERE id=$1',
           [made.id],
@@ -107,10 +200,28 @@ await test('payment sales', async (s) => {
         // Taking the note back also stops an account that is already on.
         await x.run(t.app, x.other, 'approve_sales', null)
         assert.deepEqual(await buy(live), { error: 'unavailable' })
+        assert.deepEqual(await buy(live, 'false', 500), { error: 'unavailable' })
         await x.run(t.app, x.other, 'approve_sales', 'Steuerberater, 20.12.')
 
-        assert.deepEqual(await buy(trial, 'false'), { error: 'business_only' })
+        for (const amount of [400, 501, 20100]) await assert.rejects(buy(trial, 'false', amount))
+        await assert.rejects(buy(trial, 'false', 500, 595))
+        assert.deepEqual(await buy(trial, null), { error: 'business_only' })
+        assert.ok(((await buy(trial, 'false', 600)) as { id?: string }).id)
+        await assert.rejects(book(1700))
+        await assert.rejects(x.run(t.app, x.other, 'transfer_quote', x.org, 1700))
+        for (const seller of ['operator', 'stripe']) {
+          const stripe = randomUUID()
+          assert.equal(await x.save(stripe, 0, 'stripe', 'test', 'acct_' + seller, seller), 'ok')
+          await x.enable(stripe)
+          assert.deepEqual(await buy(stripe, 'false', 1000, seller === 'operator' ? 1190 : null), {
+            error: 'business_only',
+          })
+          assert.deepEqual(await buy(stripe, 'true', 1700, seller === 'operator' ? 2023 : null), {
+            error: 'unavailable',
+          })
+        }
         await kind('private')
+        assert.ok(((await buy(trial, 'false', 20000)) as { id?: string }).id)
         assert.deepEqual(
           [await buy(trial), await book()],
           [{ error: 'business_only' }, { error: 'business_only' }],
@@ -118,6 +229,7 @@ await test('payment sales', async (s) => {
         await t.admin.query('DELETE FROM billing.invoice_profile WHERE organization_id=$1', [x.org])
         // Polar asks for name and address itself, our own invoice needs them here.
         assert.deepEqual(await book(), { error: 'details_missing' })
+        assert.ok(((await buy(trial, 'false', 500)) as { id?: string }).id)
         assert.equal(((await buy(trial)) as { error?: string }).error, undefined)
       } finally {
         await x.run(t.app, x.other, 'approve_sales', 'Steuerberater, 20.12.')
@@ -159,22 +271,15 @@ await test('payment sales', async (s) => {
         'ok',
       )
       const mine = await x.signed(x.owner)
-      await assert.rejects(
-        x.run(t.app, mine, 'begin_checkout', x.foreignOrg, randomUUID(), 1000, id, null, 'true'),
-      )
-      await assert.rejects(
-        x.run(
-          t.app,
-          await x.signed(x.reader),
-          'begin_checkout',
-          x.org,
-          randomUUID(),
-          1000,
-          id,
-          null,
-          'true',
-        ),
-      )
+      const reader = await x.signed(x.reader)
+      for (const business of ['true', 'false']) {
+        await assert.rejects(
+          x.run(t.app, mine, 'begin_checkout', x.foreignOrg, randomUUID(), 1000, id, null, business),
+        )
+        await assert.rejects(
+          x.run(t.app, reader, 'begin_checkout', x.org, randomUUID(), 1000, id, null, business),
+        )
+      }
       await assert.rejects(
         x.run(t.app, mine, 'begin_checkout', x.org, randomUUID(), 1234, id, null, 'true'),
       )
@@ -305,11 +410,30 @@ await test('payment sales', async (s) => {
       )
       await x.run(app, x.other, 'record_payment_test', polar.id, 1, 'ok')
       assert.equal(await x.run(app, x.other, 'change_payment_account', polar.id, 1, 'enable'), 'ok')
+      const mine = await x.signed(x.other, team)
+      const request = randomUUID()
+      const buy = () => x.run(app, mine, 'begin_checkout', team, request, 500, polar.id, null, 'false')
+      const small = (await buy()) as { id: string }
+      assert.ok(small.id)
+      assert.equal(await x.run(app, mine, 'bind_session', team, small.id, 'cs_' + small.id), true)
+      const privatePayment = x.purchase(polar, small.id, { net: 500, tax: 95 })
+      assert.equal(await privatePayment.pay(), 'applied')
+      assert.equal(await privatePayment.pay(), 'applied')
+      // Repeating the original order still works after Polar has filled in the tax.
+      assert.partialDeepStrictEqual(await buy(), {
+        id: small.id,
+        session: 'cs_' + small.id,
+        taxCents: 95,
+      })
+      assert.deepEqual(await ways(), all('500'))
+      assert.equal(await privatePayment.refund(595, 500), 'applied')
+      assert.equal(await privatePayment.refund(595, 500), 'applied')
+      assert.deepEqual(await ways(), all('0'))
+
       const id = await x.order(polar.id, 5000, false, x.other, team)
       const p = x.purchase(polar, id, { net: 5000, tax: 950 })
       assert.equal(await p.pay(), 'applied')
       assert.deepEqual(await ways(), all('5000'))
-      const mine = await x.signed(x.other, team)
       assert.equal(await x.run(app, mine, 'request_refund', team, id, 1, 5001), 'unavailable')
       assert.equal(await x.run(app, mine, 'request_refund', team, id, 1, 1250), 'ok')
       assert.deepEqual(await ways(), all('3750'))

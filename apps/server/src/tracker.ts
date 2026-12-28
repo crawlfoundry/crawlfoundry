@@ -25,6 +25,7 @@ function bootstrap(campaigns: Readonly<Record<string, string>>) {
   let lastSent = ''
   let lastPage = '',
     depth = 0,
+    sentDepth = 0,
     streak = 0,
     lastClick = 0,
     lastCell = ''
@@ -32,6 +33,7 @@ function bootstrap(campaigns: Readonly<Record<string, string>>) {
     allowed &&
     navigator.doNotTrack !== '1' &&
     !(navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl
+  const activePage = () => enabled() && lastPage !== '' && lastPage === location.pathname
   // Stricter than the crawl's PagePath on purpose: visitors open personal addresses
   // (order numbers, magic links, UUIDs from mails) that a crawler never sees. Digit,
   // hex and UUID segments stay excluded here, so no personal id reaches analytics.
@@ -60,6 +62,7 @@ function bootstrap(campaigns: Readonly<Record<string, string>>) {
     const events = pending
     pending = []
     if (!enabled() || !lastPage || !events.length) return
+    sentDepth = depth
     const body = JSON.stringify({ id, host, proof, path: lastPage, events })
     fetch(base + '/behavior', {
       method: 'POST',
@@ -71,24 +74,25 @@ function bootstrap(campaigns: Readonly<Record<string, string>>) {
     }).catch(() => undefined)
   }
   function record(event: string, target = '') {
-    if (!enabled() || !lastPage || lastPage !== location.pathname) return
     const row = pending.find((r) => r.event === event && r.target === target)
     if (row) row.count++
     else pending.push({ event, target, count: 1 })
     if (pending.length >= 8 || row?.count === 25) flush()
   }
   function scroll() {
+    if (!activePage()) return
     const height = Math.max(1, document.documentElement.scrollHeight)
     const percent = Math.round(((scrollY + innerHeight) * 100) / height)
     for (const n of [25, 50, 75, 100]) {
       if (percent >= n && depth < n) {
-        record(String(n))
         depth = n
+        record(String(n))
       }
     }
   }
   function click(e: MouseEvent) {
     if (
+      !activePage() ||
       !e.isTrusted ||
       !(e.target instanceof Element) ||
       e.target.closest('input,select,textarea,[contenteditable],form,[data-cf-ignore]')
@@ -130,6 +134,7 @@ function bootstrap(campaigns: Readonly<Record<string, string>>) {
       lastPage = path
       lastSent = path
       depth = 0
+      sentDepth = 0
       streak = 0
     }
     if (!path) return null
@@ -174,7 +179,9 @@ function bootstrap(campaigns: Readonly<Record<string, string>>) {
     const timer = window.setInterval(flush, 5000)
     signal.addEventListener('abort', () => clearInterval(timer), { once: true })
     if (script) {
-      if (lastSent !== location.pathname) client.umami?.track().catch(() => undefined)
+      // Reuse the counted view only on the same approved path.
+      if (lastSent === location.pathname) lastPage = lastSent
+      else client.umami?.track().catch(() => undefined)
       return
     }
     script = document.createElement('script')
@@ -206,6 +213,11 @@ function bootstrap(campaigns: Readonly<Record<string, string>>) {
     listeners = undefined
     pending = []
     lastPage = ''
+    // Discard pending thresholds and click sequences across the consent gap.
+    depth = sentDepth
+    streak = 0
+    lastClick = 0
+    lastCell = ''
   })
   grant()
 }

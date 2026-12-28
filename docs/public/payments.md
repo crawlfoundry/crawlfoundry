@@ -5,8 +5,8 @@ Organizations can buy balance themselves once the operator has switched on a pay
 ## Buy balance
 
 1. Open **Team and balance** → **Balance** and choose **Top up balance**. Owners, admins and members with access to billing can do this.
-2. Choose €10, €20, €50, €100 or €200 net and confirm that you are buying for a business. Private customers cannot buy balance yet.
-3. Pay on the provider's page. With Polar you also see the tax of your country there.
+2. When Polar sells the credit, you can buy it for yourself or a business. Choose €5, €10, €20, €50, €100 or €200 or enter a whole euro amount from €5 to €200. Personal purchases need no company details. Other payment methods offer €10, €20, €50, €100 and €200 for businesses.
+3. The amount you select is your net credit. Polar shows the tax and total before you make the one-time payment. For example, at 19% tax, €5 of credit costs €5.95. Pay on the provider’s page.
 4. You come back and see whether the money has arrived. If the connection breaks, nothing is lost. The payment is booked by the next day at the latest, so do not pay again.
 
 Every payment is listed under **Top-ups**. If Polar is the seller, you also find its invoice there.

@@ -696,6 +696,7 @@ export const files = [
   'guided_setup.sql',
   'source_renewal.sql',
   'connect_sale_rights.sql',
+  'polar_topups.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

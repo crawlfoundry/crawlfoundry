@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   packages,
+  TopUpCents,
   type PaymentBlock,
   type PaymentView,
   type PurchaseItem,
-  type StartPayment,
 } from '@crawlfoundry/contracts/payments'
 import {
   Button,
@@ -124,13 +124,57 @@ const blocks: Record<PaymentBlock, Label> = {
   limit_reached: 'payBlockLimit',
 }
 
+function hostedPolar(a: PaymentView['accounts'][number]) {
+  return a.provider === 'polar' && a.seller === 'polar'
+}
+
+function useTopUpChoice(payments: PaymentView) {
+  const { privateBuyer, confirmed } = payments
+  const accounts = privateBuyer ? payments.accounts.filter(hostedPolar) : payments.accounts
+  const [amount, setAmount] = useState('20')
+  const [accountId, setAccount] = useState(accounts[0]?.id)
+  const [business, setBusiness] = useState(false)
+  const account = accounts.find((a) => a.id === accountId) ?? accounts[0]
+  const flexible = !!account && hostedPolar(account)
+  const netCents = /^[1-9]\d{0,2}$/.test(amount) ? Number(amount) * 100 : 0
+  const preset = packages.some((c) => c === netCents)
+  const valid = flexible ? TopUpCents.safeParse(netCents).success : preset
+  const forCompany = flexible ? !privateBuyer && business : confirmed || business
+  const own = account?.seller === 'operator'
+  const quote = own ? payments.quotes.find((q) => q.netCents === netCents) : undefined
+  const ready = valid && (!own || !!quote) && (flexible || forCompany)
+  function select(id: string) {
+    setAccount(id)
+    setBusiness(false)
+    if (!preset) setAmount('20')
+  }
+  return {
+    accounts,
+    account,
+    select,
+    flexible,
+    own,
+    quote,
+    amount,
+    setAmount,
+    netCents,
+    valid,
+    ready,
+    business,
+    setBusiness,
+    forCompany,
+    askCompany: !privateBuyer && (flexible || !confirmed),
+    previouslyConfirmed: !flexible && confirmed,
+  }
+}
+
 function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
   const { t, locale } = page
   const { api, query } = usePayments(page)
-  const { accounts, quotes, quoteBlock, confirmed, privateBuyer, availableCents, debtCents } = payments
-  const [netCents, choose] = useState<StartPayment['netCents']>(2000)
-  const [accountId, setAccount] = useState(accounts[0]?.id)
-  const [business, setBusiness] = useState(false)
+  const { quoteBlock, privateBuyer, availableCents, debtCents } = payments
+  const choice = useTopUpChoice(payments)
+  const { accounts, account, flexible, own, quote, amount, setAmount, netCents, valid, forCompany } =
+    choice
   const [busy, setBusy] = useState(false)
   const [warning, setWarning] = useState<Label>()
   const [editing, setEditing] = useState(false)
@@ -142,9 +186,8 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
     window.addEventListener('pageshow', shown)
     return () => window.removeEventListener('pageshow', shown)
   }, [])
-  const account = accounts.find((a) => a.id === accountId) ?? accounts[0]
   const sold = accounts.some((a) => a.seller === 'operator')
-  const invoices = useInvoices(page, 1, privateBuyer || sold).query
+  const invoices = useInvoices(page, 1, (privateBuyer && !accounts.length) || sold).query
   const profile = invoices.data?.profile
   const details = (close?: () => void) =>
     profile === undefined ? (
@@ -161,7 +204,7 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
         }}
       />
     )
-  if (privateBuyer)
+  if (privateBuyer && !accounts.length)
     return (
       <div className="stack">
         <Notice icon="info" title={t('payPrivate')} description={t('payPrivateText')} />
@@ -170,14 +213,12 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
     )
   if (!account) return <Outcome icon="info" title={t('payBlockUnavailable')} />
   const provider = sourceNames[account.provider]
-  const own = account.seller === 'operator'
-  const quote = own ? quotes.find((q) => q.netCents === netCents) : undefined
   const euros = (cents: number) => euro(cents, locale)
   async function pay() {
-    if (!account) return
+    if (!account || !choice.ready || busy) return
     setBusy(true)
     setWarning(undefined)
-    const key = [account.id, netCents, quote?.grossCents].join('/')
+    const key = [account.id, netCents, quote?.grossCents, forCompany].join('/')
     if (order.current.key !== key) order.current = { key, requestId: crypto.randomUUID() }
     try {
       const started = await api.start({
@@ -185,7 +226,7 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
         accountId: account.id,
         netCents,
         grossCents: quote?.grossCents ?? null,
-        business: confirmed || business,
+        business: forCompany,
         locale,
       })
       if (started.ok) return window.location.assign(started.url)
@@ -202,23 +243,37 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
   const asking = own && (editing || quoteBlock?.blocked === 'profile')
   return (
     <div className="stack">
-      <fieldset className="pay-packages" disabled={busy}>
+      <fieldset className={flexible ? 'pay-packages pay-flexible' : 'pay-packages'} disabled={busy}>
         <legend>{t('payHowMuch')}</legend>
-        {packages.map((cents) => (
+        {(flexible ? [500, ...packages] : packages).map((cents) => (
           <Radio
             key={cents}
             label={euros(cents)}
             name="package"
             checked={netCents === cents}
-            change={() => choose(cents)}
+            change={() => setAmount(String(cents / 100))}
           />
         ))}
       </fieldset>
+      {flexible && (
+        <Field
+          type="text"
+          label={t('payCustom')}
+          inputMode="numeric"
+          value={amount}
+          change={setAmount}
+          disabled={busy}
+        />
+      )}
       {accounts.length > 1 && (
         <Segments
           label={t('payWith')}
           value={account.id}
-          change={setAccount}
+          change={(id) => {
+            if (busy) return
+            choice.select(id)
+            setWarning(undefined)
+          }}
           options={accounts.map((a) => ({
             value: a.id,
             label: sourceNames[a.provider] + (a.mode === 'test' ? ' · ' + t('payTest') : ''),
@@ -237,7 +292,7 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
         >
           <dl className="pay-sum">
             <dt>{t('payBalance')}</dt>
-            <dd>{euros(netCents)}</dd>
+            <dd>{valid ? euros(netCents) : '–'}</dd>
             {quote && (
               <>
                 <dt>{t('payTax')}</dt>
@@ -252,13 +307,14 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
                 <dd>−{euros(debtCents)}</dd>
               </>
             )}
-            {account.mode === 'live' && (
+            {valid && account.mode === 'live' && (
               <>
                 <dt>{t('payAfter')}</dt>
                 <dd>{euros(availableCents + Math.max(0, netCents - debtCents))}</dd>
               </>
             )}
           </dl>
+          {!valid && <Notice alert title={t('payCustomRange')} />}
           {!own && <p className="sub">{t('payTaxThere', { provider })}</p>}
           {account.mode === 'test' && <p className="sub">{t('payTestNote')}</p>}
           {own && profile && (
@@ -279,28 +335,23 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
               }
             />
           )}
-          {!confirmed && (
+          {choice.askCompany && (
             <div className="pay-confirm">
               <Check
-                label={t('payBusiness')}
-                note={t('payBusinessNote')}
-                checked={business}
-                change={setBusiness}
+                label={t(flexible ? 'payCompanyOptional' : 'payBusiness')}
+                note={t(flexible ? 'payCompanyOptionalNote' : 'payBlockBusiness')}
+                checked={choice.business}
+                change={choice.setBusiness}
               />
             </div>
           )}
           {warning && <Notice alert title={t(warning)} />}
           <div className="pay-go">
-            <Button
-              type="submit"
-              variant="primary"
-              icon="external"
-              disabled={busy || (own && !quote) || !(confirmed || business)}
-            >
+            <Button type="submit" variant="primary" icon="external" disabled={busy || !choice.ready}>
               {t('payContinue', { provider })}
             </Button>
             <p className="sub">
-              {confirmed && t('payConfirmed') + ' '}
+              {choice.previouslyConfirmed && t('payConfirmed') + ' '}
               {t(own ? 'paySellerOwn' : 'paySeller', { provider })}
             </p>
           </div>

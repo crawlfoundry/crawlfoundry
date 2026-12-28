@@ -131,6 +131,7 @@ export function paymentService(db: Database, { origin, key, providers }: Options
       target.provider
         .open(target.account, {
           checkoutId: made.id,
+          business: input.business,
           netCents: input.netCents,
           tax: made.taxCents === null ? null : { cents: made.taxCents, version: made.taxVersion },
           locale: input.locale,
@@ -138,14 +139,15 @@ export function paymentService(db: Database, { origin, key, providers }: Options
           cancelUrl: back('cancelled'),
           buyer: {
             email,
-            ...(profile && {
-              name: profile.name,
-              street: profile.street,
-              postal: profile.postal,
-              city: profile.city,
-              country: profile.country,
-              ...(profile.vat_id && { vatId: profile.vat_id }),
-            }),
+            ...(input.business &&
+              profile && {
+                name: profile.name,
+                street: profile.street,
+                postal: profile.postal,
+                city: profile.city,
+                country: profile.country,
+                ...(profile.vat_id && { vatId: profile.vat_id }),
+              }),
           },
         })
         .catch(async (error: unknown) => {

@@ -4,6 +4,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ## Unreleased
 
+- When Polar sells the balance, [top up](docs/public/payments.md) as an individual or a business with any whole euro amount from €5 to €200. The tracker resumes clicks and scrolling after renewed consent without counting another page view.
+
 - Keep an [existing Umami history](docs/public/providers.md#keep-an-existing-umami-history) for a specific website without opening other external connections.
 
 - **Action Center → Impact** shows Google Search totals for the days Google has delivered and names both periods when they cover the same number of days.
@@ -233,6 +235,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - The interface and the guides are available in English and German.
 
 ## Unveröffentlicht
+
+- Wenn Polar das Guthaben verkauft, kannst du privat oder geschäftlich jeden ganzen Eurobetrag von 5 bis 200 € [aufladen](docs/public/de/payments.md). Nach erneuter Einwilligung zählt der Tracker Klicks und Scrolltiefe wieder, ohne die Seite doppelt zu zählen.
 
 - Du kannst den [bisherigen Umami-Verlauf](docs/public/de/providers.md#bisherigen-umami-verlauf-behalten) einer Website behalten, während andere externe Verbindungen gesperrt bleiben.
 

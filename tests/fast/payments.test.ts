@@ -101,6 +101,7 @@ function shop(defaultCurrency = 'eur') {
   }
   const order = (extra: Partial<Order['buyer']> = {}): Order => ({
     checkoutId: randomUUID(),
+    business: true,
     netCents: 2000,
     tax: null,
     locale: 'de',
@@ -230,6 +231,39 @@ await test('Polar simulator hides secrets on reads and updates and rejects suppl
   assert.ok(endpoint.secret === hook.value)
 })
 
+await test('Polar: personal top-ups use the selected price without company details', async () => {
+  const { sim, account, order } = shop()
+  const bodies: Record<string, unknown>[] = []
+  const api = polar((request) => {
+    if (request.body) bodies.push(JSON.parse(request.body) as Record<string, unknown>)
+    return sim.send(request)
+  })
+  for (const netCents of [500, 1700, 20000]) {
+    const input = order({ name: 'Studio Nord GmbH', country: 'DE', city: 'Hamburg', vatId: 'XX1' })
+    await api.open(account, { ...input, business: false, netCents })
+    const body = bodies.at(-1)!
+    assert.equal(body.is_business_customer, false)
+    assert.equal(body.customer_email, input.buyer.email)
+    assert.ok(
+      !(
+        'customer_tax_id' in body ||
+        'customer_billing_name' in body ||
+        'customer_billing_address' in body
+      ),
+    )
+    assert.deepEqual(body.prices, {
+      [sim.product]: [
+        {
+          amount_type: 'fixed',
+          price_amount: netCents,
+          price_currency: 'eur',
+          tax_behavior: 'exclusive',
+        },
+      ],
+    })
+  }
+})
+
 await test('Polar: price, tax and business purchase are fixed by the request', async () => {
   const bodies: Record<string, unknown>[] = []
   const { sim, account, order } = shop()
@@ -260,7 +294,8 @@ await test('Polar: price, tax and business purchase are fixed by the request', a
   sim.pay(reference)
   assert.equal(await api.resume(account, reference), undefined)
 })
-await test('Polar: a purchase, its refunds and its dispute are read completely', async () => {
+await test('Polar: a purchase, its refunds and its dispute are read completely', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { sim, account, order, api } = shop()
   const input = order()
   const { reference } = await api.open(account, input)
@@ -276,6 +311,8 @@ await test('Polar: a purchase, its refunds and its dispute are read completely',
   const refund = { requestId, paymentId: id, netCents: 500, grossCents: 595 }
   assert.equal(await api.refund(account, refund, firstRound), 'created')
   assert.equal(await api.refund(account, refund, firstRound), 'found')
+  // Distinct creation times. Equal timestamps sort by the random provider ID.
+  t.mock.timers.tick(1)
   sim.refund(id, 100)
   const dispute = sim.dispute(id, 'early_warning')
   const later = await api.read(account, reference)
@@ -343,6 +380,7 @@ function till() {
   }
   const order = (netCents = 2000): Order => ({
     checkoutId: randomUUID(),
+    business: true,
     netCents,
     tax: { cents: Math.round(netCents * 0.19), version: 'de-19' },
     locale: 'de',

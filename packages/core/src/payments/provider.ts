@@ -55,6 +55,7 @@ export type Account = {
 // Fixed at the order. If we sell, tax and total are known already.
 export type Order = {
   checkoutId: string
+  business: boolean
   netCents: number
   tax: { cents: number; version: string } | null
   locale: 'de' | 'en'

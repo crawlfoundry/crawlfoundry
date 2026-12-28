@@ -237,23 +237,24 @@ export function polar(transport: Transport): PaymentProvider {
       currency: 'eur',
       allow_discount_codes: false,
       require_billing_address: true,
-      is_business_customer: true,
+      is_business_customer: order.business,
       locale: order.locale,
       success_url: order.successUrl,
       return_url: order.cancelUrl,
       metadata: { [marker]: order.checkoutId },
       ...(details && {
         customer_email: buyer.email,
-        ...(buyer.name && { customer_billing_name: buyer.name }),
-        ...(buyer.country && {
-          customer_billing_address: {
-            country: buyer.country,
-            ...(buyer.street && { line1: buyer.street }),
-            ...(buyer.postal && { postal_code: buyer.postal }),
-            ...(buyer.city && { city: buyer.city }),
-          },
-        }),
-        ...(buyer.country && buyer.vatId && { customer_tax_id: buyer.vatId }),
+        ...(order.business && buyer.name && { customer_billing_name: buyer.name }),
+        ...(order.business &&
+          buyer.country && {
+            customer_billing_address: {
+              country: buyer.country,
+              ...(buyer.street && { line1: buyer.street }),
+              ...(buyer.postal && { postal_code: buyer.postal }),
+              ...(buyer.city && { city: buyer.city }),
+            },
+          }),
+        ...(order.business && buyer.country && buyer.vatId && { customer_tax_id: buyer.vatId }),
       }),
     }
   }

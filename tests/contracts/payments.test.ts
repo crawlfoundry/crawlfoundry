@@ -156,16 +156,16 @@ await test('a simulated purchase runs from the order to the balance, with and wi
         }),
       ),
     )
-  assert.deepEqual(await order(2000, { business: false }), { ok: false, reason: 'business_only' })
   const requestId = randomUUID()
-  const made = await order(2000, { requestId })
+  const made = await order(2000, { requestId, business: false })
   assert.ok(made.ok)
   const after = PaymentSetups.parse(await ok(await operator('/setup')))
   assert.partialDeepStrictEqual(after.find((s) => s.accountId === id)?.steps[0], {
     state: 'done',
     reason: null,
   })
-  const again = await order(2000, { requestId })
+  assert.deepEqual(await order(2000, { requestId }), { ok: false, reason: 'conflict' })
+  const again = await order(2000, { requestId, business: false })
   assert.ok(again.ok)
   assert.equal(again.url, made.url)
   const session = made.url.split('/').at(-1)!

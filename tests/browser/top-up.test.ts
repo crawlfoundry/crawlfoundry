@@ -146,10 +146,24 @@ await test('a top-up survives a lost answer, is credited once and can be refunde
   await page.goto(url)
   await click('Guthaben aufladen')
   const pay = dialog.getByRole('button', { name: 'Weiter zu Polar' })
+  const customerAmount = dialog.getByRole('textbox', { name: /Wunschbetrag in Euro/ })
+  await dialog.getByRole('radio', { name: /^5,00/ }).check()
+  assert.equal(await customerAmount.inputValue(), '5')
+  assert.ok(await pay.isEnabled())
+  for (const invalid of ['', '4', '5,50', '2000', '2e1', '201']) {
+    await customerAmount.fill(invalid)
+    assert.ok(await pay.isDisabled())
+  }
+  await customerAmount.fill('17')
+  assert.ok(await pay.isEnabled())
+  assert.equal(orders.length, 0)
+  await page.setViewportSize({ width: 375, height: 812 })
+  assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.setViewportSize({ width: 1440, height: 900 })
   const choose = async () => {
     await dialog.getByRole('radio', { name: /^50,00/ }).check()
-    assert.ok(await pay.isDisabled())
-    await dialog.getByRole('checkbox', { name: /Ich kaufe für ein Unternehmen/ }).check()
+    assert.equal(await customerAmount.inputValue(), '50')
+    assert.ok(await pay.isEnabled())
   }
   await choose()
   await p.screens('top-up')
@@ -159,6 +173,7 @@ await test('a top-up survives a lost answer, is credited once and can be refunde
   await page.getByText('Nachgestellte Bezahlseite').waitFor()
   assert.equal(orders.length, 2)
   assert.deepEqual(orders[0], orders[1])
+  assert.equal(orders[0]?.business, false)
   await page.unroute(start)
 
   // Leaving the provider charges nothing. The next attempt is a purchase of its own.
@@ -579,7 +594,7 @@ await test('a member with billing rights tops up, a reader sees nothing, older t
   await theirs.getByRole('button', { name: 'Guthaben aufladen' }).click()
   const dialog = theirs.getByRole('dialog')
   await dialog.getByRole('radio', { name: /^20,00/ }).check()
-  await dialog.getByRole('checkbox', { name: /Ich kaufe für ein Unternehmen/ }).check()
+  await dialog.getByRole('checkbox', { name: /Für ein Unternehmen kaufen/ }).check()
   await dialog.getByRole('button', { name: 'Weiter zu Polar' }).click()
   await theirs.getByText('Bezahlung nachstellen').click()
   await dialog.getByText(/20,00\s*€ sind gutgeschrieben/).waitFor()
