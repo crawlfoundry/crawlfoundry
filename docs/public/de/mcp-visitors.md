@@ -16,14 +16,20 @@ Alles hier kostet nichts. Es gibt nur Summen, nie einzelne Besuche oder Personen
 
 ## Werkzeuge
 
-| Werkzeug                    | Was es tut                                                                                                                                                                                                                                                       | Recht    |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `visitors`                  | Summen, Kanäle, Seiten, Länder, Ereignisse, KI-Dienste, Ziele, Abschlüsse, Umsatz, Suche auf der Website, Web Vitals und die verbundene Quelle. `live` zeigt, wer gerade auf der Website ist, `behavior`, wie weit Besucher kommen und wo Klicks ins Leere gehen | `read`   |
-| `visitors_sync`             | Holt neue Werte, prüft den Zählcode oder misst Web Vitals einer Seite                                                                                                                                                                                            | `run`    |
-| `visitor_source_save`       | Link zum Verbinden, Property, täglicher Abruf und was als Ziel zählt                                                                                                                                                                                             | `write`  |
-| `visitor_source_disconnect` | Trennt die Quelle und löscht die gespeicherten Berichte                                                                                                                                                                                                          | `delete` |
+| Werkzeug                    | Was es tut                                                                                                                                                                                                                                 | Recht    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
+| `visitors`                  | Summen, Kanäle, Seiten, Länder, Ereignisse, KI-Dienste, Ziele, Abschlüsse, Umsatz, Suche auf der Website, Web Vitals und die verbundene Quelle. `live` zeigt die aktuelle Besucherzahl, `behavior` die Scrolltiefe und Klicks ohne Wirkung | `read`   |
+| `visitors_sync`             | Holt neue Werte, prüft den Zählcode oder misst Web Vitals einer Seite                                                                                                                                                                      | `run`    |
+| `visitor_source_save`       | Link zum Verbinden, Property, täglicher Abruf und was als Ziel zählt                                                                                                                                                                       | `write`  |
+| `visitor_source_disconnect` | Trennt die Quelle und löscht die gespeicherten Berichte                                                                                                                                                                                    | `delete` |
 
-Nicht jede Quelle misst alles. Abschlüsse, Umsatz und die Suche auf der Website kennt nur Google Analytics, das Verhalten nur der eigene Zähler. Was fehlt, steht unter `missing` mit dem Grund `not_delivered`. `next` sagt dort, was die Quelle stattdessen kennt. Die Ansicht `ai` listet bis zu 50 Seiten, `withoutPage` zählt die übrigen Besuche. Besucher mehrerer Tage lassen sich nicht zusammenzählen. Deshalb gibt es sie nur für Zeiträume, die `visitors_sync` am Stück geholt hat. Mit `interval` sagt eine Woche oder ein Monat mit fehlenden Tagen in `known`, wie viele Tage zählen. Die kleinere Summe ist dann kein Einbruch.
+`visitor_source_save` mit `action: connect` liefert einen Link zur Einrichtung. Bei der [Messung über Connect](connect.md#besucher-mit-connect-messen) bestätigt eine Person mit Verwaltungsrecht für die Website die externe Speicherung in der App. Die Einwilligung der Besucher regelst du separat auf der Website.
+
+**Vor dem Trennen** solltest du benötigte Auswertungen sichern. `visitor_source_disconnect` löscht den lokalen Verlauf endgültig. Bei Connect löst der Befehl auch die Löschung der Messdaten auf dem Messserver aus. Entferne das Skript sofort von der Website. Ist Connect nicht erreichbar, kann die Messung weiterlaufen, bis der Löschauftrag dort eintrifft.
+
+`behavior` und `behavior_page` nutzen die gespeicherten Klick- und Scrollzahlen des lokalen Zählers oder von Connect. Ein Aufruf von `live` durch ein Programm holt keine neuen Klick- und Scrollzahlen von Connect. Verwende dafür `visitors_sync` mit `action: refresh`.
+
+Abschlüsse, Umsatz und die Suche auf der Website liefert nur Google Analytics. Was fehlt, steht unter `missing` mit dem Grund `not_delivered`. `next` sagt dort, was die Quelle stattdessen kennt. Die Ansicht `ai` listet bis zu 50 Seiten, `withoutPage` zählt die übrigen Besuche. Besucher mehrerer Tage lassen sich nicht zusammenzählen. Deshalb gibt es sie nur für Zeiträume, die `visitors_sync` am Stück geholt hat. Wenn du `interval` verwendest, prüfe bei niedrigeren Wochen- oder Monatssummen zuerst unter `known`, wie viele Tage erfasst wurden.
 
 ## Ziele
 
@@ -33,7 +39,7 @@ Ein Ziel ist ein Ereignis, das dir wichtig ist. Von selbst zählen Käufe und di
 
 Die Ansicht `goals` von `visitors` liefert Ziele, Käufe, Umsatz und Besuche je Tag oder Woche, jeweils mit denselben Tagen einen Zeitraum davor, dazu den Weg vom Kanal zur Einstiegsseite. Mit `from` und `to` gilt alles für einen Abschnitt, mit `channel` für einen Kanal. `goal_pages` listet die Einstiegsseiten, `goal_events` die Ereignisse. Nach einer neuen Auswahl steht `outdated` auf `true`, bis `visitors_sync` den Zeitraum neu gelesen hat.
 
-Google Analytics zählt nichts bei Besuchern, die nicht einwilligen. Alle Zahlen sind deshalb Mindestwerte. Es zählt jedes Mal, wenn ein Ereignis eintritt, auch wenn Google es nur einmal je Besuch zählt.
+Crawl Foundry zählt für diese Ziele jedes von Google Analytics gemeldete Ereignis (`eventCount`). Mehrere Ereignisse im selben Besuch können also mehrfach zählen. Aus den Summen lässt sich nicht ablesen, wer eingewilligt hat.
 
 ## REST-Pfade
 

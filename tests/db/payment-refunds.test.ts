@@ -313,12 +313,21 @@ await test('payment refunds', async (s) => {
       await x.run(x.worker, null, 'finish_delivery', job.id, 'failed')
       assert.partialDeepStrictEqual(await waiting(), { grossCents: 119, failed: true })
       assert.equal((await x.state()).availableCents, start + 900)
-      // Approving again repeats the same request, not a second one.
+      // The request is the same. A worker from the old approval can no
+      // longer finish the new delivery, even with the same attempt number.
       assert.equal(await decide(true), 'ok')
       assert.equal(await claim(), null)
-      await t.admin.query('UPDATE billing.payment_delivery SET due_at=1 WHERE id=$1', [job.id])
-      assert.partialDeepStrictEqual(await claim(), { id: job.id, attempts: 1, refund: { id: hold } })
+      await t.admin.query(
+        "UPDATE billing.payment_delivery SET due_at=1 WHERE delivery_key='refund:'||$1",
+        [hold],
+      )
+      const current = await claim()
+      assert.ok(current)
+      assert.notEqual(current.id, job.id)
+      assert.partialDeepStrictEqual(current, { attempts: 1, refund: { id: hold } })
       await x.run(x.worker, null, 'finish_delivery', job.id, 'failed')
+      assert.equal(await waiting(), undefined)
+      await x.run(x.worker, null, 'finish_delivery', current.id, 'failed')
       assert.equal(await decide(false), 'ok')
       assert.equal((await x.state()).availableCents, start + 1000)
       // The provider had paid it out after all.
@@ -544,11 +553,19 @@ await test('a refund survives a provider that refuses and a bank that sends it b
   const sim = polarSimulator()
   let denied = 0
   let lost = false
+  let stale = false
+  let staleAfterWrite = false
+  let lastList = ''
   const providers = paymentProviders(async (request) => {
     const ordering = request.body && request.url.endsWith('/v1/refunds/')
     if (denied && ordering) throw new ProviderResponse(denied, 'private reply')
     const reply = await sim.send(request)
     if (lost && ordering) throw new ProviderResponse(503)
+    if (ordering && staleAfterWrite) stale = true
+    if (!request.body && new URL(request.url).pathname === '/v1/refunds/') {
+      if (stale) return lastList
+      lastList = reply
+    }
     return reply
   })
   const key = randomBytes(32)
@@ -600,16 +617,26 @@ await test('a refund survives a provider that refuses and a bank that sends it b
     const { version } = await item()
     assert.equal((await service.refund(buyer, x.org, made.id, { version, netCents })).result, 'ok')
   }
-  const approve = async (yes = true) => {
+  const approve = async (yes = true, expected = 'ok', checked = false) => {
     const { refunds } = await service.board(x.other)
     const { result } = await service.command(x.other, {
       action: 'decideRefund',
       id: made.id,
       version: refunds[0]!.version,
       approve: yes,
+      checked,
       note: 'geprüft',
     })
-    assert.equal(result, 'ok')
+    assert.equal(result, expected)
+  }
+  const age = async (hours: number) => {
+    await t.admin.query(
+      `UPDATE billing.payment_delivery SET refund_first_at=refund_first_at-$2::bigint,
+       refund_last_at=refund_last_at-$2::bigint,refund_absent_at=refund_absent_at-$2::bigint
+       WHERE kind='refund' AND object=$1 AND done_at IS NULL`,
+      [made.id, hours * 3_600_000],
+    )
+    await pass()
   }
   await check()
   assert.equal(await free(), 2000)
@@ -628,8 +655,19 @@ await test('a refund survives a provider that refuses and a bank that sends it b
   assert.deepEqual([refused?.id, refused?.failed], [made.id, true])
   assert.equal(await free(), 1500)
   await approve()
-  await pass()
   const sent = () => [...sim.refunds.values()].filter((r) => r.amount === 500)
+  // The write succeeded, its answer did not arrive, and the next list is still
+  // the one from before the write. A second partial refund would fit the order.
+  lost = true
+  await pass()
+  lost = false
+  assert.equal(sent().length, 1)
+  stale = true
+  await pass()
+  assert.equal(sent().length, 1)
+  assert.deepEqual([(await item()).pendingCents, await free()], [500, 1500])
+  stale = false
+  await pass()
   assert.equal(sent().length, 1)
   assert.deepEqual(
     [(await item()).refundedNetCents, (await item()).pendingCents, await free()],
@@ -641,8 +679,22 @@ await test('a refund survives a provider that refuses and a bank that sends it b
   assert.deepEqual([(await item()).refundedNetCents, await free()], [0, 2000])
   await ask(500)
   await approve()
+  // The write is acknowledged but the list still only contains older receipts.
+  // Even the original payment returns applied. That is not this refund.
+  staleAfterWrite = true
   await pass()
-  await check()
+  staleAfterWrite = false
+  await age(25)
+  await age(2)
+  assert.equal(sent().length, 2)
+  assert.equal((await item()).pendingCents, 500)
+  assert.partialDeepStrictEqual((await service.board(x.other)).refunds[0], {
+    proof: 'waiting',
+    decideAt: null,
+  })
+  await approve(true, 'unresolved', true)
+  stale = false
+  await pass()
   assert.equal(sent().length, 2)
   assert.deepEqual(
     [(await item()).refundedNetCents, (await item()).pendingCents, await free()],
@@ -692,6 +744,13 @@ await test('a refund survives a provider that refuses and a bank that sends it b
   }
   assert.equal((await item()).refundedNetCents, 1100)
 
+  // This earlier refusal is unrelated to the late marker below.
+  await ask(100)
+  await approve()
+  denied = 403
+  await pass()
+  denied = 0
+  await approve(false)
   // Polar paid, but the answer was lost and the key ended before anyone could look. The
   // operator declines and the customer asks once more. The money still leaves only once.
   await ask(100)
@@ -701,13 +760,30 @@ await test('a refund survives a provider that refuses and a bank that sends it b
   lost = false
   sim.faults.push(401)
   await pass()
-  assert.equal((await service.board(x.other)).refunds[0]?.reason, 'invalid_key')
+  assert.partialDeepStrictEqual((await service.board(x.other)).refunds[0], {
+    reason: 'invalid_key',
+    proof: 'waiting',
+  })
+  await approve(false, 'unresolved')
+  await approve(true, 'unresolved', true)
+  stale = true
+  await age(25)
+  await approve(true, 'unresolved', true)
+  await age(2)
+  await approve(true, 'unconfirmed')
   await approve(false)
-  await ask(100)
-  await approve()
+  await ask(200)
+  await approve(true, 'unconfirmed')
+  await approve(true, 'ok', true)
+  stale = false
   await pass()
   await pass()
   assert.equal([...sim.refunds.values()].filter((r) => r.amount === 100).length, 1)
+  assert.partialDeepStrictEqual((await service.board(x.other)).refunds[0], {
+    netCents: 100,
+    proof: 'none',
+  })
+  await approve(false)
   assert.deepEqual(
     [(await item()).refundedNetCents, (await item()).pendingCents, await free()],
     [1200, 0, 800],
@@ -715,10 +791,49 @@ await test('a refund survives a provider that refuses and a bank that sends it b
   const { version } = (await service.board(x.other)).accounts[0]!
   await service.check(x.other, { id: accountId, provider: 'polar', mode: 'test', version })
 
+  // Crash after recording the intent but before the write. A second worker
+  // cannot use the same permission. A checked new round may send again.
+  await ask(100)
+  await approve()
+  const job = await payments.claim(x.worker)
+  assert.ok(job?.refund && job.object === made.id)
+  assert.equal(await payments.sendRefund(x.worker, job), 0)
+  assert.equal(await payments.sendRefund(x.worker, job), null)
+  const prior = sim.refunds.size
+  await age(25)
+  await age(2)
+  assert.equal(sim.refunds.size, prior)
+  await approve(true, 'unconfirmed')
+  await approve(true, 'ok', true)
+  await t.admin.query('UPDATE billing.payment_delivery SET due_at=1 WHERE done_at IS NULL')
+  const next = await payments.claim(x.worker)
+  assert.ok(next?.refund && next.object === made.id)
+  assert.notEqual(job.id, next.id)
+  assert.equal(await payments.sendRefund(x.worker, job), null)
+  await pass()
+  assert.equal(sim.refunds.size, prior + 1)
+  assert.deepEqual([(await item()).refundedNetCents, await free()], [1300, 700])
+
+  // A refund made elsewhere between claim and send reduces the same hold.
+  await ask(500)
+  await approve()
+  const original = await payments.claim(x.worker)
+  assert.equal(original?.refund?.netCents, 500)
+  assert.ok(original)
+  sim.refund(order, 200)
+  await t.admin.query("DELETE FROM billing.payment_delivery WHERE kind='check'")
+  await payments.scheduleChecks(x.worker)
+  await runPayments(x.worker, key, providers)
+  assert.equal((await item()).pendingCents, 300)
+  assert.equal(await payments.sendRefund(x.worker, original), null)
+  await pass()
+  assert.equal(sent().length, 2)
+  assert.deepEqual([(await item()).refundedNetCents, await free()], [1800, 200])
+
   // Polar answers 403 as well once nothing is left. That is no missing right, and the
   // refund made by hand is booked at once.
   await ask(200)
-  sim.refund(order, 800)
+  sim.refund(order, 200)
   await approve()
   const count = sim.refunds.size
   await runPayments(x.worker, key, providers)

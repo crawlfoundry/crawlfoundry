@@ -14,15 +14,13 @@ Das Paket braucht ein aktuelles Docker Desktop oder unter Linux die Docker Engin
 2. Füge den Befehl in ein Terminal ein. Das Paket verbindet sich, lädt das Programm beim Anbieter und prüft die Prüfsumme.
 3. Füge auf Nachfrage einen API-Schlüssel deines Anbieters ein. Er bleibt in einem Docker-Speicher auf deinem Computer. Crawl Foundry erhält ihn nie.
 
-Wähle **Dein Computer** als Arbeitsort. Das Action Center zeigt dann Programm, Version, Anmeldung und die letzte Meldung des Computers. Ist der Computer aus, pausiert die Arbeit. Ein Agent mit festem Modell startet nur, wenn das Programm auf deinem Computer dieses Modell bietet. Wähle sonst Automatisch. Aufgabentexte und Messwerte gehen von deinem Computer an deinen Anbieter. Dafür gilt dein Vertrag mit ihm.
+Wähle **Dein Computer** als Arbeitsort. Das Action Center zeigt dann Programm, Version, Anmeldung und die letzte Meldung des Computers. Ist der Computer aus, pausiert die Arbeit. Ein Agent mit festem Modell startet nur, wenn das Programm auf deinem Computer dieses Modell bietet. Wähle sonst Automatisch. Dein Computer sendet die Aufgaben und Messwerte an deinen KI-Anbieter. Je nach Aufgabe kann das Modell auch das bestätigte Firmenprofil, Ziele, bis zu acht Notiztitel und abgerufene Werkzeugergebnisse erhalten. Prüfe vor dem Verbinden, welche Informationen du unter deinem Vertrag weitergeben darfst.
 
-| Aufgabe                        | Befehl                                                                            |
-| ------------------------------ | --------------------------------------------------------------------------------- |
-| Aktualisieren und neu starten  | `docker compose -f oci://ghcr.io/crawlfoundry/computer:1.0.0 up -d --pull always` |
-| Neu anmelden                   | `docker compose -f oci://ghcr.io/crawlfoundry/computer:1.0.0 run --rm start`      |
-| Alles samt Anmeldung entfernen | `docker compose -p crawlfoundry-computer down --volumes`                          |
+Kopiere den jeweiligen Befehl für die Aktualisierung oder die neue Anmeldung direkt aus dem Action Center. Er enthält die Paketadresse deiner Installation aus `CF_COMPUTER_PACKAGE`.
 
-Trennst du den Computer im Action Center, endet sein Geräteschlüssel sofort. Entferne auch das Paket auf dem Computer, damit die Anmeldung gelöscht wird.
+Um die lokale Anmeldung und alle Daten des Computerpakets dauerhaft zu löschen, trenne zuerst den Computer. Führe erst danach `docker compose -p crawlfoundry-computer down --volumes` auf diesem Rechner aus.
+
+Wenn du den Computer im Action Center trennst, wird sein Geräteschlüssel sofort ungültig.
 
 ### Betrieb auf deiner Installation
 

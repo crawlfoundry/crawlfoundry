@@ -78,9 +78,13 @@ await test('the relay as a process', async (suite) => {
     }),
     { mode: 0o400 },
   )
+  // Windows terminates a process outright on child.kill('SIGTERM'). Deliver the
+  // event through a test-only pipe there. Linux exercises the native signal.
+  const windows = process.platform === 'win32'
+  const preload = windows ? ['--import', './tests/db/relay-stop-windows.ts'] : []
   let output = ''
   const start = (mode = 'cloud') => {
-    const child = spawn(process.execPath, ['apps/server/src/connect-relay-main.ts'], {
+    const child = spawn(process.execPath, [...preload, 'apps/server/src/connect-relay-main.ts'], {
       env: {
         PATH: process.env.PATH,
         CF_SECRET_DIR: secrets,
@@ -88,7 +92,7 @@ await test('the relay as a process', async (suite) => {
         CF_SERVICE_MODE: mode,
         CF_DB_HOST: '127.0.0.1',
       },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
     })
     for (const stream of [child.stdout, child.stderr])
       stream.on('data', (text) => {
@@ -199,7 +203,10 @@ await test('the relay as a process', async (suite) => {
     idle.on('error', () => undefined)
     idle.write('GET /health HTTP/1.1\r\n')
     const at = Date.now()
-    relay.kill('SIGTERM')
+    if (windows) {
+      assert.ok(relay.stdin)
+      relay.stdin.end('stop')
+    } else relay.kill('SIGTERM')
     assert.equal(await ended(relay), 0)
     assert.ok(Date.now() - at < 10_000)
   })

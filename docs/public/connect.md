@@ -1,8 +1,8 @@
 # Connect to Crawl Foundry
 
-With Connect you can [measure visits to your website](#measure-visitors-with-connect) even if your installation is only accessible locally. You can also use your Crawl Foundry balance to buy SEO data and AI answers without an account of your own with a data provider. Connect is optional, and [your own provider account](providers.md) still works.
+**Connect is not yet open to new customers.** This guide applies to self-hosted installations with Connect access.
 
-If **Connect** is available for your installation, you will find it under **Settings** → **Operator** → **Providers**.
+With Connect you can [measure visits to your website](#measure-visitors-with-connect) even if your installation is only accessible locally. You can also use your Crawl Foundry balance to buy SEO data and AI answers without an account of your own with a data provider. Connect is optional, and [your own provider account](providers.md) still works.
 
 Company descriptions and review replies are not available through Connect. You can still use your own model account for both.
 
@@ -20,21 +20,26 @@ If you permanently delete a summary and buy another for the same audit, the new 
 
 ## Connect
 
-1. In your installation, open **Settings** → **Operator** → **Providers** → **Connect** and choose **Connect to Crawl Foundry**.
-2. The browser opens Crawl Foundry. Sign in, choose the organization that pays and set the most the installation may spend per month. Only an owner of that organization can confirm.
-3. You return to your installation. If you have not stored an account of your own for SEO data or AI answers, it uses your balance for them from now on.
+**Before pairing**, check who will pay. The default spending limit is €100 per month. Pairing itself is free. The limit must be above €0 when you pair, even if you only want to measure visits. Pairing again [stops existing Connect measurement](#pause-purchases-stop-measurement-or-start-over) for every website on this installation.
+
+1. As the operator, open **Settings → Operator → Providers → Connect** in your installation and choose **Connect to Crawl Foundry**.
+2. Sign in to Crawl Foundry. Check the installation address, paying organization and monthly limit. Select **Change** to adjust the organization or amount. Only an owner of the paying organization can confirm.
+3. Back in your installation, check access under **Connect → Organizations**. On first pairing, one organization owned by the operator can immediately spend up to the full monthly limit. Other organizations need separate approval.
+4. To measure visits only, choose **Access → Measurement only** for the relevant organization and save. To block new purchases for the entire installation, choose **Connected installations → Edit → Pause purchases** for this installation in the paying account.
+
+Also check the [source of SEO data and AI answers](#switch-between-the-balance-and-your-own-key). If you have no credentials of your own and have not yet chosen a source, the installation may select Connect automatically.
 
 The installation always contacts Crawl Foundry itself. It needs outgoing HTTPS, but no public address and no open port.
 
 ### Connect while installing
 
-At Crawl Foundry, open the settings of your organization and choose **Connected installations** → **New installation**. You get a complete command with a code. Run it on the new server and the installation is connected afterwards. The code is valid for one hour and works once.
+In your organization's settings at Crawl Foundry, choose **Connected installations → New installation**. Check the default monthly limit of €100 and select **Change** to adjust it if needed. The command includes your approval. Keep it private and run it on the new server. The code is valid for one hour and works once. Then check access as described in steps 3 and 4 under [Connect](#connect).
 
 ## Measure visitors with Connect
 
 Your installation can stay on `localhost`. Visitors’ browsers send measurements directly to Connect, which stores them at the location shown. Connect processes the IP address and browser information to distinguish visits. Your installation retrieves reports over the paired connection and saves them locally.
 
-You need permission to manage the website. The installation must be paired with Connect and shared with the website’s organization. **Measurement only** is sufficient and prevents the organization from buying through Connect. With **Measurement and purchases**, the monthly limit you set applies to purchases. **Measure with Connect** appears only if Connect offers measurement and the website has no visitor source yet.
+You need permission to manage the website. The installation must be paired with Connect and shared with the website’s organization. **Measurement only** is sufficient and prevents the organization from buying through Connect. With **Measurement and purchases**, the monthly limit you set applies to purchases. Both options require separate confirmation of external storage for each website. **Measure with Connect** appears only if Connect offers measurement and the website has no visitor source yet.
 
 Depending on your setup, you can select **Other options** to connect your own Umami or measure on your server. For local measurement of a public website, visitors’ browsers must be able to reach your installation over HTTPS. Existing sources and their history never move to Connect automatically.
 
@@ -46,7 +51,7 @@ Depending on your setup, you can select **Other options** to connect your own Um
 4. Explain what you measure in your banner. This includes page views with page paths, referral sources and browser languages when available, click targets and areas, scroll depth and performance data such as load and response times. The examples under **Tracking script** switch these measurements on or off together. They work for local measurement too.
 5. Choose **Copy consent code**. Have the banner run both lines on every page once the visitor has given consent. This includes saved consent that is still valid. The first line sets `window.crawlFoundryConsent` for a script that starts later. The second sends the `crawl-foundry-consent` event to a script that is already running.
 6. Choose **Copy withdrawal code**. When visitors withdraw consent, have the banner run both lines in every open tab of the website. The event only affects the current window. Recheck consent on `pageshow` and when visitors return to a tab. Run the withdrawal code if consent is missing or has expired.
-7. Open the website and give consent. Wait for any countdown to finish, then choose **Check installation**. Checks are at least 30 seconds apart. Look for **Page view received**. **Check script** only scans the HTML and may miss a script loaded later by the banner.
+7. Open a public page and give consent. If **Do Not Track** or **Global Privacy Control** is active, the tracker sends no measurements even with consent. Wait for any countdown to finish, then choose **Check installation**. Checks are at least 30 seconds apart. Look for **Page view received**. **Check script** only scans the HTML and may miss a script loaded later by the banner.
 8. To retrieve reports even when the browser is closed, choose **Connection → Enable daily report**.
 
 On the first day you can see visits in the live view. Reports cover completed UTC days only. Values for dates before setup stay blank.
@@ -65,6 +70,7 @@ Your installation can retrieve these counts for the current UTC day and the prec
 - **Turning monitoring off**, archiving a site or moving it to the trash pauses measurement. Existing data stays in place. Measurement resumes when the site is restored and monitoring is enabled. If Connect is temporarily unreachable, your installation retries the latest setting later. Collection can continue until Connect receives the pause. Remove the script if measurement must stop immediately.
 - **Disconnecting or pairing again** stops existing Connect measurement for every website on this installation. If one organization loses access, only its sources are affected. Existing local reports stay in place. Pairing again or granting access again does not reactivate the old script.
 - **Disconnecting a visitor source** also deletes its local reports. Choose **Connection → Manage → Disconnect** and confirm with **Disconnect source**. Other sources stay in place, even for the same domain.
+- **Assigning a website to another client in the same organization** deletes its Connect source and local history and requests deletion at Connect. Save any reports you need before the change, remove the old script and set up measurement again afterwards.
 
 Remove the old script from your website as soon as you stop measuring. If Connect is unreachable when you disconnect a source, your installation queues a deletion request with the source and pairing IDs. The script may continue measuring until the request reaches Connect. As soon as Connect processes the request, it blocks collection and report retrieval for the affected sources. It then deletes click and scroll counts in batches before removing the visit data from Umami.
 
@@ -125,9 +131,11 @@ The relay clears the address hash and provider ID after 30 days. It keeps the ev
 
 For [visitor measurement](#measure-visitors-with-connect), the public script includes a website ID and a verification code for the domain. Connect forwards page views and performance measurements to a dedicated Umami service along with browser information and the IP address supplied by the proxy. Umami processes session and visit IDs. Connect returns a cache value to the browser for subsequent requests. The live view displays no visitor IDs.
 
-The script counts clicks and scroll depth separately. It briefly holds the counts in the open tab and sends them to Connect in batches, about every five seconds or when the page is hidden. If a batch fails to reach Connect, the script does not resend it. Withdrawing consent discards unsent counts in that tab. Data already sent remains unaffected.
+The script counts clicks and scroll depth separately. For internal links, it records the page path without the query string or fragment. For external links, it records only the protocol, host and port if present. It assigns clicks to one of 40 areas and skips clicks inside forms.
 
-For purchases, Crawl Foundry receives the address of your installation, the phrases, domains or questions to AI models you look up with country, language and device, and an order number. Names of users, clients and websites are not sent. Crawl Foundry deletes purchase results as soon as your installation has collected them, otherwise after seven days at the latest. The receipt of the purchase is kept.
+The script briefly holds these counts in the open tab and sends them to Connect in batches, about every five seconds or when the page is hidden. If a batch fails to reach Connect, the script does not resend it. Withdrawing consent discards unsent counts in that tab. Data already sent remains unaffected.
+
+Crawl Foundry receives your installation address when you pair it. Purchases send an order number and, depending on the request, search terms, domains or questions for AI models, along with country, language and device. This includes any names or other personal details you enter in a request. Crawl Foundry deletes purchase results as soon as your installation has collected them, otherwise after seven days at the latest. The receipt of the purchase is kept.
 
 ## When something does not work
 
@@ -170,6 +178,8 @@ Installations that used the former pairing with a provider profile switch once w
 
 ## Disconnect
 
-Either side can disconnect at any time, in the installation under **Settings** → **Operator** → **Providers** → **Connect** and at Crawl Foundry under **Connected installations**. New purchases end at once, and those under way are still settled. Your balance stays at Crawl Foundry.
+If you only want to block new purchases, choose **Pause purchases**. Disconnecting [also stops visitor measurement through Connect](#pause-purchases-stop-measurement-or-start-over) for every website on this installation. Remove the scripts from the affected websites.
+
+Either side can disconnect at any time, in the installation under **Settings → Operator → Providers → Connect** and at Crawl Foundry under **Connected installations**. Purchases already in progress are still settled. Your balance stays at Crawl Foundry.
 
 If you later connect the same installation to the same organization again, your previous purchase receipts remain available. You need to [set up visitor measurement again](#measure-visitors-with-connect).

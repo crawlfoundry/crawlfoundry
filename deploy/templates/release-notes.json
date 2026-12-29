@@ -1,6 +1,6 @@
 {
-  "version": "0.0.2",
-  "published": "2026-12-28",
+  "version": "0.0.3",
+  "published": "2026-12-29",
   "automation": "manual",
   "downtimeMinutes": 0,
   "en": {
@@ -11,6 +11,7 @@
       "Where Connect offers visitor measurement, confirm the domain and data location once. Your own installation can stay private."
     ],
     "fixes": [
+      "If a Polar refund loses its reply, the app checks the original request before the operator can decide again. A receipt for another payment or refund cannot end this check.",
       "When a visitor renews consent, the tracker resumes counting clicks and scroll depth without counting the page view twice.",
       "A refund already received when a Polar payment is first confirmed can no longer make the refunded balance briefly available."
     ],
@@ -31,6 +32,7 @@
       "Wenn Connect die Besuchermessung anbietet, bestätigst du einmal Domain und Speicherort. Deine eigene Installation kann privat bleiben."
     ],
     "fixes": [
+      "Bleibt die Antwort auf eine Polar-Erstattung aus, prüft die App den ursprünglichen Auftrag vor der nächsten Entscheidung. Der Beleg einer anderen Buchung beendet diese Prüfung nicht.",
       "Nach erneuter Einwilligung erfasst der Tracker wieder Klicks und Scrolltiefe, ohne den Seitenaufruf doppelt zu zählen.",
       "Liegt bei der ersten Zahlungsbestätigung von Polar schon eine Erstattung vor, bleibt der erstattete Betrag durchgehend gesperrt."
     ],

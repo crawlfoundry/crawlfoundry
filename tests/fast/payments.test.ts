@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { ProviderResponse } from '@crawlfoundry/core/providers'
 import {
   events,
   fingerprint,
@@ -294,6 +295,46 @@ await test('Polar: price, tax and business purchase are fixed by the request', a
   sim.pay(reference)
   assert.equal(await api.resume(account, reference), undefined)
 })
+await test('Polar waits for the receipt after a partial refund lost its reply', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { sim, account, order } = shop()
+  let stale = false
+  let snapshot = ''
+  let posts = 0
+  const api = polar(async (request) => {
+    const reply = await sim.send(request)
+    if (new URL(request.url).pathname !== '/v1/refunds/') return reply
+    if (!request.body) {
+      if (stale) return snapshot
+      snapshot = reply
+    } else if (++posts === 1) {
+      stale = true
+      throw new ProviderResponse(503)
+    }
+    return reply
+  })
+  const { reference } = await api.open(account, { ...order(), business: false })
+  const paymentId = sim.pay(reference)
+  const part = { paymentId, requestId: randomUUID(), netCents: 500, grossCents: 595 }
+  let reserved = false
+  const send = () => {
+    if (reserved) return Promise.resolve(null)
+    reserved = true
+    return Promise.resolve(0)
+  }
+  await assert.rejects(api.refund(account, part, send), ProviderResponse)
+  assert.equal(sim.refunds.size, 1)
+  t.mock.timers.tick(300_000)
+  const answer = await api.refund(account, part, send)
+  stale = false
+  const result = await api.read(account, 'order:' + paymentId)
+  assert.deepEqual(
+    [posts, answer, result?.refunds.map((r) => [r.netCents, r.grossCents])],
+    [1, 'absent', [[500, 595]]],
+  )
+  assert.equal(await api.refund(account, part, () => assert.fail()), 'found')
+})
+
 await test('Polar: a purchase, its refunds and its dispute are read completely', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { sim, account, order, api } = shop()
@@ -515,8 +556,11 @@ await test('Stripe: an answer to a refund is a refusal, no attempt or unknown', 
   assert.equal(await api.refund(account, other, () => Promise.resolve(null)), 'absent')
   assert.equal(await api.refund(account, asked, () => assert.fail()), 'found')
   assert.equal(sim.requests.filter((r) => r.method === 'POST').length, sent)
-  assert.equal(await api.refunded(account, paymentId, [other.requestId]), false)
-  assert.equal(await api.refunded(account, paymentId, [other.requestId, asked.requestId]), true)
+  assert.equal(await api.refunded(account, paymentId, [other.requestId]), null)
+  assert.equal(
+    await api.refunded(account, paymentId, [other.requestId, asked.requestId]),
+    asked.requestId,
+  )
   assert.equal(sim.refunds.size, 1)
 })
 await test('Stripe: a refund waits for the bank and may fail later', async () => {

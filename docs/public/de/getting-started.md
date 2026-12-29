@@ -8,10 +8,14 @@ Crawl Foundry prüft Websites, bewahrt jeden Befund mit seinem Beleg auf und zei
 
 ## Den ersten Crawl starten
 
-Wer eine neue Installation betreibt, legt die erste Website am Ende der [Einrichtung](installation.md#deine-installation-einrichten) an. Jedes andere neue Konto beginnt mit der Seite **Deine erste Website**. Gib die Domain ein und wähle **Prüfung starten**. Die Prüfung liest bis zu 2.000 Seiten und nennt vorher den Höchstpreis. Für jede weitere Website:
+Als Betreiber kannst du am Ende der [Einrichtung](installation.md#deine-installation-einrichten) eine Website anlegen. **Prüfung starten** führt dort nur eine kostenlose Prüfung aus. Steht auf der Schaltfläche **Website anlegen**, wird die Website gespeichert und die Prüfung wartet.
+
+Darfst du in deiner Organisation Websites hinzufügen, siehst du beim Einstieg **Deine erste Website**. Gib eine Domain ein, die du prüfen darfst. Für bis zu 2.000 Seiten zeigt die App vor dem Start den Höchstpreis. Mit **Prüfung starten** bestätigst du das Angebot. Ist die Prüfung nicht verfügbar oder reicht das Guthaben nicht, kannst du mit **Website hinzufügen** zunächst nur die Website speichern.
+
+So startest du bei weiteren Websites.
 
 1. Wähle im Dashboard **Website hinzufügen** und gib die Domain ein. Wähle den Kunden, falls die Website zu einem gehört.
-2. Öffne **Site Audit** und wähle **Neuer Crawl**. Prüfe das Seitenlimit und wähle **Crawl starten**. Vorher läuft nichts.
+2. Die erste Prüfung öffnet sich automatisch. Wähle **Neuer Crawl**. Du findest die Prüfung auch unter **Site Audit**. Prüfe das Seitenlimit und wähle **Crawl starten**. Vorher läuft nichts.
 3. Verfolge die Live-Ansicht oder verlasse die Seite. Der Crawl läuft auf dem Server weiter. Du kannst ihn jederzeit [abbrechen](site-audit.md#wenn-ein-crawl-vorzeitig-endet).
 
 Der Crawler beachtet die robots.txt und ruft nur öffentliche Adressen ab. Die [Anleitung für öffentliche Websites](public-https.md) erklärt Grenzen, Zeitpläne und was der Crawler sendet.

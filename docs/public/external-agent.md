@@ -14,15 +14,13 @@ The package needs a current Docker Desktop or, on Linux, Docker Engine with Comp
 2. Paste the command into a terminal. The package connects, loads the program from its provider and checks its checksum.
 3. Paste an API key of your provider when asked. The key stays in a Docker volume on your computer. Crawl Foundry never receives it.
 
-Select **Your computer** as the place of work. The Action Center then shows the program, its version, the sign-in and when the computer last reported. Work pauses while the computer is off. An agent with a fixed model starts only when the program on your computer offers that model. Choose automatic otherwise. Task texts and measurements go from your computer to your provider under your contract with that provider.
+Select **Your computer** as the place of work. The Action Center then shows the program, its version, the sign-in and when the computer last reported. Work pauses while the computer is off. An agent with a fixed model starts only when the program on your computer offers that model. Choose automatic otherwise. Your computer sends tasks and measurements to your AI provider. Depending on the task, the model can also receive the confirmed company profile, goals, up to eight note titles and results retrieved by its tools. Before connecting, check which information your agreement allows you to share.
 
-| Task                                    | Command                                                                           |
-| --------------------------------------- | --------------------------------------------------------------------------------- |
-| Update and restart                      | `docker compose -f oci://ghcr.io/crawlfoundry/computer:1.0.0 up -d --pull always` |
-| Sign in again                           | `docker compose -f oci://ghcr.io/crawlfoundry/computer:1.0.0 run --rm start`      |
-| Remove everything including the sign-in | `docker compose -p crawlfoundry-computer down --volumes`                          |
+Copy the command for updating or signing in again from the Action Center. It includes the package address set by your operator in `CF_COMPUTER_PACKAGE`.
 
-Disconnecting in the Action Center ends the device key at once. Remove the package on the computer as well to delete the sign-in.
+To permanently remove the local sign-in and the computer package’s stored data, disconnect the computer first. Then run `docker compose -p crawlfoundry-computer down --volumes` on that computer.
+
+Disconnecting the computer in the Action Center revokes the device key immediately.
 
 ### Operate it on your installation
 

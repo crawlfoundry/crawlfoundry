@@ -2,7 +2,25 @@
 
 ## Passwort vergessen
 
-Wähle auf der Anmeldeseite **Passwort vergessen?**. Du bekommst einen Link, der eine Stunde und nur einmal gilt. Ein neues Passwort beendet alle Sitzungen. Ohne Mailserver wendest du dich an den Betreiber. Er selbst führt auf dem Server `node dist/cf.mjs reset` aus.
+Wähle auf der Anmeldeseite **Passwort vergessen?**. Du bekommst einen Link, der eine Stunde und nur einmal gilt. Ein neues Passwort beendet alle Sitzungen.
+
+Ohne Mailserver hilft der Betreiber. Prüfe als Betreiber zuerst die Identität des Kontoinhabers. Der Befehl `reset` setzt das Passwort neu, beendet die Sitzungen dieses Kontos und widerruft seine API- und MCP-Zugänge. Auch der zweite Faktor wird entfernt. Richte ihn nach der Anmeldung wieder ein.
+
+Wähle genau einen der folgenden Befehle in einer Shell wie Bash. Setze `EMAIL` auf die Anmeldeadresse und `NEW_PASSWORD_FILE` auf den Pfad zu einer privaten Datei mit genau einer Zeile und 12 bis 128 Zeichen. Gib das Passwort weder im Befehl noch im Chat an.
+
+**Aus dem Quellcode.** Ersetze den Beispielpfad durch das Installationsverzeichnis.
+
+```sh
+node dist/cf.mjs reset --home "$HOME/crawl/instance" --email "$EMAIL" < "$NEW_PASSWORD_FILE"
+```
+
+**Mit Docker.** Setze `IMAGE` auf die [geprüfte Image-Adresse](installation.md#fertige-images-installieren) deiner Installation. Ersetze `crawlfoundry` nur, wenn du einen anderen Volumenamen gewählt hast.
+
+```sh
+docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" reset --name crawlfoundry --email "$EMAIL" < "$NEW_PASSWORD_FILE"
+```
+
+Lösche die Passwortdatei nach erfolgreicher Übergabe. Verwahre keine Kopie bei der Installation.
 
 ## Zweite Anmeldung
 

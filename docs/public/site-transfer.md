@@ -2,6 +2,10 @@
 
 You can hand a website over to another organization on the same installation. Both owners take part. Assigning a website to another client within your organization is not a transfer.
 
+**When you change clients within the same organization**, the app deletes the website’s Connect visitor source and its local history and requests deletion at Connect. Save any reports you need first and remove the old script. Set up [measurement with Connect](connect.md#measure-visitors-with-connect) again for the new client.
+
+Follow these steps to hand the website over to another organization.
+
 1. As the current owner, open **Settings** → **Website** → **General** and choose **Hand over**. Review what will move and what will stay. Wait for any open purchases to finish.
 2. Create a code or link and share it privately. It works once and expires after 24 hours. You see it only once. **Create new code** ends the previous one. If email is set up, you can send the invitation to the address you enter. Delivery and code attempts are limited.
 3. As the receiving owner, open the link or choose **Add website** → **Take over with code**. Capitals, spaces and hyphens do not matter. Review the website and its scope, then choose a client in your organization or let the website start with one of its own. The website stays with its current owner for now.

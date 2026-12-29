@@ -60,6 +60,62 @@ await test('public pages exist in both languages and never point into the source
   )
 })
 
+await test('both installation guides verify the same immutable installer the README runs', () => {
+  const command = (path: string) => {
+    const body = read(path)
+    const match =
+      /^docker run --rm -v \/var\/run\/docker\.sock:\/var\/run\/docker\.sock (ghcr\.io\/crawlfoundry\/crawlfoundry@sha256:[a-f0-9]{64}) install$/m.exec(
+        body,
+      )
+    assert.ok(match, path)
+    return match
+  }
+  const [install, image] = command('README.md')
+  for (const path of ['docs/public/installation.md', 'docs/public/de/installation.md']) {
+    const text = read(path)
+    const verify =
+      'cosign verify ' +
+      image +
+      ' --certificate-identity https://github.com/crawlfoundry/crawlfoundry/.github/workflows/images.yml@refs/heads/main' +
+      ' --certificate-oidc-issuer https://token.actions.githubusercontent.com'
+    assert.equal(command(path)[0], install)
+    assert.ok(text.slice(0, text.indexOf(install)).split('\n').includes(verify), path)
+  }
+})
+
+await test('Docker recovery and reset examples keep input, paths and volume selection explicit', () => {
+  for (const prefix of ['docs/public/', 'docs/public/de/']) {
+    const account = read(prefix + 'account.md')
+    const guide = read(prefix + 'installation.md')
+    const recovery = read(prefix + 'recovery.md')
+    const line = (source: string, action: string) => {
+      const rows = source
+        .split(/\r?\n/)
+        .filter((s) => s.startsWith('docker run ') && s.includes(' "$IMAGE" ' + action + ' '))
+      assert.equal(rows.length, 1, prefix + action)
+      return rows[0]!
+    }
+    assert.match(
+      account,
+      /reset --home "\$HOME\/crawl\/instance" --email "\$EMAIL" < "\$NEW_PASSWORD_FILE"/,
+    )
+    assert.match(
+      line(account, 'reset'),
+      / -i .* reset --name crawlfoundry --email "\$EMAIL" < "\$NEW_PASSWORD_FILE"$/,
+    )
+    assert.match(line(guide, 'maps'), / -i .* maps < map-profile\.json$/)
+    const restore = line(recovery, 'restore')
+    assert.ok(restore.includes('src=$ARCHIVE,dst=/backup.cfb,readonly'))
+    assert.ok(restore.includes('src=$RECOVERY_KEY,dst=/recovery.key,readonly'))
+    assert.ok(restore.includes('restore --name recovered --archive /backup.cfb --key /recovery.key'))
+    assert.ok(line(recovery, 'candidates').includes('candidates --name recovered'))
+    assert.match(
+      line(recovery, 'resume'),
+      / -i .* resume --name recovered --from crawlfoundry .* --reconciled < "\$NEW_PASSWORD_FILE"$/,
+    )
+  }
+})
+
 await test('documented commands, paths and variables exist', () => {
   const scripts = new Set(
     find('{package.json,{apps,packages}/*/package.json}').flatMap((path) =>

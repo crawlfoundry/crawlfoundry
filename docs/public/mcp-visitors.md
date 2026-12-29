@@ -16,14 +16,20 @@ Everything here is free. There are only sums, never single visits or persons.
 
 ## Tools
 
-| Tool                        | What it does                                                                                                                                                                                                                                          | Right    |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `visitors`                  | Totals, channels, pages, countries, events, AI services, goals, conversions, revenue, site search, web vitals and the connected source. `live` shows who is on the website right now, `behavior` how far visitors get and where clicks have no effect | `read`   |
-| `visitors_sync`             | Reads new values, checks the counting code or measures web vitals of a page                                                                                                                                                                           | `run`    |
-| `visitor_source_save`       | Link to connect, property, daily read and what counts as a goal                                                                                                                                                                                       | `write`  |
-| `visitor_source_disconnect` | Disconnects the source and deletes the stored reports                                                                                                                                                                                                 | `delete` |
+| Tool                        | What it does                                                                                                                                                                                                                               | Right    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
+| `visitors`                  | Totals, channels, pages, countries, events, AI services, goals, conversions, revenue, site search, web vitals and the connected source. `live` shows the current visitor count and `behavior` shows scroll depth and clicks with no effect | `read`   |
+| `visitors_sync`             | Reads new values, checks the counting code or measures web vitals of a page                                                                                                                                                                | `run`    |
+| `visitor_source_save`       | Link to connect, property, daily read and what counts as a goal                                                                                                                                                                            | `write`  |
+| `visitor_source_disconnect` | Disconnects the source and deletes the stored reports                                                                                                                                                                                      | `delete` |
 
-Not every source measures everything. Only Google Analytics knows conversions, revenue and site search, only the own counter knows behavior. What is missing stands in `missing` with the reason `not_delivered`. `next` there says what the source has instead. The view `ai` lists up to 50 pages, `withoutPage` counts the visits beyond them. Visitors of several days cannot be added up. So they exist only for periods that `visitors_sync` read as a whole. With `interval` a week or month with missing days says in `known` how many it counts, so its sum is not a drop.
+`visitor_source_save` with `action: connect` returns a setup link. For [measurement with Connect](connect.md#measure-visitors-with-connect), someone with permission to manage the website confirms external storage in the app. You handle visitor consent separately on the website.
+
+**Before disconnecting**, save any reports you need. `visitor_source_disconnect` permanently deletes the local history. For Connect it also requests deletion of measurements on the tracking server. Remove the script from your website immediately. If Connect is unreachable, measurement may continue until the deletion request arrives.
+
+`behavior` and `behavior_page` use stored click and scroll counts from the local tracker or Connect. When a program calls `live`, it does not refresh these counts from Connect. Use `visitors_sync` with `action: refresh` to update them.
+
+Only Google Analytics provides conversions, revenue and site search. The `missing` field lists unavailable figures with the reason `not_delivered`. Check `next` for what the source provides instead. The `ai` view lists up to 50 pages. `withoutPage` counts the remaining visits. Daily visitor counts cannot be added together, so visitor totals are available only for periods that `visitors_sync` fetched as a whole. With `interval`, check `known` for the number of days covered before interpreting a lower weekly or monthly total.
 
 ## Goals
 
@@ -33,7 +39,7 @@ A goal is an event that matters to you. Purchases and the events you marked as k
 
 The view `goals` of `visitors` returns goals, purchases, revenue and visits per day or week, each with the same days one period earlier, and the way from channel to first page. With `from` and `to` everything applies to a part of the period, with `channel` to one channel. `goal_pages` lists the first pages, `goal_events` the events. After a new choice `outdated` is `true` until `visitors_sync` has read the period again.
 
-Google Analytics counts nothing for visitors who refuse consent, so all figures are minimums. Every time an event happens counts, also when Google counts it only once a visit.
+Crawl Foundry counts each event Google Analytics reports for these goals (`eventCount`). Multiple events in the same visit can count more than once. The totals do not tell you which visitors gave consent.
 
 ## REST paths
 

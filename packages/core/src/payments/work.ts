@@ -51,12 +51,15 @@ async function settle(
   if (!job.refund) return 'ignored'
   const { id: requestId, others, ...rest } = job.refund
   const order = 'order:' + rest.paymentId
-  let answer: RefundAnswer | 'other'
+  let answer: RefundAnswer
   try {
-    answer =
-      others && (await provider.refunded(account, rest.paymentId, others))
-        ? 'other'
-        : await provider.refund(account, { requestId, ...rest }, () => payments.sendRefund(db, job))
+    const earlier = others && (await provider.refunded(account, rest.paymentId, others))
+    if (earlier) {
+      // The matching delivery will read and book the earlier refund.
+      await payments.answerRefund(db, job, 'other', earlier)
+      return 'answered'
+    }
+    answer = await provider.refund(account, { requestId, ...rest }, () => payments.sendRefund(db, job))
   } catch (error) {
     // Both adapters return write refusals. A thrown denial is from the prior lookup.
     if (!(error instanceof ProviderResponse) || ![401, 403].includes(error.status)) throw error
@@ -64,17 +67,12 @@ async function settle(
     await payments.recordRefundAttempt(db, job, version, reason, false)
     return 'answered'
   }
-  // The reason for a refusal may be a refund made by hand at the provider. It is booked
-  // before the operator can decide again. Polar has no earlier order to revive, so an
-  // earlier refund is booked here and uses up the amount on hold for this request.
-  if (answer === 'refused' || (answer === 'other' && account.provider === 'polar'))
-    await book(db, account, provider, order)
+  // A manual refund can account for a refusal. Book it before the next decision.
+  if (answer === 'refused') await book(db, account, provider, order)
   if (answer === 'created' || answer === 'invalid_key' || answer === 'missing_refunds_write')
     await payments.recordRefundAttempt(db, job, version, answer, true)
   else await payments.answerRefund(db, job, answer)
   if (answer === 'skipped') throw new ProviderError('unavailable')
-  // Polar keeps no rounds, so its request ends here. At Stripe it already has.
-  if (answer === 'refused') return 'failed'
   return answer === 'found' || answer === 'created' ? book(db, account, provider, order) : 'answered'
 }
 

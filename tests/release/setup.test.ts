@@ -273,6 +273,20 @@ await test('stop lets the database finish its checkpoint after all other service
   assert.match(stops[1]!, / stop --timeout 300 postgres$/)
 })
 
+await test('installer help distinguishes Docker volumes from directories and explains stdin', async (t) => {
+  const { run } = controller(t)
+  const local = await run(['--help'])
+  assert.equal(local.status, 0)
+  assert.match(local.stdout, /resume --home NEW_DIR \(--from OLD_DIR/)
+  const image = await run(['--help'], 'ready', 'installer')
+  assert.equal(image.status, 0)
+  assert.doesNotMatch(image.stdout, /--home\b/)
+  assert.match(image.stdout, /restore --name NEW_NAME --archive FILE/)
+  assert.match(image.stdout, /resume --name NEW_NAME \(--from OLD_NAME/)
+  assert.match(image.stdout, /reset \[--name NAME\] --email EMAIL < password-file/)
+  assert.match(image.stdout, /-i to docker run/)
+})
+
 await test('the published installer refuses to write backups and keys into its own container', async (t) => {
   const { run, installed } = controller(t)
   installed()

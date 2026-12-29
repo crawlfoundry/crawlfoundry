@@ -354,7 +354,11 @@ export function paymentService(db: Database, { origin, key, providers }: Options
     const ordered = await db.read(session(actor), (tx) => payments.orderedRefunds(tx, id))
     if (!ordered) return false
     const target = await account(ordered.accountId)
-    return reached(target.provider.refunded(target.account, ordered.paymentId, ordered.requestIds))
+    return (
+      (await reached(
+        target.provider.refunded(target.account, ordered.paymentId, ordered.requestIds),
+      )) !== null
+    )
   }
   async function saveSeller(tx: Tx, input: Extract<PaymentCommand, { action: 'saveSeller' }>) {
     const result = await customerInvoices.saveSeller(tx, input.version, input.details)

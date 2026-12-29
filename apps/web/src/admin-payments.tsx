@@ -131,8 +131,9 @@ export function AdminPayments() {
       </Panel>
     )
   const euros = (cents: number) => euro(cents, locale)
+  const providerName = (kind: Source) => (kind === 'bank' ? t('payBank') : sourceNames[kind])
   const source = (kind: Source, mode: PaymentMode) =>
-    (kind === 'bank' ? t('payBank') : sourceNames[kind]) + (mode === 'test' ? ' · ' + t('payTest') : '')
+    providerName(kind) + (mode === 'test' ? ' · ' + t('payTest') : '')
   // The address names the open window, so a reload and the way back from the provider end here again.
   const word = setupWords.payments.find((item) => item === search.setup)
   const show = (setup?: PaymentSetupWord, sheet?: number, replace = true) =>
@@ -350,7 +351,7 @@ export function AdminPayments() {
             <p className="sub">{t('payWaitingDo')}</p>
             <div className="actions end">
               <Button onClick={close}>{t('close')}</Button>
-              <Dashboard {...atStripe(open.refund)} />
+              <RefundDashboard refund={open.refund} />
             </div>
           </div>
         </Dialog>
@@ -387,15 +388,17 @@ export function AdminPayments() {
       sub: t(text[refund.proof], {
         amount: euros(refund.grossCents),
         date: displayDate(refund.paidAt, locale),
+        provider: providerName(refund.provider),
         source: source(refund.provider, refund.mode),
         until: displayDate(refund.decideAt ?? undefined, locale),
       }),
     }
   }
-  function waitText({ decideAt }: Refund) {
+  function waitText({ decideAt, provider }: Refund) {
+    const name = providerName(provider)
     return decideAt === null
-      ? t('payWaitingEarlier')
-      : t('payWaiting', { until: displayDate(decideAt, locale) })
+      ? t('payWaitingEarlier', { provider: name })
+      : t('payWaiting', { provider: name, until: displayDate(decideAt, locale) })
   }
   function reviewText(review: Review) {
     return {
@@ -429,12 +432,23 @@ function ApprovalPanel({ note, change }: { note: string | null; change: () => vo
   )
 }
 
-// Only an order at Stripe can stay without an answer.
-const atStripe = ({ mode, paymentId }: Refund) => ({
-  provider: 'stripe' as const,
-  mode,
-  path: '/payments/' + encodeURIComponent(paymentId),
-})
+function RefundDashboard({ refund, plain }: { refund: Refund; plain?: boolean }) {
+  const { t } = useSessionPage()
+  const { mode, paymentId, provider } = refund
+  if (provider === 'bank') return null
+  return (
+    <>
+      {provider === 'polar' && <span>{t('payPolarOrder', { id: paymentId })}</span>}
+      <Dashboard
+        provider={provider}
+        mode={mode}
+        path={provider === 'stripe' ? '/payments/' + encodeURIComponent(paymentId) : ''}
+        variant={plain ? 'plain' : 'primary'}
+      />
+    </>
+  )
+}
+
 function Dashboard({
   provider,
   mode,
@@ -559,7 +573,7 @@ function Decision({
   const [reference, setReference] = useState('')
   const { id, version } = refund
   const own = choice === 'transfer'
-  // Declining pays nothing out, so nobody has to look at Stripe for it.
+  // Declining pays nothing out, so nobody needs to check with the provider.
   const look = refund.proof === 'confirm' && choice !== 'reject'
   const [checked, setChecked] = useState(false)
   return (
@@ -610,7 +624,7 @@ function Decision({
       {look && (
         <>
           <p>{t('payLook')}</p>
-          <Dashboard {...atStripe(refund)} variant="plain" />
+          <RefundDashboard refund={refund} plain />
           <Check label={t('payLooked')} checked={checked} change={setChecked} />
         </>
       )}

@@ -8,7 +8,7 @@ Kopiere die Archive vor dem Stoppen mit `backup-export --directory ORDNER` oder 
 
 ## Zur vorherigen Version zurückkehren
 
-Stoppe die aktualisierte Installation mit dem dazugehörigen Paket. Bewahre ihr Verzeichnis und ihre Daten für den Abgleich auf. Wechsle für die drei Befehle unten zum **alten Paket**. Setze `ARCHIVE` auf die geprüfte `.cfb`, die `update --archive` vor der Umstellung angelegt hat. Nach einem [Update aus dem Quellcode](installation.md#aus-dem-quellcode-aktualisieren) liegt die Sicherung im Ordner `backups` neben der Installation, und das Update hat den Pfad des alten Pakets genannt. Führe `restore` damit aus, ersetze also `dist/cf.mjs` durch `.build/packages/KENNUNG/cf.mjs`. Bei den Befehlen danach findet `dist/cf.mjs` das alte Paket selbst. Nutze den ursprünglichen Schlüssel und ein **neues Verzeichnis**. Starte die alte Anwendung nie mit der aktualisierten Datenbank. Spätere Änderungen fehlen in der Sicherung. Gleiche sie ab, bevor du die Quelle mit `resume --from` stilllegst. Version 0.0.2 schaltet Crawls mit `crawler --contact crawler@deine-domain.example` statt mit `--enable` ein.
+Stoppe die aktualisierte Installation mit dem dazugehörigen Paket. Bewahre ihr Verzeichnis und ihre Daten für den Abgleich auf. Wechsle für die drei Befehle unten zum **alten Paket**. Setze `ARCHIVE` auf die geprüfte `.cfb`, die `update --archive` vor der Umstellung angelegt hat. Nach einem [Update aus dem Quellcode](installation.md#aus-dem-quellcode-aktualisieren) liegt die Sicherung im Ordner `backups` neben der Installation, und das Update hat den Pfad des alten Pakets genannt. Führe `restore` damit aus, ersetze also `dist/cf.mjs` durch `.build/packages/KENNUNG/cf.mjs`. Bei den Befehlen danach findet `dist/cf.mjs` das alte Paket selbst. Nutze den ursprünglichen Schlüssel und ein **neues Verzeichnis**. Starte die alte Anwendung nie mit der aktualisierten Datenbank. Spätere Änderungen fehlen in der Sicherung. Gleiche sie ab, bevor du die Quelle mit `resume --from` stilllegst. Verwende entweder `crawler --enable` oder `crawler --contact crawler@deine-domain.example` mit deiner eigenen Kontaktadresse.
 
 ## In ein neues Verzeichnis wiederherstellen
 
@@ -18,10 +18,29 @@ Stoppe die ursprüngliche Installation und verwende ein neues Zielverzeichnis. A
 
 Bei einer Einzelinstallation ist der Betreiber in der Regel auch Inhaber der ausgewählten Organisation. Der Controller prüft beide Rollen an der gestoppten Quelle, bevor er sie stilllegt.
 
+**Aus dem Quellcode oder mit dem signierten Paket**
+
 ```sh
 node dist/cf.mjs restore --home "$HOME/crawl/recovered" --archive "$ARCHIVE" --key "$RECOVERY_KEY" --origin http://127.0.0.1:3100 --mode caddy
 node dist/cf.mjs candidates --home "$HOME/crawl/recovered" --email "$OPERATOR_EMAIL"
 node dist/cf.mjs resume --home "$HOME/crawl/recovered" --from "$HOME/crawl/instance" --email "$OPERATOR_EMAIL" --organization "$ORG_ID" --reconciled < "$NEW_PASSWORD_FILE"
+```
+
+**Mit dem Docker-Installer auf demselben Rechner**
+
+Verwende für `IMAGE` die [geprüfte Image-Adresse](installation.md#fertige-images-installieren) der ursprünglichen Installation. Die Vorabversion 0.0.2 zeigt in der Hilfe noch Verzeichnisse. Hier wählt `--name` das neue Volume und `--from` das alte, gestoppte Volume. Das Beispiel nimmt `crawlfoundry` als Quelle. `recovered` muss ein neuer, freier Name sein.
+
+Setze `ARCHIVE` und `RECOVERY_KEY` auf die absoluten Pfade der vorhandenen Dateien. `OPERATOR_EMAIL` ist die Anmeldeadresse des Betreibers. Führe diese beiden Befehle in Bash aus und prüfe die angezeigten Konten und Rollen.
+
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock --mount "type=bind,src=$ARCHIVE,dst=/backup.cfb,readonly" --mount "type=bind,src=$RECOVERY_KEY,dst=/recovery.key,readonly" "$IMAGE" restore --name recovered --archive /backup.cfb --key /recovery.key --origin http://127.0.0.1:3100 --mode caddy
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" candidates --name recovered --email "$OPERATOR_EMAIL"
+```
+
+**Erst nach dem Abgleich** darfst du das Ziel aktivieren. `resume` legt die Quelle dauerhaft still. Setze `ORG_ID` auf die bestätigte Organisations-ID aus `candidates` und `NEW_PASSWORD_FILE` auf den Pfad zu einer privaten, einzeiligen Passwortdatei. Ergänze bei Bedarf die oben genannten Löschbelege.
+
+```sh
+docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" resume --name recovered --from crawlfoundry --email "$OPERATOR_EMAIL" --organization "$ORG_ID" --reconciled < "$NEW_PASSWORD_FILE"
 ```
 
 Die Wiederherstellung setzt die Anmeldeepoche und das Passwort neu. Erstelle und prüfe anschließend sofort eine neue Sicherung. Erteile nur noch benötigte Zugänge erneut.

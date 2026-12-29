@@ -138,11 +138,11 @@ export interface PaymentProvider {
   // undefined: not created by us, for example an order of another tool that uses
   // the same account. Never an error.
   read: (account: Account, object: string) => Promise<Snapshot | undefined>
-  // Whether a refund with the marker of one of these requests exists, in any state.
-  refunded: (account: Account, paymentId: string, requestIds: string[]) => Promise<boolean>
-  // Repeating a request with the same requestId never refunds twice. A provider that
-  // keeps its answers calls send right before the order and uses the round it returns.
-  // Without a round it only reads. An error means that the outcome is unknown.
+  // The exact request marker found at the provider, in any state.
+  refunded: (account: Account, paymentId: string, requestIds: string[]) => Promise<string | null>
+  // Call send immediately before each write. Without a round only read.
+  // Stripe uses the round for its key. Polar can send only once per round.
+  // An error means that the outcome is unknown.
   refund: (
     account: Account,
     request: { requestId: string; paymentId: string; netCents: number; grossCents: number },

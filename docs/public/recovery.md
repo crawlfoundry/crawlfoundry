@@ -8,7 +8,7 @@ Use `backup-export --directory DIR` before stopping the source or select a verif
 
 ## Return to the previous version
 
-Stop the updated installation with its matching package. Keep its directory and volumes for reconciliation. Switch to the **old package** for the three commands below. Set `ARCHIVE` to the verified `.cfb` created by `update --archive` before migration and use its original recovery key. After an [update from source](installation.md#update-from-source) the backup lies in the folder `backups` beside the installation, and the update printed the path of the old package. Run `restore` with it, so replace `dist/cf.mjs` with `.build/packages/ID/cf.mjs`. For the commands after that, `dist/cf.mjs` finds the old package by itself. Restore into a **new directory**. Never start the old app against the upgraded database. Changes made after the archive are absent from the restored copy. Review them before retiring the source with `resume --from`. Version 0.0.2 enables crawls with `crawler --contact crawler@your-domain.example` instead of `--enable`.
+Stop the updated installation with its matching package. Keep its directory and volumes for reconciliation. Switch to the **old package** for the three commands below. Set `ARCHIVE` to the verified `.cfb` created by `update --archive` before migration and use its original recovery key. After an [update from source](installation.md#update-from-source) the backup lies in the folder `backups` beside the installation, and the update printed the path of the old package. Run `restore` with it, so replace `dist/cf.mjs` with `.build/packages/ID/cf.mjs`. For the commands after that, `dist/cf.mjs` finds the old package by itself. Restore into a **new directory**. Never start the old app against the upgraded database. Changes made after the archive are absent from the restored copy. Review them before retiring the source with `resume --from`. Use either `crawler --enable` or `crawler --contact crawler@your-domain.example` with your own contact address.
 
 ## Restore into a new directory
 
@@ -18,10 +18,29 @@ Stop the original instance and restore into a new directory. Prior sessions, gra
 
 In the usual single-person installation the operator also owns the selected organization. The controller checks both roles against the stopped source before retiring it.
 
+**From source or with the signed package**
+
 ```sh
 node dist/cf.mjs restore --home "$HOME/crawl/recovered" --archive "$ARCHIVE" --key "$RECOVERY_KEY" --origin http://127.0.0.1:3100 --mode caddy
 node dist/cf.mjs candidates --home "$HOME/crawl/recovered" --email "$OPERATOR_EMAIL"
 node dist/cf.mjs resume --home "$HOME/crawl/recovered" --from "$HOME/crawl/instance" --email "$OPERATOR_EMAIL" --organization "$ORG_ID" --reconciled < "$NEW_PASSWORD_FILE"
+```
+
+**With the Docker installer on the same computer**
+
+Use the original installation’s [verified image reference](installation.md#install-published-images) for `IMAGE`. The help in preview 0.0.2 still shows directories. Here `--name` selects the new volume and `--from` the old, stopped volume. This example uses `crawlfoundry` as the source. Pick a fresh, unused name for `recovered`.
+
+Set `ARCHIVE` and `RECOVERY_KEY` to the absolute paths of the existing files. `OPERATOR_EMAIL` is the operator’s sign-in address. Run these two commands in Bash and check the accounts and roles listed.
+
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock --mount "type=bind,src=$ARCHIVE,dst=/backup.cfb,readonly" --mount "type=bind,src=$RECOVERY_KEY,dst=/recovery.key,readonly" "$IMAGE" restore --name recovered --archive /backup.cfb --key /recovery.key --origin http://127.0.0.1:3100 --mode caddy
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" candidates --name recovered --email "$OPERATOR_EMAIL"
+```
+
+**Only resume after reconciliation.** The `resume` command permanently retires the source. Set `ORG_ID` to the confirmed organization ID from `candidates` and `NEW_PASSWORD_FILE` to the path of a private single-line password file. Include the erasure receipts described above if needed.
+
+```sh
+docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" resume --name recovered --from crawlfoundry --email "$OPERATOR_EMAIL" --organization "$ORG_ID" --reconciled < "$NEW_PASSWORD_FILE"
 ```
 
 A new epoch and a new password protect the recovered instance. Restore does not count as a fresh backup. Create and verify a new snapshot immediately. Reauthorize only the people and clients that still require access.

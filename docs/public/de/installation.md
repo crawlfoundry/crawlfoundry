@@ -1,10 +1,65 @@
 # Crawl Foundry installieren und betreiben
 
-Diese Seite richtet sich an die Person, die den Server betreibt. Sie behandelt Installation, Zusatzdienste, Sicherungen und Updates. Die ersten Schritte in der App stehen unter [Erste Schritte](getting-started.md).
+Für Crawl Foundry auf deinem eigenen Rechner brauchst du kein Cloud-Konto. Am einfachsten startest du mit dem Docker-Image. Wenn du am Code arbeiten möchtest, [baue die Software aus den Quellen](#mit-einem-befehl-installieren). Hast du schon ein Konto, geht es direkt zum [ersten Crawl](getting-started.md#den-ersten-crawl-starten).
+
+## Fertige Images installieren
+
+Die **Vorabversion 0.0.2** läuft mit Docker Desktop oder Docker Engine und Linux-Containern auf AMD64 oder ARM64. Das Image bringt die nötigen Werkzeuge mit. Git, Node.js und ein GitHub-Konto brauchst du für diesen Weg nicht. Probiere die Version in einer geschützten Umgebung mit einer Testwebsite aus. Ein direkter Wechsel von dieser Vorabversion zur ersten stabilen Version ist noch nicht geprüft. Behalte das ursprüngliche Image und das Volume, solange du deine Testdaten brauchst.
+
+**Lass echte Zahlungen in dieser Vorabversion ausgeschaltet.** Geht eine Antwort verloren, kann 0.0.2 eine Teilerstattung bei Polar doppelt auslösen. Die [Erstattungsprüfung im Quellstand 0.0.3](payments.md) fehlt in diesem Image noch.
+
+### Den Installer prüfen
+
+Öffne ein Terminal auf dem Rechner, auf dem Docker läuft. Prüfe mit `docker version`, ob ein Client und ein Linux-Server angezeigt werden. Der Installer legt über den [Docker-Socket](https://docs.docker.com/engine/security/) Dienste und Volumes an. Damit hat er Kontrolle über deine Docker-Umgebung.
+
+Installiere [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) und führe den folgenden Befehl aus. Er prüft die Signatur genau dieses Images und die Herkunft aus dem [Build des Projekts](https://github.com/crawlfoundry/crawlfoundry/actions/runs/52404262171).
+
+```sh
+cosign verify ghcr.io/crawlfoundry/crawlfoundry@sha256:4915dc2fc2103230a2b7d3417bce97cbafbe5e09480001da47aafbca6d981bba --certificate-identity https://github.com/crawlfoundry/crawlfoundry/.github/workflows/images.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Fahre nur bei erfolgreicher Prüfung fort. Die lange Kennung nach `@sha256:` legt in beiden Befehlen dasselbe Image fest. Die Signatur bestätigt die Herkunft des Builds. Das separat signierte Installationspaket für die stabile Version steht noch aus.
+
+### Die Dienste starten
+
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:4915dc2fc2103230a2b7d3417bce97cbafbe5e09480001da47aafbca6d981bba install
+```
+
+1. Warte, bis das Terminal die Adresse und einen Einmalcode anzeigt. Öffne auf diesem Rechner `http://127.0.0.1:3100`. Halte den Code geheim und gib ihn innerhalb von 15 Minuten ein.
+2. Lege mit Name, E-Mail-Adresse und Passwort das Betreiberkonto an. Folge der [Einrichtung](#deine-installation-einrichten) und [füge eine Website hinzu](getting-started.md#den-ersten-crawl-starten).
+3. Verwahre den Wiederherstellungsschlüssel getrennt und [prüfe eine Sicherung](#sichern-und-aktualisieren), bevor du dich auf die Installation verlässt. Docker speichert die Installation im Volume `crawlfoundry`. Behalte es beim Stoppen und Neustarten.
+
+### Dieselbe Installation weiterverwenden
+
+Ersetze für `code`, `status`, `stop` und `start` das letzte Wort `install` im Docker-Befehl. Gib für eine benannte Installation bei jedem Aufruf `--name NAME` an. Das ist der Name des Docker-Volumes. `--home DIR` gilt für den Betrieb aus dem Quellcode.
+
+| Was du vorhast                                  | Was du hinter die Image-Kennung schreibst |
+| ----------------------------------------------- | ----------------------------------------- |
+| Neuen Einrichtungscode anzeigen                 | `code`                                    |
+| Dienste, Einrichtung und Sicherungen prüfen     | `status`                                  |
+| Dienste stoppen und Daten behalten              | `stop`                                    |
+| Dieselbe Installation starten                   | `start`                                   |
+| Für eine **neue** Installation Port 3200 wählen | `install --origin http://127.0.0.1:3200`  |
+
+Nach der Installation kann `status` den Rückgabewert 2 liefern, solange das Betreiberkonto oder die erste geprüfte Sicherung fehlt. Prüfe `database.installed`, `backup` und die einzelnen Dienste. Führe `status` nach Einrichtung und Sicherungsprüfung erneut aus.
+
+- Wähle für eine zweite Installation einen anderen Port und ergänze bei **jedem** Befehl für sie denselben eigenen Namen mit `--name NAME`.
+- Lege einen geschützten Ordner für den Schlüssel an. Ergänze **vor** der Image-Kennung `-v "$HOME/crawl-keys:/keys"` und dahinter `recovery-key --directory /keys`. Binde für Archive einen getrennten Ordner ein. Der Installer entfernt seinen eigenen Container nach jedem Befehl.
+- [Connect](connect.md#beim-installieren-verbinden) ist öffentlich noch nicht freigeschaltet. Lass `--connect` bei einer eigenen Installation weg. Die Kopplung ist später möglich.
+- Lokales Umami, JavaScript-Rendering und der Bau aus dem Quellcode benötigen derzeit AMD64.
+
+**Dateien und Eingaben in Docker.** Setze `IMAGE` in den folgenden Shell-Beispielen auf die oben geprüfte vollständige Adresse einschließlich `@sha256:…`. Wenn ein Befehl eine Datei über `<` oder Daten über `|` einliest, braucht `docker run` die Option `-i`. Verwende dafür kein `-t`. Das folgende Beispiel liest dein [Kartenprofil](#karten-für-lokale-rankings) für die Standardinstallation ein und startet die Webanwendung neu.
+
+```sh
+docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" maps < map-profile.json
+```
+
+**Dateipfade** wie `--archive` oder `--key` müssen im Container erreichbar sein. Binde für eine [Wiederherstellung](recovery.md) nur die benötigten Dateien ein. Eingabedateien dürfen schreibgeschützt sein. Für den Export von Schlüsseln und Sicherungen brauchst du ein beschreibbares Ziel.
 
 ## Mit einem Befehl installieren
 
-Du brauchst Node.js 24.15 oder eine neuere 24er-Version und Docker mit Linux-Containern auf x64. Das ist Docker Desktop oder Docker Engine mit dem Compose-Plugin und einem Konto, das Docker verwenden darf. Der erste Start lädt Pakete und Basis-Images und baut die Dienste. Das dauert einige Minuten.
+Der folgende Befehl baut die Software aus dem Quellcode. Dafür brauchst du Git, Node.js 24.15 oder eine neuere 24er-Version mit Corepack sowie Docker mit Linux-Containern auf AMD64 und dem Compose-Plugin. Beim ersten Start werden Abhängigkeiten und Basis-Images geladen. Plane dafür einige Minuten ein.
 
 ```sh
 git clone https://github.com/crawlfoundry/crawlfoundry.git
@@ -19,25 +74,9 @@ Der Befehl prüft Docker, baut das Paket, richtet die Dienste ein und öffnet `h
 - Neuer Stand: `git pull` und danach `node deploy/start.mjs --update`. Daten und Schlüssel bleiben, siehe [Aus dem Quellcode aktualisieren](#aus-dem-quellcode-aktualisieren).
 - `node deploy/start.mjs --check` prüft nur Node.js und Docker. Mit `--no-browser` bleibt der Browser zu. Für `--offline` müssen alle Basis-Images vorhanden sein.
 
-Unter Windows führt `deploy/start.ps1` dieselben Schritte aus. Ist Docker Desktop installiert und geschlossen, öffnen beide Varianten es.
+Unter Windows unterstützt `deploy/start.ps1` die Optionen `-CheckOnly`, `-Port`, `-Update`, `-Offline` und `-NoBrowser`. Für `--home` oder `--build` verwende direkt `node deploy/start.mjs`.
 
 Danach kannst du [die Einstellungen für Website-Crawls prüfen](#öffentliche-websites-crawlen) und [eine Sicherung anlegen](#sichern-und-aktualisieren).
-
-## Fertige Images installieren
-
-Dieser Weg braucht nur Docker, auf x64 oder ARM. Er steht ab der ersten veröffentlichten Version bereit. Ersetze `VERSION` durch diese Version.
-
-```sh
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry:VERSION install
-```
-
-Der Installer lädt die Images, startet die Dienste und zeigt Adresse und Einmalcode. Daten, Einstellungen und Schlüssel liegen im Docker-Volume `crawlfoundry`. Mit dem Docker-Socket erhält der Installer volle Kontrolle über Docker. Prüfe deshalb vorher die Signatur, die bei der Version angegeben ist.
-
-- Weitere Befehle nutzen denselben Aufruf, zum Beispiel `status`, `stop`, `start` oder `code`.
-- Für die Kopplung mit Crawl Foundry ergänze `--connect CODE` bei `install`. Woher der Code kommt, steht unter [Connect](connect.md#beim-installieren-verbinden). Die Kopplung allein startet weder einen Kauf noch die Besuchermessung.
-- Andere Adresse: Ergänze `--origin http://127.0.0.1:3200` bei `install`. Eine zweite Installation braucht bei jedem Befehl einen eigenen `--name NAME`.
-- Kopiere den Wiederherstellungsschlüssel aus dem Volume, bevor du Daten speicherst. Binde dafür vor dem Image-Namen mit `-v "$HOME/crawl-keys:/keys"` einen privaten Ordner ein und führe `recovery-key --directory /keys` aus. Binde für Archive einen getrennten Ordner unter `/backups` ein und lege sie mit `backup --archive /backups/DATUM.cfb` an. Einen Pfad ohne eingebundenen Ordner lehnt der Installer ab, weil sein Container nach jedem Befehl gelöscht wird.
-- Der lokale Umami-Container, JavaScript-Rendering und der Bau aus dem Quellcode brauchen derzeit x64.
 
 ## Deine Installation einrichten
 
@@ -314,6 +353,8 @@ Installationen, die älter sind als dieser Befehl, haben sich weder ihren Commit
 - Solange in `dist` ein so altes Paket liegt, finden seine Befehle das Paket einer anderen Installation nicht. Aktualisiere diese Installation zuerst, wenn sich mehrere den Ordner teilen.
 
 ### Ein signiertes Paket einspielen
+
+Die erste stabile Version mit separat geprüftem Signaturschlüssel steht noch aus. Für eine Erstinstallation brauchst du ein eigenes, neu angelegtes Verzeichnis. Verwende den folgenden Update-Befehl nur mit einem ausdrücklich unterstützten Vorgänger. Er wandelt weder die Docker-Vorabversion noch einen Quellbau in die erste signierte Version um.
 
 Wähle vor einem Update einen unbenutzten Archivpfad außerhalb der Installation und bewahre das bisherige Paket auf. Starte das Update mit dem neuen Controller.
 

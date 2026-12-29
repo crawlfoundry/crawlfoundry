@@ -10,7 +10,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 - [Measure visits over Connect](docs/public/connect.md#measure-visitors-with-connect) while your own installation stays private. Review the domain and data location before confirming. Existing sources and their history stay in place.
 
-- Polar payment confirmations work with both signing formats. Returning from checkout removes the customer portal token before the app loads. A refund arriving before the payment notification is counted once.
+- Polar payment confirmations work with both signing formats. Returning from checkout removes the customer portal token before the app loads. A refund arriving before the payment notification is counted once. If Polar does not answer a refund request, the app checks for the refund without sending another payout.
 
 - When Polar sells the balance, [top up](docs/public/payments.md) as an individual or a business with any whole euro amount from €5 to €200. The tracker resumes clicks and scrolling after renewed consent without counting another page view.
 
@@ -250,7 +250,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 - [Besucher mit Connect messen](docs/public/de/connect.md#besucher-mit-connect-messen), auch wenn die eigene Installation nur lokal erreichbar ist. Prüfe Domain und Speicherort vor dem Bestätigen. Bestehende Quellen und ihre Verläufe bleiben erhalten.
 
-- Zahlungsbestätigungen von Polar funktionieren mit beiden Signaturformaten. Nach dem Bezahlen verschwindet der Zugang zum Kundenportal aus der Adresse, bevor die App lädt. Eine vor der Zahlungsbestätigung gemeldete Erstattung zählt nur einmal.
+- Zahlungsbestätigungen von Polar funktionieren mit beiden Signaturformaten. Nach dem Bezahlen verschwindet der Zugang zum Kundenportal aus der Adresse, bevor die App lädt. Eine vor der Zahlungsbestätigung gemeldete Erstattung zählt nur einmal. Bleibt die Antwort auf eine Erstattung aus, prüft die App den Auftrag bei Polar, ohne erneut Geld auszuzahlen.
 
 - Wenn Polar das Guthaben verkauft, kannst du privat oder geschäftlich jeden ganzen Eurobetrag von 5 bis 200 € [aufladen](docs/public/de/payments.md). Nach erneuter Einwilligung zählt der Tracker Klicks und Scrolltiefe wieder, ohne die Seite doppelt zu zählen.
 

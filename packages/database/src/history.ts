@@ -701,6 +701,7 @@ export const files = [
   'relay_tracking.sql',
   'connected_tracking.sql',
   'team_lock_order.sql',
+  'polar_refund_rounds.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

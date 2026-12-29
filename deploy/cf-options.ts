@@ -114,9 +114,13 @@ export const place = process.env.CRAWLFOUNDRY_IMAGE ? '--name NAME' : '--home DI
 export const help = process.env.CRAWLFOUNDRY_IMAGE
   ? helpText
       .replaceAll('node cf.mjs', 'crawlfoundry')
-      .replaceAll(' --home DIR', '')
+      .replaceAll(' --home DIR', ' [--name NAME]')
+      .replaceAll('--home NEW_DIR', '--name NEW_NAME')
+      .replace('--home CLOUD', '--name CLOUD_NAME')
+      .replace('--from OLD_DIR', '--from OLD_NAME')
       .replace('[--home DIR]', '[--name NAME]')
-      .replace('Defaults: --home .local/crawlfoundry', 'Defaults: --name crawlfoundry')
+      .replace('Defaults: --home .local/crawlfoundry', 'Defaults: --name crawlfoundry') +
+    '\n    Use Docker volume names for --name and --from. Add -i to docker run for input on stdin.'
   : helpText
 const string = { type: 'string' } as const
 const flag = { type: 'boolean' } as const

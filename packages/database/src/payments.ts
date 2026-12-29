@@ -350,20 +350,29 @@ export async function claim(db: Database) {
 }
 type Attempt = { id: string; attempts: number }
 // The round to order in, or null if nothing may be ordered now.
-export function sendRefund(db: Database, { id, attempts }: Attempt) {
+export function sendRefund(db: Database, { id, attempts, refund }: z.infer<typeof Claimed>) {
+  if (!refund) return Promise.resolve(null)
   return db.process(async (tx) =>
     z
       .int()
       .nullable()
-      .parse(await value(tx, sql`billing.send_refund(${id},${attempts})`)),
+      .parse(
+        await value(
+          tx,
+          sql`billing.send_refund(${id},${attempts},${refund.netCents},${refund.grossCents})`,
+        ),
+      ),
   )
 }
 export function answerRefund(
   db: Database,
   { id, attempts }: Attempt,
   answer: 'found' | 'other' | 'skipped' | 'refused' | 'absent',
+  earlier: string | null = null,
 ) {
-  return db.process((tx) => value(tx, sql`billing.answer_refund(${id},${attempts},${answer})`))
+  return db.process((tx) =>
+    value(tx, sql`billing.answer_refund(${id},${attempts},${answer},${earlier})`),
+  )
 }
 export function recordRefundAttempt(
   db: Database,

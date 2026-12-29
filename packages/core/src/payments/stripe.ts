@@ -161,10 +161,10 @@ export function stripe(transport: Transport): PaymentProvider {
     (await every(account, '/v1/refunds?payment_intent=' + payment, Refund)).sort(
       (a, b) => a.created - b.created || (a.id < b.id ? -1 : 1),
     )
-  const refunded: PaymentProvider['refunded'] = async (account, payment, requestIds) =>
-    (await refunds(account, reference('pi').parse(payment))).some((r) =>
-      requestIds.includes(r.metadata?.[request] ?? ''),
-    )
+  const refunded: PaymentProvider['refunded'] = async (account, payment, requestIds) => {
+    const rows = await refunds(account, reference('pi').parse(payment))
+    return requestIds.find((asked) => rows.some((r) => r.metadata?.[request] === asked)) ?? null
+  }
   const whoami = (account: Pick<Account, 'secret'>) =>
     call(
       account,

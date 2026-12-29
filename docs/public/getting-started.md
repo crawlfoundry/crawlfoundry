@@ -8,10 +8,14 @@ Crawl Foundry checks websites, keeps each finding with its evidence and shows af
 
 ## Run the first crawl
 
-The operator of a new installation adds the first website at the end of the [setup](installation.md#set-up-your-installation). Every other new account starts with the page **Your first website**. Enter the domain and choose **Start audit**. It reads up to 2,000 pages and names the highest price before that. For every further website:
+As the operator, you can add a website at the end of [setup](installation.md#set-up-your-installation). **Start the audit** runs a free check here. If the button reads **Add website**, it saves the site and leaves the audit for later.
+
+If your role allows you to add websites, **Your first website** guides you through your first addition. Enter a domain you are allowed to check. The app shows a maximum price for up to 2,000 pages. Choose **Start audit** to accept the offer. If the check is unavailable or your balance is too low, **Add website** saves the site without starting a crawl.
+
+For additional websites, follow these steps.
 
 1. Choose **Add website** on the dashboard and enter the domain. Pick a client if the website belongs to one.
-2. Open **Site Audit** and choose **New crawl**. Check the page limit and choose **Start crawl**. Nothing runs before that.
+2. The first audit opens automatically. Choose **New crawl**. You can also find it under **Site Audit**. Check the page limit and choose **Start crawl**. Nothing runs before that.
 3. Watch the live view or leave the page. The crawl continues on the server. You can [stop it](site-audit.md#when-a-crawl-stops-early) at any time.
 
 The crawler follows robots.txt and only fetches public addresses. The [guide to public websites](public-https.md) explains limits, schedules and what the crawler sends.

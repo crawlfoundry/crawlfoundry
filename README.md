@@ -2,21 +2,27 @@
 
 [Website](https://crawlfoundry.com) · [Documentation](https://docs.crawlfoundry.com/getting-started/quickstart) · [Dokumentation auf Deutsch](https://docs.crawlfoundry.com/de/getting-started/quickstart)
 
-Crawl Foundry is a self-hostable SEO platform for agencies and people who work on websites with AI agents. It crawls websites, keeps each finding with its evidence, turns it into a work package and checks after the correction whether it worked. Rankings, keywords, backlinks, analytics and reports use the same data. Everything is available in the web app, over REST and over MCP.
+Crawl Foundry is open source SEO software for agencies and website owners. Run it on your own server and keep each client's websites in a separate workspace. A crawl shows what is wrong on each page. Turn a finding into a task, fix the page and check it again. The web app, REST API and MCP tools work with the same data.
 
-[Get started](docs/public/getting-started.md) · [Deutsch](docs/public/de/getting-started.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Getting started](docs/public/getting-started.md) · [Erste Schritte](docs/public/de/getting-started.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## Self-host with Docker
 
-With Docker and Node.js 24.15 or a newer 24 release, one command builds, installs and opens Crawl Foundry on [port 3100](http://127.0.0.1:3100).
+**Preview 0.0.2** runs on Docker with Linux containers on AMD64 or ARM64. You can try it without a GitHub account, a hosted service or an API key. Start with a test site. The [AGPL-3.0-only](LICENSE) software is free. Hosting, external SEO data and AI services can cost money. A direct upgrade from this preview to the first stable release has not been verified. Keep the original image and volume if you need your test data.
+
+**Keep real payments off during the preview.** Version 0.0.2 can repeat a partial Polar refund after a lost response. If you have enabled payments, check the [refund records](docs/public/payments.md) before approving another refund. The source on this branch includes the correction for 0.0.3. The Docker command below still installs 0.0.2.
+
+The installer controls the local Docker engine through its socket. [Check the image signature](docs/public/installation.md#install-published-images) before running this command in a terminal connected to that engine.
 
 ```sh
-git clone https://github.com/crawlfoundry/crawlfoundry.git
-cd crawlfoundry
-node deploy/start.mjs
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:4915dc2fc2103230a2b7d3417bce97cbafbe5e09480001da47aafbca6d981bba install
 ```
 
-Enter the one-time code from the terminal and create the owner account. The [installation guide](docs/public/installation.md) covers another port, your own domain, backups, updates and removal. PostgreSQL is the only database. Optional services such as analytics, JavaScript rendering and purchased SEO data start off.
+Open [the local app](http://127.0.0.1:3100) on the same computer. Use the one-time code from the terminal within 15 minutes to create your operator account. Keep the code private.
+
+- [Install, restart and back up](docs/public/installation.md) · [Auf Deutsch](docs/public/de/installation.md)
+- [Run a first crawl](docs/public/getting-started.md#run-the-first-crawl) · [Den ersten Crawl starten](docs/public/de/getting-started.md#den-ersten-crawl-starten)
+- [Build from source](docs/public/installation.md#install-with-one-command) on Linux AMD64 with Git, Docker and Node.js 24.15 or a later 24.x with Corepack. This path keeps its own installation directory.
 
 ## Develop
 
@@ -37,7 +43,7 @@ corepack pnpm dev
 
 Open [the demo](http://127.0.0.1:3100), choose **Open demo** and select **garten.example**. Every start creates a temporary database with fictional data. Ctrl+C removes it. Anyone with access to this computer can choose a sample profile.
 
-To try purchases without a real account, start `corepack pnpm demo` with one or more of these options. All balances, prices and receipts are fictional.
+To try a purchase with fictional balances, prices and receipts, run `corepack pnpm build` first. Then run `corepack pnpm demo` with one or more of these options and open the address shown in the terminal. The simulation chooses an available port.
 
 | Option                | Simulates                                |
 | --------------------- | ---------------------------------------- |

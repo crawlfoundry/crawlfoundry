@@ -207,10 +207,10 @@ export function polar(transport: Transport): PaymentProvider {
     (await every(account, '/v1/refunds/?order_id=' + order, Refund)).sort(
       (a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1),
     )
-  const refunded: PaymentProvider['refunded'] = async (account, order, requestIds) =>
-    (await refunds(account, id.parse(order))).some((r) =>
-      requestIds.some((asked) => r.metadata?.[request] === asked),
-    )
+  const refunded: PaymentProvider['refunded'] = async (account, order, requestIds) => {
+    const rows = await refunds(account, id.parse(order))
+    return requestIds.find((asked) => rows.some((r) => r.metadata?.[request] === asked)) ?? null
+  }
   // Whether nothing is left to return, for example after a refund by hand.
   async function spent(account: Account, payment: string) {
     const order = await call(account, '/v1/orders/' + id.parse(payment), PolarOrder)
@@ -467,10 +467,11 @@ export function polar(transport: Transport): PaymentProvider {
       }
     },
     refunded,
-    async refund(account, { requestId, paymentId, netCents }) {
-      // Polar documents no idempotency key. The marker finds an earlier attempt
-      // whose answer was lost, and claim_delivery leaves minutes between two attempts.
+    async refund(account, { requestId, paymentId, netCents }, send) {
+      // Polar has no idempotency key. An empty list after a lost reply does not
+      // rule out an earlier write. Only the first send in a round may leave.
       if (await refunded(account, paymentId, [requestId])) return 'found'
+      if ((await send()) === null) return 'absent'
       try {
         await call(account, '/v1/refunds/', Refund, {
           order_id: paymentId,

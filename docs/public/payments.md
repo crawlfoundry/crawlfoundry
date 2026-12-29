@@ -1,5 +1,7 @@
 # Top up the balance
 
+**You can try the software without a payment account.** Keep real payments off in the 0.0.2 Docker preview. The Polar refund checks below apply to source version 0.0.3 and later. Public purchases through Cloud and Connect are not available yet.
+
 Organizations can buy balance themselves once the operator has switched on a payment provider. Without a provider nothing changes: there is no button to top up and no contact with Polar or Stripe.
 
 ## Buy balance
@@ -7,7 +9,7 @@ Organizations can buy balance themselves once the operator has switched on a pay
 1. Open **Team and balance** → **Balance** and choose **Top up balance**. Owners, admins and members with access to billing can do this.
 2. When Polar sells the credit, you can buy it for yourself or a business. Choose €5, €10, €20, €50, €100 or €200 or enter a whole euro amount from €5 to €200. Personal purchases need no company details. Other payment methods offer €10, €20, €50, €100 and €200 for businesses.
 3. The amount you select is your net credit. Polar shows the tax and total before you make the one-time payment. For example, at 19% tax, €5 of credit costs €5.95. Pay on the provider’s page.
-4. You come back and see whether the money has arrived. If the connection breaks, nothing is lost. The payment is booked by the next day at the latest, so do not pay again.
+4. When you return, you can see whether your balance has been credited. The app checks pending payments daily. If the credit is still missing, contact the operator and do not pay again.
 
 Every payment is listed under **Top-ups**. If Polar is the seller, you also find its invoice there.
 
@@ -107,7 +109,9 @@ A test purchase runs through everything, but adds no usable balance. Live can on
 - Book a verified transfer with **Book a bank transfer**. This needs your seller details and the invoice details of the organization. The same bank reference never books twice. You do not have to be a member of the organization.
 - Decide on refunds under **Payments**. Every decision is listed with person, time and reason in the activity of the organization.
 - If Polar or Stripe rejects the key or denies access before issuing a refund, the request and account show the reason. Replace the key or grant the missing permission. You can approve the same request again immediately unless an earlier attempt still has an unknown outcome.
-- If the provider does not accept an approved refund for about an hour, it returns to you for a decision. The amount stays on hold. If Stripe clearly refuses, it returns at once. If you have already refunded everything at Polar yourself, the next attempt books it. Approving again first looks for a refund that already exists. For your own sales through Stripe you can also transfer the money yourself and book it with the bank reference.
+- If the app cannot send an approved refund for about an hour, it returns to you for a decision. The amount stays on hold. If Stripe clearly refuses, it returns at once. If you have already refunded everything at Polar yourself, the next attempt books it. Approving again first looks for a refund that already exists. For your own sales through Stripe you can also transfer the money yourself and book it with the bank reference.
+- Once the provider accepts a refund, the amount stays on hold until the matching receipt arrives. Neither the original payment nor a different partial refund completes the request. The app will not send it again if the provider temporarily stops listing it.
+- If Polar does not answer a refund request, the app keeps the amount on hold and checks for the refund without resending the request. You can decide again after two checks find no refund, at least 24 hours after the request and at least an hour apart. Before approving again, open the order shown in Polar and confirm that it has no refund. The app records who checked and when.
 - If Stripe gives no clear answer, for example after a lost connection or a server error, the refund may already be on its way. You cannot decide then, and the window names the reason and the time from which you can decide without an answer. The request goes on with the same key for up to 23 hours. After that the app only reads and books a refund it finds on its own. If it finds none twice, at least 24 hours after the last order and an hour apart, it is your turn again. Before you approve again or transfer the money yourself, you open the payment at Stripe and confirm that it shows no refund. Person and time are recorded.
 - If the bank sends a refund back later, the customer gets the amount back as balance.
 - While a dispute is open, the organization cannot spend anything.

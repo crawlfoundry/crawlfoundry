@@ -1,10 +1,65 @@
 # Install and operate Crawl Foundry
 
-This page is for the person who runs the server. It covers installation, optional services, backups and updates. For the first steps in the app see [Getting started](getting-started.md).
+You can run Crawl Foundry on your own computer without a Cloud account. For a first installation, use the Docker image below. To change the code, [build from source](#install-with-one-command). If you already have an account, go to [your first crawl](getting-started.md#run-the-first-crawl).
+
+## Install published images
+
+**Preview 0.0.2** runs on Docker Desktop or Docker Engine with Linux containers on AMD64 or ARM64. The image includes the tools it needs. You can install it without Git, Node.js or a GitHub login. Start in a trusted environment with a test site. A direct upgrade from this preview to the first stable release has not been verified. Keep the original image and volume as long as you need your test data.
+
+**Leave real payments off for this preview.** A lost response can cause 0.0.2 to repeat a partial Polar refund. The [refund checks in the 0.0.3 source](payments.md) are not in this image.
+
+### Check the installer
+
+Use a terminal on the computer running Docker. Check that `docker version` shows both a client and a Linux server. The installer uses the [Docker socket](https://docs.docker.com/engine/security/) to create services and volumes. This gives it control of your Docker engine.
+
+Install [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and run this check. It verifies the exact image against this project's [build workflow](https://github.com/crawlfoundry/crawlfoundry/actions/runs/52404262171).
+
+```sh
+cosign verify ghcr.io/crawlfoundry/crawlfoundry@sha256:4915dc2fc2103230a2b7d3417bce97cbafbe5e09480001da47aafbca6d981bba --certificate-identity https://github.com/crawlfoundry/crawlfoundry/.github/workflows/images.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Continue only if verification succeeds. The long identifier after `@sha256:` pins the same image in both commands. This signature identifies the build. The separately signed stable installation package is still pending.
+
+### Start the services
+
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:4915dc2fc2103230a2b7d3417bce97cbafbe5e09480001da47aafbca6d981bba install
+```
+
+1. Wait for the terminal to show the address and a one-time code. On that computer, open `http://127.0.0.1:3100`. Keep the code private and enter it within 15 minutes.
+2. Create the operator account with your name, email and password. Follow [the setup](#set-up-your-installation), then [add a website](getting-started.md#run-the-first-crawl).
+3. Save the recovery key separately and [check a backup](#back-up-and-update) before you rely on the installation. Docker stores the installation in a volume named `crawlfoundry`. Keep that volume when you stop or restart.
+
+### Use the same installation again
+
+For `code`, `status`, `stop` and `start`, replace the final word `install` in the Docker command. For a named installation, include `--name NAME` on every call. This is the Docker volume name. Use `--home DIR` when running from source.
+
+| What you need                            | What to type after the image identifier  |
+| ---------------------------------------- | ---------------------------------------- |
+| A new setup code                         | `code`                                   |
+| Check services, setup and backups        | `status`                                 |
+| Stop the services and keep the data      | `stop`                                   |
+| Start the same installation              | `start`                                  |
+| Use port 3200 for a **new** installation | `install --origin http://127.0.0.1:3200` |
+
+A status exit code of 2 before setup or the first verified backup means a step is still open. Check `database.installed`, `backup` and the individual services. After setup and a successful backup check, run `status` again.
+
+- For a second installation, choose a different port and add the same distinct `--name NAME` to **every** command for it.
+- Create a private folder for the key. Add `-v "$HOME/crawl-keys:/keys"` **before** the image identifier and use `recovery-key --directory /keys` after it. Use a separate mount for archives. The installer removes its own container after each command.
+- Public [Connect](connect.md#connect-while-installing) access is pending. Skip `--connect` for a standalone installation. You can pair later.
+- Local Umami, JavaScript rendering and builds from source currently need AMD64.
+
+**Files and input in Docker.** Set `IMAGE` in the shell examples below to the full verified image reference above, including `@sha256:…`. If a command reads a file via `<` or input via `|`, add `-i` to `docker run`. Leave off `-t`. This example applies your [map settings](#local-ranking-maps) to the default installation and restarts the web app.
+
+```sh
+docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" maps < map-profile.json
+```
+
+**File paths** such as `--archive` and `--key` must be accessible inside the container. Mount only the files needed for [recovery](recovery.md). Input files can be read-only. Exports of keys and backups need a writable destination.
 
 ## Install with one command
 
-You need Node.js 24.15 or a newer 24 release and Docker with Linux containers on x64. That is Docker Desktop, or Docker Engine with the Compose plugin and an account that may use it. The first start downloads packages and base images and builds the services, which takes several minutes.
+This command builds Crawl Foundry from source. You need Git, Node.js 24.15 or a later 24.x with Corepack, and Docker with Linux AMD64 containers and the Compose plugin. The first start downloads dependencies and base images and takes several minutes.
 
 ```sh
 git clone https://github.com/crawlfoundry/crawlfoundry.git
@@ -19,25 +74,9 @@ The command checks Docker, builds the package, installs the services and opens `
 - Newer source: `git pull`, then `node deploy/start.mjs --update`. Data and keys stay, see [Update from source](#update-from-source).
 - `node deploy/start.mjs --check` only tests Node.js and Docker. `--no-browser` leaves the browser closed. `--offline` requires all base images to be present.
 
-On Windows, `deploy/start.ps1` runs the same steps. If Docker Desktop is installed but closed, both variants open it.
+On Windows, `deploy/start.ps1` accepts `-CheckOnly`, `-Port`, `-Update`, `-Offline` and `-NoBrowser`. For `--home` or `--build`, use `node deploy/start.mjs` directly.
 
 Next, [review website crawl settings](#crawl-public-websites) and [create a backup](#back-up-and-update).
-
-## Install published images
-
-This path needs only Docker, on x64 or ARM. It becomes available with the first published release. Replace `VERSION` with that release.
-
-```sh
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry:VERSION install
-```
-
-The installer downloads the images, starts the services and prints the address and the one-time code. Data, settings and keys live in the Docker volume `crawlfoundry`. Access to the Docker socket gives the installer full control over Docker, so check the signature named in the release first.
-
-- Other commands use the same prefix, for example `status`, `stop`, `start` or `code`.
-- To pair your installation with Crawl Foundry, add `--connect CODE` to `install`. [Connect](connect.md#connect-while-installing) explains where the code comes from. Pairing alone does not start a purchase or visitor measurement.
-- Another address: add `--origin http://127.0.0.1:3200` to `install`. A second installation needs its own `--name NAME` in every command.
-- Copy the recovery key out of the volume before you store data. Mount a private directory with `-v "$HOME/crawl-keys:/keys"` before the image name and run `recovery-key --directory /keys`. Mount a separate archive folder at `/backups` for `backup --archive /backups/DATE.cfb`. The installer refuses a path that is not mounted, because its container is deleted after every command.
-- The local Umami container, JavaScript rendering and a build from source currently need x64.
 
 ## Set up your installation
 
@@ -314,6 +353,8 @@ Installations older than this command have no record of their commit and their o
 - As long as `dist` holds such an old package, its commands do not find the package of another installation. Update this installation first if several share the folder.
 
 ### Install a signed package
+
+The first stable package with an independently verified signing key is pending. A first installation needs a new, separate directory. Use the update command below only with an explicitly supported predecessor. It cannot convert the Docker preview or a source installation to the first signed package.
 
 Before an update, choose an unused archive path outside the installation and keep the prior package. Start the update with the new controller.
 

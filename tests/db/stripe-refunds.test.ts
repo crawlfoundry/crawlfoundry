@@ -96,6 +96,8 @@ async function shop(t: TestSystem) {
       id: string
       request: string
       refund_state: string | null
+      refund_seen: boolean
+      done_at: string | null
       refund_round: number
       refund_sends: number
       refund_absent_at: string | null
@@ -371,6 +373,32 @@ await test('refunds at Stripe', async (s) => {
     assert.deepEqual(await p.booked(), [500, 0, 500])
   })
 
+  await s.test('a late acknowledgement stays with its approval during the next lookup', async () => {
+    const p = await x.buy()
+    await p.ask()
+    assert.equal(await p.decide('approve'), 'ok')
+    const first = await payments.claim(x.worker)
+    assert.ok(first?.refund)
+    assert.equal(await payments.sendRefund(x.worker, first), 0)
+    await t.admin.query('UPDATE billing.payment_delivery SET due_at=1 WHERE id=$1', [first.id])
+    const next = await payments.claim(x.worker)
+    assert.ok(next && next.id === first.id && next.attempts === first.attempts + 1)
+    await payments.recordRefundAttempt(x.worker, first, 2, 'created', true)
+    assert.equal(await payments.sendRefund(x.worker, next), null)
+    await payments.answerRefund(x.worker, next, 'refused')
+    await p.age(25)
+    await pass()
+    await p.age(2)
+    await pass()
+    assert.partialDeepStrictEqual(await p.order(), { refund_seen: true, outcome: null })
+    assert.partialDeepStrictEqual(await p.wish(), { proof: 'waiting', decideAt: null })
+    assert.equal(await p.decide('approve', true), 'unresolved')
+    assert.deepEqual(await p.keys(), [])
+    sim.refund(p.payment, 595, { crawl_foundry_refund: first.refund.id })
+    await pass()
+    assert.deepEqual(await p.booked(), [500, 0, 500])
+  })
+
   await s.test('a denied refund returns immediately and one new approval pays once', async () => {
     for (const [status, reason] of [
       [401, 'invalid_key'],
@@ -592,10 +620,17 @@ await test('the key stays while an order at Stripe is open, also half a year aft
   }
   await pass()
   for (const p of [paid, failed])
-    assert.partialDeepStrictEqual(await p.order(), { refund_state: 'sent', outcome: 'applied' })
+    assert.partialDeepStrictEqual(await p.order(), {
+      refund_state: 'sent',
+      refund_seen: true,
+      outcome: null,
+      done_at: null,
+    })
   assert.equal(await change('forget'), 'in_use')
   const swept = async () => {
-    await t.admin.query("UPDATE billing.payment_delivery SET done_at=1 WHERE kind='refund'")
+    await t.admin.query(
+      "UPDATE billing.payment_delivery SET done_at=1 WHERE kind='refund' AND done_at IS NOT NULL",
+    )
     await payments.sweep(x.worker)
     const { rows } = await t.admin.query<{ object: string }>(
       "SELECT object FROM billing.payment_delivery WHERE kind='refund'",

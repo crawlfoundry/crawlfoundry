@@ -1,5 +1,7 @@
 # Guthaben aufladen
 
+**Für den Testbetrieb** ist kein Zahlungskonto nötig. Lass echte Zahlungen in der Docker-Vorabversion 0.0.2 ausgeschaltet. Die folgenden Hinweise zur erneuten Prüfung von Polar-Erstattungen gelten ab dem Quellstand 0.0.3. Der öffentliche Verkauf über Cloud und Connect ist noch geschlossen.
+
 Organisationen können Guthaben selbst kaufen, sobald der Betreiber einen Zahlungsanbieter eingeschaltet hat. Ohne Anbieter ändert sich nichts: Es gibt dann keinen Knopf zum Aufladen und keinen Kontakt zu Polar oder Stripe.
 
 ## Guthaben kaufen
@@ -7,7 +9,7 @@ Organisationen können Guthaben selbst kaufen, sobald der Betreiber einen Zahlun
 1. Öffne **Team und Guthaben** → **Guthaben** und wähle **Guthaben aufladen**. Das dürfen Inhaber, Admins und Mitglieder mit Zugriff auf die Abrechnung.
 2. Verkauft Polar das Guthaben, kannst du privat oder für ein Unternehmen kaufen. Wähle 5, 10, 20, 50, 100 oder 200 € oder gib einen ganzen Eurobetrag von 5 bis 200 ein. Für einen privaten Kauf brauchst du keine Firma. Bei anderen Zahlungswegen stehen Unternehmen 10, 20, 50, 100 und 200 € zur Auswahl.
 3. Der gewählte Betrag ist dein Nettoguthaben. Polar zeigt vor der einmaligen Zahlung die Steuer und den Gesamtpreis an. Bei 19 % Steuer kosten beispielsweise 5 € Guthaben insgesamt 5,95 €. Bezahle auf der Seite des Anbieters.
-4. Du kommst zurück und siehst, ob das Geld angekommen ist. Bricht die Verbindung ab, geht nichts verloren. Die Zahlung wird spätestens am nächsten Tag gebucht. Bezahle deshalb nicht noch einmal.
+4. Nach der Rückkehr siehst du, ob dein Guthaben eingegangen ist. Die App prüft offene Zahlungen täglich. Bleibt die Gutschrift aus, bezahle nicht erneut und frag beim Betreiber nach.
 
 Jede Zahlung steht unter **Aufladungen**. Verkauft Polar, liegt dort auch die Rechnung von Polar.
 
@@ -107,7 +109,9 @@ Ein Testkauf durchläuft alles, gibt aber kein nutzbares Guthaben. Der Echtbetri
 - Eine geprüfte Überweisung buchst du mit **Überweisung buchen**. Dafür brauchst du deine Verkäuferangaben und die Rechnungsangaben der Organisation. Dieselbe Bankreferenz bucht nie zweimal. Du musst dafür kein Mitglied der Organisation sein.
 - Über Erstattungen entscheidest du unter **Zahlungen**. Jede Entscheidung steht mit Person, Zeitpunkt und Begründung in der Aktivität der Organisation.
 - Lehnt Polar oder Stripe den Zugang vor der Erstattung ab, siehst du den Grund beim Antrag und beim Konto. Ersetze den Schlüssel oder erteile das fehlende Recht. Du kannst denselben Antrag sofort wieder freigeben, solange kein früherer Versuch ungeklärt ist.
-- Nimmt der Anbieter eine freigegebene Erstattung etwa eine Stunde lang nicht an, erscheint sie wieder zur Entscheidung. Der Betrag bleibt gesperrt. Lehnt Stripe eindeutig ab, erscheint sie sofort wieder. Hast du bei Polar schon alles selbst erstattet, wird das beim nächsten Versuch gebucht. Eine erneute Freigabe sucht zuerst nach einer schon vorhandenen Erstattung. Bei eigenen Verkäufen über Stripe kannst du den Betrag auch selbst überweisen und mit der Bankreferenz buchen.
+- Kann die App eine freigegebene Erstattung etwa eine Stunde lang nicht absenden, erscheint sie wieder zur Entscheidung. Der Betrag bleibt gesperrt. Lehnt Stripe eindeutig ab, erscheint sie sofort wieder. Hast du bei Polar schon alles selbst erstattet, wird das beim nächsten Versuch gebucht. Eine erneute Freigabe sucht zuerst nach einer schon vorhandenen Erstattung. Bei eigenen Verkäufen über Stripe kannst du den Betrag auch selbst überweisen und mit der Bankreferenz buchen.
+- Hat der Anbieter die Erstattung angenommen, bleibt der Betrag bis zum passenden Beleg gesperrt. Die ursprüngliche Zahlung oder eine andere Teilerstattung schließt den Auftrag nicht ab. Auch wenn der Anbieter die Erstattung zwischenzeitlich nicht anzeigt, wird sie nicht erneut gesendet.
+- Bleibt die Antwort von Polar nach dem Absenden aus, prüft die App den Auftrag weiter und hält den Betrag gesperrt. Sie sendet den Auftrag nicht automatisch erneut. Findet sie bei zwei Prüfungen keine Erstattung, frühestens nach 24 Stunden und mit mindestens einer Stunde Abstand, kannst du wieder entscheiden. Öffne vor einer erneuten Freigabe die angezeigte Bestellung bei Polar und bestätige, dass dort keine Erstattung steht. Die App hält fest, wer das wann geprüft hat.
 - Antwortet Stripe nicht eindeutig, etwa nach einem Abbruch oder Serverfehler, kann die Erstattung schon unterwegs sein. Die Entscheidung ist dann gesperrt, und das Fenster nennt den Grund und den Zeitpunkt, ab dem du auch ohne Antwort entscheiden kannst. Die Anfrage läuft bis zu 23 Stunden mit demselben Schlüssel weiter. Danach liest die App nur noch und bucht eine gefundene Erstattung von allein. Findet sie zweimal keine, frühestens 24 Stunden nach dem letzten Auftrag und mit einer Stunde Abstand, bist du wieder dran. Vor einer neuen Freigabe oder einer eigenen Überweisung öffnest du die Zahlung bei Stripe und bestätigst, dass dort keine Erstattung steht. Person und Zeitpunkt werden festgehalten.
 - Schickt die Bank eine Erstattung später zurück, steht der Betrag dem Kunden wieder als Guthaben zur Verfügung.
 - Solange ein Streitfall offen ist, kann die Organisation nichts ausgeben.
