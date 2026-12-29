@@ -1,6 +1,6 @@
 # Guthaben aufladen
 
-**Für den Testbetrieb** ist kein Zahlungskonto nötig. Lass echte Zahlungen in der Docker-Vorabversion 0.0.2 ausgeschaltet. Waren Zahlungen aktiv, gleiche jetzt jede offene Erstattung mit Polar ab. Bei ausbleibender Antwort kann diese Version eine Teilerstattung ohne weitere Freigabe doppelt auslösen. Die folgenden Hinweise zur erneuten Prüfung von Polar-Erstattungen gelten ab dem Quellstand 0.0.3. Der öffentliche Verkauf über Cloud und Connect ist noch geschlossen.
+**Für den Testbetrieb** ist kein Zahlungskonto nötig. Lass echte Zahlungen in der Docker-Vorabversion ausgeschaltet. Seit 0.0.3 sendet Crawl Foundry pro Freigabe höchstens einen Erstattungsauftrag. Waren in 0.0.2 Zahlungen aktiv, gleiche jede offene Erstattung mit Polar ab. Blieb die Antwort aus, konnte 0.0.2 dieselbe Teilerstattung ohne erneute Freigabe doppelt auslösen. Der öffentliche Verkauf über Cloud und Connect ist noch geschlossen.
 
 Organisationen können Guthaben selbst kaufen, sobald der Betreiber einen Zahlungsanbieter eingeschaltet hat. Ohne Anbieter ändert sich nichts: Es gibt dann keinen Knopf zum Aufladen und keinen Kontakt zu Polar oder Stripe.
 

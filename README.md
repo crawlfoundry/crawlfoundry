@@ -8,14 +8,14 @@ Crawl Foundry is open source SEO software for agencies and website owners. Run i
 
 ## Self-host with Docker
 
-**Preview 0.0.2** runs on Docker with Linux containers on AMD64 or ARM64. You can try it without a GitHub account, a hosted service or an API key. Start with a test site. The [AGPL-3.0-only](LICENSE) software is free. Hosting, external SEO data and AI services can cost money. A direct upgrade from this preview to the first stable release has not been verified. Keep the original image and volume if you need your test data.
+**Preview 0.0.3** runs on Docker with Linux containers on AMD64 or ARM64. You can try it without a GitHub account, a hosted service or an API key. Start with a test site. The [AGPL-3.0-only](LICENSE) software is free. Hosting, external SEO data and AI services can cost money. A direct upgrade from this preview to the first stable release has not been verified. Keep the original image and volume if you need your test data.
 
-**Keep real payments off during the preview.** Version 0.0.2 can repeat a partial Polar refund after a lost response, even without another approval. If you have enabled payments, [check every pending refund](docs/public/payments.md) against Polar now. The source on this branch includes the correction for 0.0.3. The Docker command below still installs 0.0.2.
+**Keep real payments off during the preview.** In 0.0.3, each approval lets Crawl Foundry ask Polar to issue a refund at most once. If you enabled payments in 0.0.2, [check every pending refund](docs/public/payments.md) against Polar. That version could repeat a partial refund after a lost response.
 
 The installer controls the local Docker engine through its socket. [Check the image signature](docs/public/installation.md#install-published-images) before running this command in a terminal connected to that engine.
 
 ```sh
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:4915dc2fc2103230a2b7d3417bce97cbafbe5e09480001da47aafbca6d981bba install
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:b58ce5aa04a59049f39d18958feef83a7e4768e153b35e309c1aa3515319c276 install
 ```
 
 Open [the local app](http://127.0.0.1:3100) on the same computer. Use the one-time code from the terminal within 15 minutes to create your operator account. Keep the code private.

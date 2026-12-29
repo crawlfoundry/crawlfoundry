@@ -2,20 +2,22 @@
 
 Für Crawl Foundry auf deinem eigenen Rechner brauchst du kein Cloud-Konto. Am einfachsten startest du mit dem Docker-Image. Wenn du am Code arbeiten möchtest, [baue die Software aus den Quellen](#mit-einem-befehl-installieren). Hast du schon ein Konto, geht es direkt zum [ersten Crawl](getting-started.md#den-ersten-crawl-starten).
 
+**Du möchtest eine bestehende Installation nutzen?** Öffne ihre Adresse im Browser. Wähle **Konto erstellen**, falls die Schaltfläche angezeigt wird. Gib deine E-Mail-Adresse und ein Passwort mit mindestens 12 Zeichen ein. Fragt die App nach einem Code, lass den Tab offen und gib dort innerhalb von 15 Minuten die sechs Ziffern aus der E-Mail ein. Unter **Deine erste Website** kannst du deine Seite hinzufügen. Wenn du schon ein Konto hast, nutze **Anmelden** oder **Passwort vergessen?** auf derselben Installation.
+
 ## Fertige Images installieren
 
-Die **Vorabversion 0.0.2** läuft mit Docker Desktop oder Docker Engine und Linux-Containern auf AMD64 oder ARM64. Das Image bringt die nötigen Werkzeuge mit. Git, Node.js und ein GitHub-Konto brauchst du für diesen Weg nicht. Probiere die Version in einer geschützten Umgebung mit einer Testwebsite aus. Ein direkter Wechsel von dieser Vorabversion zur ersten stabilen Version ist noch nicht geprüft. Behalte das ursprüngliche Image und das Volume, solange du deine Testdaten brauchst.
+Die **Vorabversion 0.0.3** läuft mit Docker Desktop oder Docker Engine und Linux-Containern auf AMD64 oder ARM64. Das Image bringt die nötigen Werkzeuge mit. Git, Node.js und ein GitHub-Konto brauchst du für diesen Weg nicht. Probiere die Version in einer geschützten Umgebung mit einer Testwebsite aus. Ein direkter Wechsel von dieser Vorabversion zur ersten stabilen Version ist noch nicht geprüft. Behalte das ursprüngliche Image und das Volume, solange du deine Testdaten brauchst.
 
-**Lass echte Zahlungen in dieser Vorabversion ausgeschaltet.** Geht eine Antwort verloren, kann 0.0.2 eine Teilerstattung bei Polar ohne erneute Freigabe doppelt auslösen. Die [Erstattungsprüfung im Quellstand 0.0.3](payments.md) fehlt in diesem Image noch.
+**Lass echte Zahlungen in dieser Vorabversion ausgeschaltet.** Seit 0.0.3 sendet Crawl Foundry pro Freigabe höchstens einen Erstattungsauftrag an Polar. Waren in 0.0.2 Zahlungen aktiv, [prüfe zuerst alle offenen Erstattungen](payments.md). Nach einem Antwortausfall konnte diese Version eine Teilerstattung doppelt auslösen.
 
 ### Den Installer prüfen
 
 Öffne ein Terminal auf dem Rechner, auf dem Docker läuft. Prüfe mit `docker version`, ob ein Client und ein Linux-Server angezeigt werden. Der Installer legt über den [Docker-Socket](https://docs.docker.com/engine/security/) Dienste und Volumes an. Damit hat er Kontrolle über deine Docker-Umgebung.
 
-Installiere [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) und führe den folgenden Befehl aus. Er prüft die Signatur genau dieses Images und die Herkunft aus dem [Build des Projekts](https://github.com/crawlfoundry/crawlfoundry/actions/runs/52404262171).
+Installiere [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) und führe den folgenden Befehl aus. Er prüft die Signatur genau dieses Images und die Herkunft aus dem [Build des Projekts](https://github.com/crawlfoundry/crawlfoundry/actions/runs/52528958185).
 
 ```sh
-cosign verify ghcr.io/crawlfoundry/crawlfoundry@sha256:4915dc2fc2103230a2b7d3417bce97cbafbe5e09480001da47aafbca6d981bba --certificate-identity https://github.com/crawlfoundry/crawlfoundry/.github/workflows/images.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify ghcr.io/crawlfoundry/crawlfoundry@sha256:b58ce5aa04a59049f39d18958feef83a7e4768e153b35e309c1aa3515319c276 --certificate-identity https://github.com/crawlfoundry/crawlfoundry/.github/workflows/images.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 Fahre nur bei erfolgreicher Prüfung fort. Die lange Kennung nach `@sha256:` legt in beiden Befehlen dasselbe Image fest. Die Signatur bestätigt die Herkunft des Builds. Das separat signierte Installationspaket für die stabile Version steht noch aus.
@@ -23,7 +25,7 @@ Fahre nur bei erfolgreicher Prüfung fort. Die lange Kennung nach `@sha256:` leg
 ### Die Dienste starten
 
 ```sh
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:4915dc2fc2103230a2b7d3417bce97cbafbe5e09480001da47aafbca6d981bba install
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:b58ce5aa04a59049f39d18958feef83a7e4768e153b35e309c1aa3515319c276 install
 ```
 
 1. Warte, bis das Terminal die Adresse und einen Einmalcode anzeigt. Öffne auf diesem Rechner `http://127.0.0.1:3100`. Halte den Code geheim und gib ihn innerhalb von 15 Minuten ein.

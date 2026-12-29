@@ -2,20 +2,22 @@
 
 You can run Crawl Foundry on your own computer without a Cloud account. For a first installation, use the Docker image below. To change the code, [build from source](#install-with-one-command). If you already have an account, go to [your first crawl](getting-started.md#run-the-first-crawl).
 
+**Using an existing installation?** Open its address in your browser. If you see **Create account**, enter your email address and a password of at least 12 characters. If the app asks for a code, enter the six digits from the email within 15 minutes. Keep that tab open. Add your site under **Your first website**. If you already have an account, use **Sign in** or **Forgot password?** on that same installation.
+
 ## Install published images
 
-**Preview 0.0.2** runs on Docker Desktop or Docker Engine with Linux containers on AMD64 or ARM64. The image includes the tools it needs. You can install it without Git, Node.js or a GitHub login. Start in a trusted environment with a test site. A direct upgrade from this preview to the first stable release has not been verified. Keep the original image and volume as long as you need your test data.
+**Preview 0.0.3** runs on Docker Desktop or Docker Engine with Linux containers on AMD64 or ARM64. The image includes the tools it needs. You can install it without Git, Node.js or a GitHub login. Start in a trusted environment with a test site. A direct upgrade from this preview to the first stable release has not been verified. Keep the original image and volume as long as you need your test data.
 
-**Leave real payments off for this preview.** A lost response can cause 0.0.2 to repeat a partial Polar refund without another approval. The [refund checks in the 0.0.3 source](payments.md) are not in this image.
+**Leave real payments off for this preview.** Version 0.0.3 asks Polar to issue a refund at most once per approval. If you enabled payments in 0.0.2, [check pending refunds](payments.md) before taking further action. A lost response could make that version repeat a partial refund.
 
 ### Check the installer
 
 Use a terminal on the computer running Docker. Check that `docker version` shows both a client and a Linux server. The installer uses the [Docker socket](https://docs.docker.com/engine/security/) to create services and volumes. This gives it control of your Docker engine.
 
-Install [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and run this check. It verifies the exact image against this project's [build workflow](https://github.com/crawlfoundry/crawlfoundry/actions/runs/52404262171).
+Install [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and run this check. It verifies the exact image against this project's [build workflow](https://github.com/crawlfoundry/crawlfoundry/actions/runs/52528958185).
 
 ```sh
-cosign verify ghcr.io/crawlfoundry/crawlfoundry@sha256:4915dc2fc2103230a2b7d3417bce97cbafbe5e09480001da47aafbca6d981bba --certificate-identity https://github.com/crawlfoundry/crawlfoundry/.github/workflows/images.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify ghcr.io/crawlfoundry/crawlfoundry@sha256:b58ce5aa04a59049f39d18958feef83a7e4768e153b35e309c1aa3515319c276 --certificate-identity https://github.com/crawlfoundry/crawlfoundry/.github/workflows/images.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 Continue only if verification succeeds. The long identifier after `@sha256:` pins the same image in both commands. This signature identifies the build. The separately signed stable installation package is still pending.
@@ -23,7 +25,7 @@ Continue only if verification succeeds. The long identifier after `@sha256:` pin
 ### Start the services
 
 ```sh
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:4915dc2fc2103230a2b7d3417bce97cbafbe5e09480001da47aafbca6d981bba install
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:b58ce5aa04a59049f39d18958feef83a7e4768e153b35e309c1aa3515319c276 install
 ```
 
 1. Wait for the terminal to show the address and a one-time code. On that computer, open `http://127.0.0.1:3100`. Keep the code private and enter it within 15 minutes.
