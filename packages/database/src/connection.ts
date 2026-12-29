@@ -10,7 +10,7 @@ import type { PgBoss } from 'pg-boss'
 import type { Scope } from './access.ts'
 import { schemaLevel } from './history.ts'
 import { marketApplication } from './market-wait.ts'
-import { connectQueue } from './queue.ts'
+import { connectQueue, freeResearchApplication } from './queue.ts'
 import { reportDatabase } from './log.ts'
 
 export type Tx = Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0]
@@ -48,7 +48,7 @@ type ConnectionOptions = {
   policy: string
   size?: number
   // Dedicated services identify their active connections.
-  task?: 'market' | 'suggestions'
+  task?: 'market' | 'suggestions' | 'free-research'
   // Set where purchases run in a service of their own, not in this process.
   marketService?: 'configured' | 'missing'
   onError?: (error: Error) => void
@@ -134,7 +134,12 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
   const pool = new Pool({
     connectionString: url,
     max: options.size ?? (role === 'app' ? 16 : 6),
-    application_name: options.task === 'market' ? marketApplication : 'cf-' + role,
+    application_name:
+      options.task === 'market'
+        ? marketApplication
+        : options.task === 'free-research'
+          ? freeResearchApplication
+          : 'cf-' + role,
     connectionTimeoutMillis: 10000,
     idleTimeoutMillis: 20000,
     statement_timeout: 20000,
@@ -147,7 +152,12 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
   try {
     await verifyRole(pool, role)
     await db.transaction((tx) => context(tx, epoch, policy, undefined, serviceMode))
-    queue = await connectQueue(url, role, report, options.task)
+    queue = await connectQueue(
+      url,
+      role,
+      report,
+      options.task === 'free-research' ? 'suggestions' : options.task,
+    )
   } catch (error) {
     await pool.end()
     throw error

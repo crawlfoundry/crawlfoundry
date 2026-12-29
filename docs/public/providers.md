@@ -141,11 +141,13 @@ node dist/cf.mjs autocomplete --home DIR --disable
 
 Switch an existing gateway off before selecting Google Web. To pause all lookups without changing the source, switch off **Search suggestions** under **Settings** → **Operator** → **System**. Through the API, use an operator session with `POST /api/v1/operator/providers/suggestions` and `{"enabled":false}`. Send `{"enabled":true}` to resume. Both the response and `GET` at the same address show whether lookups are allowed (`enabled`) and a source is set up (`configured`). This does not start a missing service.
 
+With direct Google Web suggestions, the suggestions service can run free keyword research without a market data account. Open the saved research and check the number of suggestions in its sources. If an earlier lookup is marked unavailable, start a new search. Existing reports stay unchanged.
+
 Research reuses answers for seven days. While typing, each person can trigger 30 new lookups per minute. If Google blocks requests, new lookups pause for one minute across the installation. Cached answers remain available. No paid source takes over.
 
 ## Choose sources with a private file
 
-The Google sign-in saved in the browser takes effect without a restart. External services must be allowed. An existing file remains separate and takes effect again when you remove the saved sign-in. Before changing or removing the client, review the affected accounts and website connections. Each preview checks up to 100 older accounts against the proposed, saved and file IDs. Accounts that cannot be opened or still need checking count as affected. Repeat the preview for larger installations. Each account owner can renew access once for all linked websites. Changing only the secret keeps those links. Saving a new version resets the sign-in check.
+The Google client saved in the app takes effect without a restart. Self-hosted installations need external services enabled. Cloud can use Google separately when the app has outbound access through the Nginx profile or a linked Umami installation. Access only covers the Google services you select. An existing file remains separate and takes effect again when you remove the saved sign-in. Before changing or removing the client, review the affected accounts and website connections. Each preview checks up to 100 older accounts against the proposed, saved and file IDs. Accounts that cannot be opened or still need checking count as affected. Repeat the preview for larger installations. Each account owner can renew access once for all linked websites. Changing only the secret keeps those links. Saving a new version resets the sign-in check.
 
 You can still configure Google and other optional sources in a private JSON file on the installation host. Keep it outside the repository and the web directory and readable only by you.
 

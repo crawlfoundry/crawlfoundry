@@ -3,7 +3,12 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
-import { ProviderSettings } from '@crawlfoundry/contracts/provider-settings'
+import { ProviderResult, ProviderSettings } from '@crawlfoundry/contracts/provider-settings'
+import { Dashboard } from '@crawlfoundry/contracts/audit'
+import { AccountList, OAuthStart } from '@crawlfoundry/contracts/google'
+import { Candidates, ConnectResult, SourceState } from '@crawlfoundry/contracts/sources'
+import { ProviderResponse } from '@crawlfoundry/core/providers'
+import { googleFixture } from '../google.ts'
 import { Capabilities } from '@crawlfoundry/contracts/session'
 import { policy, digest } from '@crawlfoundry/core'
 import {
@@ -222,6 +227,134 @@ await test('cloud rejects direct credentials before body parsing, through the hu
     stale,
   )
 })
+
+for (const withHistory of [true, false]) {
+  const network = withHistory ? 'linked Umami' : 'nginx'
+  await test(`Cloud can connect Search Console with ${network} without opening other external sources`, async () => {
+    await using stack = new AsyncDisposableStack()
+    const { urls, owner, epoch, a, client } = await installation(stack, 'cloud')
+    const db = await openDatabase({ epoch, url: urls.app, policy, role: 'app', serviceMode: 'cloud' })
+    stack.defer(() => db.close())
+    const { providers, scope, state } = googleFixture()
+    const { google, externalSend } = providers
+    assert.ok(google && externalSend)
+    const { clientId, clientSecret: secret } = google
+    const domain = (
+      await client.query<{ domain: string }>('SELECT domain FROM app.workspace WHERE id=$1', [a])
+    ).rows[0]!.domain
+    const site = 'sc-domain:' + domain
+    state.accounts = { cloud: { sites: [site, 'sc-domain:unrelated.example'] } }
+    const linked = {
+      workspaceId: a,
+      domain,
+      id: randomUUID(),
+      address: 'https://stats.example',
+      scriptOrigin: 'https://stats.example',
+      token: 'fixture-only',
+    }
+    const server = await createApp({
+      origin,
+      db,
+      auth: sessions(owner),
+      connectionKey: randomBytes(32),
+      providers: {
+        external: false,
+        ...(withHistory ? { linkedUmami: [linked] } : { cloudGoogle: true }),
+        externalSend(request) {
+          if (
+            request.url === 'https://oauth2.googleapis.com/token' &&
+            new URLSearchParams(request.body).get('code') === 'invalid-authorization-code'
+          )
+            return Promise.reject(new ProviderResponse(400, '{"error":"invalid_grant"}'))
+          return externalSend(request)
+        },
+      },
+    })
+    stack.defer(() => server.close())
+    const headers: Record<string, string> = {
+      host: 'crawl.example',
+      origin,
+      'x-crawl-session': digest(owner.sessionId),
+    }
+    const call = (path: string, value?: object) =>
+      server.app.request(
+        new Request(origin + '/api/v1/' + path, {
+          method: value ? 'POST' : 'GET',
+          headers: {
+            ...headers,
+            ...(value && { 'content-type': 'application/json' }),
+            ...(path === 'operator/providers' && { 'x-crawl-provider': 'google' }),
+          },
+          ...(value && { body: JSON.stringify(value) }),
+        }),
+      )
+    const save = () =>
+      call('operator/providers', {
+        kind: 'google',
+        version: 0,
+        settings: { clientId, testing: true },
+        secret,
+      })
+    assert.equal((await save()).status, 403)
+    await client.query('UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=$1', [owner.subject])
+    const saved = await save()
+    assert.equal(saved.status, 200)
+    const reply = await saved.text()
+    assert.ok(!reply.includes(secret))
+    assert.equal(ProviderResult.parse(JSON.parse(reply)).ok, true)
+    const view = Dashboard.parse(await (await call('dashboard')).json())
+    const workspace = view.sites.find((s) => s.workspaceId === a)
+    assert.ok(workspace)
+    headers['x-crawl-access'] = workspace.accessRevision
+    const ask = async (path: string, value?: object): Promise<unknown> => {
+      const response = await call('workspaces/' + a + '/' + path, value)
+      assert.equal(response.status, 200)
+      return response.json()
+    }
+    const monitoring = SourceState.parse(await ask('sources/monitoring'))
+    assert.equal(monitoring.linkedSite, withHistory ? linked.id : undefined)
+    assert.equal(monitoring.linkedOnly, withHistory ? true : undefined)
+    assert.deepEqual(monitoring.providers.toSorted(), withHistory ? ['ga4', 'umami'] : ['ga4'])
+    assert.deepEqual(SourceState.parse(await ask('sources/googleSearch')).providers, ['gsc'])
+    const start = OAuthStart.parse(
+      await ask('google/begin', { provider: 'gsc', label: 'Cloud', shared: false }),
+    )
+    const params = new URL(start.url).searchParams
+    assert.equal(params.get('scope'), scope.gsc)
+    assert.equal(params.get('redirect_uri'), origin + '/api/v1/google/callback')
+    const callback = new URL('google/callback', origin + '/api/v1/')
+    callback.searchParams.set('state', params.get('state') ?? '')
+    callback.searchParams.set('code', 'fixture-gsc-cloud')
+    assert.equal(
+      (await server.app.request(new Request(callback, { headers: { host: 'crawl.example' } }))).status,
+      303,
+    )
+    const [account] = AccountList.parse(await ask('google/gsc')).accounts
+    assert.ok(account?.own && !account.shared)
+    assert.deepEqual(AccountList.parse(await ask('google/ga4')).accounts, [])
+    const found = Candidates.parse(await ask('sources/sites', { provider: 'gsc', account: account.id }))
+    assert.ok(found.ok)
+    assert.deepEqual(
+      found.items.map((row) => row.id),
+      [site],
+    )
+    const choose = (target: string) =>
+      ask('sources/connect', {
+        request: randomUUID(),
+        input: { login: { provider: 'gsc', account: account.id }, target },
+      })
+    assert.deepEqual(await choose('sc-domain:unrelated.example'), { ok: false, issue: 'mismatch' })
+    const connected = ConnectResult.parse(await choose(site))
+    assert.ok(connected.ok && connected.state.source)
+    assert.equal(connected.state.source.failure, null)
+    const stored = SourceState.parse(await ask('sources/googleSearch')).source
+    assert.ok(stored?.snapshot?.kind === 'search')
+    assert.equal(stored.target, site)
+    assert.equal(stored.snapshot.current.values.clicks, 19)
+    assert.equal(SourceState.parse(await ask('sources/monitoring')).linkedSite, monitoring.linkedSite)
+    assert.deepEqual(AccountList.parse(await ask('google/ga4')).accounts, [])
+  })
+}
 
 await test('Connect binding is explicit, one way, restartable and fences already open sessions', async () => {
   await using stack = new AsyncDisposableStack()

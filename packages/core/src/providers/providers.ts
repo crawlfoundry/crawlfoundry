@@ -66,11 +66,15 @@ export type ProviderOptions = {
   suggestionSet?: string
   suggestionDirect?: DirectAutocomplete
   external?: boolean
+  cloudGoogle?: boolean
   google?: GoogleConfig | undefined
   localGoogle?: { callback: string; prepare: (state: string) => Promise<void> }
   externalSend?: Transport
   trackingSend?: Transport
   now?: () => number
+}
+export function googleEnabled(options?: ProviderOptions) {
+  return options?.external === true || options?.cloudGoogle === true
 }
 export function adapters(
   options: ProviderOptions,
@@ -102,14 +106,16 @@ export function adapters(
   if (tracking) providers.push('tracking')
   if (external) providers.push('umami', 'matomo', 'plausible', 'cloudflare')
   if (linkedOnly) providers.push('umami')
-  if (external && options.google) providers.push('gsc', 'ga4')
+  // The operator can add or remove a client without restarting.
+  const googleReady = () => googleEnabled(options) && !!options.google
+  if (googleReady()) providers.push('gsc', 'ga4')
   const candidates: SourceRuntime['candidates'] = async (login, identity, token) => {
+    if (login.provider === 'gsc' && token && googleReady())
+      return searchConsole(token, atGoogle()).sites(identity.domain)
+    if (login.provider === 'ga4' && token && googleReady())
+      return ga4(token, atGoogle()).sites(identity.domain)
     if (!external && !(linkedOnly && login.provider === 'umami' && login.auth.kind === 'linked'))
       throw new ProviderError('setup')
-    if (login.provider === 'gsc' && token && options.google)
-      return searchConsole(token, atGoogle()).sites(identity.domain)
-    if (login.provider === 'ga4' && token && options.google)
-      return ga4(token, atGoogle()).sites(identity.domain)
     if (login.provider === 'umami') {
       if (login.auth.kind !== 'linked') return umami(login.auth, remote()).sites()
       const site = link(identity)
@@ -129,9 +135,9 @@ export function adapters(
       const send = guarded(trackingSend, tracking.address)
       return umami({ kind: 'server', ...tracking }, send).report(target, identity.domain, true, now)
     }
-    if (external && token && options.google && login.provider === 'gsc')
+    if (login.provider === 'gsc' && token && googleReady())
       return searchConsole(token, atGoogle(authorize)).report(target, identity.domain, now)
-    if (external && token && options.google && login.provider === 'ga4')
+    if (login.provider === 'ga4' && token && googleReady())
       return ga4(token, atGoogle(authorize)).report(target, identity.domain, now)
     if (external && login.provider === 'matomo')
       return matomo(login, guarded(externalSend)).report(target, identity.domain, now)
@@ -198,7 +204,7 @@ export function adapters(
         span,
         options.now?.() ?? Date.now(),
       )
-    if (external && token && options.google && login.provider === 'gsc')
+    if (login.provider === 'gsc' && token && googleReady())
       return searchConsole(token, atGoogle(authorize)).history(
         target,
         identity.domain,
@@ -207,11 +213,16 @@ export function adapters(
         options.now?.() ?? Date.now(),
         match,
       )
+    if (login.provider === 'ga4' && token && googleReady())
+      return ga4(token, atGoogle(authorize)).history(
+        target,
+        identity.domain,
+        dashboardWindows(through, span),
+        goals,
+      )
     if (external) {
       const windows = dashboardWindows(through, span)
       const send = guarded(externalSend)
-      if (login.provider === 'ga4' && token && options.google)
-        return ga4(token, atGoogle(authorize)).history(target, identity.domain, windows, goals)
       if (login.provider === 'matomo')
         return matomo(login, send).history(target, identity.domain, windows)
       if (login.provider === 'plausible')
@@ -226,8 +237,7 @@ export function adapters(
     input,
     authorize,
   ) => {
-    if (!external || !token || !options.google || login.provider !== 'gsc')
-      throw new ProviderError('setup')
+    if (login.provider !== 'gsc' || !token || !googleReady()) throw new ProviderError('setup')
     return searchConsole(token, atGoogle(authorize)).impact(
       target,
       identity.domain,
@@ -240,8 +250,7 @@ export function adapters(
     input,
     authorize,
   ) => {
-    if (!external || !token || !options.google || login.provider !== 'gsc')
-      throw new ProviderError('setup')
+    if (login.provider !== 'gsc' || !token || !googleReady()) throw new ProviderError('setup')
     return searchConsole(token, atGoogle(authorize)).termDays(
       target,
       identity.domain,
@@ -280,7 +289,7 @@ export function adapters(
     authorize,
   ) => {
     const send = transportFor(authorize)(externalSend)
-    if (login.provider === 'gsc' && token && options.google && external) {
+    if (login.provider === 'gsc' && token && googleReady()) {
       return (await searchConsole(token, atGoogle(authorize)).owner(target, identity.domain))
         ? 'google'
         : 'permission'

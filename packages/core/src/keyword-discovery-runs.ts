@@ -16,6 +16,7 @@ import {
   type SourceIssue,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import {
+  installation,
   keywordDiscovery as store,
   settings,
   suggestions,
@@ -199,7 +200,14 @@ export function discoveryRuns(db: Database, deps: Pick<DiscoveryDeps, 'autocompl
     // Without a running service nobody would look the suggestions up. The run is then
     // complete with the sources of this installation.
     const service = supported ? await marketServiceState(db, tx) : undefined
-    const usable = supported && (service === undefined || service === 'ready')
+    const usable =
+      supported &&
+      (service === undefined ||
+        service === 'ready' ||
+        (service === 'missing' &&
+          'direct' in config &&
+          !db.serviceMode?.startsWith('connect-') &&
+          (await installation.freeResearchRunning(tx))))
     const pending = usable
       ? { state: 'queued', found: 0, done: 0, total: 0, issue: null }
       : unavailable(supported ? 'busy' : 'not_configured')

@@ -4,6 +4,11 @@ Crawl Foundry has a [Docker preview](README.md) and no stable release yet. The n
 
 ## Unreleased
 
+- If the first audit price fails to load, retry or add the website without starting an audit.
+
+- Cloud operators can connect [Google Search Console](docs/public/installation.md#google-search-console-and-google-analytics) independently of the market data service. Choose the matching property for each website.
+- Free [keyword research](docs/public/providers.md#keyword-suggestions) now saves direct Google Web suggestions even when no market service is installed. Start a new search to collect suggestions that were previously unavailable.
+
 - After restoring a backup, confirm the original [built-in counter](docs/public/recovery.md) in the visitor view. You keep the website ID and saved reports. Replace the old script and check a new visit after consent. In Docker preview 0.0.2, leave the source paused to keep its history.
 
 - The source installer checks the local Docker context and Compose before downloading images. New installations reuse a package only if it and the working tree match the same unmodified commit. The `--build` command works without Docker and reports an error if it cannot replace the package in `dist`.
@@ -251,6 +256,11 @@ Crawl Foundry has a [Docker preview](README.md) and no stable release yet. The n
 - The interface and the guides are available in English and German.
 
 ## Unveröffentlicht
+
+- Wenn der Preis der ersten Prüfung nicht lädt, kannst du es erneut versuchen oder die Website ohne Prüfung hinzufügen.
+
+- Cloud-Betreiber können die [Google Search Console](docs/public/de/installation.md#google-search-console-und-google-analytics) unabhängig vom Marktdienst verbinden. Wähle für jede Website die passende Property.
+- Die kostenlose [Keyword-Recherche](docs/public/de/providers.md#keyword-vorschläge) speichert direkte Google-Web-Vorschläge auch ohne installierten Marktdienst. Starte eine neue Recherche, um bisher fehlende Vorschläge abzurufen.
 
 - Nach einer Wiederherstellung kannst du in der Besucheransicht den bisherigen [integrierten Zähler](docs/public/de/recovery.md) übernehmen. Website-ID und Berichte bleiben erhalten. Ersetze das alte Skript und prüfe einen neuen Besuch nach Einwilligung. Lass die Quelle in der Docker-Vorabversion 0.0.2 pausiert, wenn du den Verlauf behalten möchtest.
 

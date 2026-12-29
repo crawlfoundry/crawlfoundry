@@ -324,7 +324,8 @@ function signInSetup(
       copy('source', configured),
     ),
   ]
-  if (kind === 'google' && !hub.external) steps.push(step('external', false, 'external_disabled', null))
+  if (kind === 'google' && !hub.googleEnabled)
+    steps.push(step('external', false, 'external_disabled', null))
   appendChecks(
     steps,
     kind,

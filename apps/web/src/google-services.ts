@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { GoogleProvider } from '@crawlfoundry/contracts/google'
 import type { Connection, SourceFeature } from '@crawlfoundry/contracts/sources'
+import { api } from './api.ts'
 import type { ConnectVisit } from './connect-visit.ts'
 import { usePage } from './context.ts'
 import { googleRow, returnedAccount, type GoogleRow, type GoogleService } from './google-rows.ts'
@@ -22,10 +23,16 @@ export function useGoogleServices({ provider, answer }: ConnectVisit, joined: Go
   const scope = ['google-window', generation, site.workspaceId] as const
   const lasting = { staleTime: Infinity, gcTime: 0, retry: false } as const
   const start = useQuery({
-    queryKey: [...scope, 'start'],
-    queryFn: ({ signal }) =>
-      Promise.all(
-        googleProviders
+    queryKey: [...scope, 'start', provider],
+    queryFn: async ({ signal, client: cache }) => {
+      const { hosted } = await cache.ensureQueryData({
+        queryKey: ['capabilities'],
+        queryFn: api.capabilities,
+      })
+      // In Cloud each connection asks only for the service the customer selected.
+      const services = hosted ? [provider] : googleProviders
+      return Promise.all(
+        services
           .filter((service) => site.modules?.includes(googleFeatures[service]))
           .map(async (service): Promise<GoogleService> => {
             const [list, { source }] = await Promise.all([
@@ -34,7 +41,8 @@ export function useGoogleServices({ provider, answer }: ConnectVisit, joined: Go
             ])
             return { provider: service, list, source }
           }),
-      ),
+      )
+    },
     ...lasting,
   })
   const services = start.data?.map((service) => ({

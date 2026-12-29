@@ -310,14 +310,20 @@ export const Claimed = z.object({
   sends: z.array(Send),
 })
 export type Claimed = z.infer<typeof Claimed>
-export async function claim(tx: Tx, lease: string, wanted: string | null) {
+export async function claim(tx: Tx, lease: string, wanted: string | null, collectOnly = false) {
   const result = await tx.execute(
-    sql`SELECT data.claim_discovery_task(${lease},${wanted}::uuid) AS value`,
+    collectOnly
+      ? sql`SELECT data.claim_free_discovery_task(${lease},${wanted}::uuid) AS value`
+      : sql`SELECT data.claim_discovery_task(${lease},${wanted}::uuid) AS value`,
   )
   const value = result.rows[0]?.value
   if (value == null) return null
   const skipped = z.object({ skipped: z.uuid() }).safeParse(value)
-  return skipped.success ? ('skipped' as const) : Claimed.parse(value)
+  if (skipped.success) return 'skipped' as const
+  const task = Claimed.parse(value)
+  if (collectOnly && (task.kind !== 'collect' || task.runId === null || task.maximumCents !== 0))
+    throw new Error('Unexpected discovery task for suggestions')
+  return task
 }
 export async function bindLease(tx: Tx, id: string, lease: string) {
   await tx.execute(

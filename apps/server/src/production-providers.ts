@@ -43,6 +43,8 @@ export async function productionProviders(
 ): Promise<ProviderOptions> {
   try {
     const options: ProviderOptions = {}
+    // The nginx frontend has an outbound route. The default Caddy app does not.
+    if (env.CF_SERVICE_MODE === 'cloud' && env.CF_GOOGLE_EGRESS === '1') options.cloudGoogle = true
     if (env.CF_VISIBILITY_LOCAL !== undefined)
       options.visibility = LocalVisibility.parse(JSON.parse(env.CF_VISIBILITY_LOCAL))
     if (

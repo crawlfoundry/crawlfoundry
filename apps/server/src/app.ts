@@ -216,7 +216,7 @@ export type ServerOptions = {
     models?: boolean
   }
 }
-export const release = '0.0.3'
+export const release = '0.0.4'
 const mcpPath = /^\/mcp(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/
 // Populated at build time from the explicitly tested web predecessors.
 declare const CF_COMPATIBLE_WEB: string
@@ -243,8 +243,14 @@ async function installationSources(options: ServerOptions) {
   const { db, origin } = options
   const sourceKey = options.connectionKey ?? randomBytes(32)
   // Providers saved by the installation operator replace the file profile while set.
+  // Cloud Google uses the operator's stored OAuth client. It grants no generic network access.
+  const cloudGoogle =
+    db.serviceMode === 'cloud' &&
+    !!options.connectionKey &&
+    !!(options.providers?.cloudGoogle || options.providers?.linkedUmami?.length)
   const hub = providerHub(db, sourceKey, {
     origin,
+    cloudGoogle,
     google: options.providers?.google,
     localGoogle: options.providers?.localGoogle,
     external: options.providers?.external === true,
@@ -261,6 +267,7 @@ async function installationSources(options: ServerOptions) {
   } else await hub.refresh().catch(logged('provider_settings.refresh_failed'))
   const providers = {
     ...options.providers,
+    cloudGoogle,
     get google() {
       return hub.profile().google
     },
@@ -268,7 +275,7 @@ async function installationSources(options: ServerOptions) {
   const google = googleAccounts(db, origin, sourceKey, providers, searchRows)
   const runtime = adapters(providers, google.network)
   hub.subscribe(({ google }) => {
-    if (!providers.external) return
+    if (!hub.googleEnabled) return
     const index = runtime.providers.indexOf('gsc')
     if (google && index < 0) runtime.providers.push('gsc', 'ga4')
     if (!google && index >= 0) runtime.providers.splice(index, 2)
@@ -276,7 +283,7 @@ async function installationSources(options: ServerOptions) {
   const installation = connectService(db, sourceKey, origin, hub.refresh, options.connectLink)
   const dailyReports = Boolean(
     options.connectionKey &&
-    (installation.tracking || providers.tracking || providers.external || providers.linkedUmami?.length),
+    (installation.tracking || providers.tracking || hub.googleEnabled || providers.linkedUmami?.length),
   )
   const sources = websiteSources(db, {
     origin,

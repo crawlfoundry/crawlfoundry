@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Page } from 'playwright'
 import { issueCode } from '@crawlfoundry/database/operator'
@@ -94,6 +95,25 @@ await test('an own server: setup, sign-up with approval, second step and a forgo
     await enter(visitor, 'anna@guest.example', guest)
     await button(visitor, 'Anmelden').click()
     await heading(visitor, 'Dashboard')
+
+    // A missing offer says nothing about the balance. Retry or add just the website.
+    const unavailable = async () => {
+      await visitor.route('**/api/v1/organizations/*/welcome', (route) => route.abort(), { times: 1 })
+      await visitor.goto(t.origin + '/start')
+      await visitor.getByText(/^Du kannst die Website jetzt hinzufügen/).waitFor()
+      await visitor.getByLabel('Adresse der Website').fill('garten.example')
+    }
+    await unavailable()
+    await button(visitor, 'Erneut versuchen').click()
+    await button(visitor, 'Prüfung starten').waitFor()
+    await unavailable()
+    let crawls = 0
+    visitor.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/crawls')) crawls++
+    })
+    await button(visitor, 'Website hinzufügen').click()
+    await visitor.locator('.ov-setup').waitFor()
+    assert.equal(crawls, 0)
 
     await visitor.goto(t.origin + '/account/security')
     await button(visitor, 'Einrichten').click()

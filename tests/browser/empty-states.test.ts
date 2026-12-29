@@ -22,12 +22,18 @@ await test('empty areas show the shared state with a real first step and no exam
   }
   const examples = /Beispieldaten|Beispiel-Website|Example data|alpenrad/i
 
-  // Dashboard: no example switch and no example figures, the period stays.
+  // Dashboard: a failed permission check offers a way back to the first step.
+  await page.route('**/api/v1/workspaces/*/settings', (route) => route.abort(), { times: 1 })
   await page.goto(site.origin + '/')
+  await page.getByRole('alert').getByRole('button', { name: 'Erneut versuchen' }).click()
+  // No example switch and no example figures, the period stays.
   await state.waitFor()
   assert.equal(await page.getByRole('button', { name: 'Beispiele ansehen' }).count(), 0)
   await state.getByRole('heading', { name: 'Noch keine Messdaten' }).waitFor()
-  await state.getByRole('button', { name: 'Datenquelle verbinden' }).waitFor()
+  await state.getByRole('button', { name: 'Datenquelle verbinden' }).click()
+  await page.getByRole('dialog', { name: /^Datenquelle für / }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
   assert.doesNotMatch(await page.locator('main').innerText(), examples)
 
   // The backdrop is inert, hidden from assistive technology and holds no figures.

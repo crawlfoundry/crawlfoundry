@@ -302,6 +302,29 @@ await test('several properties wait for a choice, a removed access for a moment'
   g.clean()
 })
 
+await test('Cloud search asks only for Search Console even when Analytics is available', async () => {
+  await using g = await google('gsc')
+  const { page, guide } = g
+  await page.route('**/api/v1/capabilities', async (route) => {
+    const response = await route.fetch()
+    const capabilities = (await response.json()) as object
+    await route.fulfill({ response, json: { ...capabilities, hosted: true } })
+  })
+  await page.goto(g.at('/uebersicht?tab=google'))
+  await g.start()
+  await guide.window.getByText('Setze den Haken.').waitFor()
+  await g.sign()
+  await guide.title('Gehört das zu garten.example?')
+  assert.deepEqual(g.asked, [['gsc']])
+  assert.equal(await guide.window.getByRole('combobox').count(), 1)
+  await guide.press('Verbinden')
+  await guide.title('Google ist verbunden')
+  assert.equal(g.connected.length, 1)
+  await guide.press('Zahlen ansehen')
+  await g.visible('rosen pflegen')
+  g.clean()
+})
+
 await test('a module that is off is never asked for', async () => {
   await using g = await google('gsc')
   const { page, guide, site } = g

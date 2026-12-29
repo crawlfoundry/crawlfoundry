@@ -4,7 +4,12 @@ import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { crawlTemplate } from '../../deploy/crawl-template.ts'
-import { checkUpdate, sameServices, serviceFileMatches } from '../../deploy/check-update.ts'
+import {
+  checkUpdate,
+  sameServices,
+  serviceFileMatches,
+  upgradeServices,
+} from '../../deploy/check-update.ts'
 import { beginCapture, endCapture, requireWalIdle } from '../../deploy/wal-session.ts'
 import { sourceDigest } from '../../deploy/hash.ts'
 import { packagePredecessors } from '../../tools/release-package.ts'
@@ -15,6 +20,8 @@ await test('only shipped service definitions can gain the renderer state and res
   const state = '      CF_JAVASCRIPT_STATE: ${CF_JAVASCRIPT_STATE:-missing}\n'
   const beforeState = compose.replace(state, '')
   const renderer = readFileSync('deploy/templates/renderer.yaml', 'utf8')
+  const nginx = readFileSync('deploy/templates/nginx.yaml', 'utf8').replaceAll('\r\n', '\n')
+  const beforeGoogle = nginx.replace("    environment:\n      CF_GOOGLE_EGRESS: '1'\n", '')
   const previous = renderer.replace(
     '    restart: unless-stopped',
     "    # The controller checks each start and stops after three failures.\n    restart: 'no'",
@@ -22,6 +29,7 @@ await test('only shipped service definitions can gain the renderer state and res
   for (const [file, current, old] of [
     ['compose.yaml', compose, beforeState],
     ['renderer.yaml', renderer, previous],
+    ['nginx.yaml', nginx, beforeGoogle],
   ] as const) {
     assert.notEqual(current, old)
     assert.equal(serviceFileMatches(file, old, current), true)
@@ -30,6 +38,32 @@ await test('only shipped service definitions can gain the renderer state and res
   }
   // Changed volume settings make Compose offer to recreate the volume and lose its data.
   assert.match(compose, /^volumes:\n(?: {2}[a-z-]+:\n)+$/m)
+})
+
+await test('a shipped suggestions file gains free research on update, even after disabling it', (t) => {
+  const { home, bundle } = signedBundle(t)
+  const templates = join(bundle, 'templates')
+  const name = 'suggestions.yaml'
+  const file = join(home, name)
+  const current = readFileSync(join('deploy/templates', name), 'utf8').replaceAll('\r\n', '\n')
+  const previous = current.replace('      CF_FREE_RESEARCH: ${CF_FREE_RESEARCH:-0}\n', '')
+  assert.notEqual(current, previous)
+  const off = { home, mode: 'caddy' } as const
+  const on = {
+    ...off,
+    providers: { id: randomUUID(), external: false, google: false, suggestions: true },
+  }
+  writeFileSync(join(templates, name), current)
+  assert.equal(serviceFileMatches(name, previous, current + ' '), false)
+  writeFileSync(file, previous + ' ')
+  assert.throws(() => upgradeServices(on, templates), /changed service definitions/)
+  upgradeServices(off, templates)
+  assert.equal(readFileSync(file, 'utf8'), previous + ' ')
+  for (const config of [off, on]) {
+    writeFileSync(file, previous)
+    upgradeServices(config, templates)
+    assert.equal(readFileSync(file, 'utf8'), current)
+  }
 })
 
 await test('updates ignore disabled crawl templates and upgrade only the exact active predecessor', (t) => {

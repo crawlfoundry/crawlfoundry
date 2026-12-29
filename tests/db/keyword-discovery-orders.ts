@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { TestContext } from 'node:test'
 import { cancelOrder } from '@crawlfoundry/core'
-import type { Principal } from '@crawlfoundry/database'
+import { keywordDiscovery as store, type Principal } from '@crawlfoundry/database'
 import type { DiscoveryQuote } from '@crawlfoundry/contracts/keyword-discovery'
 import type { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import { setup } from '../setup.ts'
@@ -54,6 +54,11 @@ export async function buyMetricsOnce() {
   const idem = randomUUID()
   const order = await w.discovery.confirm(owner, a, 1, idem, consent)
   assert.equal(order.state, 'queued')
+  // A free worker must neither consume a paid delivery nor claim it on its next pass.
+  for (const wanted of [order.id, null]) {
+    const claimed = await w.worker.process((tx) => store.claim(tx, randomUUID(), wanted, true))
+    assert.equal(claimed, null)
+  }
   // The same key repeats the answer. The same key for another quote is a conflict.
   assert.equal((await w.discovery.confirm(owner, a, 1, idem, consent)).id, order.id)
   const other1 = await w.discovery.quote(owner, a, 1, {

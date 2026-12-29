@@ -256,6 +256,53 @@ await test('a stored gateway the service cannot open is unavailable and never re
   )
 })
 
+await test('direct suggestions complete saved research without a market service', async () => {
+  const w = await installation()
+  await using t = w.t
+  await w.direct()
+  const { a, owner } = w
+  await using resources = new AsyncDisposableStack()
+  const app = await openDatabase({
+    url: t.urls.app,
+    role: 'app',
+    epoch: t.epoch,
+    policy,
+    marketService: 'missing',
+  })
+  resources.defer(() => app.close())
+  const discovery = w.research(app)
+  const worker = await openDatabase({
+    url: t.urls.worker,
+    role: 'worker',
+    task: 'free-research',
+    epoch: t.epoch,
+    policy,
+  })
+  resources.defer(() => worker.close())
+  const stop = await researchWorker(worker, providerHub(worker, undefined), {
+    collectOnly: true,
+    test: { send: w.send },
+  })
+  resources.defer(stop)
+  const live = await discovery.live(owner, a, { phrase: 'espresso', market: 'DE', language: 'de' })
+  assert.ok(live.suggestions.length > 0)
+  const run = await w.create(['espresso', 'kaffee'], discovery)
+  assert.equal(run.state, 'collecting')
+  await w.until(w.ready)
+  const current = await discovery.get(owner, a, run.number)
+  assert.equal(current.sources.find((source) => source.source === 'autocomplete')?.state, 'done')
+  const page = await discovery.candidates(owner, a, run.number, { sort: 'phrase', pageSize: 200 })
+  for (const phrase of ['espresso test', 'kaffee test']) {
+    assert.ok(page.rows.find((row) => row.phrase === phrase)?.sources.includes('autocomplete'))
+  }
+  assert.equal(w.lookups.filter((q) => q === 'espresso').length, 1)
+  const price = () => discovery.quote(owner, a, run.number, related('espresso'))
+  await assert.rejects(price(), { code: 'not_configured' })
+  await w.account()
+  await assert.rejects(price(), { code: 'service_stopped' })
+  assert.deepEqual(w.paid, [])
+})
+
 await test('without a running market service a run keeps its free local sources and nothing is sold', async () => {
   const w = await installation()
   await using t = w.t
@@ -271,6 +318,15 @@ await test('without a running market service a run keeps its free local sources 
   resources.defer(() => older.close())
   const discovery = w.research(app)
 
+  // A market outage can leave the suggestions-only service running.
+  const typingOnly = await openDatabase({
+    url: t.urls.worker,
+    role: 'worker',
+    task: 'suggestions',
+    epoch: t.epoch,
+    policy,
+  })
+  resources.defer(() => typingOnly.close())
   for (const service of [discovery, w.research(older)]) {
     const run = await w.create(undefined, service)
     assert.equal(run.state, 'ready')

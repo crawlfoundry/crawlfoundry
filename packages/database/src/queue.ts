@@ -7,6 +7,7 @@ import { AgentRunMessage, type AgentRunId } from '@crawlfoundry/contracts/agents
 
 export const queueName = 'audit-v1'
 export const suggestionsApplication = 'cf-suggestions'
+export const freeResearchApplication = 'cf-free-research'
 export const suggestionsQueue = 'suggestions-v1'
 export const keywordQueue = 'keyword-data-v1'
 export const marketQueue = 'market-data-v1'

@@ -192,7 +192,6 @@ export const signupMessages = {
   osFree: ['kostenlos', 'free'],
   osFreeAudit: ['Einmal kostenlos, bis {count} Seiten', 'Free once, up to {count} pages'],
   osAtMost: ['höchstens {amount}', 'at most {amount}'],
-  osAuditOwn: ['Läuft auf deinem Server.', 'Runs on your server.'],
   osAuditOnce: [
     'Einmal je Organisation. Wir lesen nur öffentliche Seiten und beachten die robots.txt.',
     'Once per organization. We read only public pages and respect the robots.txt.',
@@ -204,6 +203,10 @@ export const signupMessages = {
   osAuditLater: [
     'Sie startet erst, wenn du Guthaben hast und sie bestätigst.',
     'It starts only once you have a balance and confirm it.',
+  ],
+  osAuditDeferred: [
+    'Du kannst die Website jetzt hinzufügen und die erste Prüfung später in der Übersicht starten.',
+    'You can add the website now and start the first audit later from the overview.',
   ],
   osStart: ['Prüfung starten', 'Start audit'],
   osLook: ['Erst mal umsehen', 'Look around first'],

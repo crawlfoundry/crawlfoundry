@@ -11,6 +11,7 @@ import {
 import { ConnectionPanel } from './connections.tsx'
 import { usePage } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
+import { LoadProblem } from './evidence.tsx'
 import { useSiteOptions } from './site-options.ts'
 
 // Before the first measurement the summaries show their shape and the first
@@ -22,6 +23,7 @@ export function DashboardEmpty() {
   const [open, setOpen] = useState(false)
   const locked = prefs.isSuccess && !owner
   const lock = useLocked(locked, 'settings')
+  if (prefs.isError && !open) return <LoadProblem query={prefs} />
   return (
     <>
       <EmptyState

@@ -81,6 +81,16 @@ export function serviceFileMatches(
   const hash = serviceDigest(installed)
   if (delivered[name] === hash) return true
   const target = serviceDigest(template)
+  if (name === 'nginx.yaml')
+    return (
+      target === 'b145c8580d372dfa5a8c5d513298653d406ce2b4e5c610b6d6c51f0af86bfb3f' &&
+      hash === 'b8fbc4b0888fdb966370ce53a1a79666c80135a8df00882de41e70007dc48d54'
+    )
+  if (name === 'suggestions.yaml')
+    return (
+      target === 'd66b47590e666131efe82adaf8e06c05e5cae86c5ebd2570eb19b0f7ad1aff09' &&
+      hash === 'dfa0b89b8bf3ebc2b47ae7a38e2dee96f2e5b0ee3a1c6ec764f8f6af9c6a4667'
+    )
   if (name === 'agent.yaml')
     return (
       target === '1cc6b9523f7ac09a3da653f4369aa121d4dced624ea9a59b905294ea184e1b5f' &&
@@ -151,8 +161,17 @@ export function upgradeServices(i: Services, templates: string, delivered: Deliv
   // A release pins each supported change above.
   renewDelivered(i.home, templates, delivered)
   replace('compose.yaml')
+  if (i.mode === 'nginx') replace('nginx.yaml')
   if (i.renderer) replace('renderer.yaml')
   if (i.agentKeyMode) replace('agent.yaml')
+  // A disabled suggestions service can leave a shipped file in the installation.
+  const name = 'suggestions.yaml'
+  const path = join(i.home, name)
+  if (existsSync(path) && lstatSync(path).isFile() && existsSync(join(templates, name))) {
+    const installed = readFileSync(path, 'utf8')
+    const next = readFileSync(join(templates, name), 'utf8')
+    if (installed !== next && serviceFileMatches(name, installed, next)) replace(name)
+  }
 }
 
 type Local = Services & {

@@ -238,12 +238,16 @@ Behind a proxy of your own, every visitor seems to come from the same address. L
 
 ## Google Search Console and Google Analytics
 
+Google is optional in Cloud. Connecting search data requests read-only access to Search Console. You can connect Google Analytics separately under Visitors.
+
 Under **Settings → Operator → Providers** choose **Set up** at Google. The window leads you in this order:
 
-1. **Services:** Enable the three interfaces below.
+1. For search data, enable the **Search Console API**. Enable the two Analytics APIs only if you also want Google Analytics.
 2. **App:** Enter Crawl Foundry as an app, open it for all Google accounts and publish it. In testing mode Google only admits listed test accounts, and every access ends after seven days.
-3. **Access:** In [Google Auth Platform](https://console.cloud.google.com/auth/clients) create a web application with the return address shown. Use HTTPS or a local loopback address. Copy the client ID and secret back into the window.
-4. **Trial:** Sign in once yourself. Only that proves the access.
+3. In [Google Auth Platform](https://console.cloud.google.com/auth/clients), open your existing web client or create a web application. Add the exact address shown in Crawl Foundry to the authorized redirect URIs. On HTTPS it ends in `/api/v1/google/callback`. Copy the client ID and secret into the operator settings.
+4. Sign in yourself and grant read access for the services you want. The trial leaves your websites unconnected.
+
+Open **Settings → Connections → Google Search** for the website. Select the existing property whose domain or URL prefix matches the website. Check the property and date range after the first import. Repeat the selection for each additional website. Suggestions as you type use a separate service.
 
 If sign-in fails, follow the advice shown when you return. If Google keeps you on its own page, the operator setup flags the missing return after one minute. Check the return address, client ID and test account list. A late return still counts while the sign-in is valid.
 

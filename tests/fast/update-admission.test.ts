@@ -236,7 +236,20 @@ await test('only enabled profiles gate automatic admission, absence and unhealth
 })
 
 await test('automatic upgrades retain the start marker until profiles and target images pass on explicit resume', async (t) => {
-  const { run, apply, archive, recover, marker, target } = await installation(t, 'nginx', 'patch', true)
+  const { run, apply, archive, recover, marker, target, home } = await installation(
+    t,
+    'nginx',
+    'patch',
+    true,
+  )
+  const config = () => readFileSync(join(home, '.env'), 'utf8')
+  const keys = () => {
+    const saved: unknown = JSON.parse(readFileSync(join(home, 'instance.json'), 'utf8'))
+    assert.ok(saved && typeof saved === 'object' && !Array.isArray(saved))
+    return Object.keys(saved).sort()
+  }
+  const original = keys()
+  assert.match(config(), /^CF_FREE_RESEARCH=1$/m)
   const first = await run([...apply, '--automatic'], 1, {
     CF_UPDATE_POLICY: 'patch',
     CF_UPDATE_WINDOW_UTC: maintenance(),
@@ -245,6 +258,8 @@ await test('automatic upgrades retain the start marker until profiles and target
   assert.match(first.err, /Check the upgraded services/)
   assert.doesNotMatch(first.out, /installed/)
   assert.match(readFileSync(marker, 'utf8'), /"phase":"start"/)
+  // The previous controller opens this file strictly for a restore with --from.
+  assert.deepEqual(keys(), original)
   const resume = ['update', '--archive', archive, '--key', recover]
   const env = { CF_RELEASE_EVIDENCE: join(target, 'evidence') }
   const controller = join(target, 'dist/cf.mjs')
@@ -256,6 +271,8 @@ await test('automatic upgrades retain the start marker until profiles and target
   }
   const success = await run(resume, 0, env, controller)
   assert.match(success.log, /operator.restart[\s\S]*suggestions/)
+  assert.match(config(), /^CF_FREE_RESEARCH=1$/m)
+  assert.deepEqual(keys(), original)
   assert.doesNotMatch(success.log, /operator.migrate|dump/)
   assert.equal(existsSync(marker), false)
 })

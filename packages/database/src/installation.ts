@@ -7,7 +7,7 @@ import { Language, SetupProgress, type Theme } from '@crawlfoundry/contracts/ses
 import { ModuleDefaults, type SetModuleDefaults } from '@crawlfoundry/contracts/modules'
 import type { Database, Principal, Tx } from './connection.ts'
 import { marketApplication } from './market-wait.ts'
-import { suggestionsApplication } from './queue.ts'
+import { freeResearchApplication, suggestionsApplication } from './queue.ts'
 
 export function needsSetup(db: Database) {
   return db.entry(async (tx) =>
@@ -93,6 +93,8 @@ export async function rendererRunning(tx: Tx) {
 // on the queue pool even while the regular pool has no open connections.
 export const marketRunning = (tx: Tx) => serviceRunning(tx, marketApplication)
 export const suggestionsRunning = (tx: Tx) => serviceRunning(tx, suggestionsApplication)
+// The research pass opens the regular pool every five seconds, even with no jobs.
+export const freeResearchRunning = (tx: Tx) => serviceRunning(tx, freeResearchApplication)
 async function serviceRunning(tx: Tx, name: string) {
   const { rows } = await tx.execute(sql`SELECT EXISTS(SELECT FROM pg_stat_activity
     WHERE datname=current_database() AND application_name=${name}) AS running`)

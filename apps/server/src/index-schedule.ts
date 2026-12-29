@@ -1,5 +1,5 @@
 import type { BingService, IndexMonitors, SpeedService } from '@crawlfoundry/core'
-import type { ProviderOptions } from '@crawlfoundry/core/providers'
+import { googleEnabled, type ProviderOptions } from '@crawlfoundry/core/providers'
 
 type Work = (signal: AbortSignal) => Promise<boolean>
 type Options = { connectionKey?: unknown; providers?: ProviderOptions | undefined }
@@ -36,7 +36,7 @@ export function indexSchedule(
   signal: AbortSignal,
   failed: (error: unknown) => void,
 ) {
-  const ready = options.connectionKey && options.providers?.external
+  const ready = options.connectionKey && googleEnabled(options.providers)
   const stop = ready
     ? background(
         (signal) => (options.providers?.google ? watch.work(signal) : Promise.resolve(false)),

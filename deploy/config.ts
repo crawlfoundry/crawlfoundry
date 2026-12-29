@@ -21,7 +21,13 @@ import { buildImages, templates, release, execute, localBuild, localTag } from '
 import { installedSource, recordSource } from './source-build.ts'
 
 import { ImageRef } from './attestation.ts'
-import { checkMarketFiles, prepareProviders, ProviderSet, providerTemplates } from './providers.ts'
+import {
+  checkMarketFiles,
+  marketService,
+  prepareProviders,
+  ProviderSet,
+  providerTemplates,
+} from './providers.ts'
 import { MapProfile } from '@crawlfoundry/contracts/documents'
 import { Tracking } from './tracking.ts'
 import { RendererImage, rendererReady, launchRenderer } from './renderer.ts'
@@ -158,6 +164,12 @@ export function environment(config: z.infer<typeof Instance>) {
     ...(config.providers ? { CF_PROVIDER_SET: config.providers.id } : {}),
     ...(config.providers?.connect ? { CF_CONNECT_PROFILE: config.providers.connect.id } : {}),
     ...(config.providers?.direct ? { CF_SUGGESTION_SOURCE: config.providers.direct } : {}),
+    // Keep the previous .env exact during an upgrade. Its recovery command also
+    // opens the new instance.json and rejects unknown fields.
+    ...(!/^0\.0\.[0-3]$/.test(config.version) &&
+      config.providers?.suggestions &&
+      !marketService(config.providers) &&
+      !mode.startsWith('connect-') && { CF_FREE_RESEARCH: '1' }),
     ...(config.tracking?.state === 'enabled'
       ? { CF_TRACKING_ID: config.tracking.id, CF_UMAMI_IMAGE: localTag('umami') }
       : {}),

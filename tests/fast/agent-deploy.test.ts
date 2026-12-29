@@ -342,6 +342,25 @@ await test('repository inspection refuses launch flags and never provisions an o
   assert.equal(existsSync(file), true)
 })
 
+await test('free collection respects older environments and stays out of market and Connect profiles', async (t) => {
+  const { root, home } = controller(t)
+  const { open, environment } = (await import(
+    pathToFileURL(join(root, 'config.mjs')).href
+  )) as typeof Config
+  const base = open(home)
+  const providers = { id: randomUUID(), external: false, suggestions: true, google: false }
+  const enabled = { ...base, providers, version: '0.0.4' }
+  for (const version of ['0.0.1', '0.0.2', '0.0.3'])
+    assert.doesNotMatch(environment({ ...enabled, version }), /CF_FREE_RESEARCH/)
+  for (const version of ['0.0.4', '0.0.10', '1.0.9'])
+    assert.match(environment({ ...enabled, version }), /^CF_FREE_RESEARCH=1$/m)
+  assert.doesNotMatch(
+    environment({ ...enabled, providers: { ...providers, external: true } }),
+    /CF_FREE_RESEARCH/,
+  )
+  assert.doesNotMatch(environment({ ...enabled, disconnected: 'local' }), /CF_FREE_RESEARCH/)
+})
+
 await test('an unresolved repository session prevents reconfiguration and updates before a side effect', async (t) => {
   const { root, home, run } = controller(t)
   const config = (await import(pathToFileURL(join(root, 'config.mjs')).href)) as typeof Config

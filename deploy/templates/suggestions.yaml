@@ -20,6 +20,7 @@ services:
     mem_limit: 384m
     environment:
       CF_TASK: suggestions
+      CF_FREE_RESEARCH: ${CF_FREE_RESEARCH:-0}
       CF_SUGGESTION_SET: ${CF_PROVIDER_SET:?}
       CF_EPOCH: ${CF_EPOCH:?}
       CF_SERVICE_MODE: ${CF_SERVICE_MODE:-selfhost}

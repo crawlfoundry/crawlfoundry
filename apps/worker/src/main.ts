@@ -10,6 +10,7 @@ import { redeliverFromHub, selectedOrder } from './redeliver.ts'
 import { repositorySource } from '@crawlfoundry/core/repository-read'
 import { repositoryEndpoint, repositoryReader } from '@crawlfoundry/core/repository-socket'
 import { suggestionWorker } from './suggestions.ts'
+import { researchWorker } from './discovery.ts'
 import { readFile, writeFile } from 'node:fs/promises'
 import { openDatabase, setDatabaseLog } from '@crawlfoundry/database'
 import { assertMarketMode, configuration } from '@crawlfoundry/database/runtime'
@@ -38,14 +39,17 @@ import { logged } from './job.ts'
 setDatabaseLog((event, error) => logError(event, error))
 
 type WorkerDatabase = Awaited<ReturnType<typeof openDatabase>>
+const freeResearch = process.env.CF_FREE_RESEARCH === '1'
 async function startSuggestions(db: WorkerDatabase) {
   const file = await readFile('/run/secrets/suggestions', 'utf8')
-  await suggestionWorker(
-    db,
-    AutocompleteConfig.parse(JSON.parse(file)),
-    z.uuid().parse(process.env.CF_SUGGESTION_SET),
-  )
-  return () => db.close()
+  const config = AutocompleteConfig.parse(JSON.parse(file))
+  await suggestionWorker(db, config, z.uuid().parse(process.env.CF_SUGGESTION_SET))
+  if (!freeResearch) return () => db.close()
+  const stop = await researchWorker(db, providerHub(db, undefined), {
+    collectOnly: true,
+    suggestions: 'direct' in config ? config : undefined,
+  })
+  return () => stop().finally(() => db.close())
 }
 async function startMarket(db: WorkerDatabase) {
   // The same source the app offers. A gateway needs a token, which only its own
@@ -144,7 +148,9 @@ async function main() {
     ...credentials,
     role,
     policy,
-    ...((task === 'market' || task === 'suggestions') && { task }),
+    ...((task === 'market' || task === 'suggestions') && {
+      task: task === 'suggestions' && freeResearch ? 'free-research' : task,
+    }),
   })
   if (task === 'redeliver') {
     try {

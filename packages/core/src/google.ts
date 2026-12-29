@@ -55,7 +55,7 @@ import {
 } from './sources.ts'
 import { ga4 } from './providers/ga4.ts'
 import { googleAuth, revokeGoogle } from './providers/google-auth.ts'
-import type { ProviderOptions } from './providers/providers.ts'
+import { googleEnabled, type ProviderOptions } from './providers/providers.ts'
 import {
   accountContext,
   callbackFor,
@@ -140,7 +140,7 @@ export function googleAccounts(
   const callback = callbackFor('google', origin, local)
   const transport = (authorize?: () => Promise<boolean>) => transportFor(authorize)(options.externalSend)
   const observe = observeGoogle(db)
-  const config = () => (options.external && validCallback(callback) ? options.google : undefined)
+  const config = () => (googleEnabled(options) && validCallback(callback) ? options.google : undefined)
   function network(authorize?: () => Promise<boolean>) {
     const client = config()
     if (!client) throw new ProviderError('setup')
@@ -316,7 +316,7 @@ export function googleAccounts(
     if (signal.aborted) return false
     // Starts before the claim, because new sign-ins wait only 15 seconds for this request.
     const limit = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
-    const next = await db.entry((tx) => google.nextRelease(tx, options.external === true))
+    const next = await db.entry((tx) => google.nextRelease(tx, googleEnabled(options)))
     if (!next) return false
     const [org, account, provider, client] = next.context
     const id = client ?? config()?.clientId

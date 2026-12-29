@@ -1,5 +1,7 @@
 services:
   app:
+    environment:
+      CF_GOOGLE_EGRESS: '1'
     ports:
       - '127.0.0.1:${CF_UPSTREAM:?}:3000'
 networks:

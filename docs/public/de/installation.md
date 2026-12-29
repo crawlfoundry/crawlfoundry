@@ -238,12 +238,16 @@ Hinter einem eigenen Proxy scheinen alle Besucher von derselben Adresse zu komme
 
 ## Google Search Console und Google Analytics
 
+In der Cloud ist Google freiwillig. Wenn du Suchdaten verbindest, fragt die App nur nach Leserechten für die Search Console. Google Analytics kannst du separat unter Besucher verbinden.
+
 Wähle unter **Einstellungen → Betreiber → Anbieter** bei Google **Einrichten**. Das Fenster führt dich in dieser Reihenfolge:
 
-1. **Dienste:** Schalte die drei Schnittstellen unten ein.
+1. Für Suchdaten genügt die **Search Console API**. Aktiviere die beiden Analytics-APIs nur, wenn du auch Google Analytics nutzen möchtest.
 2. **App:** Trage Crawl Foundry als App ein, öffne sie für alle Google-Konten und veröffentliche sie. Im Testmodus lässt Google nur eingetragene Testkonten hinein, und jeder Zugang endet nach sieben Tagen.
-3. **Zugang:** Lege in der [Google Auth Platform](https://console.cloud.google.com/auth/clients) eine Webanwendung mit der angezeigten Rückgabeadresse an. Nutze HTTPS oder eine lokale Adresse auf deinem Rechner. Kopiere Kennung und Geheimnis zurück ins Fenster.
-4. **Probe:** Melde dich einmal selbst an. Erst damit ist der Zugang belegt.
+3. Öffne in der [Google Auth Platform](https://console.cloud.google.com/auth/clients) den bestehenden Webclient oder lege eine Webanwendung an. Übernimm die angezeigte Rückgabeadresse ohne Änderungen in die autorisierten Weiterleitungs-URIs. Unter HTTPS endet sie auf `/api/v1/google/callback`. Kopiere Kennung und Geheimnis in die Betreibereinstellungen.
+4. Melde dich selbst an und erlaube Crawl Foundry den Lesezugriff für die gewünschten Dienste. Die Probe allein verbindet noch keine Website.
+
+Öffne in der gewünschten Website **Einstellungen → Verbindungen → Google-Suche**. Wähle die vorhandene Property, deren Domain oder URL-Präfix zur Website passt. Prüfe nach dem ersten Abruf die angezeigte Property und den Zeitraum. Wiederhole die Auswahl für jede weitere Website. Die Autovervollständigung beim Tippen nutzt einen separaten Dienst.
 
 Scheitert die Anmeldung, folge dem Hinweis nach deiner Rückkehr. Bleibst du bei Google, meldet die Einrichtung nach einer Minute die fehlende Rückkehr. Prüfe die Rückgabeadresse, die Kennung und die Liste der Testkonten. Solange die Anmeldung gültig ist, kannst du sie auch später abschließen.
 

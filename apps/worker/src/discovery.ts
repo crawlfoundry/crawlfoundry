@@ -6,6 +6,7 @@ import { logged, workJobs } from './job.ts'
 import { backgroundStarted } from '@crawlfoundry/core/log'
 
 export type ResearchOptions = {
+  collectOnly?: boolean
   // The suggestion source of the installation files, used only while none is saved.
   suggestions?: AutocompleteConfig | undefined
   // Suggestion source and recorded transports of a test.
@@ -18,6 +19,7 @@ export function researchWorker(db: Database, hub: ProviderHub, options: Research
   return discoveryWorker(
     db,
     {
+      collectOnly: options.collectOnly === true,
       profile: hub.profile,
       former: hub.former,
       supplier: hub.supplier,

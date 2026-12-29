@@ -182,6 +182,7 @@ export function providerHub(
     autocomplete?: boolean
     origin?: string
     external?: boolean
+    cloudGoogle?: boolean
     google?: GoogleConfig | undefined
     localGoogle?: { callback: string } | undefined
     // The hosted account of the Cloud, paid from the balance of each customer.
@@ -315,7 +316,7 @@ export function providerHub(
     fileClient: () => (fallback.external === false ? undefined : fallback.google?.clientId),
     callback: (kind: SignInProvider) =>
       callbackFor(kind, fallback.origin ?? 'http://localhost', fallback.localGoogle),
-    external: fallback.external !== false,
+    googleEnabled: fallback.external !== false || fallback.cloudGoogle === true,
     former: () => former,
     subscribe(listen: (next: InstallationProfile) => void) {
       listeners.add(listen)
@@ -680,7 +681,7 @@ export function providerSettingsService(
       const { items } = await store.settings(db, who)
       if ((items.find((item) => item.kind === kind)?.version ?? 0) !== version)
         return { ok: false, issue: 'conflict' }
-      if (kind === 'google' && !hub.external) throw new Fault('not_configured')
+      if (kind === 'google' && !hub.googleEnabled) throw new Fault('not_configured')
       const callback = hub.callback(kind)
       if (!validCallback(callback)) return { ok: false, issue: 'invalid' }
       if (secret !== undefined) {

@@ -63,6 +63,16 @@ async function fixture() {
   }
 }
 
+await test('only a Cloud app with a Google route can configure its own client', async () => {
+  const routed = { CF_GOOGLE_EGRESS: '1' }
+  const cloud = { CF_SERVICE_MODE: 'cloud' }
+  const read = (env: NodeJS.ProcessEnv) => productionProviders(origin, epoch, env)
+  assert.deepEqual(await read(cloud), {})
+  assert.deepEqual(await read(routed), {})
+  assert.deepEqual(await read({ ...routed, CF_SERVICE_MODE: 'connect-cloud' }), {})
+  assert.deepEqual(await read({ ...routed, ...cloud }), { cloudGoogle: true })
+})
+
 await test('existing Umami connections stay app-only and cannot enable general Cloud providers', async () => {
   await using f = await fixture()
   const site = {

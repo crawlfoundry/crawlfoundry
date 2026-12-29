@@ -8,6 +8,7 @@ import { useSessionPage } from './context.ts'
 import { DomainField } from './domain-field.tsx'
 import { foundDomain } from './domain-input.ts'
 import { EntryForm, EntryPage, Head, Steps } from './entry.tsx'
+import { LoadProblem } from './evidence.tsx'
 import {
   addFirst,
   isCovered,
@@ -63,7 +64,6 @@ const useStep = () => useSyncExternalStore(flow.subscribe, flow.read)
 function Money({ offer }: { offer: Offer }) {
   const { t, locale } = useSessionPage()
   const { welcome, availableCents } = offer
-  const own = welcome.auditCents === null
   const gift = welcome.state === 'claimed' && availableCents > 0
   return (
     <ul className="entry-list">
@@ -94,13 +94,11 @@ function Money({ offer }: { offer: Offer }) {
         </span>
         <small>
           {t(
-            own
-              ? 'osAuditOwn'
-              : welcome.freeAudit
-                ? 'osAuditOnce'
-                : isCovered(offer)
-                  ? 'osAuditPublic'
-                  : 'osAuditLater',
+            welcome.auditCents !== null && welcome.freeAudit
+              ? 'osAuditOnce'
+              : isCovered(offer)
+                ? 'osAuditPublic'
+                : 'osAuditLater',
           )}
         </small>
       </li>
@@ -122,7 +120,7 @@ function FirstSite({ org, steps }: { org: Organization; steps?: number }) {
   const busy = !!now?.busy
   const stopped = now && 'site' in now ? now : undefined
   const domain = foundDomain(text)
-  const offer = query.data
+  const offer = query.isSuccess ? query.data : undefined
   const covered = isCovered(offer)
   const ready = !!domain && (!clients || !!client.trim()) && !query.isPending
   const open = (target: '/uebersicht' | '/org/guthaben', site: string) => {
@@ -136,7 +134,8 @@ function FirstSite({ org, steps }: { org: Organization; steps?: number }) {
       flow.seen()
         ? flow.set({ site: workspaceId, ...(reason && { reason }) })
         : open('/uebersicht', workspaceId)
-    if (!offer || !covered) return stop()
+    if (!offer) return open('/uebersicht', workspaceId)
+    if (!covered) return stop()
     try {
       await startAudit(session, workspaceId, key, offer)
     } catch (e) {
@@ -205,7 +204,14 @@ function FirstSite({ org, steps }: { org: Organization; steps?: number }) {
           autoComplete="off"
         />
       )}
-      {query.isPending ? <Loading label={t('loading')} /> : offer && <Money offer={offer} />}
+      {query.isPending && <Loading label={t('loading')} />}
+      {query.isError && !busy && (
+        <>
+          <LoadProblem query={query} />
+          <p className="entry-note">{t('osAuditDeferred')}</p>
+        </>
+      )}
+      {offer && <Money offer={offer} />}
       <Problem t={t} error={now && 'error' in now ? now.error : undefined} />
       <Submit busy={busy} ready={ready} icon={covered ? 'play' : 'plus'}>
         {t(covered ? 'osStart' : 'addSite')}

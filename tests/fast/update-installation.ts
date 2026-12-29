@@ -127,7 +127,7 @@ export async function installation(
       ...images,
       CF_ORIGIN: instance.origin,
       CF_EPOCH: instance.epoch,
-      ...(instance.providers && { CF_PROVIDER_SET: instance.providers.id }),
+      ...(instance.providers && { CF_PROVIDER_SET: instance.providers.id, CF_FREE_RESEARCH: '1' }),
       CF_BIND: '0.0.0.0',
       CF_PORT: 443,
       CF_UPSTREAM: instance.port,

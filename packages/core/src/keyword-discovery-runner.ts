@@ -98,6 +98,7 @@ function requestId(order: string, index: number) {
 }
 
 export type RunnerDeps = Omit<DiscoveryDeps, 'channel'> & {
+  collectOnly?: boolean
   supplier: (scope: ProviderScope) => MarketSupplier | undefined
   // The account before a change of the source. It finishes started research.
   former?: () => DataForSeoProfile | undefined
@@ -150,7 +151,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
   const step = (wanted: string | null = null) => purchasing(db, (purchase) => next(wanted, purchase))
   async function next(wanted: string | null, purchase: Purchase): Promise<boolean> {
     const lease = randomUUID()
-    const claimed = await db.process((tx) => store.claim(tx, lease, wanted))
+    const claimed = await db.process((tx) => store.claim(tx, lease, wanted, deps.collectOnly))
     if (claimed === null) return false
     if (claimed === 'skipped') return true
     const task = claimed
@@ -959,7 +960,9 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
 
   // Housekeeping: expired quotes, released holds, old suggestions.
   async function sweep() {
-    const result = await db.process((tx) => store.sweep(tx))
+    const result = deps.collectOnly
+      ? { expired: 0, removed: 0, released: 0 }
+      : await db.process((tx) => store.sweep(tx))
     await db.process((tx) => store.pruneCache(tx, Date.now() - cacheDays * day))
     return result
   }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -10,6 +10,15 @@ import type { Database } from '@crawlfoundry/database'
 import { createApp, release } from '../../apps/server/src/app.ts'
 import type { Sessions } from '../../apps/server/src/auth.ts'
 import { entryBuild } from '../../apps/web/src/build-hint.ts'
+
+await test('the package, server and web entry ship the same release', () => {
+  const { version } = z
+    .object({ version: z.string() })
+    .parse(JSON.parse(readFileSync('package.json', 'utf8')))
+  assert.equal(release, version)
+  const entry = readFileSync('apps/web/index.html', 'utf8')
+  assert.equal(entry.match(/name="cf-release" content="([^"]+)"/)?.[1], version)
+})
 
 const origin = 'http://127.0.0.1:3100'
 const host = '127.0.0.1:3100'
