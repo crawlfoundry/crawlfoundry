@@ -127,7 +127,7 @@ export async function directTaskFixture(
   const path = '/tasks/' + packageId
   const instruct = (text: string) => post(path + '/instructions', { key: randomUUID(), text })
   await instruct(goal)
-  async function start(target: typeof maker) {
+  async function submit(target: typeof maker) {
     const url = path + '/start'
     const { direct, maximumCents, agentId } = StartQuote.parse(await post(url, { quote: true }))
     assert.ok(direct && maximumCents > 0)
@@ -137,11 +137,26 @@ export async function directTaskFixture(
     await post(url, terms, 403, reader)
     await post(url, terms, 404, owner, b)
     await post(url, { ...terms, maximumCents: 1 }, 409)
-    const result = StartAccepted.parse(await post(url, terms))
+    const { reason, ...result } = StartAccepted.parse(await post(url, terms))
     assert.equal(result.status, 'requested')
+    assert.equal(reason, 'waiting')
     assert.ok(result.wakeId)
-    assert.deepEqual(await post(url, terms), { ...result, status: 'same' })
-    return result.wakeId
+    return {
+      wakeId: result.wakeId,
+      async replay(state: 'waiting' | 'settled') {
+        assert.deepEqual(await post(url, terms), {
+          ...result,
+          status: 'same',
+          ...(state === 'waiting' && { reason }),
+        })
+      },
+    }
+  }
+
+  async function start(target: typeof maker) {
+    const job = await submit(target)
+    await job.replay('waiting')
+    return job.wakeId
   }
 
   const command = (name: string, input: object) => ({
@@ -205,6 +220,7 @@ export async function directTaskFixture(
     command,
     plan,
     start,
+    submit,
     instruct,
     settled,
   }

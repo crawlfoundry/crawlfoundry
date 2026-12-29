@@ -69,12 +69,13 @@ import {
 import { LocalClicksLoaded } from '@crawlfoundry/contracts/documents'
 import { GoalCourse, type GoalChoice } from '@crawlfoundry/contracts/visitor-goals'
 import { ProviderError } from './fault.ts'
+import { manage, problem, restoreCounter } from './source-setup.ts'
 import { Fault, workspaceCommand } from './access.ts'
 import type { ImpactRequest } from './impact-reading.ts'
 import type { TermReading, TermRequest } from './providers/search-console-terms.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
-export { ProviderError }
+export { manage, problem, ProviderError }
 
 export type SourceIdentity = Pick<Scope, 'org' | 'site' | 'customer' | 'domain' | 'actor'>
 // Work without a session: the ticket carries the sealed Google account.
@@ -87,6 +88,7 @@ export type SourceRead = {
   login: Login | { provider: 'tracking' }
 }
 export type SourceRuntime = {
+  existingCounter?: (id: string, domain: string, authorize: () => Promise<boolean>) => Promise<void>
   tracking?: TrackingPort
   linkedOnly?: boolean
   linkedOrigin?: (origin: string) => boolean
@@ -172,14 +174,6 @@ export function openSealed(key: Buffer, value: string, aad: Buffer): unknown {
   return JSON.parse(clear.toString('utf8'))
 }
 export const sourceFeature = (provider: Provider) => (provider === 'gsc' ? 'googleSearch' : 'monitoring')
-export function problem(error: unknown): SourceFailure {
-  if (error instanceof ProviderError) return error.issue
-  return error instanceof z.ZodError ? 'invalid' : 'unavailable'
-}
-export async function manage(tx: Tx, s: Scope) {
-  if (!(await settings.manages(tx, s))) throw new Fault('forbidden')
-  return { site: s.site, org: s.org, domain: s.domain, customer: s.customer, actor: s.actor }
-}
 // PostgreSQL bounds the text representation of each saved period to 512 KiB.
 // Reserve space for jsonb separators and numeric normalization. Preserve totals
 // and daily readings even if individual URLs or queries are unusually long.
@@ -659,6 +653,10 @@ export function websiteSources(db: Database, base: SourceRuntime) {
   }
   async function connect(actor: Principal, site: WorkspaceId, raw: Attach): Promise<ConnectResult> {
     const { request, input } = Attach.parse(raw)
+    if ('restore' in input)
+      return restoreCounter(db, actor, site, input.restore, runtime, () =>
+        status(actor, site, 'monitoring'),
+      )
     const login = 'login' in input ? input.login : input
     const { provider } = login
     const feature = sourceFeature(provider)

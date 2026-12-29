@@ -1,21 +1,27 @@
 # REST API
 
-The REST API at `https://<your-host>/api/v1` gives your own programs the same data and actions as [MCP](mcp.md). Rights, limits and answers are identical.
+The REST API gives your own programs the same data and actions as [MCP](mcp.md). On the computer running the default installation, use `http://127.0.0.1:3100/api/v1`. For a public installation use its HTTPS address, for example `https://seo.example.org/api/v1`.
 
 The complete and always current reference is the OpenAPI 3.1 document of your installation: `GET /api/v1/openapi.json`, in German with `?lang=de`. It needs no key. Most tools for API clients can read it.
 
 ## Get a key
 
+You need to own the organization and have at least one active website in it. If you skipped that step during setup, [add a website first](getting-started.md#run-the-first-crawl). A completed crawl is optional.
+
 1. Open **Settings → Agents and API → API keys** and select **Create key**.
 2. Choose the [reach](mcp.md#choose-the-reach), the [rights](mcp.md#choose-rights) and when the key expires: after 30 days, 90 days, one year or never.
 3. Copy the key and store it in the protected storage of your program. It is shown once and starts with `cfk_`.
 
-Send it with every request. No other header is needed.
+For the Bash examples, use a text editor to create `.crawlfoundry-header` in your home directory. Keep it outside your project and readable only by you (file mode `600`). Write a single line containing `Authorization: Bearer`, one space and your key. Keep the key out of commands and shell history. Delete the file after the examples.
+
+Run this on the same computer as the installation. For another port or domain, set `api` to the verified address of your own API. Read access to websites is enough for this request.
 
 ```bash
-curl https://<your-host>/api/v1/sites \
-  -H "Authorization: Bearer <key>"
+api='http://127.0.0.1:3100/api/v1'
+curl --disable -H "@$HOME/.crawlfoundry-header" "$api/sites"
 ```
+
+Find your domain in `data.items`. Use the `id` of that row as `siteId` in the examples below. For a [client-specific MCP address](mcp.md#choose-the-reach), use `customer.id` from the same row. If the connection is bound to one client, the response gives its ID in `data.customer.id`.
 
 At most 20 active connections can reach one client. Never put a key in an address, a chat or your source code.
 
@@ -67,18 +73,18 @@ The following browser requests use the session and access headers under `/api/v1
 - Periods as `period=1m` or with `from` and `to`, comparison with `compare`. `from` lies in the past, a later `to` ends today. `period` in the answer names the days it covers.
 
 ```bash
-curl --get https://<your-host>/api/v1/sites/<siteId>/keywords \
-  -H "Authorization: Bearer <key>" \
+curl --disable --get "$api/sites/$siteId/keywords" \
+  -H "@$HOME/.crawlfoundry-header" \
   --data-urlencode "filter[volumeMin]=100" \
   --data-urlencode "sort=-volume" \
-  --data-urlencode "fields=phrase,volume,position"
+  --data-urlencode "fields=id,phrase,volume,position,version"
 ```
 
-All other methods take JSON:
+Other methods take JSON. Set `keywordId` to the `id` of a keyword in the result. This example changes its priority and requires write access.
 
 ```bash
-curl -X PATCH https://<your-host>/api/v1/sites/<siteId>/keywords/<keywordId> \
-  -H "Authorization: Bearer <key>" \
+curl --disable -X PATCH "$api/sites/$siteId/keywords/$keywordId" \
+  -H "@$HOME/.crawlfoundry-header" \
   -H "Content-Type: application/json" \
   -d '{ "version": 0, "change": { "type": "priority", "priority": "high" } }'
 ```
@@ -141,10 +147,10 @@ A key buys only with the right `buy` and within [the budget](mcp.md#budget-and-p
 1. Ask for a preview. It costs nothing and is valid for five minutes.
 
    ```bash
-   curl -X POST https://<your-host>/api/v1/sites/<siteId>/keywords/data/preview \
-     -H "Authorization: Bearer <key>" \
+   curl --disable -X POST "$api/sites/$siteId/keywords/data/preview" \
+     -H "@$HOME/.crawlfoundry-header" \
      -H "Content-Type: application/json" \
-     -d '{ "keywordIds": ["<keywordId>"] }'
+     -d "{\"keywordIds\":[\"$keywordId\"]}"
    ```
 
 2. Confirm it with `POST /purchases` and `{ "previewId": "…" }`. You never send a price or a quantity.

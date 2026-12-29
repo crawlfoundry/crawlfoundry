@@ -13,6 +13,10 @@ export function connectInactive(state: SourceState, source: Connection) {
   )
 }
 
+export function restoredCounter(source: Connection) {
+  return source.provider === 'tracking' && source.restored && source.target === source.id
+}
+
 export function canRefreshSource(state: SourceState, source: Connection) {
   return (
     state.canManage &&
@@ -20,6 +24,21 @@ export function canRefreshSource(state: SourceState, source: Connection) {
     !source.restored &&
     (state.providers.includes(source.provider) || (source.provider === 'tracking' && !!state.connect))
   )
+}
+
+// On recovery, keep the old report until this installation receives a real view.
+// Later visits must not keep pushing the next refresh into the future.
+export function refreshDue(
+  source:
+    | Pick<Connection, 'provider' | 'target' | 'id' | 'restored' | 'attemptedAt' | 'receivedAt'>
+    | null
+    | undefined,
+  now: number,
+) {
+  if (!source || source.restored) return false
+  if (source.attemptedAt !== null)
+    return now - source.attemptedAt >= (source.provider === 'gsc' ? 3600000 : 300000)
+  return source.provider === 'tracking' && source.target === source.id && source.receivedAt !== null
 }
 
 // Reconnecting the same property retains its last report for the labelled

@@ -1,6 +1,6 @@
 # Top up the balance
 
-**You can try the software without a payment account.** Keep real payments off in the 0.0.2 Docker preview. The Polar refund checks below apply to source version 0.0.3 and later. Public purchases through Cloud and Connect are not available yet.
+**You can try the software without a payment account.** Keep real payments off in the 0.0.2 Docker preview. If payments were enabled, check each pending refund against Polar now. When a response is lost, the preview can send a partial refund twice without another approval. The Polar refund checks below apply to source version 0.0.3 and later. Public purchases through Cloud and Connect are not available yet.
 
 Organizations can buy balance themselves once the operator has switched on a payment provider. Without a provider nothing changes: there is no button to top up and no contact with Polar or Stripe.
 

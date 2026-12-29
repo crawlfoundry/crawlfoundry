@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { modifyKeywords } from '@crawlfoundry/core'
 import type { Reply } from '../agent.ts'
-import { buying, hosted, selfHosted } from '../purchases.ts'
+import { buying, hosted, samePendingOrder, selfHosted } from '../purchases.ts'
 import { run, supplier, town, towns } from './local-volume-fixture.ts'
 import { researchShop } from '../research-purchases.ts'
 
@@ -45,7 +45,7 @@ await test('a program buys figures for phrases in one step', async (suite) => {
     const offer = await t.preview(program, wish)
     const bought = await t.confirm(program, offer.previewId)
     assert.deepEqual([bought.state, bought.runs.length], ['accepted', 1])
-    assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+    samePendingOrder(bought, await t.confirm(program, offer.previewId))
     assert.equal(await stored(), 2)
     assert.deepEqual(await t.wallet(), { balance: 1000, reserved: offer.maximumCents })
     // Meanwhile nobody buys them again, by phrase or by ID.

@@ -142,6 +142,7 @@ export const firstSetupMessages = {
   fsCrawlsText: ['Prüft deine Seiten für das Site Audit.', 'Checks your pages for the site audit.'],
   fsSuggest: ['Autovervollständigung', 'Autocomplete'],
   fsSuggestText: ['Dafür gehen Suchbegriffe an Google.', 'Search terms go to Google for this.'],
+  fsSuggestMissing: ['Quelle fehlt.', 'No source configured.'],
   fsSuggestOff: ['Aus. Nichts geht an Google.', 'Off. Nothing goes to Google.'],
   fsSuggestStopped: ['Suchvorschläge laufen nicht', 'Search suggestions are not running'],
   fsSuggestPaused: [

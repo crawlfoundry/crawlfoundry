@@ -8,8 +8,8 @@ import { dirname, join, resolve } from 'node:path'
 import { readdirSync, unlinkSync } from 'node:fs'
 import { connect } from 'node:tls'
 import type { WorkPackage } from '@crawlfoundry/contracts/evidence'
+import { fixtureImage, playwright } from './fixture-images.ts'
 
-const browserImage = 'sha256:4a2f204daed3246485dcb89b1acf670414e59dbd51aa4e8a49471e9eebcf15bd'
 async function certificateKey() {
   const tls = connect({
     host: '127.0.0.1',
@@ -62,7 +62,7 @@ export async function openTabs(email: string, password: string, source: string, 
       dirname(core) + ':/test/node_modules/playwright-core:ro',
       '-w',
       '/test',
-      browserImage,
+      fixtureImage(playwright),
       'node',
       '--experimental-strip-types',
       'tabs.ts',

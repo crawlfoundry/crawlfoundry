@@ -603,6 +603,71 @@ await test('open orders wait quietly for six hours and a stopped backup service 
   }
 })
 
+await test('a service stop lets the active verification finish once and starts no further work', async () => {
+  await using t = await setup({}, { own: true })
+  await using dir = await staging()
+  const { plan, request, status, calls } = await automaticFixture(t, dir.path, true)
+  assert.ok(plan.second)
+  await mkdir(plan.second)
+  const stop = new AbortController()
+  await request()
+  const graceful = {
+    ...plan,
+    shutdownGraceMs: 240_000,
+    verify: async (...args: Parameters<Plan['verify']>) => {
+      stop.abort()
+      await plan.verify(...args)
+    },
+  }
+  await daily(graceful, stop.signal, () => assert.fail('service already stopping'))
+  const saved = await status()
+  assert.equal(saved.state, 'ok')
+  assert.equal(saved.reason, null)
+  assert.ok(saved.backupAt && saved.verifiedAt && saved.verifiedAt >= saved.backupAt)
+  assert.deepEqual((await inventory(plan.folder, plan.profile.source)).times, [saved.backupAt])
+  assert.ok(saved.copyNextAt)
+  assert.deepEqual((await inventory(plan.second, plan.profile.source)).times, [])
+  await tick(plan)
+  assert.equal((await status()).copyState, 'ok')
+  assert.deepEqual((await inventory(plan.second, plan.profile.source)).times, [saved.backupAt])
+  await t.admin.query(`UPDATE app.installation SET backup_state=backup_state||'{"next":1}'::jsonb`)
+  await tick(graceful, undefined, stop.signal)
+  assert.equal(calls().exports, 1)
+})
+
+await test('a verification outlasting the shutdown grace is interrupted without publication', async () => {
+  await using t = await setup({}, { own: true })
+  await using dir = await staging()
+  const { plan, request, status } = await automaticFixture(t, dir.path)
+  await request()
+  const stop = new AbortController()
+  const start = Date.now()
+  let elapsed = -1
+  await tick(
+    {
+      ...plan,
+      shutdownGraceMs: 30,
+      verify: (_archive, _totals, signal) =>
+        new Promise<void>((resolve) => {
+          const before = performance.now()
+          signal.addEventListener('abort', () => {
+            elapsed = performance.now() - before
+            resolve()
+          })
+          stop.abort()
+        }),
+    },
+    10_000,
+    stop.signal,
+  )
+  assert.ok(elapsed >= 20 && elapsed < 5000)
+  const result = await status()
+  assert.equal(result.reason, 'interrupted')
+  assert.ok(result.nextAt && result.nextAt >= start + 900000)
+  assert.equal(result.backupAt, null)
+  assert.deepEqual((await inventory(plan.folder, plan.profile.source)).times, [])
+})
+
 await test('an interrupted verification backs off, never publishes and checks exact table counts', async () => {
   await using t = await setup({}, { own: true })
   await using dir = await staging()

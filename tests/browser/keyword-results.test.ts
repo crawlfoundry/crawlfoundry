@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { KeywordResultsQuery } from '@crawlfoundry/contracts/keywords'
-import { KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
+import { KeywordQuote, QuoteRequest } from '@crawlfoundry/contracts/keyword-orders'
 import { keyword, keywordOrderService } from '@crawlfoundry/core'
 import { processKeywordOrder } from '@crawlfoundry/core/worker'
 import { ok } from '../features.ts'
@@ -32,9 +32,12 @@ await test('saved quote and history open the same older results and Escape retur
   const kind = dialog.getByRole('combobox', { name: 'Daten abrufen' })
   await kind.selectOption('serp')
   await dialog.getByRole('combobox', { name: 'Geprüfte Tiefe' }).selectOption('100')
-  const response = page.waitForResponse(base + 'quotes')
+  const response = page.waitForResponse(
+    (r) => r.url() === base + 'quotes' && QuoteRequest.parse(r.request().postDataJSON()).kind === 'serp',
+  )
   await accept('Preis prüfen')
   const quote = KeywordQuote.parse(await (await response).json())
+  assert.equal(quote.depth, 100)
   assert.equal(quote.maximumCents, 0)
   const link = dialog.getByRole('button', { name: /Gespeicherte Suchergebnisse · Rosen/ })
   await link.waitFor()

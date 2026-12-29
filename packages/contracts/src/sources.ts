@@ -104,6 +104,7 @@ export const Attach = z.strictObject({
   request: z.uuid(),
   input: z.union([
     z.strictObject({ provider: z.literal('tracking'), connect: TrackingOffer.optional() }),
+    z.strictObject({ provider: z.literal('tracking'), restore: SourceId }),
     // Replacing the access keeps the numbers of the source.
     z.strictObject({ login: Login, target, replace: SourceId.optional() }),
   ]),

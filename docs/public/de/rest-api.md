@@ -1,21 +1,27 @@
 # REST-API
 
-Die REST-API unter `https://<dein-host>/api/v1` gibt eigenen Programmen dieselben Daten und Aktionen wie [MCP](mcp.md). Rechte, Grenzen und Antworten sind gleich.
+Die REST-API gibt eigenen Programmen dieselben Daten und Aktionen wie [MCP](mcp.md). Auf dem Rechner mit der Standardinstallation erreichst du sie unter `http://127.0.0.1:3100/api/v1`. Bei einer öffentlichen Installation verwendest du ihre HTTPS-Adresse, zum Beispiel `https://seo.example.org/api/v1`.
 
 Das vollständige und immer aktuelle Verzeichnis ist das OpenAPI-3.1-Dokument deiner Installation: `GET /api/v1/openapi.json`, auf Deutsch mit `?lang=de`. Es braucht keinen Schlüssel. Die meisten Werkzeuge für APIs können es einlesen.
 
 ## Einen Schlüssel holen
 
+Du musst Inhaber der Organisation sein und dort mindestens eine aktive Website haben. Hast du diesen Schritt bei der Einrichtung übersprungen, [lege zuerst eine Website an](getting-started.md#den-ersten-crawl-starten). Ein abgeschlossener Crawl ist dafür nicht nötig.
+
 1. Öffne **Einstellungen → Agenten und API → API-Schlüssel** und wähle **Schlüssel anlegen**.
 2. Wähle die [Reichweite](mcp.md#reichweite-wählen), die [Rechte](mcp.md#rechte-wählen) und wann der Schlüssel abläuft: nach 30 Tagen, 90 Tagen, einem Jahr oder nie.
 3. Kopiere den Schlüssel und lege ihn im geschützten Speicher deines Programms ab. Er wird einmal angezeigt und beginnt mit `cfk_`.
 
-Sende ihn mit jeder Anfrage. Weitere Kopfzeilen sind nicht nötig.
+Lege für die Bash-Beispiele im Texteditor die Datei `.crawlfoundry-header` in deinem persönlichen Verzeichnis an. Speichere sie außerhalb deines Projekts und erlaube nur dir den Zugriff (Dateirechte `600`). Schreibe in eine einzige Zeile `Authorization: Bearer`, ein Leerzeichen und deinen Schlüssel. So erscheint der Schlüssel weder in der Befehlszeile noch im Shell-Verlauf. Lösche die Datei nach den Beispielen.
+
+Führe den Befehl auf dem Rechner mit der Installation aus. Bei einem anderen Port oder einer eigenen Domain setze `api` auf die geprüfte Adresse deiner eigenen API. Für diese Anfrage genügt das Leserecht für Websites.
 
 ```bash
-curl https://<dein-host>/api/v1/sites \
-  -H "Authorization: Bearer <Schlüssel>"
+api='http://127.0.0.1:3100/api/v1'
+curl --disable -H "@$HOME/.crawlfoundry-header" "$api/sites"
 ```
+
+Suche deine Domain in `data.items`. Setze `siteId` für die weiteren Beispiele auf die `id` dieses Eintrags. Für eine [eigene MCP-Adresse pro Kunde](mcp.md#reichweite-wählen) brauchst du `customer.id` aus derselben Zeile. Ist die Verbindung an einen Kunden gebunden, steht seine ID in `data.customer.id`.
 
 Höchstens 20 aktive Verbindungen können einen Kunden erreichen. Schreib einen Schlüssel nie in eine Adresse, einen Chat oder deinen Quellcode.
 
@@ -67,18 +73,18 @@ Die folgenden Aufrufe im Browser brauchen die Sitzungs- und Zugriffsangaben unte
 - Zeiträume als `period=1m` oder mit `from` und `to`, der Vergleich mit `compare`. `from` liegt in der Vergangenheit, ein späteres `to` endet heute. `period` in der Antwort nennt die Tage, die sie umfasst.
 
 ```bash
-curl --get https://<dein-host>/api/v1/sites/<siteId>/keywords \
-  -H "Authorization: Bearer <Schlüssel>" \
+curl --disable --get "$api/sites/$siteId/keywords" \
+  -H "@$HOME/.crawlfoundry-header" \
   --data-urlencode "filter[volumeMin]=100" \
   --data-urlencode "sort=-volume" \
-  --data-urlencode "fields=phrase,volume,position"
+  --data-urlencode "fields=id,phrase,volume,position,version"
 ```
 
-Alle anderen Methoden nehmen JSON:
+Alle anderen Methoden nehmen JSON. Setze `keywordId` auf die `id` eines Keywords aus dem Ergebnis. Dieses Beispiel ändert seine Priorität und erfordert Schreibzugriff.
 
 ```bash
-curl -X PATCH https://<dein-host>/api/v1/sites/<siteId>/keywords/<keywordId> \
-  -H "Authorization: Bearer <Schlüssel>" \
+curl --disable -X PATCH "$api/sites/$siteId/keywords/$keywordId" \
+  -H "@$HOME/.crawlfoundry-header" \
   -H "Content-Type: application/json" \
   -d '{ "version": 0, "change": { "type": "priority", "priority": "high" } }'
 ```
@@ -141,10 +147,10 @@ Ein Schlüssel kauft nur mit dem Recht `buy` und innerhalb [des Budgets](mcp.md#
 1. Hole eine Vorschau. Sie kostet nichts und gilt fünf Minuten.
 
    ```bash
-   curl -X POST https://<dein-host>/api/v1/sites/<siteId>/keywords/data/preview \
-     -H "Authorization: Bearer <Schlüssel>" \
+   curl --disable -X POST "$api/sites/$siteId/keywords/data/preview" \
+     -H "@$HOME/.crawlfoundry-header" \
      -H "Content-Type: application/json" \
-     -d '{ "keywordIds": ["<keywordId>"] }'
+     -d "{\"keywordIds\":[\"$keywordId\"]}"
    ```
 
 2. Bestätige sie mit `POST /purchases` und `{ "previewId": "…" }`. Preis und Menge schickst du nie.

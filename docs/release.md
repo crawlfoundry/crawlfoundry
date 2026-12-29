@@ -86,9 +86,46 @@ The [lab](../tests/release/proxies.ts) starts with a separate installation behin
 
 Two further installations of the signed predecessor must complete the upgrade behind Caddy and Nginx respectively. Each run verifies a backup, previews the local signed offer and requires refusal outside a maintenance window. It uses `apply-channel --automatic` for eligible releases or confirms the previewed sequence for a manual update. It checks the upgrade archive, target version, previous asset, two open browser contexts, event stream, stored audit and token revocation. Keep the workflow log for all three runs and the final signed file comparison with both versions, sequence, policy and archive digest.
 
-For a local check, `node --test tests/fast/update-channel.test.ts tests/fast/update-admission.test.ts` runs the signed controllers with ephemeral keys and a simulated Docker engine and database. `corepack pnpm test:install:browser` runs the recovery drill and both proxy upgrades with the local test predecessor on the isolated Linux host. The signed release still needs its own acceptance.
+For a local check, `node --test tests/fast/update-channel.test.ts tests/fast/update-admission.test.ts` runs the signed controllers with ephemeral keys and a simulated Docker engine and database. The [local installation tests](#local-installation-tests) use a test predecessor. The signed release still needs its own acceptance.
 
 On failure stop, check the inputs and discard the incomplete output. After independent approval distribute exactly `stable.json`, `stable.sig` and `crawlfoundry-VERSION.json.gz` together. The archive contains regular files from `dist/` and five proofs under `evidence/`. Keep raw measurements and the trusted key separate. Never replace the archive for an existing version. Renew only with a higher sequence and a new signature.
+
+## Local installation tests
+
+These optional tests run real containers from a [source checkout](../CONTRIBUTING.md#set-up-the-source-checkout). Use a disposable Linux amd64 host with a local Docker socket, Compose and preloaded images. Keep it separate from any installation you use. Start in the repository root with a clean shell, without release credentials or test overrides.
+
+Reserve loopback ports 3410 and 3411. Install OpenSSL for the Nginx certificate. Even the fresh Caddy check verifies that Nginx is available. The browser test also needs the [Playwright image](https://playwright.dev/docs/docker) that matches the checkout.
+
+### Load the test images
+
+While the test host is online, pull the five [base and proxy images](../deploy/templates/images.json) and the [browser image](../tests/release/fixture-images.ts) by digest. Skip this step if the same images are already available locally.
+
+```sh
+(
+  set -eu
+  node deploy/start.mjs --check
+  for name in node postgres valkey caddy nginx
+  do
+    ref=$(node -p "const p = require('./deploy/templates/images.json').$name; p.image + '@' + p.manifest")
+    docker pull --platform linux/amd64 "$ref"
+  done
+  docker pull --platform linux/amd64 mcr.microsoft.com/playwright:v1.66.0-noble@sha256:53d5d5e3cd8179ce4918b00797931f5bc2c4ea4963349bef423e6d43628308e9
+)
+```
+
+Stop if any step fails. The installation tests use the local images. They accept the exact Linux amd64 image ID or the pinned platform manifest, depending on the Docker image store.
+
+### Run the checks
+
+Run the following commands in order with the dependencies and images already installed. They cover a clean install, recovery from a backup, an interrupted upgrade and an upgrade with open browser tabs through both Caddy and Nginx.
+
+```sh
+CF_ISOLATED_INSTALL_TEST=yes corepack pnpm test:install:fresh &&
+  CF_ISOLATED_INSTALL_TEST=yes corepack pnpm test:install &&
+  CF_ISOLATED_INSTALL_TEST=yes corepack pnpm test:install:browser
+```
+
+The upgrade tests build their own predecessor, version `0.0.0`. Run them before collecting release signatures. To repeat a fresh test on an existing signed package, keep `dist` intact and use `CF_ISOLATED_INSTALL_TEST=yes CF_TEST_PROXY=caddy node tests/release/installation.ts --fresh`. Repeat with `CF_TEST_PROXY=nginx`.
 
 ## Optional manual workflow
 

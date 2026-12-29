@@ -28,6 +28,7 @@ const backups: Partial<Record<NonNullable<Services['backup']['reason']>, Shown>>
 // What one service does right now. A backup that never ran is no failure yet.
 export function serviceState(name: ServiceName, { ready, reason }: Services[ServiceName]): Shown {
   if (ready) return { state: 'ok', text: works[name] }
+  if (name === 'suggestions' && reason === 'missing') return { state: 'off', text: 'fsSuggestMissing' }
   if (name === 'suggestions' && reason === 'unavailable')
     return { state: 'bad', text: 'sySuggestStopped' }
   if (name === 'suggestions')

@@ -44,6 +44,8 @@ async function start() {
       password,
       bin,
       key,
+      // Compose allows five minutes. Reserve the last minute for cleanup and reporting.
+      shutdownGraceMs: 240_000,
       folder: '/var/lib/cf-backups',
       ...(second && { second: '/var/lib/cf-copy' }),
       scratch,

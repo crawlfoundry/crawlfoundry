@@ -14,10 +14,11 @@ Du brauchst den Quellcode deiner installierten Version, einen Linux-x64-Rechner 
 2. Baue das Image im Stammverzeichnis des Repositorys und schalte genau seine ID ein.
 
 ```sh
-node deploy/start.mjs --build
-image=$(docker build --quiet --pull --no-cache apps/renderer/dist)
-node dist/cf.mjs renderer --home "$HOME/crawl/instance" --image "$image"
-node dist/cf.mjs status --home "$HOME/crawl/instance"
+node deploy/start.mjs --check &&
+  node deploy/start.mjs --build &&
+  image=$(docker build --quiet --pull --no-cache apps/renderer/dist) &&
+  node dist/cf.mjs renderer --home "$HOME/crawl/instance" --image "$image" &&
+  node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
 
 Unter `renderer` müssen die erwartete Image-ID und `ready: true` stehen. Verwende nur Images, die du selbst gebaut und geprüft hast. Bevor der Dienst Aufträge annimmt, rendert er eine eingebaute Testseite. Schafft Chromium das nicht innerhalb von 90 Sekunden, beendet er sich.

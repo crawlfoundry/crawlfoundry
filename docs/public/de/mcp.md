@@ -1,6 +1,6 @@
 # Programme über MCP und API verbinden
 
-Programme wie Claude, ChatGPT, Codex, Cursor oder eigene Skripte können mit deinen Websites arbeiten. Sie nutzen MCP unter `https://<dein-host>/mcp` oder die [REST-API](rest-api.md) unter `https://<dein-host>/api/v1`. Was ein Programm darf, entscheidet ein Inhaber.
+Programme wie Claude, ChatGPT, Codex und Cursor können mit deinen Websites arbeiten. Auf dem Rechner mit der Standardinstallation erreichst du MCP unter `http://127.0.0.1:3100/mcp`. Bei einer öffentlichen Installation verwendest du ihre HTTPS-Adresse, zum Beispiel `https://seo.example.org/mcp`. Eigene Skripte können auch die [REST-API](rest-api.md) nutzen.
 
 Der Server unterstützt die MCP-Protokollversionen `2025-11-25` und `2026-07-28`. Schlägt ein Programm beim Verbindungsaufbau eine ältere Version vor, bietet der Server `2025-11-25` an.
 
@@ -13,8 +13,10 @@ Agenten, die Aufgaben übernehmen und Vorschläge abgeben, brauchen einen andere
 
 ## Ein Programm verbinden
 
-1. Öffne als Inhaber **Einstellungen → Agenten und API** und wähle **Agent verbinden**.
-2. Wähle die Reichweite, das Programm, seine Rechte und ein Budget.
+Du musst Inhaber der Organisation sein und dort mindestens eine aktive Website haben. Hast du diesen Schritt bei der Einrichtung übersprungen, [lege zuerst eine Website an](getting-started.md#den-ersten-crawl-starten). Ein abgeschlossener Crawl ist dafür nicht nötig.
+
+1. Öffne **Einstellungen → Agenten und API** und wähle **Agent verbinden**.
+2. Wähle die Reichweite, das Programm und seine Rechte. Um Websites aufzulisten, genügt **Nur lesen**.
 3. Kopiere den Befehl oder öffne das Programm mit dem Knopf. Dein Browser zeigt die Seite zum Bestätigen mit derselben Auswahl. Prüfe sie und wähle **Erlauben**.
 
 Das Fenster merkt von selbst, wenn es geklappt hat, und zeigt einen Satz, mit dem du anfangen kannst.
@@ -23,18 +25,24 @@ Die Seite zum Bestätigen nennt das Programm und die Adresse, zu der es zurückf
 
 Für eigenen Code öffnest du den Reiter **API-Schlüssel** und wählst **Schlüssel anlegen**. Der Schlüssel wird einmal angezeigt. Eine Woche vor seinem Ende steht in der Liste **Erneuern**.
 
-Für Claude Code und Codex lauten die Befehle:
+Wähle den Befehl für dein Programm. Die Beispiele verbinden es mit der lokalen Standardinstallation. Bei einem anderen Port oder einer eigenen Domain nimmst du die Adresse aus der App.
+
+Claude Code in Bash
 
 ```bash
-claude mcp add --transport http --scope user crawlfoundry <Adresse> && claude mcp login crawlfoundry
-
-codex mcp add crawlfoundry --url <Adresse>
+claude mcp add --transport http --scope user crawlfoundry http://127.0.0.1:3100/mcp && claude mcp login crawlfoundry
 ```
 
-In der PowerShell von Windows verbindest du die beiden Befehle für Claude Code so:
+Codex
+
+```bash
+codex mcp add crawlfoundry --url http://127.0.0.1:3100/mcp
+```
+
+Claude Code in Windows PowerShell
 
 ```powershell
-claude mcp add --transport http --scope user crawlfoundry <Adresse>; if ($LASTEXITCODE -eq 0) { claude mcp login crawlfoundry }
+claude mcp add --transport http --scope user crawlfoundry http://127.0.0.1:3100/mcp; if ($LASTEXITCODE -eq 0) { claude mcp login crawlfoundry }
 ```
 
 Meldet Claude Code, dass es `crawlfoundry` schon gibt, entferne den alten Eintrag mit `claude mcp remove --scope user crawlfoundry` und führe den Befehl noch einmal aus. Codex meldet sich nach dem Hinzufügen selbst an. Öffnet sich kein Browser, hilft `codex mcp login crawlfoundry`.
@@ -59,7 +67,9 @@ Unter **Agenten und API** steht links der Baum mit **Alle Websites**, deinen Kun
 
 Für eine einzelne Website steht dasselbe in ihren Einstellungen unter **Zugriff**: jedes Programm und jeder Schlüssel mit Rechten, letzter Nutzung und einem Schalter für diese Website. **Agent verbinden** beginnt dort mit dieser Website.
 
-Jeder Aufruf eines Programms gilt für genau eine Website. Ein Programm kann aber Antworten aus mehreren Aufrufen verbinden. Müssen Kunden streng getrennt bleiben, verbinde das Programm für jeden Kunden einzeln oder nutze die Adresse `/mcp/<kunde>`. Sie bedient nur diesen einen Kunden. Ältere Verbindungen bleiben bei ihrem Kunden.
+Über `/mcp` kann eine Verbindung die ausgewählten Websites mehrerer Kunden einer Organisation erreichen. Um Kunden zu trennen, lege im Programm für jeden Kunden einen eigenen Eintrag an und melde dich unter `/mcp/<customerId>` neu an. Diese Adresse akzeptiert nur die Kunden-UUID in Kleinbuchstaben. Mit einem Kundennamen, einer Organisations-ID oder einer Website-ID funktioniert sie nicht.
+
+Die UUID findest du in der [Liste deiner Websites](rest-api.md#einen-schlüssel-holen). Rufe sie mit `GET /api/v1/sites` oder `sites_list` über eine bestehende Verbindung mit Leserecht für Websites ab. Bei einer Verbindung für die Organisation suchst du die Domain in `data.items` und kopierst `customer.id` aus diesem Eintrag. Ist die Verbindung an einen Kunden gebunden, steht die UUID in `data.customer.id`.
 
 Verlässt eine Website die Organisation, endet dort der Zugriff aller Programme und Schlüssel. Kommt sie später aus dem Archiv zurück, bleibt sie für Programme aus, bis ein Inhaber sie wieder einschaltet.
 
@@ -124,8 +134,8 @@ Manche Programme zeigen Antworten auch als [Anzeigen, und jede Verbindung bringt
 Mit allen Rechten hat eine Verbindung mehr als 100 Werkzeuge. Claude und Claude Code suchen sich die passenden heraus. Andere Programme laden alle, melden zu viele Werkzeuge oder werden langsam und ungenau. Gib ihnen die Adresse mit `?tools=compact`:
 
 ```text
-https://<dein-host>/mcp?tools=compact
-https://<dein-host>/mcp/<kunde>?tools=compact
+https://seo.example.org/mcp?tools=compact
+https://seo.example.org/mcp/<customerId>?tools=compact
 ```
 
 Das Programm lädt dann die erste Gruppe und diese fünf Werkzeuge. Es kann genauso viel wie vorher.

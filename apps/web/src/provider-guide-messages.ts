@@ -214,7 +214,10 @@ export const providerGuideMessages = {
     'They appear while typing and are free.',
   ],
   gvIdeasDirect: ['Direkt bei Google', 'Directly from Google'],
-  gvIdeasDirectNote: ['Ohne Konto, das Übliche', 'Without an account, the usual way'],
+  gvIdeasDirectNote: [
+    'Google erhält Suchbegriff, Land und Sprache.',
+    'Google receives the search term, country and language.',
+  ],
   gvIdeasGateway: ['Über dein eigenes Gateway', 'Through your own gateway'],
   gvIdeasGatewayNote: [
     'Auch für Videos, News, Bilder und Shopping',
@@ -259,8 +262,8 @@ export const providerGuideMessages = {
   gvIdeasNow: ['Die Änderung gilt sofort.', 'The change counts at once.'],
   gvIdeasDone: ['Vorschläge sind eingerichtet', 'Suggestions are set up'],
   gvIdeasDoneWhy: [
-    'Sie gelten sofort, du siehst sie beim Tippen.',
-    'They count at once, you see them while typing.',
+    'Bei eingeschalteten Vorschlägen siehst du sie schon beim Tippen.',
+    'When suggestions are on, they appear as you type.',
   ],
   gvOffAi: ['Danach beantwortet {name} keine Fragen mehr.', '{name} then answers no more questions.'],
   gvOffData: ['Danach holt niemand mehr Daten bei {name}.', 'Nobody then fetches data from {name}.'],

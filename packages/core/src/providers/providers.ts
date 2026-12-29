@@ -308,6 +308,11 @@ export function adapters(
   }
   return {
     providers,
+    async existingCounter(id: string, domain: string, authorize: () => Promise<boolean>) {
+      if (!tracking) throw new ProviderError('setup')
+      const send = transportFor(authorize)(trackingSend, tracking.address)
+      await umami({ kind: 'server', ...tracking }, send).ensure(id, domain, true)
+    },
     candidates,
     read,
     vitals,

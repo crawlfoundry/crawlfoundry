@@ -9,7 +9,12 @@ import { type TestSystem } from '../setup.ts'
 const domain = 'garten.auditfixture'
 const origin = 'https://' + domain
 // Seed an approved HTTP run for the synthetic fetcher without contacting a remote site.
-export async function publicRun(t: TestSystem, worker: Database, pageLimit: number) {
+export async function publicRun(
+  t: TestSystem,
+  worker: Database,
+  pageLimit: number,
+  heartbeat?: AsyncDisposableStack,
+) {
   const { a, org, owner } = t.fixture
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   await t.admin.query('UPDATE app.workspace SET domain=$2 WHERE id=$1', [a, domain])
@@ -30,7 +35,24 @@ export async function publicRun(t: TestSystem, worker: Database, pageLimit: numb
   })
   assert.ok('profile' in result)
   const profile = PublicHttpsProfile.parse(result.profile)
-  await installation.heartbeat(worker, true, profile)
+  const pulse = async () => installation.heartbeat(worker, true, profile)
+  await pulse()
+  if (heartbeat) {
+    // As in the worker, refresh readiness every ten seconds without overlapping calls.
+    let pending: Promise<void> | undefined
+    const timer = setInterval(() => {
+      if (pending) return
+      pending = pulse().then(() => {
+        pending = undefined
+      })
+      // Stop on failure and keep the rejected promise for disposal before the worker closes.
+      pending.catch(() => clearInterval(timer))
+    }, 10_000)
+    heartbeat.defer(async () => {
+      clearInterval(timer)
+      await pending
+    })
+  }
   await t.admin.query(
     `UPDATE jobs.operation SET input=jsonb_build_object('mode','http','pageLimit',$3::int),
      public_https_approval_id=$2,owner_verified_at=floor(extract(epoch FROM clock_timestamp())*1000) WHERE id=$1`,

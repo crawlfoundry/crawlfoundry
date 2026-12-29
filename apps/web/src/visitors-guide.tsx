@@ -13,7 +13,7 @@ import { SiteNotice, SiteWait, useLinkedSource, type SiteWindow } from './site-p
 import { SourceGuide } from './source-guide.tsx'
 import { sourceIssue, sourceName } from './source-info.tsx'
 import { InstallScript, useSourceClock } from './source-install.tsx'
-import { connectInactive } from './source-measurement.ts'
+import { connectInactive, restoredCounter } from './source-measurement.ts'
 import { isSourceKind, sourceNames } from './source-link.ts'
 
 const hints = {
@@ -188,6 +188,8 @@ function Own({
   const { source } = state
   const [code, show] = useState(false)
   const [removing, remove] = useState(false)
+  const [failed, fail] = useState(false)
+  const [request] = useState(() => crypto.randomUUID())
   const { run, pending, problem } = useCommand(source?.id)
   const retry = !!state.connect && state.canRefresh === true && !state.install
   const { seconds } = useSourceClock(source, retry)
@@ -220,6 +222,37 @@ function Own({
   const drop = state.canManage && (
     <GuideQuiet label={t('gsDrop')} run={() => remove(true)} disabled={pending} />
   )
+  if (restoredCounter(source) && state.canManage) {
+    const available = state.providers.includes('tracking')
+    const restore = () => {
+      fail(false)
+      run(
+        () => client.sourceConnect({ request, input: { provider: 'tracking', restore: source.id } }),
+        (result) => {
+          if (!result.ok) return fail(true)
+          put(result.state)
+          show(!!result.state.install)
+        },
+      )
+    }
+    return (
+      <SiteNotice
+        name={t('scTracking')}
+        icon="activity"
+        state="late"
+        title={t('scResumeCounter')}
+        why={available ? t('scResumeWhy', { domain: site.domain }) : t('scResumeOff')}
+        left={drop}
+        {...(available && {
+          main: { label: t('scResumeAction'), run: restore, busy: pending, primary: true },
+        })}
+        close={() => close(false)}
+      >
+        {failed && <GuideResult state="bad">{t('scResumeFailed')}</GuideResult>}
+        {problem}
+      </SiteNotice>
+    )
+  }
   if (!state.install) {
     const inactive = connectInactive(state, source)
     const refresh = () =>
@@ -238,7 +271,9 @@ function Own({
         title={t(inactive ? 'gsConnectInactive' : retry ? 'gsConnectStartFailed' : 'scFailed')}
         why={t(
           source.restored
-            ? 'scRestored'
+            ? restoredCounter(source)
+              ? 'scRestoredCounter'
+              : 'scRestored'
             : inactive
               ? 'gsConnectInactiveWhy'
               : sourceIssue[source.failure ?? 'setup'],

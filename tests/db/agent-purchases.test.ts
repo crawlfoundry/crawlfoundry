@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { lineNotes } from '@crawlfoundry/contracts/agent/purchases'
-import { buying, hosted } from '../purchases.ts'
+import { buying, hosted, samePendingOrder } from '../purchases.ts'
 
 await test('a program buys keyword figures inside its budget and gets them once', async () => {
   await using resources = new AsyncDisposableStack()
@@ -38,7 +38,7 @@ await test('a program buys keyword figures inside its budget and gets them once'
   const [order] = bought.runs
   assert.ok(order && bought.runs.length === 1)
   // The answer got lost and the program confirms again.
-  assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+  samePendingOrder(bought, await t.confirm(program, offer.previewId))
   assert.deepEqual(await t.wallet(), { balance: 1000, reserved: 2 })
 
   // Another program of the website sees that the data is on its way.

@@ -2,6 +2,8 @@ import { VisitorCheck } from './visitor-check.tsx'
 import {
   canRefreshSource,
   connectInactive,
+  restoredCounter,
+  refreshDue,
   previousAccount as earlierConnection,
 } from './source-measurement.ts'
 import { useEffect, useState, useRef } from 'react'
@@ -184,7 +186,7 @@ export function useSourceClock(source: Connection | null | undefined, allowed: b
       clearInterval(timer)
     }
   }, [allowed, seconds > 0])
-  return { now, latest, seconds }
+  return { now, seconds }
 }
 
 // Keeps the open report current while its tab is visible and offers one manual refresh.
@@ -193,8 +195,8 @@ export function useSourceRefresh(state: SourceState | undefined, source: Connect
   const { run, pending, problem } = useCommand()
   const attempted = useRef(0)
   const allowed = !!state && !!source && canRefreshSource(state, source)
-  const { now, latest, seconds } = useSourceClock(source, allowed)
-  const google = state?.feature === 'googleSearch'
+  const { now, seconds } = useSourceClock(source, allowed)
+  const due = refreshDue(source, now)
   const feature = state?.feature
   const id = source?.id
   useEffect(() => {
@@ -202,11 +204,10 @@ export function useSourceRefresh(state: SourceState | undefined, source: Connect
       !allowed ||
       !feature ||
       !id ||
-      !latest ||
+      !due ||
       pending ||
       now - attempted.current < 30000 ||
-      document.hidden ||
-      now - latest < (google ? 3600000 : 300000)
+      document.hidden
     )
       return
     const controller = window.setTimeout(() => {
@@ -215,7 +216,7 @@ export function useSourceRefresh(state: SourceState | undefined, source: Connect
       run(() => client.sourceRefresh({ feature, id, automatic: true }))
     }, 100)
     return () => window.clearTimeout(controller)
-  }, [now, allowed, google, id, latest, pending, client, feature])
+  }, [now, allowed, due, id, pending, client, feature])
   return {
     allowed,
     seconds,
@@ -278,7 +279,12 @@ export function SourceStatus({
           <Notice icon="shield" title={t('gcAsk')} />
         )}
       {source.restored ? (
-        <Notice icon="offline" tone="amber" title={t('scRestored')} action={mend} />
+        <Notice
+          icon="offline"
+          tone="amber"
+          title={t(restoredCounter(source) ? 'scRestoredCounter' : 'scRestored')}
+          action={mend}
+        />
       ) : source.failure && !(google && source.failure === 'empty' && !source.snapshot) ? (
         <SourceError issue={source.failure} stale={!!source.fetchedAt} action={mend} />
       ) : null}

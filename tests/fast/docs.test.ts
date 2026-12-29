@@ -83,6 +83,44 @@ await test('both installation guides verify the same immutable installer the REA
   }
 })
 
+const shellBlocks = (path: string) =>
+  [...read(path).matchAll(/```sh\r?\n([\s\S]*?)\r?\n```/g)].map((match) => match[1]!.split(/\r?\n/))
+
+await test('copied commands stop when cloning, entering or updating the repository fails', () => {
+  for (const prefix of ['docs/public/', 'docs/public/de/']) {
+    const path = prefix + 'installation.md'
+    const blocks = shellBlocks(path).filter((lines) => lines[0]?.startsWith('git '))
+    assert.deepEqual(
+      blocks,
+      [
+        [
+          'git clone https://github.com/crawlfoundry/crawlfoundry.git &&',
+          '  cd crawlfoundry &&',
+          '  node deploy/start.mjs',
+        ],
+        ['git pull --ff-only &&', '  node deploy/start.mjs --update'],
+      ],
+      path,
+    )
+  }
+})
+
+await test('a failed source build stops the copied install and renderer instructions', () => {
+  for (const prefix of ['docs/public/', 'docs/public/de/']) {
+    for (const file of ['installation.md', 'renderer.md']) {
+      const blocks = shellBlocks(prefix + file).filter((block) =>
+        block.some((line) => line.includes('node deploy/start.mjs --build')),
+      )
+      assert.equal(blocks.length, 1, prefix + file)
+      const block = blocks[0]!
+      assert.equal(block[0], 'node deploy/start.mjs --check &&')
+      assert.equal(block[1]?.trim(), 'node deploy/start.mjs --build &&')
+      assert.ok(block.slice(1, -1).every((command) => command.endsWith(' &&')))
+      assert.equal(block.at(-1)?.trim(), 'node dist/cf.mjs status --home "$HOME/crawl/instance"')
+    }
+  }
+})
+
 await test('Docker recovery and reset examples keep input, paths and volume selection explicit', () => {
   for (const prefix of ['docs/public/', 'docs/public/de/']) {
     const account = read(prefix + 'account.md')
@@ -104,6 +142,12 @@ await test('Docker recovery and reset examples keep input, paths and volume sele
       / -i .* reset --name crawlfoundry --email "\$EMAIL" < "\$NEW_PASSWORD_FILE"$/,
     )
     assert.match(line(guide, 'maps'), / -i .* maps < map-profile\.json$/)
+    const socket = 'docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" '
+    assert.ok(guide.includes(socket + 'tracking --name crawlfoundry &&'))
+    assert.ok(guide.includes(socket + 'status --name crawlfoundry'))
+    const reuse = prefix.endsWith('de/') ? 'Zähler übernehmen' : 'Reuse counter'
+    assert.ok(recovery.includes('**' + reuse + '**'))
+    assert.ok(read('deploy/templates/tracking.md').includes('**' + reuse + '**'))
     const restore = line(recovery, 'restore')
     assert.ok(restore.includes('src=$ARCHIVE,dst=/backup.cfb,readonly'))
     assert.ok(restore.includes('src=$RECOVERY_KEY,dst=/recovery.key,readonly'))
@@ -113,6 +157,40 @@ await test('Docker recovery and reset examples keep input, paths and volume sele
       line(recovery, 'resume'),
       / -i .* resume --name recovered --from crawlfoundry .* --reconciled < "\$NEW_PASSWORD_FILE"$/,
     )
+    assert.ok(line(recovery, 'crawler').endsWith(' crawler --name recovered --enable'))
+    assert.ok(line(recovery, 'status').endsWith(' status --name recovered'))
+    assert.ok(
+      line(recovery, 'autocomplete').endsWith(' autocomplete --name recovered --direct google-web'),
+    )
+    assert.match(line(recovery, 'providers'), / -i .* providers --name recovered < "\$PROVIDER_FILE"$/)
+    assert.match(
+      line(recovery, 'recover-organization'),
+      / -i .* recover-organization --name recovered --email "\$OWNER_EMAIL" --organization "\$ORG_ID" --reconciled --new-password < "\$OWNER_PASSWORD_FILE"$/,
+    )
+  }
+})
+
+await test('the local REST and MCP examples keep keys out of commands and distinguish client IDs', () => {
+  const origin = 'http://127.0.0.1:3100'
+  for (const prefix of ['docs/public/', 'docs/public/de/']) {
+    const api = read(prefix + 'rest-api.md')
+    const mcp = read(prefix + 'mcp.md')
+    for (const guide of [api, mcp]) {
+      assert.ok(guide.includes('(getting-started.md#'))
+      assert.ok(guide.includes('`customer.id`') && guide.includes('`data.customer.id`'))
+    }
+    assert.ok(api.includes(`api='${origin}/api/v1'`))
+    assert.ok(api.includes('https://seo.example.org/api/v1'))
+    assert.ok(api.includes('"$api/sites"'))
+    const examples = [...api.matchAll(/```bash\r?\n([\s\S]*?)\r?\n\s*```/g)]
+    assert.ok(examples.length >= 4)
+    for (const [, command = ''] of examples) {
+      assert.ok(command.includes('-H "@$HOME/.crawlfoundry-header"'))
+      assert.doesNotMatch(command, /Authorization:|Bearer |cfk_|https?:\/\/</i)
+    }
+    assert.ok(mcp.includes(`codex mcp add crawlfoundry --url ${origin}/mcp`))
+    assert.ok(mcp.includes(`--scope user crawlfoundry ${origin}/mcp`))
+    assert.ok(mcp.includes('https://seo.example.org/mcp/<customerId>?tools=compact'))
   }
 })
 

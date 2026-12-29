@@ -207,7 +207,8 @@ await test('a large run publishes while the planner statistics still describe sm
     await processAudit(worker, samples(), small.operationId)
     assert.equal((await status(t, small.operationId))?.status, 'completed')
     await t.admin.query('ANALYZE data.audit_edge,data.edge_template,data.audit_page,data.url_ref')
-    const id = await publicRun(t, worker, 500)
+    await using heartbeat = new AsyncDisposableStack()
+    const id = await publicRun(t, worker, 500, heartbeat)
     // Nested loops over the link templates took longer than the statement timeout.
     await processAudit(worker, samples(undefined, templated(600)), id)
     assert.deepEqual(await status(t, id), { status: 'completed', reason: null })

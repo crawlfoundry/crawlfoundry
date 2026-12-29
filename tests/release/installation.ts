@@ -11,6 +11,8 @@ import { spawnSync } from 'node:child_process'
 import { interruptAfterMigration, interruptUpdate } from './interrupt.ts'
 import { channelRequest, exerciseChannel } from './channel.ts'
 import { recover } from './recover.ts'
+import { fixtureImage, playwright } from './fixture-images.ts'
+import { installNginx, nginxImage, readerProtocol } from './nginx.ts'
 import { localFile } from '../../deploy/files.ts'
 import { ProviderSet, providerTemplates } from '../../deploy/providers.ts'
 import { releaseChannel } from '../../tools/release-update.ts'
@@ -64,9 +66,6 @@ if (lab) {
   if (!rollback && !tabsEnabled) throw new Error('Require open browser contexts in the signed lab')
   process.env.CF_RELEASE_EVIDENCE = lab.proof
 }
-const image = z
-  .object({ nginx: z.object({ id: z.string().regex(/^sha256:[0-9a-f]{64}$/) }) })
-  .parse(JSON.parse(readFileSync('dist/templates/images.json', 'utf8'))).nginx.id
 const origin = 'https://localhost:3410'
 const root = origin + '/api/v1'
 const staging = resolve('.agent-work/staging')
@@ -289,59 +288,6 @@ async function audit(cookie: string, workspace: string) {
     await wait(1000)
   }
   throw new Error('Audit timeout')
-}
-function installNginx(dir: string) {
-  const folder = join(home, 'proxy')
-  mkdirSync(folder)
-  const crt = join(folder, 'tls.crt')
-  call('openssl', [
-    'req',
-    '-x509',
-    '-newkey',
-    'rsa:2048',
-    '-nodes',
-    '-days',
-    '1',
-    '-subj',
-    '/CN=localhost',
-    '-addext',
-    'subjectAltName=DNS:localhost',
-    '-keyout',
-    join(folder, 'tls.key'),
-    '-out',
-    crt,
-  ])
-  const location = readFileSync(join(dir, 'nginx-location.conf'), 'utf8')
-  writeFileSync(
-    join(folder, 'nginx.conf'),
-    'events{} http { server { listen 127.0.0.1:3410 ssl; ssl_certificate /test/tls.crt; ssl_certificate_key /test/tls.key;\n' +
-      location +
-      '\n} }',
-  )
-  docker(
-    'run',
-    '--name',
-    nginx,
-    '--pull=never',
-    '--network=host',
-    '--read-only',
-    '--tmpfs',
-    '/var/cache/nginx',
-    '--tmpfs',
-    '/var/run',
-    '-v',
-    folder + ':/test:ro',
-    '--entrypoint',
-    'nginx',
-    '-d',
-    image,
-    '-c',
-    '/test/nginx.conf',
-    '-g',
-    'daemon off;',
-  )
-  setDefaultCACertificates([readFileSync(crt, 'utf8')])
-  return crt
 }
 const exported = join(home, 'export')
 const address = 'http://studio.example'
@@ -617,6 +563,10 @@ async function exerciseSite(cookie: string, organization: string, sample: AuditS
       },
       step,
     })
+  if (binary && proxy === 'nginx') {
+    const protocol = readerProtocol(docker('exec', nginx, 'cat', '/var/run/reader.log'))
+    step('verified native MCP protocol ' + protocol)
+  }
   const policy = join(exported, 'robots.txt')
   symlinkSync('index.html', policy)
   try {
@@ -650,7 +600,8 @@ async function afterRecovery(
 }
 async function exercise() {
   assert.match(docker('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'), /^unix:\/\//)
-  assert.equal(docker('image', 'inspect', '--format', '{{.Id}}', image), image)
+  nginxImage()
+  if (tabsEnabled) fixtureImage(playwright)
   const activeVersion = z
     .object({ version: z.string() })
     .parse(JSON.parse(readFileSync('dist/images/release.json', 'utf8'))).version
@@ -672,7 +623,7 @@ async function exercise() {
   const old = config(source)
   checkEntrypoints(old.id, fresh ? tool : older)
   const container = (name: string) => old.id + '-' + name + '-1'
-  const ca = proxy === 'nginx' ? installNginx(source) : join(home, 'ca.crt')
+  const ca = proxy === 'nginx' ? installNginx(source, home, nginx, !!binary) : join(home, 'ca.crt')
   if (proxy === 'caddy') {
     // The proxy process starts before Caddy has created this installation's CA.
     const deadline = Date.now() + 60000
@@ -813,7 +764,7 @@ async function exercise() {
       () => removeContainers(source, 'keep'),
     )
     step('source retired. Checking the existing Nginx path')
-    installNginx(restored)
+    installNginx(restored, home, nginx, !!binary)
     const online = await ready()
     assert.equal(online.setup, false)
     assert.equal(online.release, release.version)

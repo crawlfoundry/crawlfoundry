@@ -45,7 +45,22 @@ docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" resume 
 
 Die Wiederherstellung setzt die Anmeldeepoche und das Passwort neu. Erstelle und prüfe anschließend sofort eine neue Sicherung. Erteile nur noch benötigte Zugänge erneut.
 
+**Bisherige Berichte behalten.** Enthält die Sicherung die [integrierte Besucheranalyse](installation.md#optionale-besucheranalyse), nimmt das alte Skript nach der Wiederherstellung keine Besuche mehr an. Beim Trennen der Quelle löschst du ihre gespeicherten Berichte aus Crawl Foundry. Lass die Quelle in der Docker-Vorabversion 0.0.2 pausiert, wenn du den Verlauf brauchst. Bewahre die Sicherung und ihren Schlüssel auf, bis du auf der wiederhergestellten Installation die bisherigen Berichte und einen neuen Besuch geprüft hast.
+
+**Ab 0.0.3 den bisherigen Zähler übernehmen**
+
+1. Lass den Betreiber die [integrierte Besucheranalyse](installation.md#optionale-besucheranalyse) auf dem wiederhergestellten System einschalten. Im Docker-Beispiel heißt das neue Volume `recovered`.
+2. Öffne die Besucheransicht der betreffenden Website und wähle **Beheben**. Prüfe die Domain und wähle **Zähler übernehmen**. Du brauchst die Berechtigung, die Messung dieser Website zu verwalten.
+3. Crawl Foundry prüft die gespeicherte Website-ID und Domain in Umami. Falls das fehlschlägt, lass die Quelle verbunden und prüfe den vorhandenen Zähler. Es wird kein neuer angelegt.
+4. Ersetze das alte Skript auf deiner Website durch den neu angezeigten Code. Behalte die [Einwilligung](connect.md#skript-und-einwilligung-einrichten) bei. Prüfe die bisherigen Berichte und einen neuen Besuch nach Zustimmung.
+
 Nach `resume` sind öffentliche Crawls, Suchvorschläge und Marktdaten aus. Bei einer regulären eigenen Installation schaltest du die gewünschten Funktionen in dieser Reihenfolge ein. Überspringe, was du nicht brauchst.
+
+**Docker-Vorabversion 0.0.2.** Warte vor dem Ändern der Datenquellen, bis die [automatische Sicherung](installation.md#sichern-und-aktualisieren) abgeschlossen ist. Nach der Wiederherstellung startet sie auch dann, wenn du gerade eine manuelle Kopie geprüft hast. Führe die passenden Befehle einzeln aus und prüfe das Ergebnis nach jedem Schritt.
+
+`providers` ersetzt alle optionalen Quellen. Gib weitere benötigte Quellen mit an und verbinde dein Konto für Marktdaten in der App erneut. Für Cloud oder Connect nutze das [passende Profil](providers.md). Direkte Vorschläge senden schon beim Tippen den Suchbegriff, das Land und die Sprache an Google. Prüfe den Schalter unter **Einstellungen → Betreiber → System**.
+
+**Aus dem Quellcode oder mit dem signierten Paket**
 
 ```sh
 dir="$HOME/crawl/recovered"
@@ -55,7 +70,16 @@ node dist/cf.mjs autocomplete --home "$dir" --direct google-web
 node dist/cf.mjs status --home "$dir"
 ```
 
-`providers` ersetzt alle optionalen Quellen. Gib weitere benötigte Quellen mit an und verbinde dein Konto für Marktdaten in der App erneut. Für Cloud oder Connect nutze das [passende Profil](providers.md). Direkte Vorschläge senden schon beim Tippen den Suchbegriff, das Land und die Sprache an Google. Prüfe den Schalter unter **Einstellungen → Betreiber → System**.
+**Mit dem Docker-Installer**
+
+Verwende dasselbe `IMAGE` und dasselbe Zielvolume wie bei `resume`. Für Marktdaten setze `PROVIDER_FILE` auf den Pfad zu einer privaten JSON-Datei mit allen gewünschten Quellen. Für eine eigene Installation nur mit deinem Marktdatenkonto genügt `{"external":true}`.
+
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" crawler --name recovered --enable
+docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" providers --name recovered < "$PROVIDER_FILE"
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" autocomplete --name recovered --direct google-web
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" status --name recovered
+```
 
 Richte nach `resume` den Mailversand neu ein und bestätige die Empfänger geplanter Berichte erneut. Das gilt auch für SMTP ohne Passwort. Die Wiederherstellung entfernt die alte Verbindung und die Empfängerlisten der Zeitpläne. Sie schließt ausstehende Nachrichten als fehlgeschlagen ab. Prüfe vor einem erneuten Versand die Versandbelege der Quelle. Manche Nachrichten können nach der Sicherung bereits zugestellt worden sein.
 
@@ -69,11 +93,21 @@ Vor der Stilllegung prüft `--from` für jede gesicherte Organisation, ob das lo
 
 Gehört die Organisation einer anderen Person, lasse bei `resume` die Angabe `--organization` weg. Dadurch wird nur das Betreiberkonto freigegeben. Bestätige jede weitere Organisation einzeln mit der E-Mail-Adresse des aktuellen Inhabers. Mit `reset` lässt sich nur das Passwort eines bereits zur Anmeldung freigegebenen Kontos ändern. Bewahre die private Datei `recovery-roles.json` und ihren Prüfschlüssel `secrets/recovery-roles` in der wiederhergestellten Installation auf. Die CLI prüft beide Dateien vor jeder weiteren Freigabe.
 
+Wähle den Befehl für deine Installation. Setze `OWNER_EMAIL` auf die aktuelle E-Mail-Adresse des Inhabers und `OWNER_PASSWORD_FILE` auf den Pfad zu einer privaten Datei mit dem neuen Passwort in einer Zeile.
+
+Verwende `--new-password` und die private Eingabedatei nur bei der ersten Freigabe eines Kontos mit noch gesperrtem Passwort. Lasse beides bei einem bereits freigegebenen Konto weg. Das Passwort bleibt dann erhalten und die Person meldet sich neu an. Fehlende Konten, unklare Besitzverhältnisse und Organisationen mit aktiven Mitgliedern lassen sich auf diesem Weg nicht zuordnen.
+
+**Aus dem Quellcode oder mit dem signierten Paket**
+
 ```sh
 node dist/cf.mjs recover-organization --home "$HOME/crawl/recovered" --email "$OWNER_EMAIL" --organization "$ORG_ID" --reconciled --new-password < "$OWNER_PASSWORD_FILE"
 ```
 
-Verwende `--new-password` und die private Eingabedatei nur bei der ersten Freigabe eines Kontos mit noch gesperrtem Passwort. Lasse beides bei einem bereits freigegebenen Konto weg. Das Passwort bleibt dann erhalten und die Person meldet sich neu an. Fehlende Konten, unklare Besitzverhältnisse und Organisationen mit aktiven Mitgliedern lassen sich auf diesem Weg nicht zuordnen.
+**Mit dem Docker-Installer**
+
+```sh
+docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" recover-organization --name recovered --email "$OWNER_EMAIL" --organization "$ORG_ID" --reconciled --new-password < "$OWNER_PASSWORD_FILE"
+```
 
 ## Alte Docker-Ressourcen nach der Übergabe freigeben
 

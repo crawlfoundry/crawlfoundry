@@ -13,6 +13,7 @@ import type { z } from 'zod'
 import { blankInstallation } from '../../tools/local.ts'
 import { secret } from '../../tools/postgres.ts'
 import { bingApp, bingWorld } from '../bing.ts'
+import { modelProbe } from '../visibility-model.ts'
 import { launch, pictures } from './browser.ts'
 import { accessibility, verifyLayout, windowFits, windowSizes } from './checks.ts'
 import { guided } from './guide.ts'
@@ -435,6 +436,58 @@ await test('pause, go on from the dashboard and merge a step of another window',
     settled()
   } finally {
     await end(browser, 'pause')
+  }
+})
+
+await test('suggestions need a source before the switch can be used', async () => {
+  let checks = 0
+  await using t = await blankInstallation({
+    web: true,
+    providers: {
+      external: true,
+      externalSend: (request) => {
+        if (request.url.startsWith('https://suggestqueries.google.com/')) checks++
+        return modelProbe(request)
+      },
+    },
+  })
+  const browser = await launch()
+  try {
+    const context = await browser.newContext({ viewport: desktop })
+    const page = await context.newPage()
+    page.setDefaultTimeout(20_000)
+    await operator(t, page)
+    await page.goto(t.origin + '/setup/services')
+    const open = button(page, 'Autovervollständigung: Einrichten')
+    const toggle = page.getByRole('switch', { name: 'Autovervollständigung' })
+    await open.waitFor()
+    await page.getByText('Quelle fehlt.').waitFor()
+    assert.equal(await toggle.count(), 0)
+    const guide = guided(page, 'erst-vorschlaege')
+    await open.click()
+    await guide.title('Woher kommen Vorschläge?')
+    await guide.window.getByText(/Google erhält Suchbegriff, Land und Sprache/).waitFor()
+    await page.keyboard.press('Escape')
+    await guide.window.waitFor({ state: 'hidden' })
+    await open.waitFor()
+    assert.equal(checks, 0)
+    await open.click()
+    await guide.title('Woher kommen Vorschläge?')
+    await guide.press('Einschalten')
+    await guide.title('Vorschläge sind eingerichtet')
+    await guide.press('Fertig')
+    await toggle.waitFor()
+    assert.equal(checks, 1)
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+    await toggle.click()
+    await page.getByText('Aus. Nichts geht an Google.').waitFor()
+    await page.reload()
+    await toggle.waitFor()
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+    assert.equal(await open.count(), 0)
+    assert.equal(checks, 1)
+  } finally {
+    await end(browser, 'vorschlaege')
   }
 })
 

@@ -1,5 +1,6 @@
 import { operatorRefusal } from '@crawlfoundry/contracts/operator-refusal'
 import { signedRelease } from './attestation.ts'
+import { requireLocalTools } from './local-engine.ts'
 import { sourceDigest } from './hash.ts'
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -109,10 +110,7 @@ export function execute(
   return result.stdout.trim()
 }
 export function localEngine() {
-  if (process.env.DOCKER_HOST && !/^(unix|npipe):\/\//.test(process.env.DOCKER_HOST))
-    throw new Error('A local Docker engine is required')
-  const endpoint = execute(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'])
-  if (!/^(unix|npipe):\/\//.test(endpoint)) throw new Error('Switch to a local Docker context')
+  requireLocalTools((args, failure) => execute(args, { failure }))
   const details = execute(['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'], {
     failure:
       'The Docker engine does not answer. Start Docker Desktop, or on Linux start the docker ' +
@@ -126,9 +124,6 @@ export function localEngine() {
         details +
         '.',
     )
-  execute(['compose', 'version', '--short'], {
-    failure: 'Docker Compose is missing. Install the Compose plugin and repeat the command.',
-  })
 }
 const inspect = (name: string) =>
   execute(['image', 'inspect', '--format', '{{.Id}}', name], { optional: true })

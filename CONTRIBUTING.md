@@ -1,5 +1,13 @@
 # Contributing
 
+## Report a problem
+
+Use the [bug report](.github/ISSUE_TEMPLATE/bug.md) in English or German. For a security issue, follow [SECURITY.md](SECURITY.md) privately.
+
+For the [self-hosted Docker preview](docs/public/installation.md#install-published-images), no source checkout is needed. On the same Docker host, reuse the verified installer command for your installation. Replace the final `install` with `status` and keep the same `--name NAME` if you chose a volume name. Report only the `version` field. The full output includes your installation address. Exit code 2 can mean setup or the first verified backup is still pending.
+
+## Set up the source checkout
+
 Use the repository root, the Node version from `.node-version` and the pinned Corepack version of pnpm on x64 Windows or Linux. No existing database credentials are required. Agents also follow [AGENTS.md](AGENTS.md).
 
 ```sh
@@ -13,8 +21,8 @@ On Linux the browsers also need their system libraries.
 
 `corepack pnpm dev` starts the disposable demo on port 3100, see [the overview](README.md#try-the-demo). `corepack pnpm dev:local` starts a persistent installation on port 3101 for one person. Its database, keys and settings live in `CrawlFoundry/developer` under the local application data directory. Keep that directory private and make your own backup of data you rely on.
 
-- Stop with Ctrl+C or `corepack pnpm dev:stop`.
-- Local automatic backups need PostgreSQL 18 `pg_dump` and `pg_restore`. Setup always reports `backup` from the same state as `GET /operator/backup`. Missing tools mean `unavailable`. Waiting for the first verified backup is normal.
+- Press Ctrl+C in the terminal running the demo or the persistent installation. `corepack pnpm dev:stop` targets only the persistent installation on port 3101.
+- Local automatic backups need PostgreSQL 18 `pg_dump` and `pg_restore`. Setup shows the same backup state as `GET /api/v1/operator/backup` in an operator session. Missing tools mean `unavailable`. Waiting for the first verified backup is normal.
 - Agent and backup notices use the operator account language. An account without a saved choice receives both languages in one email.
 - After a schema change run `corepack pnpm dev:update` while stopped. It refuses outstanding jobs and copies the database inside the same cluster first. If it is interrupted, run it again.
 - The agents of the Action Center run with it. They call models through the account under **Settings → Operator → Providers** and spend real money, but only for a start or schedule somebody confirmed. `CF_AGENT_WORKER=0` leaves them out. The demo has them only with `CF_AGENT_WORKER=1`.
@@ -27,12 +35,14 @@ Optional sources are private files in the same directory. Restart after a change
 | `google-local.json`                         | Alternative for a client with an HTTPS localhost callback. Holds the paths `env`, `cert`, `key` and `testing`. The environment file supplies the three `GOOGLE_SEARCH_CONSOLE_` values.                           |
 | `autocomplete.json`                         | [Keyword suggestions](docs/public/providers.md#keyword-suggestions)                                                                                                                                               |
 | `corepack pnpm providers:import`            | Reads provider keys from standard input, see [`tools/provider-import.ts`](tools/provider-import.ts)                                                                                                               |
-| `corepack pnpm dev:tracking /path/to/umami` | Runs the tracker from a trusted Umami 3.5.1 source directory with a production build. Start it before the app. `--stop` ends it.                                                                                  |
+| `corepack pnpm dev:tracking /path/to/umami` | Start the tracker before the app. Run `corepack pnpm dev:tracking --stop` to stop it.                                                                                                                             |
 | `node tools/developer-link.ts`              | Links an existing Umami site. Takes `workspaceId`, `domain`, `id`, `address`, `scriptOrigin` and `token` as JSON on standard input. `--like WORKSPACE_ID` reuses a binding for another site of the same instance. |
+
+Both `dev:tracking` and `test:tracking` take the root of a trusted Umami 3.5.1 checkout. Its standalone production build must contain `.next/standalone/server.js`.
 
 ## Checks
 
-Run `corepack pnpm verify:local` with Docker (Linux containers) and Gitleaks 8.30.1 on PATH. GitHub runs verification on demand while the repository is private and also on pull requests once public. Pushes do not start a run.
+After installing the dependencies, run `corepack pnpm verify:local` with Docker (Linux containers) and Gitleaks 8.30.1 on PATH. The container builds from source, so no local build is needed. GitHub runs verification on pull requests to the public repository and on demand. Pushes do not start a run.
 
 | Command                             | Scope                                                                                                                                                  |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -42,12 +52,19 @@ Run `corepack pnpm verify:local` with Docker (Linux containers) and Gitleaks 8.3
 | `pnpm verify:local`                 | Full verification plus history and source scans, licenses, compiler comparison and all three upgrade suites in an isolated Linux container.            |
 | `pnpm test:db`                      | Snapshot drift, migrations, isolated PostgreSQL clusters, contention, termination, authorization and recovery                                          |
 | `pnpm test:restore`                 | Rebuild and replay the integration suites on a copy of the previous schema. A separate populated backup checks revoked identities and removed records. |
-| `pnpm test:install:fresh`           | Clean Linux installation. `pnpm test:install:browser` adds an upgrade behind both proxies.                                                             |
+| Installation tests                  | [Clean installation and proxy upgrades](docs/release.md#local-installation-tests) on a disposable Linux amd64 host with preloaded images.              |
 | `pnpm test:tracking /path/to/umami` | Consent, visits, reports and disconnection with a disposable Umami                                                                                     |
 | `pnpm measure:types`                | Cold build, label edit and contract edit in a temporary project copy                                                                                   |
 | `pnpm test:release`                 | Additional [release gates](docs/release.md). Missing evidence blocks release.                                                                          |
 
-`pnpm test` runs all suites. Name suites or files to run less, for example `pnpm test db tests/browser/team.test.ts`. All files share one database server and get their own prepared database on it. `--parallel=n` sets how many processors the run keeps busy. Without it the run uses nine of ten, but no more than about one for each free gigabyte of memory. A file that leaves something open after its last test, reports nothing for three minutes or contains no test fails. A file that fails next to others runs again on its own, and the end of the output shows its first error. On Windows `pnpm test:linux` takes the same arguments and is several times faster. It needs Docker. The demo and the tests ignore external database URLs. Only synthetic fixtures belong in tests.
+Start with a small test from the repository root. Add `--web` for browser tests so they use the current web build, including on a fresh checkout.
+
+```sh
+corepack pnpm test tests/fast/docs.test.ts
+corepack pnpm test --web tests/browser/team.test.ts
+```
+
+With no file or suite names, `corepack pnpm test --web` runs all suites. Tests that need a database share one server and get their own prepared database on it. `--parallel=n` sets how many processors the run keeps busy. Without it the run uses nine of ten, but no more than about one for each free gigabyte of memory. A file that leaves something open after its last test, reports nothing for three minutes or contains no test fails. A file that fails next to others runs again on its own, and the end of the output shows its first error. On Windows `pnpm test:linux` takes the same arguments and is several times faster. It needs Docker. The demo and the tests ignore external database URLs. Only synthetic fixtures belong in tests.
 
 `node --test tests/db/external-agent-local.ts` checks the agent client against a local model server. It needs `CF_TEST_AGENT_LAB=unmetered-loopback`, `CF_TEST_AGENT_PORT`, `CF_TEST_AGENT_MODEL` and `CF_TEST_AGENT_TOKEN`. Use a dedicated server without billing.
 

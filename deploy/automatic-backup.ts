@@ -36,6 +36,7 @@ export type Plan = {
   scratch: string
   key: string
   assets: string
+  shutdownGraceMs?: number
   prepare?: () => Promise<void>
   requireSpace?: typeof requireSpace
   verify: (archive: Archive, totals: Totals, signal: AbortSignal) => Promise<void>
@@ -312,10 +313,16 @@ async function copy(
 }
 
 export async function tick(plan: Plan, limit?: number, shutdown?: AbortSignal) {
+  if (shutdown?.aborted) return
   const db = new Client({ ...connection(plan), query_timeout: 30000 })
   db.on('error', () => undefined)
   const controller = new AbortController()
-  const signal = shutdown ? AbortSignal.any([controller.signal, shutdown]) : controller.signal
+  const { signal } = controller
+  let grace: NodeJS.Timeout | undefined
+  const stop = () => {
+    if (plan.shutdownGraceMs) grace = setTimeout(() => controller.abort(), plan.shutdownGraceMs).unref()
+    else controller.abort()
+  }
   const timeout = new Promise<never>((_, reject) => {
     signal.addEventListener('abort', () => reject(new Error('Backup timed out')), { once: true })
   })
@@ -342,8 +349,11 @@ export async function tick(plan: Plan, limit?: number, shutdown?: AbortSignal) {
       await report(db, plan, 'beat')
       return
     }
-    if (signal.aborted) return
+    if (shutdown?.aborted) return
     const size = await databaseSize(db, plan)
+    if (shutdown?.aborted) return
+    // A planned stop can drain the current job. Deadlines and failed heartbeats still abort it.
+    shutdown?.addEventListener('abort', stop, { once: true })
     const future = new Set(status.future)
     using timer = setTimeout(() => controller.abort(), limit ?? backupTimeout(size.bytes))
     using beat = setInterval(() => {
@@ -369,7 +379,8 @@ export async function tick(plan: Plan, limit?: number, shutdown?: AbortSignal) {
         if (!(await Promise.race([report(db, plan, 'verified', at, result.warning), timeout]))) return
       }
     } else at = status.copy ?? undefined
-    if (plan.second && at) {
+    // The verified report already queued this copy. Leave it for the next start.
+    if (plan.second && at && !shutdown?.aborted) {
       phase = 'copy'
       const copied = await Promise.race([
         copy(db, plan, at, status.now, protect, signal, future),
@@ -382,6 +393,8 @@ export async function tick(plan: Plan, limit?: number, shutdown?: AbortSignal) {
     if (!phase) throw error
     await report(db, plan, phase, at, 'interrupted')
   } finally {
+    shutdown?.removeEventListener('abort', stop)
+    clearTimeout(grace)
     await db.end()
   }
 }

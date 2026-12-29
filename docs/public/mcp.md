@@ -1,6 +1,6 @@
 # Connect programs through MCP and API
 
-Programs such as Claude, ChatGPT, Codex, Cursor or your own scripts can work with your websites. They use MCP at `https://<your-host>/mcp` or the [REST API](rest-api.md) at `https://<your-host>/api/v1`. An owner decides what each program may do.
+Programs such as Claude, ChatGPT, Codex and Cursor can work with your websites. On the computer running the default installation, use `http://127.0.0.1:3100/mcp`. For a public installation use its HTTPS address, for example `https://seo.example.org/mcp`. Your own scripts can also use the [REST API](rest-api.md).
 
 Supported MCP protocol versions are `2025-11-25` and `2026-07-28`. If a client proposes an older version during initialization, the server offers `2025-11-25`.
 
@@ -13,8 +13,10 @@ Agents that take on tasks and hand in suggestions need a different key. [Use you
 
 ## Connect a program
 
-1. As an owner, open **Settings → Agents and API** and select **Connect an agent**.
-2. Choose the reach, the program, its rights and a budget.
+You need to own the organization and have at least one active website in it. If you skipped that step during setup, [add a website first](getting-started.md#run-the-first-crawl). A completed crawl is optional.
+
+1. Open **Settings → Agents and API** and select **Connect an agent**.
+2. Choose the reach, the program and its rights. **Read only** is enough to list websites.
 3. Copy the command or open the program with the button. Your browser shows the page that confirms, with the same choice. Check it and select **Allow**.
 
 The window notices by itself when it worked and shows a sentence to start with.
@@ -23,18 +25,24 @@ The page that confirms names the program and the address it returns to. If Crawl
 
 For your own code open the tab **API keys** and select **Create key**. The key is shown once. One week before it ends the list offers **Renew**.
 
-For Claude Code and Codex the commands are:
+Use the command for your program. These examples connect to the default local installation. For another port or domain, use the address shown in the app.
+
+Claude Code in Bash
 
 ```bash
-claude mcp add --transport http --scope user crawlfoundry <address> && claude mcp login crawlfoundry
-
-codex mcp add crawlfoundry --url <address>
+claude mcp add --transport http --scope user crawlfoundry http://127.0.0.1:3100/mcp && claude mcp login crawlfoundry
 ```
 
-In PowerShell on Windows you join the two commands for Claude Code like this:
+Codex
+
+```bash
+codex mcp add crawlfoundry --url http://127.0.0.1:3100/mcp
+```
+
+Claude Code in Windows PowerShell
 
 ```powershell
-claude mcp add --transport http --scope user crawlfoundry <address>; if ($LASTEXITCODE -eq 0) { claude mcp login crawlfoundry }
+claude mcp add --transport http --scope user crawlfoundry http://127.0.0.1:3100/mcp; if ($LASTEXITCODE -eq 0) { claude mcp login crawlfoundry }
 ```
 
 If Claude Code reports that `crawlfoundry` already exists, remove the old entry with `claude mcp remove --scope user crawlfoundry` and run the command again. Codex signs in by itself after adding. If no browser opens, run `codex mcp login crawlfoundry`.
@@ -59,7 +67,9 @@ Under **Agents and API** the tree on the left shows **All websites**, your clien
 
 The settings of a website show the same for this one website under **Access**: every program and every key with its rights, its last use and a switch for this website. **Connect an agent** starts there with this website.
 
-Every call of a program works on exactly one website. A program can still combine the answers of several calls. If clients have to stay strictly separate, connect the program once per client or use the address `/mcp/<client>`. It serves this one client only. Older connections stay with their client.
+The address `/mcp` lets one connection reach the websites you select across clients in one organization. To keep clients separate, create a separate entry for each client in your program and sign in again at `/mcp/<customerId>`. This address accepts only the client’s lowercase UUID. A client name, organization ID or website ID will not work.
+
+To find the UUID, [list your websites](rest-api.md#get-a-key) with `GET /api/v1/sites` or use `sites_list` on an existing connection with read access to websites. For an organization connection, find the domain in `data.items` and copy `customer.id` from that row. For a connection bound to one client, copy `data.customer.id` instead.
 
 When a website leaves the organization, all programs and keys lose their access to it. If it comes back from the archive later, it stays off for programs until an owner switches it on again.
 
@@ -124,8 +134,8 @@ Some programs also show answers as [displays, and every connection brings guides
 With every right a connection has more than 100 tools. Claude and Claude Code look for the ones they need. Other programs load them all, report too many tools or get slow and imprecise. Give these the address with `?tools=compact`:
 
 ```text
-https://<your-host>/mcp?tools=compact
-https://<your-host>/mcp/<client>?tools=compact
+https://seo.example.org/mcp?tools=compact
+https://seo.example.org/mcp/<customerId>?tools=compact
 ```
 
 The program then loads the first group and these five tools. It can do just as much as before.

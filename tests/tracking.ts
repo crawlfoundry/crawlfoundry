@@ -111,5 +111,5 @@ export function analyticsFixture() {
     externalSend: send,
     now: () => now,
   }
-  return { providers, state, calls, remote }
+  return { providers, state, calls, remote, websites }
 }

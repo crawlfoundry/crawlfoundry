@@ -40,6 +40,24 @@ export const sourceMessages = {
   scData: ['Datenstand', 'Data as of'],
   scTried: ['Letzter Versuch', 'Last attempt'],
   scLast: ['Datenstand · {time}', 'As of {time}'],
+  scRestoredCounter: [
+    'Die Messung pausiert nach der Wiederherstellung. Deine bisherigen Berichte bleiben erhalten.',
+    'Measurement is paused after the restore. Your previous reports are still available.',
+  ],
+  scResumeCounter: ['Messung wieder einrichten', 'Set up measurement again'],
+  scResumeWhy: [
+    'Wir prüfen den Zähler für {domain}. Deine bisherigen Berichte bleiben erhalten. Ersetze danach das alte Skript auf deiner Website.',
+    'We’ll check the counter for {domain}. You keep your previous reports. Then replace the old script on your website.',
+  ],
+  scResumeAction: ['Zähler übernehmen', 'Reuse counter'],
+  scResumeOff: [
+    'Der Betreiber muss die integrierte Messung wieder einschalten. Deine bisherigen Berichte bleiben erhalten.',
+    'The operator needs to turn built-in measurement back on. Your previous reports are still available.',
+  ],
+  scResumeFailed: [
+    'Der Zähler ließ sich nicht bestätigen. Prüfe, ob die bisherige Website in Umami verfügbar ist, und versuche es erneut.',
+    'We could not confirm the counter. Check that the original website is available in Umami and try again.',
+  ],
   scRestored: [
     'Verbindung nach Wiederherstellung pausiert. Bitte Quelle trennen und neu verbinden.',
     'Connection paused after restore. Please disconnect and reconnect this source.',

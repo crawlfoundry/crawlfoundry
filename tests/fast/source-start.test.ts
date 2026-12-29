@@ -92,7 +92,7 @@ if (windows) {
   copyFileSync(process.execPath, join(tools, 'docker.exe'))
   writeFileSync(join(tools, 'corepack.cmd'), `@"${process.execPath}" "%~dp0corepack.mjs" %*\r\n`)
 } else {
-  writeFileSync(join(tools, 'docker'), '#!/bin/sh\necho linux/amd64\n', { mode: 0o755 })
+  writeFileSync(join(tools, 'docker'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 })
   writeFileSync(
     join(tools, 'corepack'),
     `#!/bin/sh\nexec "${process.execPath}" "${tools}/corepack.mjs" "$@"\n`,
@@ -104,12 +104,13 @@ const environment = Object.fromEntries(
 )
 // The cache of the test runner has a relative path and would count as a change here.
 delete environment.NODE_COMPILE_CACHE
+delete environment.DOCKER_HOST
 environment.PATH = tools + delimiter + String(process.env.PATH)
 
 type Source = { build: string; commit: string }
 const json = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Source
 
-function checkoutOf(t: TestContext) {
+function checkoutOf(t: TestContext, env: NodeJS.ProcessEnv = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cf-source-start-')))
   t.after(() => {
     rmSync(root, { recursive: true, maxRetries: 3 })
@@ -119,6 +120,7 @@ function checkoutOf(t: TestContext) {
   for (const file of [
     'deploy/start.mjs',
     'deploy/source-state.ts',
+    'deploy/local-engine.ts',
     'deploy/hash.ts',
     'apps/external-agent/src/local-lock.ts',
   ])
@@ -129,10 +131,27 @@ function checkoutOf(t: TestContext) {
     JSON.stringify({ node: pin, postgres: pin, valkey: pin, caddy: pin }),
   )
   writeFileSync(join(root, 'package.json'), '{"type":"module"}')
-  writeFileSync(join(root, 'version.js'), "console.log('linux/amd64')")
+  // On both platforms the Docker double runs node <subcommand>.js.
+  for (const command of ['context', 'compose', 'version', 'pull']) {
+    writeFileSync(
+      join(root, command + '.js'),
+      `import { appendFileSync, existsSync } from 'node:fs'
+const command = '${command}'
+appendFileSync('docker-calls', command + '\\n')
+if (command === 'context') console.log(existsSync('remote') ? 'ssh://remote.example' : 'unix:///var/run/docker.sock')
+if (command === 'version') console.log('linux/amd64')
+if (command === 'compose') process.exit(existsSync('no-compose') ? 1 : 0)
+`,
+    )
+  }
+  const dockerLog = join(root, 'docker-calls')
+  const dockerCalls = () => readFileSync(dockerLog, 'utf8').split('\n').filter(Boolean)
   writeFileSync(join(root, 'tools/package.mjs'), packager)
-  const switches = ['refuse', 'interrupt', 'late', 'hold']
-  writeFileSync(join(root, '.gitignore'), ['dist/', '.build/', '.local/', 'log', ...switches].join('\n'))
+  const switches = ['refuse', 'interrupt', 'late', 'hold', 'remote', 'no-compose']
+  writeFileSync(
+    join(root, '.gitignore'),
+    ['dist/', '.build/', '.local/', 'log', 'docker-calls', ...switches].join('\n'),
+  )
   const names = new Map<string, string>()
   const git = (...args: string[]) => {
     const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@test.example']
@@ -162,7 +181,10 @@ function checkoutOf(t: TestContext) {
       .map((line) => line.trim())
       .filter(Boolean)
   async function run(script: string, args: string[], status = 0) {
-    const child = spawn(process.execPath, [join(root, script), ...args], { cwd: root, env: environment })
+    const child = spawn(process.execPath, [join(root, script), ...args], {
+      cwd: root,
+      env: { ...environment, ...env },
+    })
     let out = ''
     for (const stream of [child.stdout, child.stderr]) stream.on('data', (part) => (out += String(part)))
     const code = await new Promise((done) => child.once('close', done))
@@ -171,6 +193,7 @@ function checkoutOf(t: TestContext) {
   }
   async function start(args: string[] = [], status = 0) {
     writeFileSync(log, '')
+    writeFileSync(dockerLog, '')
     const out = await run('deploy/start.mjs', ['--no-browser', ...args], status)
     return { out, log: lines() }
   }
@@ -221,13 +244,75 @@ function checkoutOf(t: TestContext) {
     const folder = /Its package: (.+)/.exec(out)?.[1]?.trim()
     return folder && built(relative(root, folder))
   }
-  return { root, git, commit, at, start, install, installPlain, home, set, built, store, named, lines }
+  return {
+    root,
+    git,
+    commit,
+    at,
+    start,
+    install,
+    installPlain,
+    home,
+    set,
+    built,
+    store,
+    named,
+    lines,
+    dockerCalls,
+  }
 }
 const building = (option: string) => [
   'pnpm install --frozen-lockfile',
   'pnpm build',
   'package ' + option,
 ]
+
+await test('check and startup refuse remote engines and missing Compose before any download', async (t) => {
+  const absent = checkoutOf(t, { DOCKER_HOST: 'ssh://remote.example' })
+  for (const command of [['--check'], []]) {
+    const { out, log } = await absent.start(command, 1)
+    assert.match(out, /local Docker engine/)
+    assert.deepEqual(log, [])
+    assert.deepEqual(absent.dockerCalls(), [])
+  }
+  const i = checkoutOf(t)
+  i.set('remote')
+  for (const command of [['--check'], ['--update']]) {
+    const { out, log } = await i.start(command, 1)
+    assert.match(out, /local Docker context/)
+    assert.deepEqual(log, [])
+    assert.deepEqual(i.dockerCalls(), ['context'])
+  }
+  i.set('remote', false)
+  i.set('no-compose')
+  for (const command of [['--check'], []]) {
+    const { out, log } = await i.start(command, 1)
+    assert.match(out, /Docker Compose is missing/)
+    assert.deepEqual(log, [])
+    assert.ok(!i.dockerCalls().includes('pull'))
+  }
+  i.set('no-compose', false)
+  assert.match((await i.start(['--check'])).out, /local Docker engine.*ready/)
+  assert.deepEqual(i.dockerCalls().sort(), ['compose', 'context', 'version'])
+})
+
+await test('building a source package alone never contacts Docker', async (t) => {
+  const i = checkoutOf(t, { DOCKER_HOST: 'ssh://remote.example' })
+  assert.deepEqual((await i.start(['--build'])).log, building('--source'))
+  assert.deepEqual(i.dockerCalls(), [])
+})
+
+await test('a package-only build fails if dist still contains the previous package', async (t) => {
+  const i = checkoutOf(t)
+  await i.start(['--build'])
+  // The edited copy cannot move back to the occupied slot of the original build.
+  writeFileSync(join(i.root, 'dist/cf.mjs'), controller + '\n// local change\n')
+  i.commit('second')
+  const { out } = await i.start(['--build'], 1)
+  assert.match(out, /in place of dist\/cf\.mjs/)
+  assert.equal(i.built('dist'), 'first')
+  assert.ok(i.store().includes('second'))
+})
 
 await test('git pull and one command move an installation from source to the new commit', async (t) => {
   const i = checkoutOf(t)
@@ -409,4 +494,20 @@ await test('a new installation never uses a package of an earlier pull', async (
   assert.deepEqual(await i.install(), ['install first'])
   i.commit('second')
   assert.ok((await i.install('other')).includes('install second'))
+})
+
+await test('a new installation rebuilds after a local edit at the same commit', async (t) => {
+  const i = checkoutOf(t)
+  await i.start(['--build'])
+  writeFileSync(join(i.root, 'note'), 'local change')
+  assert.deepEqual(await i.install(), [...building('--source'), 'install first'])
+})
+
+await test('a new installation rebuilds after a local edit was undone', async (t) => {
+  const i = checkoutOf(t)
+  const file = join(i.root, 'note')
+  writeFileSync(file, 'local change')
+  await i.start(['--build'])
+  writeFileSync(file, 'first')
+  assert.deepEqual(await i.install(), [...building('--source'), 'install first'])
 })

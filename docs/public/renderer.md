@@ -14,10 +14,11 @@ You need the source of your installed release, a Linux x64 Docker host with Dock
 2. Build the image from the repository root and enable its exact ID.
 
 ```sh
-node deploy/start.mjs --build
-image=$(docker build --quiet --pull --no-cache apps/renderer/dist)
-node dist/cf.mjs renderer --home "$HOME/crawl/instance" --image "$image"
-node dist/cf.mjs status --home "$HOME/crawl/instance"
+node deploy/start.mjs --check &&
+  node deploy/start.mjs --build &&
+  image=$(docker build --quiet --pull --no-cache apps/renderer/dist) &&
+  node dist/cf.mjs renderer --home "$HOME/crawl/instance" --image "$image" &&
+  node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
 
 Look for the expected image ID and `ready: true` under `renderer`. Use only images you built and reviewed. The service renders a built-in offline page before it accepts work and stops if Chromium cannot do that within 90 seconds.

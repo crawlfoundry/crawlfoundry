@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { checkTarget, signedTarget } from '../../deploy/attestation.ts'
 import { verifyMigrations } from '../../tools/release-package.ts'
+import { z } from 'zod'
+import { fixtureImage, playwright } from '../release/fixture-images.ts'
+import { readerProtocol } from '../release/nginx.ts'
 import { pinnedReference } from '../../deploy/manifest.ts'
 
 await test('classic and containerd image IDs must belong to the same pinned platform manifest', () => {
@@ -16,6 +19,38 @@ await test('classic and containerd image IDs must belong to the same pinned plat
   assert.equal(pinnedReference(pin, ref, undefined), false)
   assert.equal(pinnedReference(pin, ref, 'sha256:' + '3'.repeat(64)), false)
   assert.equal(pinnedReference(undefined, ref, pin.id), false)
+})
+
+await test('native client evidence requires one observed MCP protocol', () => {
+  for (const version of ['2025-11-25', '2026-07-28']) {
+    assert.equal(readerProtocol(version + '\n' + version + '\n'), version)
+  }
+  for (const invalid of ['', '0', 'unknown', '2025-11-25\n2026-07-28', '2026-07-28\nunknown']) {
+    assert.throws(() => readerProtocol(invalid))
+  }
+})
+
+await test('release fixtures accept only the two pinned Linux image representations', () => {
+  const { id, image, manifest } = playwright
+  const ref = image + '@' + manifest
+  const classic = (name: string) => (name === id ? id + ' linux/amd64' : undefined)
+  assert.equal(fixtureImage(playwright, classic), id)
+  for (const expected of [id, manifest])
+    assert.equal(
+      fixtureImage(playwright, (name) => {
+        assert.equal(name, ref)
+        return expected + ' linux/amd64'
+      }),
+      ref,
+    )
+  for (const wrong of [undefined, id + ' linux/arm64', 'sha256:' + 'f'.repeat(64) + ' linux/amd64'])
+    assert.throws(() => fixtureImage(playwright, () => wrong), /Preload/)
+  assert.throws(() => fixtureImage(undefined, classic), /Missing fixture/)
+  const pkg = z
+    .object({ devDependencies: z.object({ playwright: z.string() }) })
+    .parse(JSON.parse(readFileSync('package.json', 'utf8')))
+  assert.equal(image, 'mcr.microsoft.com/playwright:v' + pkg.devDependencies.playwright + '-noble')
+  assert.ok(readFileSync('docs/release.md', 'utf8').includes(ref))
 })
 
 await test('an image attestation cannot be replayed for another service, build context or bundle', () => {

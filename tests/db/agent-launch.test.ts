@@ -66,8 +66,15 @@ await test('one agent correction reaches the report with its measured page and s
       { slots: 1, every: 150 },
     ),
   )
-  await t.settled(await t.start(lead), 'completed', 1)
-  const run = await t.settled(await t.start(maker), 'completed', 1)
+  // This worker can claim the job between two HTTP requests.
+  async function complete(target: typeof maker) {
+    const job = await t.submit(target)
+    const result = await t.settled(job.wakeId, 'completed', 1)
+    await job.replay('settled')
+    return result
+  }
+  await complete(lead)
+  const run = await complete(maker)
   const { proposal, revision, briefVersion } = await t.detail()
   assert.ok(proposal?.state === 'ready' && proposal.runId === run)
   assert.equal(proposal.instruction.pages[0]?.after, link)

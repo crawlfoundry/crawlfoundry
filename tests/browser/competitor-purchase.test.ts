@@ -218,26 +218,36 @@ await test('a price that rises after the first competitor part is confirmed agai
   await page.getByText(/Das Angebot ist nicht mehr gültig/).waitFor()
   assert.equal(answers.length, 2)
   // The list shows the new price. The part already on its way costs nothing again.
-  const again = async () => {
+  const reopen = async () => {
     await page.reload()
     await page
       .getByRole('button', { name: /^Marktdaten abrufen · 0,12/ })
       .first()
       .click()
     assert.match(await confirm.innerText(), /0,12/)
-    await confirm.click()
-    await dialog.waitFor({ state: 'hidden' })
   }
   limited = 4
-  await again()
+  await reopen()
+  await confirm.click()
+  await dialog.waitFor({ state: 'hidden' })
   await page.getByText(/^Gerade nicht bestellbar/).waitFor()
   assert.deepEqual(
     answers.map((a) => a.status),
     [200, 409, 200, 409],
   )
-  const refreshed = page.waitForResponse('**/domain-profile/modules')
-  await again()
-  await (await refreshed).finished()
+  await reopen()
+  // Ignore the reload's initial read and wait for the last order's own refresh.
+  const [refresh] = await Promise.all([
+    page.waitForEvent('requestfinished', (request) => {
+      const order = answers[4]?.order
+      if (!order || request.method() !== 'POST' || !request.url().endsWith('/domain-profile/modules'))
+        return false
+      return ModulesQuery.parse(request.postDataJSON()).watch?.includes(order.id) === true
+    }),
+    confirm.click(),
+  ])
+  assert.equal((await refresh.response())?.status(), 200)
+  await dialog.waitFor({ state: 'hidden' })
   const orders = answers.flatMap((a) => (a.order ? [a.order] : []))
   assert.deepEqual(
     orders.map((o) => o.maximumCents),

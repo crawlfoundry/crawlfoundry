@@ -86,7 +86,10 @@ await test('operator policy, creation, history and the active organization survi
     .getByRole('group', { name: 'Organisation Studio Süd' })
     .getByRole('link', { name: 'Allgemein', exact: true })
     .click()
-  await action('Name ändern').click()
+  await main
+    .getByRole('region', { name: 'Organisation', exact: true })
+    .getByRole('button', { name: 'Name ändern', exact: true })
+    .click()
   assert.equal(await name.inputValue(), 'Studio Süd')
   await name.fill('Studio Süd und Partner')
   await action('Speichern').click()

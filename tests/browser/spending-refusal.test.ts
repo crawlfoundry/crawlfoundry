@@ -78,8 +78,8 @@ await test('a refused purchase names who can allow it, only when the own allowan
 
     // The bell leads the owner to the request. The answer is too small on purpose.
     await owner.page.reload()
-    await owner.page.getByRole('button', { name: /^Meldungen/ }).click()
-    await owner.page.getByText('Jana Wolf möchte bis zu 10,00 € im Monat ausgeben').first().waitFor()
+    await owner.page.getByRole('button', { name: '1 ungelesene Meldung', exact: true }).click()
+    await owner.dialog.getByText('Jana Wolf möchte bis zu 10,00 € im Monat ausgeben').waitFor()
     await owner.picture('spending-refused-bell')
     await owner.page.keyboard.press('Escape')
     await owner.main.getByRole('button', { name: 'Anfrage von Jana Wolf annehmen', exact: true }).click()

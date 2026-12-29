@@ -208,6 +208,25 @@ await test('the worker measures JavaScript links and headings from offline repla
   assert.ok((timed.diagnostics?.renderMs ?? 0) >= 2900)
   const quiet = await run('<script>document.title="Quiet"</script>')
   assert.ok(quiet.ok && quiet.settled === 'quiet')
+  // A deferred script can finish after a long pause in parsing. The quiet window
+  // must still include the DOM update scheduled just before DOMContentLoaded.
+  const late = await run('<main></main><script defer src="/late.js"></script>', {
+    scripts: [
+      {
+        path: '/late.js',
+        source: `
+          const stop = performance.now() + 350
+          while (performance.now() < stop) {}
+          setTimeout(() => {
+            const main = document.querySelector('main')
+            for (let i=1;i<=4;i++) main.insertAdjacentHTML('beforeend', '<a href="/lazy/'+i+'">'+i+'</a>')
+          }, 100)
+        `,
+      },
+    ],
+  })
+  assert.ok(late.ok && late.settled === 'quiet')
+  assert.equal(late.html.match(/<a href="\/lazy\//g)?.length, 4)
   const recovery = await run('<script>document.title="New page"</script>')
   assert.ok(recovery.ok && recovery.html.includes('<title>New page</title>'))
   assert.equal(browser.contexts().length, 0)

@@ -6,7 +6,7 @@ Für Crawl Foundry auf deinem eigenen Rechner brauchst du kein Cloud-Konto. Am e
 
 Die **Vorabversion 0.0.2** läuft mit Docker Desktop oder Docker Engine und Linux-Containern auf AMD64 oder ARM64. Das Image bringt die nötigen Werkzeuge mit. Git, Node.js und ein GitHub-Konto brauchst du für diesen Weg nicht. Probiere die Version in einer geschützten Umgebung mit einer Testwebsite aus. Ein direkter Wechsel von dieser Vorabversion zur ersten stabilen Version ist noch nicht geprüft. Behalte das ursprüngliche Image und das Volume, solange du deine Testdaten brauchst.
 
-**Lass echte Zahlungen in dieser Vorabversion ausgeschaltet.** Geht eine Antwort verloren, kann 0.0.2 eine Teilerstattung bei Polar doppelt auslösen. Die [Erstattungsprüfung im Quellstand 0.0.3](payments.md) fehlt in diesem Image noch.
+**Lass echte Zahlungen in dieser Vorabversion ausgeschaltet.** Geht eine Antwort verloren, kann 0.0.2 eine Teilerstattung bei Polar ohne erneute Freigabe doppelt auslösen. Die [Erstattungsprüfung im Quellstand 0.0.3](payments.md) fehlt in diesem Image noch.
 
 ### Den Installer prüfen
 
@@ -59,20 +59,20 @@ docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" maps < 
 
 ## Mit einem Befehl installieren
 
-Der folgende Befehl baut die Software aus dem Quellcode. Dafür brauchst du Git, Node.js 24.15 oder eine neuere 24er-Version mit Corepack sowie Docker mit Linux-Containern auf AMD64 und dem Compose-Plugin. Beim ersten Start werden Abhängigkeiten und Basis-Images geladen. Plane dafür einige Minuten ein.
+Der folgende Befehl baut die Software aus dem Quellcode. Dafür brauchst du Git, Node.js 24.15 oder eine neuere 24er-Version mit Corepack sowie Docker mit Linux-Containern auf AMD64 und dem Compose-Plugin. Starte in einem Ordner, in dem es noch kein Verzeichnis `crawlfoundry` gibt. Beim ersten Start werden Abhängigkeiten und Basis-Images geladen. Plane dafür einige Minuten ein.
 
 ```sh
-git clone https://github.com/crawlfoundry/crawlfoundry.git
-cd crawlfoundry
-node deploy/start.mjs
+git clone https://github.com/crawlfoundry/crawlfoundry.git &&
+  cd crawlfoundry &&
+  node deploy/start.mjs
 ```
 
 Der Befehl prüft Docker, baut das Paket, richtet die Dienste ein und öffnet `http://127.0.0.1:3100`. Gib dort innerhalb von 15 Minuten den Einmalcode aus dem Terminal ein, danach deinen Namen, deine E-Mail-Adresse und ein Passwort. Damit bist du Betreiber, und die [Einrichtung](#deine-installation-einrichten) führt dich durch alles Weitere. Halte den Code geheim. Einen neuen erzeugt `node dist/cf.mjs code`.
 
 - Port 3100 ist belegt: `node deploy/start.mjs --port 3200`. Nach der Installation steht der Port fest.
 - Anderes Datenverzeichnis: Ergänze `--home DIR` hier und bei allen späteren Befehlen. Vorgabe ist `.local/crawlfoundry` im Quellordner. Der Wiederherstellungsschlüssel liegt daneben in `.local/recovery`.
-- Neuer Stand: `git pull` und danach `node deploy/start.mjs --update`. Daten und Schlüssel bleiben, siehe [Aus dem Quellcode aktualisieren](#aus-dem-quellcode-aktualisieren).
-- `node deploy/start.mjs --check` prüft nur Node.js und Docker. Mit `--no-browser` bleibt der Browser zu. Für `--offline` müssen alle Basis-Images vorhanden sein.
+- Neuer Stand: `git pull --ff-only` und danach `node deploy/start.mjs --update`. Daten und Schlüssel bleiben, siehe [Aus dem Quellcode aktualisieren](#aus-dem-quellcode-aktualisieren).
+- `node deploy/start.mjs --check` prüft Node.js, den lokalen Docker-Kontext, die Linux-Engine und das Compose-Plugin, ohne etwas zu installieren. Bei einem entfernten Docker-Kontext stoppt die Installation vor dem ersten Image-Download. Mit `--build` baust du das Paket ohne Docker-Zugriff. Mit `--no-browser` bleibt der Browser zu. Für `--offline` müssen alle Basis-Images vorhanden sein.
 
 Unter Windows unterstützt `deploy/start.ps1` die Optionen `-CheckOnly`, `-Port`, `-Update`, `-Offline` und `-NoBrowser`. Für `--home` oder `--build` verwende direkt `node deploy/start.mjs`.
 
@@ -140,12 +140,13 @@ Ein Zusatzdienst, der seine Startprüfung nicht besteht, hält die App nicht auf
 
 ### Eigene Domain oder eigener Proxy
 
-Für einen Server mit eigener Domain führst du die Schritte einzeln aus. Verwende einen privaten übergeordneten Ordner und ein neues Installationsverzeichnis. Die späteren Beispiele auf dieser Seite nutzen dasselbe `--home`.
+Wenn du eine eigene Domain nutzt, führe nach dem Klonen im Ordner `crawlfoundry` die folgenden Befehle anstelle von `node deploy/start.mjs` aus. Ersetze `seo.example.org` durch deine Domain. Verwende einen privaten übergeordneten Ordner und ein neues Installationsverzeichnis. Die späteren Beispiele auf dieser Seite nutzen dasselbe `--home`.
 
 ```sh
-node deploy/start.mjs --build
-node dist/cf.mjs install --home "$HOME/crawl/instance" --origin https://seo.example.org --mode caddy
-node dist/cf.mjs status --home "$HOME/crawl/instance"
+node deploy/start.mjs --check &&
+  node deploy/start.mjs --build &&
+  node dist/cf.mjs install --home "$HOME/crawl/instance" --origin https://seo.example.org --mode caddy &&
+  node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
 
 Bei einer öffentlichen Domain holt Caddy das Zertifikat. Die Ports 80 und 443 müssen diesen Rechner erreichen. Gibt es schon einen HTTPS-Endpunkt, wähle `--mode nginx`, gib die öffentliche HTTPS-Adresse an und binde die erzeugte Datei `nginx-location.conf` in den passenden Server ein. Prüfe nach einem Proxywechsel Anmeldung, Live-Aktualisierung und Uploadgröße.
@@ -252,14 +253,25 @@ Wenn du [Besucher mit Connect misst](connect.md#besucher-mit-connect-messen), ü
 
 Für die Messung auf deinem eigenen Server läuft Umami als zusätzlicher Container mit eigener Datenbank im vorhandenen PostgreSQL. Richte zuerst das Inhaberkonto ein und lass die Installation laufen. Halte den Umami-Port privat. Für Besucher muss nur die HTTPS-Adresse der Installation erreichbar sein.
 
+**Mit Docker.** Setze `IMAGE` auf die [geprüfte Image-Adresse](#fertige-images-installieren) deiner Installation. Das Beispiel verwendet das Standardvolume `crawlfoundry`. Bei einem anderen Namen ersetze ihn in beiden Befehlen. Unter `127.0.0.1` kannst du die Messung nur auf demselben Rechner testen. Für Besuche von außen braucht die Installation eine öffentlich erreichbare HTTPS-Adresse.
+
 ```sh
-node dist/cf.mjs tracking --home "$HOME/crawl/instance"
-node dist/cf.mjs status --home "$HOME/crawl/instance"
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" tracking --name crawlfoundry &&
+  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" status --name crawlfoundry
+```
+
+**Mit dem Installationsverzeichnis.** Verwende den Pfad deiner Installation.
+
+```sh
+node dist/cf.mjs tracking --home "$HOME/crawl/instance" &&
+  node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
 
 Für den Offline-Betrieb lädst du zuerst das festgelegte Linux-amd64-Image und ergänzt `--offline`. Die Einrichtung ist fertig, wenn `tracking.state` auf `enabled`, `tracking.authenticated` auf `true` und `services.umami` auf `healthy` steht. Wähle in der Besucheransicht deiner Website **Crawl Foundry Tracking**. Ist Connect vorausgewählt, öffne zuerst **Andere Optionen**. Für [Skript und Einwilligung](connect.md#skript-und-einwilligung-einrichten) folgst du den Schritten ab **Skript kopieren**. Der Messserver ist hier deine eigene Installation.
 
-Ergänze beim Befehl `tracking` die Option `--disable`, um die Erfassung auf deinem eigenen Server zu stoppen. [Über Connect eingerichtete Messungen beendest du separat](connect.md#käufe-anhalten-messung-beenden-oder-neu-starten). Verschlüsselte Sicherungen enthalten weiterhin beide lokalen Datenbanken. Updates erhalten das Profil. Nach einer Wiederherstellung schaltest du es neu ein, verbindest jede Website und ersetzt ihr Skript. Alle Einstellungen beschreibt `templates/tracking.md` im Paket.
+Ergänze beim Befehl `tracking` die Option `--disable`, um die Erfassung auf deinem eigenen Server zu stoppen. [Über Connect eingerichtete Messungen beendest du separat](connect.md#käufe-anhalten-messung-beenden-oder-neu-starten). Verschlüsselte Sicherungen enthalten weiterhin beide lokalen Datenbanken. Updates erhalten das Profil. Alle Einstellungen beschreibt `templates/tracking.md` im Paket.
+
+Nach einer [Wiederherstellung](recovery.md) bleibt die Messung zunächst aus. **Trenne die Quelle nicht, wenn du deine Berichte behalten möchtest.** Ab 0.0.3 kannst du den bisherigen Zähler bestätigen und das Skript ersetzen. In der Docker-Vorabversion 0.0.2 lässt du die Quelle dafür pausiert.
 
 ## Änderungen an Websites über GitHub
 
@@ -276,6 +288,8 @@ Weitere Zusatzdienste haben eigene Seiten: [JavaScript-Rendering](renderer.md), 
 Docker startet die Sicherung bei der Installation und nach dem Update automatisch. Wenn du sie ausschaltest, bleibt sie auch nach Updates aus. Die erste Sicherung folgt kurz nach der Einrichtung, danach täglich um 02:00 Uhr UTC. Verpasste Läufe holt der Dienst beim Start nach. Jede verschlüsselte `.cfb` enthält die Datenbank, die Dateien der Oberfläche und bei eingerichteter Besucherzählung auch deren Datenbank. Der Dienst spielt jede Sicherung zur Prüfung getrennt ein. Er behält sieben Tagesstände und vier ältere Wochenstände im eigenen Speicher `backups`. Nach einem Fehler bleiben ältere Sicherungen erhalten. Je nach Größe deiner Datenbanken hat ein Lauf zwei bis 19 Stunden Zeit. Der Dienst rechnet mit 5 MiB pro Sekunde, weil er die Daten mehrfach liest, schreibt und prüft. Nach einem Abbruch beginnt der nächste Versuch nach 15 Minuten. Bei weiteren Fehlern verdoppelt sich die Wartezeit bis auf sechs Stunden. Nach 36 Stunden ohne geprüfte Sicherung erhältst du einmal einen Hinweis, auch wenn der Sicherungsdienst stillsteht. Dafür muss die Auftragsverarbeitung laufen. Nach einem Neustart bleiben höchstens zwei Stunden zum Nachholen. Die Frist beginnt mit der ersten Feststellung und läuft bei weiteren Neustarts weiter. Der Sicherungsdienst prüft alle 20 Sekunden, ob du eine Sicherung angefordert hast, auch nach einem Verbindungsfehler.
 
 Unter **Einstellungen → Betreiber → System** siehst du, wann zuletzt gesichert und geprüft wurde, wann die nächste Sicherung folgt und wie viele Stände es gibt. **Jetzt sichern** startet sofort eine Sicherung. Schlägt eine fehl, stehen dort der Grund und der nächste Schritt. Für den zweiten Ort zeigt dir die Seite den passenden Befehl.
+
+**Docker-Vorabversion 0.0.2.** Der Befehl `providers` hält den Sicherungsdienst an. Warte vor dem Aufruf, bis eine laufende Sicherung abgeschlossen ist. Eine spätere Meldung über einen Abbruch kann einen anderen Lauf betreffen als deine letzte geprüfte Kopie. Bewahre diese Kopie auf, prüfe die Zeitpunkte und starte nach der Änderung bei Bedarf mit **Jetzt sichern** einen neuen Lauf. Vergewissere dich, dass die neue Sicherung geprüft ist.
 
 Braucht die Sicherung rechnerisch mehr als 19 Stunden (ab rund 334 GiB insgesamt), meldet der Dienst das vor dem Export. Richte eine eigene Sicherung ein. Mit `backup-export` kopierst du vorhandene Archive auf ein anderes Laufwerk. Erstelle neue Stände mit `snapshot` nach eigenem Zeitplan oder nutze die [Sicherung mit WAL](wal.md).
 
@@ -322,11 +336,11 @@ node dist/cf.mjs check-recovery --home "$HOME/crawl/instance"
 
 ### Aus dem Quellcode aktualisieren
 
-Hast du Crawl Foundry mit `git clone` geholt, bringen dich zwei Befehle im selben Ordner auf den neuen Stand. Nutzt du ein anderes Datenverzeichnis, ergänze `--home DIR`.
+Hast du Crawl Foundry mit `git clone` geholt, führe die folgenden Befehle im Ordner `crawlfoundry` aus. Falls Git dafür zwei Versionsverläufe zusammenführen müsste, bricht das Update vor dem Build ab. Nutzt du ein anderes Datenverzeichnis, ergänze `--home DIR`.
 
 ```sh
-git pull
-node deploy/start.mjs --update
+git pull --ff-only &&
+  node deploy/start.mjs --update
 ```
 
 Der zweite Befehl baut das neue Paket neben dem bisherigen. Dann legt er eine Sicherung an, spielt sie zur Probe ein und testet daran die Umstellung der Datenbank. Erst danach stellt er deine Installation um. Dabei pausiert Crawl Foundry einige Minuten. Daten, Einstellungen und Schlüssel bleiben erhalten.

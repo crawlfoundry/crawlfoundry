@@ -1,8 +1,14 @@
 # Changelog
 
-Crawl Foundry has no released version yet. The first one contains what is listed here. Die deutsche Fassung steht [weiter unten](#unveröffentlicht).
+Crawl Foundry has a [Docker preview](README.md) and no stable release yet. The notes below describe the current source. Die deutsche Fassung steht [weiter unten](#unveröffentlicht).
 
 ## Unreleased
+
+- After restoring a backup, confirm the original [built-in counter](docs/public/recovery.md) in the visitor view. You keep the website ID and saved reports. Replace the old script and check a new visit after consent. In Docker preview 0.0.2, leave the source paused to keep its history.
+
+- The source installer checks the local Docker context and Compose before downloading images. New installations reuse a package only if it and the working tree match the same unmodified commit. The `--build` command works without Docker and reports an error if it cannot replace the package in `dist`.
+
+- When Docker stops the backup service for a configuration change, an active backup gets up to four minutes to finish. A missed deadline still counts as a failure. Docker preview 0.0.2 can interrupt a running backup. See [Back up and update](docs/public/installation.md#back-up-and-update).
 
 - Measure the combined impact of a change you made on up to 50 pages in one [Action Center task](docs/public/getting-started.md).
 
@@ -10,7 +16,9 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 - [Measure visits over Connect](docs/public/connect.md#measure-visitors-with-connect) while your own installation stays private. Review the domain and data location before confirming. Existing sources and their history stay in place.
 
-- Polar payment confirmations work with both signing formats. Returning from checkout removes the customer portal token before the app loads. A refund arriving before the payment notification is counted once. If Polar does not answer a refund request, the app checks for the refund without sending another payout.
+- Polar payment confirmations work with both signing formats. Returning from checkout removes the customer portal token before the app loads. A refund arriving before the payment notification is counted once.
+
+- **Source 0.0.3** checks for a refund at Polar after a lost response. **Docker preview 0.0.2** can send a partial refund twice without further approval. Keep real payments off in the preview and [check pending refunds](docs/public/payments.md).
 
 - When Polar sells the balance, [top up](docs/public/payments.md) as an individual or a business with any whole euro amount from €5 to €200. The tracker resumes clicks and scrolling after renewed consent without counting another page view.
 
@@ -244,13 +252,21 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ## Unveröffentlicht
 
+- Nach einer Wiederherstellung kannst du in der Besucheransicht den bisherigen [integrierten Zähler](docs/public/de/recovery.md) übernehmen. Website-ID und Berichte bleiben erhalten. Ersetze das alte Skript und prüfe einen neuen Besuch nach Einwilligung. Lass die Quelle in der Docker-Vorabversion 0.0.2 pausiert, wenn du den Verlauf behalten möchtest.
+
+- Vor dem ersten Image-Download prüft die Installation aus dem Quellcode den lokalen Docker-Kontext und Compose. Die Erstinstallation verwendet ein vorhandenes Paket nur dann erneut, wenn das Paket und der Arbeitsordner demselben unveränderten Commit entsprechen. Der Befehl `--build` funktioniert ohne Docker und meldet einen Fehler, wenn er das Paket in `dist` nicht ersetzen kann.
+
+- Bei einem geplanten Stopp des Docker-Sicherungsdienstes hat eine laufende Sicherung bis zu vier Minuten Zeit zum Abschluss. Ein überschrittenes Zeitlimit bleibt als Fehler sichtbar. Die Docker-Vorabversion 0.0.2 kann einen laufenden Versuch abbrechen. Siehe [Sichern und aktualisieren](docs/public/de/installation.md#sichern-und-aktualisieren).
+
 - Die Wirkung einer eigenen Änderung lässt sich für bis zu 50 Seiten zusammen in [einer Aufgabe](docs/public/de/getting-started.md) messen.
 
 - Im Team lässt sich ein gemeinsames Google-Konto auch dann nutzen, wenn gleichzeitig eine geplante Prüfung startet. Neue Cloud-Zähler erhalten eine eigene Skriptadresse. Bestehende Umami-Installationen können ihre Adresse behalten.
 
 - [Besucher mit Connect messen](docs/public/de/connect.md#besucher-mit-connect-messen), auch wenn die eigene Installation nur lokal erreichbar ist. Prüfe Domain und Speicherort vor dem Bestätigen. Bestehende Quellen und ihre Verläufe bleiben erhalten.
 
-- Zahlungsbestätigungen von Polar funktionieren mit beiden Signaturformaten. Nach dem Bezahlen verschwindet der Zugang zum Kundenportal aus der Adresse, bevor die App lädt. Eine vor der Zahlungsbestätigung gemeldete Erstattung zählt nur einmal. Bleibt die Antwort auf eine Erstattung aus, prüft die App den Auftrag bei Polar, ohne erneut Geld auszuzahlen.
+- Zahlungsbestätigungen von Polar funktionieren mit beiden Signaturformaten. Nach dem Bezahlen verschwindet der Zugang zum Kundenportal aus der Adresse, bevor die App lädt. Eine vor der Zahlungsbestätigung gemeldete Erstattung zählt nur einmal.
+
+- **Quellstand 0.0.3** prüft bei fehlender Antwort die Erstattung bei Polar. Die **Docker-Vorabversion 0.0.2** kann eine Teilerstattung ohne weitere Freigabe doppelt auslösen. Lass echte Zahlungen in der Vorabversion ausgeschaltet und [prüfe offene Erstattungen](docs/public/de/payments.md).
 
 - Wenn Polar das Guthaben verkauft, kannst du privat oder geschäftlich jeden ganzen Eurobetrag von 5 bis 200 € [aufladen](docs/public/de/payments.md). Nach erneuter Einwilligung zählt der Tracker Klicks und Scrolltiefe wieder, ohne die Seite doppelt zu zählen.
 

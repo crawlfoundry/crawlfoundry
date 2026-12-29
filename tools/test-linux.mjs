@@ -126,22 +126,12 @@ for (const needed = parallel ? 1 : ports.length; slots.length < needed;) {
 }
 await rm(join(line, ticket), { force: true })
 
-// Sources are copied in, because every access to a mounted Windows folder is slow. Reading
-// thousands of small files is slow as well, so one archive holds them all and each run
-// only adds the files that changed since. The web app is built inside, so browser tests
-// always see the current sources and the folder of a running service stays untouched.
-const built = ['apps/lab/dist', 'apps/renderer/dist', 'apps/external-agent/dist']
-const outputs = await Promise.all(
-  built.map(async (folder) => {
-    const entries = await readdir(join(root, folder), { recursive: true, withFileTypes: true })
-    return entries
-      .filter((entry) => entry.isFile())
-      .map((entry) => relative(root, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
-  }),
-)
+// Copy sources only. A fresh checkout has no dist folders, and a previous host build
+// may be stale or target a different platform. The tests build what they need inside.
+// One base archive plus a delta per run keeps reads from mounted Windows folders small.
 const now = {}
 await Promise.all(
-  [...new Set([...list(), ...outputs.flat()])].map(async (file) => {
+  list().map(async (file) => {
     const info = await stat(join(root, file)).catch(() => undefined)
     if (info?.isFile()) now[file] = info.size + ':' + info.mtimeMs
   }),

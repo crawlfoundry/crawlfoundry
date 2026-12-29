@@ -6,7 +6,7 @@ You can run Crawl Foundry on your own computer without a Cloud account. For a fi
 
 **Preview 0.0.2** runs on Docker Desktop or Docker Engine with Linux containers on AMD64 or ARM64. The image includes the tools it needs. You can install it without Git, Node.js or a GitHub login. Start in a trusted environment with a test site. A direct upgrade from this preview to the first stable release has not been verified. Keep the original image and volume as long as you need your test data.
 
-**Leave real payments off for this preview.** A lost response can cause 0.0.2 to repeat a partial Polar refund. The [refund checks in the 0.0.3 source](payments.md) are not in this image.
+**Leave real payments off for this preview.** A lost response can cause 0.0.2 to repeat a partial Polar refund without another approval. The [refund checks in the 0.0.3 source](payments.md) are not in this image.
 
 ### Check the installer
 
@@ -59,20 +59,20 @@ docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" maps < 
 
 ## Install with one command
 
-This command builds Crawl Foundry from source. You need Git, Node.js 24.15 or a later 24.x with Corepack, and Docker with Linux AMD64 containers and the Compose plugin. The first start downloads dependencies and base images and takes several minutes.
+This command builds Crawl Foundry from source. You need Git, Node.js 24.15 or a later 24.x with Corepack, and Docker with Linux AMD64 containers and the Compose plugin. Start in a directory that does not already contain a `crawlfoundry` folder. The first start downloads dependencies and base images and takes several minutes.
 
 ```sh
-git clone https://github.com/crawlfoundry/crawlfoundry.git
-cd crawlfoundry
-node deploy/start.mjs
+git clone https://github.com/crawlfoundry/crawlfoundry.git &&
+  cd crawlfoundry &&
+  node deploy/start.mjs
 ```
 
 The command checks Docker, builds the package, installs the services and opens `http://127.0.0.1:3100`. Enter the one-time code from the terminal within 15 minutes, then your name, email address and a password. You are then the operator, and the [setup](#set-up-your-installation) leads you through everything else. Keep the code private. Run `node dist/cf.mjs code` for a replacement.
 
 - Port 3100 is taken: `node deploy/start.mjs --port 3200`. The port is fixed after installation.
 - Another data directory: add `--home DIR` here and to every later command. The default is `.local/crawlfoundry` in the checkout, with the recovery key next to it in `.local/recovery`.
-- Newer source: `git pull`, then `node deploy/start.mjs --update`. Data and keys stay, see [Update from source](#update-from-source).
-- `node deploy/start.mjs --check` only tests Node.js and Docker. `--no-browser` leaves the browser closed. `--offline` requires all base images to be present.
+- Newer source: `git pull --ff-only`, then `node deploy/start.mjs --update`. Data and keys stay, see [Update from source](#update-from-source).
+- `node deploy/start.mjs --check` checks Node.js, the local Docker context, the Linux engine and the Compose plugin without installing anything. A remote Docker context stops the installation before the first image download. `--build` alone builds the package without contacting Docker. `--no-browser` leaves the browser closed. `--offline` requires all base images to be present.
 
 On Windows, `deploy/start.ps1` accepts `-CheckOnly`, `-Port`, `-Update`, `-Offline` and `-NoBrowser`. For `--home` or `--build`, use `node deploy/start.mjs` directly.
 
@@ -140,12 +140,13 @@ An optional service that fails its startup check does not stop the app. The app 
 
 ### Use your own domain or proxy
 
-For a server with its own domain run the steps separately. Use a private parent directory and a new installation directory. The later examples on this page use the same `--home`.
+To use your own domain, clone the repository, enter the `crawlfoundry` directory and run these commands in place of `node deploy/start.mjs`. Replace `seo.example.org` with your domain. Use a private parent directory and a new installation directory. The later examples on this page use the same `--home`.
 
 ```sh
-node deploy/start.mjs --build
-node dist/cf.mjs install --home "$HOME/crawl/instance" --origin https://seo.example.org --mode caddy
-node dist/cf.mjs status --home "$HOME/crawl/instance"
+node deploy/start.mjs --check &&
+  node deploy/start.mjs --build &&
+  node dist/cf.mjs install --home "$HOME/crawl/instance" --origin https://seo.example.org --mode caddy &&
+  node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
 
 With a public domain Caddy obtains the certificate. Ports 80 and 443 must reach this computer. With an existing HTTPS endpoint, select `--mode nginx`, use the public HTTPS origin and include the generated `nginx-location.conf` in the matching server. Test sessions, live updates and upload size after a proxy change.
@@ -252,14 +253,25 @@ If you [measure visitors with Connect](connect.md#measure-visitors-with-connect)
 
 For measurement on your own server, Umami runs as an additional container with its own database on the existing PostgreSQL server. Set up the owner account first and leave the installation running. Keep the Umami port private. Visitors only need to reach the HTTPS origin of the installation.
 
+**With Docker.** Set `IMAGE` to the [verified image reference](#install-published-images) for your installation. This example uses the default volume `crawlfoundry`. If you named yours differently, change both commands. At `127.0.0.1` you can only test on the same computer. To count visits from other devices, use a publicly reachable HTTPS address for the installation.
+
 ```sh
-node dist/cf.mjs tracking --home "$HOME/crawl/instance"
-node dist/cf.mjs status --home "$HOME/crawl/instance"
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" tracking --name crawlfoundry &&
+  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" status --name crawlfoundry
+```
+
+**With an installation directory.** Use the path to your installation.
+
+```sh
+node dist/cf.mjs tracking --home "$HOME/crawl/instance" &&
+  node dist/cf.mjs status --home "$HOME/crawl/instance"
 ```
 
 For offline use, load the pinned Linux amd64 image first and append `--offline`. The setup is complete when `tracking.state` is `enabled`, `tracking.authenticated` is `true` and `services.umami` is `healthy`. Select **Crawl Foundry Tracking** in the website’s visitor view. If Connect is preselected, open **Other options** first. Follow the [script and consent instructions](connect.md#set-up-the-script-and-consent) starting at **Copy script**. In this setup, your own installation is the measurement server.
 
-Add `--disable` to the `tracking` command to stop collection on your own server. [Stop measurement through Connect separately](connect.md#pause-purchases-stop-measurement-or-start-over). Encrypted backups still include both local databases. Updates preserve the profile. After a restore, enable it again, reconnect each website and replace its snippet. The package describes all settings in `templates/tracking.md`.
+Add `--disable` to the `tracking` command to stop collection on your own server. [Stop measurement through Connect separately](connect.md#pause-purchases-stop-measurement-or-start-over). Encrypted backups still include both local databases. Updates preserve the profile. The package describes all settings in `templates/tracking.md`.
+
+After a [restore](recovery.md), measurement stays off. **Keep the source connected to retain your reports.** Starting with 0.0.3, you can confirm the original counter and replace its script. In Docker preview 0.0.2, leave the source paused to keep your history.
 
 ## Website changes through GitHub
 
@@ -276,6 +288,8 @@ Other optional services have their own pages: [JavaScript rendering](renderer.md
 Docker starts automatic backups on installation and after an update. An explicit opt-out survives updates. The first run follows setup. Further runs start at 02:00 UTC. A missed run starts when the service returns. Each encrypted `.cfb` includes the database, web assets and, if configured, the internal analytics database. The service restores each archive in isolation before keeping seven daily and four older weekly copies in the separate `backups` volume. The time limit grows with the combined database size, from two to 19 hours. The service budgets 5 MiB per second because export, decryption, restore and verification each process the data. Failures leave earlier archives intact. The first retry follows after 15 minutes. The delay doubles after further failures up to six hours. After 36 hours without a verified backup, the worker sends one notice even if the backup service has stopped. The worker must be running. After a restart, the worker allows up to two hours for catch-up. The deadline runs from the first overdue check and survives further restarts. The backup service checks for requests every 20 seconds, even after a connection failure.
 
 **Settings → Operator → System** shows when the last backup was made and checked, when the next one follows and how many are kept. **Back up now** starts one right away. If a backup fails, the reason and the next step are shown there. For a second location the page gives you the matching command.
+
+**Docker preview 0.0.2.** The `providers` command stops the backup service. Wait for any running backup to finish before using it. An interruption may refer to a later run than your last verified copy. Keep that copy, compare the timestamps and use **Back up now** after the change if needed. Check that the new backup passes verification.
 
 If the estimate exceeds 19 hours (about 334 GiB combined), the service alerts you before starting the export. Set up your own backups. Use `backup-export` to copy existing archives to another disk. Schedule `snapshot` for new backups or use [WAL archiving](wal.md).
 
@@ -322,11 +336,11 @@ node dist/cf.mjs check-recovery --home "$HOME/crawl/instance"
 
 ### Update from source
 
-If you got Crawl Foundry with `git clone`, two commands in the same folder move it to the newer source. With another data directory, add `--home DIR`.
+If you used `git clone`, run these commands in the `crawlfoundry` directory. If Git would have to merge divergent histories, the update stops before the build. With another data directory, add `--home DIR`.
 
 ```sh
-git pull
-node deploy/start.mjs --update
+git pull --ff-only &&
+  node deploy/start.mjs --update
 ```
 
 The second command builds the new package beside the current one. Then it writes a backup, restores it on trial and tests the database changes on that copy. Only afterwards does it change your installation. Crawl Foundry pauses for a few minutes. Data, settings and keys stay.

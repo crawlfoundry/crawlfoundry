@@ -225,12 +225,14 @@ async function replay(
       document.readyState,
     ])
     const elapsed = performance.now() - ready
-    if (Number(quiet) >= timing.quietMs && pending === 0 && state === 'complete') {
+    // Time spent waiting for a deferred script before DOMContentLoaded is not quiet time.
+    const quietAfterReady = Math.min(Number(quiet), elapsed)
+    if (quietAfterReady >= timing.quietMs && pending === 0 && state === 'complete') {
       settled = 'quiet'
       break
     }
     if (elapsed >= timing.softMs) break
-    const wait = Math.min(Math.max(timing.quietMs - Number(quiet), 25), timing.softMs - elapsed)
+    const wait = Math.min(Math.max(timing.quietMs - quietAfterReady, 25), timing.softMs - elapsed)
     await new Promise((resolve) => setTimeout(resolve, wait))
   }
   const result = await page.evaluate((limit) => {

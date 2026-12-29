@@ -44,6 +44,13 @@ await test('a stopped suggestion service is distinct from a pause or the off swi
     assert.equal(serviceState('suggestions', { ready: false, reason }).state, state)
 })
 
+await test('a missing source and an intentionally disabled source say different things', () => {
+  const hint = (reason: 'missing' | 'disabled') =>
+    serviceState('suggestions', { ready: false, reason }).text
+  assert.equal(hint('missing'), 'fsSuggestMissing')
+  assert.equal(hint('disabled'), 'fsSuggestOff')
+})
+
 await test('a reserved crawl address needs a different domain, not a retry', () => {
   const refusal = new RequestError('invalid_request', undefined, {
     fields: [{ path: 'domain', issue: 'host_is_not_a_public_domain' }],

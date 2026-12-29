@@ -35,6 +35,15 @@ type Installation = {
   desk?: Pick<PurchaseDeps, 'questions' | 'checkAccounts' | 'knowledgeHub'>
   source: (send: Transport) => Parameters<typeof processKeywordOrder>[2]
 }
+// The same unfinished order is returned on a second confirmation. The time
+// until its next check keeps counting down while the two requests travel.
+export function samePendingOrder(first: Purchase, second: Purchase) {
+  const { afterSeconds: before, ...original } = first
+  const { afterSeconds: now, ...repeated } = second
+  assert.deepEqual(repeated, original)
+  assert.ok(before !== null && now !== null && now > 0 && now <= before)
+}
+
 // A Cloud that sells under a written agreement and is paid from the balance.
 export async function hosted(
   resources: AsyncDisposableStack,

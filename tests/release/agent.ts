@@ -9,17 +9,18 @@ import { createServer, type ServerResponse } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
+import { ReaderKey } from '@crawlfoundry/contracts/settings'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import type { WorkPackage } from '@crawlfoundry/contracts/evidence'
 
 const version = '2.1.346'
-const expected = 'claude-code'
+export const readerClient = 'claude-code'
 const endpoint = 'https://localhost:3410/mcp'
 const Grant = z.object({
   id: z.uuid(),
   workspace: z.uuid(),
-  token: z.string().length(64),
-  client: z.literal(expected),
+  token: ReaderKey,
+  client: z.literal(readerClient),
   resource: z.literal(endpoint),
 })
 const Input = z.object({
@@ -139,7 +140,7 @@ export async function readWithClient({ binary, ca, home, sample, task, grant, re
   assert.equal(checked.status, 0)
   assert.ok(checked.stdout.startsWith(version + ' '), 'Unexpected reader version')
   const issue = (id: string) => {
-    const result = Grant.parse(JSON.parse(grant(expected, id)))
+    const result = Grant.parse(JSON.parse(grant(readerClient, id)))
     assert.equal(result.workspace, id)
     return result
   }
@@ -149,7 +150,7 @@ export async function readWithClient({ binary, ca, home, sample, task, grant, re
   const entry = (token: string) => ({
     type: 'http',
     url: endpoint,
-    headers: { Authorization: 'Bearer ' + token, 'X-Crawl-Client': expected },
+    headers: { Authorization: 'Bearer ' + token, 'X-Crawl-Client': readerClient },
   })
   writeFileSync(
     file,

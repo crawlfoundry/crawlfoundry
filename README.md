@@ -10,7 +10,7 @@ Crawl Foundry is open source SEO software for agencies and website owners. Run i
 
 **Preview 0.0.2** runs on Docker with Linux containers on AMD64 or ARM64. You can try it without a GitHub account, a hosted service or an API key. Start with a test site. The [AGPL-3.0-only](LICENSE) software is free. Hosting, external SEO data and AI services can cost money. A direct upgrade from this preview to the first stable release has not been verified. Keep the original image and volume if you need your test data.
 
-**Keep real payments off during the preview.** Version 0.0.2 can repeat a partial Polar refund after a lost response. If you have enabled payments, check the [refund records](docs/public/payments.md) before approving another refund. The source on this branch includes the correction for 0.0.3. The Docker command below still installs 0.0.2.
+**Keep real payments off during the preview.** Version 0.0.2 can repeat a partial Polar refund after a lost response, even without another approval. If you have enabled payments, [check every pending refund](docs/public/payments.md) against Polar now. The source on this branch includes the correction for 0.0.3. The Docker command below still installs 0.0.2.
 
 The installer controls the local Docker engine through its socket. [Check the image signature](docs/public/installation.md#install-published-images) before running this command in a terminal connected to that engine.
 

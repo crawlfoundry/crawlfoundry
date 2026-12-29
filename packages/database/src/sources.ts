@@ -46,6 +46,15 @@ export async function request(tx: Tx, s: Scope, feature: SourceFeature, fingerpr
   )
   return SourceId.or(z.literal('removed')).nullable().parse(result.rows[0]?.id)
 }
+export async function restoreTracking(tx: Tx, s: Scope, id: string, stamp?: string) {
+  const result = await tx.execute(
+    sql`SELECT data.restore_tracking(${s.site},${id},${s.domain},${stamp ?? null}) AS ticket`,
+  )
+  return z
+    .union([z.literal('active'), z.string().regex(/^[0-9a-f]{64}$/)])
+    .nullable()
+    .parse(result.rows[0]?.ticket)
+}
 export async function attach(
   tx: Tx,
   s: Scope,

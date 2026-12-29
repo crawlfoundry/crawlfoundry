@@ -17,6 +17,7 @@ if (major !== 24 || minor < 15) {
   process.exit(1)
 }
 // Only a supported Node.js reads these files without a build.
+const { requireLocalTools } = await import('./local-engine.ts')
 const { localLock } = await import('../apps/external-agent/src/local-lock.ts')
 const {
   checkout,
@@ -38,7 +39,7 @@ const usage = `node deploy/start.mjs [--port 3100] [--home DIR] [--offline] [--n
   Builds Crawl Foundry when needed, installs or starts it and opens the sign-in page.
   --update moves the installation to the checked out source and keeps its data. Run git pull first.
   --build only builds a package and copies it to dist, for an installation with its own domain.
-  --check only tests Node.js and Docker.`
+  --check tests Node.js, the local Docker engine and the Compose plugin.`
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -52,14 +53,24 @@ function run(command, args, options = {}) {
 // corepack is a batch file on Windows and needs the shell there. Every command is constant.
 const pnpm = (step, command) => run('corepack pnpm ' + command, [], { step, shell: true })
 
-const engine = () => {
-  const result = spawnSync('docker', ['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'], {
+function docker(args, failure) {
+  const result = spawnSync('docker', args, {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 20000,
   })
-  if (result.error?.code === 'ENOENT') return 'missing'
+  if (result.error?.code === 'ENOENT')
+    throw new Error(
+      'Docker was not found. Install Docker Desktop, or Docker Engine with the Compose plugin ' +
+        '(https://docs.docker.com/get-started/get-docker/), and open a new terminal.',
+    )
+  if (result.status !== 0 && failure) throw new Error(failure)
   return result.status === 0 ? result.stdout.trim() : 'stopped'
+}
+
+function engine() {
+  requireLocalTools(docker)
+  return docker(['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'])
 }
 
 async function requireDocker(check) {
@@ -73,11 +84,6 @@ async function requireDocker(check) {
       state = engine()
     }
   }
-  if (state === 'missing')
-    throw new Error(
-      'Docker was not found. Install Docker Desktop, or Docker Engine with the Compose plugin ' +
-        '(https://docs.docker.com/get-started/get-docker/), and open a new terminal.',
-    )
   if (state === 'stopped')
     throw new Error(
       windows
@@ -168,7 +174,7 @@ const same = (a, b) =>
 
 // The guides name dist, so it holds the package of the installation that was handled last. What
 // only lies there is kept, because another installation may run it.
-async function expose(pack) {
+async function expose(pack, { required = false } = {}) {
   const current = packageIn(dist)
   if (current && same(current, pack)) return
   const [copy, old] = ['dist-next', 'dist-old'].map((name) => join(root, '.build', name))
@@ -183,9 +189,10 @@ async function expose(pack) {
     await move(copy, dist)
     rmSync(old, { recursive: true, force: true, maxRetries: 3 })
   } catch (error) {
-    console.log(
-      error.message + '\nUntil then use ' + join(pack.folder, 'cf.mjs') + ' in place of dist/cf.mjs.',
-    )
+    const message =
+      error.message + '\nUntil then use ' + join(pack.folder, 'cf.mjs') + ' in place of dist/cf.mjs.'
+    if (required) throw new Error(message)
+    console.log(message)
   }
 }
 
@@ -287,12 +294,13 @@ async function main() {
     },
   })
   if (v.help) return console.log(usage)
-  if (v.build) {
+  if (v.build && !v.check) {
     await onlyRun()
-    return await expose(await build(v.offline))
+    // A package-only build never prefetches Docker images.
+    return await expose(await build(true), { required: true })
   }
   await requireDocker(v.check)
-  if (v.check) return console.log('Node.js and the local Docker engine are ready.')
+  if (v.check) return console.log('Node.js, the local Docker engine and Docker Compose are ready.')
   await onlyRun()
 
   const home = resolve(v.home ?? join(root, '.local', 'crawlfoundry'))
@@ -315,7 +323,7 @@ async function main() {
   let running = false
   if (v.update) running = await update(home, v.offline, again)
   else if (journal(home)) throw new Error('An update was interrupted. Finish it with "' + again + '".')
-  const { commit } = checkout(root)
+  const { commit, changed } = checkout(root)
   let pack
   if (saved) {
     const state = installed(home)
@@ -334,9 +342,10 @@ async function main() {
     if (started && commit && pack.source?.commit !== commit)
       console.log('Starting the installed build. Install the checked out source with "' + again + '".')
   } else {
-    // A package from an earlier pull must not become a new installation.
+    // A commit identifies the code only when both the checkout and the package are clean.
     const last = packageIn(dist)
-    pack = commit && last?.source?.commit === commit ? last : await build(v.offline)
+    const reusable = commit && !changed && last?.source?.commit === commit && !last.source.changed
+    pack = reusable ? last : await build(v.offline)
   }
   await expose(pack)
   const target = started

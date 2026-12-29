@@ -45,7 +45,22 @@ docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" resume 
 
 A new epoch and a new password protect the recovered instance. Restore does not count as a fresh backup. Create and verify a new snapshot immediately. Reauthorize only the people and clients that still require access.
 
+**Keep your analytics history.** If the backup includes [built-in analytics](installation.md#optional-website-analytics), the old tracking code stops accepting visits after the restore. Disconnecting the source removes its saved reports from Crawl Foundry. In Docker preview 0.0.2, leave the source paused if you need that history. Keep the backup and its key until you have verified both the previous reports and a new visit on the recovered installation.
+
+**Reuse the original counter in 0.0.3 or later**
+
+1. Ask the operator to enable [built-in analytics](installation.md#optional-website-analytics) on the recovered installation. In the Docker example, the new volume is `recovered`.
+2. Open the website’s visitor view and choose **Fix**. Check the domain and choose **Reuse counter**. You need permission to manage measurement for this website.
+3. Crawl Foundry checks the saved website ID and domain in Umami. If verification fails, keep the source connected and check the existing counter. Crawl Foundry won’t create another one.
+4. Replace the old script on your website with the code shown. Keep the [consent controls](connect.md#set-up-the-script-and-consent) in place. Check your earlier reports and verify a new visit after consent.
+
 After `resume`, public crawls, search suggestions and market data are off. For a standard self-hosted installation, run only the commands for the features you want, in this order.
+
+**Docker preview 0.0.2.** Wait for the [automatic backup](installation.md#back-up-and-update) to finish before changing providers. After recovery it runs even if you have just verified a manual backup. Run the commands you need one at a time and check each result.
+
+`providers` replaces all optional sources. Include any others you need and reconnect your market account in the app. For Cloud or Connect use the [matching profile](providers.md). Direct suggestions send terms, country and language to Google as you type. Check the switch under **Settings → Operator → System**.
+
+**From source or a signed package**
 
 ```sh
 dir="$HOME/crawl/recovered"
@@ -55,7 +70,16 @@ node dist/cf.mjs autocomplete --home "$dir" --direct google-web
 node dist/cf.mjs status --home "$dir"
 ```
 
-`providers` replaces all optional sources. Include any others you need and reconnect your market account in the app. For Cloud or Connect use the [matching profile](providers.md). Direct suggestions send terms, country and language to Google as you type. Check the switch under **Settings → Operator → System**.
+**With the Docker installer**
+
+Use the same `IMAGE` and target volume as for `resume`. If you want market data, set `PROVIDER_FILE` to the path of a private JSON file with all the sources you want to keep. For a standard installation with only your own market data account, use `{"external":true}`.
+
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" crawler --name recovered --enable
+docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" providers --name recovered < "$PROVIDER_FILE"
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" autocomplete --name recovered --direct google-web
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" status --name recovered
+```
 
 After `resume`, configure mail again and select recipients for scheduled reports, even for passwordless SMTP. Recovery removes the old connection and scheduled recipient lists and marks pending messages as failed. Check the original delivery records before resending anything. Some messages may already have reached recipients after the snapshot.
 
@@ -69,11 +93,21 @@ Before retiring the source, `--from` checks that every archived organization has
 
 If someone else owns the organization, omit `--organization` from `resume`. This restores only the installation operator. Authorize each remaining organization separately, using its current owner’s email address. A password `reset` works only for an account already approved for sign-in. Retain the private record `recovery-roles.json` and its verification key `secrets/recovery-roles` in the recovered installation. The controller checks both files before approving another organization.
 
+Choose the command for your installation. Set `OWNER_EMAIL` to the current owner’s email address and `OWNER_PASSWORD_FILE` to a private file containing the new password on a single line.
+
+Use `--new-password` and private input only for the first approval of an account whose password is still disabled. For someone already approved, omit the flag and input. The password stays the same and the owner signs in again. Missing accounts, disputed ownership and organizations with active members cannot be assigned this way.
+
+**From source or a signed package**
+
 ```sh
 node dist/cf.mjs recover-organization --home "$HOME/crawl/recovered" --email "$OWNER_EMAIL" --organization "$ORG_ID" --reconciled --new-password < "$OWNER_PASSWORD_FILE"
 ```
 
-Use `--new-password` and private input only for the first approval of an account whose password is still disabled. For someone already approved, omit the flag and input. The password stays the same and the owner signs in again. Missing accounts, disputed ownership and organizations with active members cannot be assigned this way.
+**With the Docker installer**
+
+```sh
+docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" recover-organization --name recovered --email "$OWNER_EMAIL" --organization "$ORG_ID" --reconciled --new-password < "$OWNER_PASSWORD_FILE"
+```
 
 ## Release old Docker resources after a handoff
 
