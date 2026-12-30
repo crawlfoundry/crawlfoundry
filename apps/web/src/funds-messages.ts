@@ -127,7 +127,7 @@ export const fundsMessages = {
     'Nach dem ersten Auftrag siehst du hier, was an jedem Tag gelaufen ist.',
     'After the first job you see here what ran on each day.',
   ],
-  fundsReady: ['{amount} sind verfügbar.', '{amount} is available.'],
+  fundsReady: ['Verfügbares Guthaben', 'Available balance'],
   fundsResearch: ['Keyword-Recherche öffnen', 'Open keyword research'],
   fundsLimits: ['Grenzen', 'Limits'],
   fundsMonthLimit: ['Monatsgrenze {amount}', 'Monthly limit {amount}'],

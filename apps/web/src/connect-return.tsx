@@ -13,7 +13,7 @@ export const installationUrl = (origin: string, data: Dashboard) =>
 
 // Whoever came from an installation to top up finds the way back, also after the page of the
 // payment provider. That page returns to a fixed address, so this tab remembers the link.
-export function ConnectReturn({ data, view, search, t }: OrganizationPage) {
+export function useConnectReturn({ data, view, search, t }: OrganizationPage) {
   const { session } = data.identity
   const { organizationId } = view.organization
   const key = 'connect-return:' + organizationId

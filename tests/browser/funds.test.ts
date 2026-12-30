@@ -154,6 +154,10 @@ await test('balance and provider costs stay apart, with every width readable', a
   await t.goto()
   await main.getByRole('heading', { name: 'Team und Guthaben', exact: true }).waitFor()
   await visible('vom Guthaben abgebucht')
+  await main
+    .locator('.pay-available')
+    .filter({ hasText: /Verfügbares Guthaben\s*20,00\s*€/ })
+    .waitFor()
   const figures = main.locator('.fd-figures')
   await figures.getByText(/^20,00\s*€$/).waitFor()
   assert.doesNotMatch(await figures.innerText(), /USD/)
@@ -172,6 +176,10 @@ await test('balance and provider costs stay apart, with every width readable', a
   await page.setViewportSize({ width: 1440, height: 940 })
   await click('Sprache wechseln · EN')
   await visible('Where the money goes')
+  await main
+    .locator('.pay-available')
+    .filter({ hasText: /Available balance/ })
+    .waitFor()
   await verifyLayout(page, 'organization funds EN')
   t.clean()
 })

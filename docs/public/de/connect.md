@@ -148,11 +148,17 @@ Beim Koppeln erhält Crawl Foundry die Adresse deiner Installation. Bei Käufen 
 | Ein Programm bekommt `not_shared`   | Crawl Foundry hat diese Nutzung noch nicht erlaubt, oder deine Installation hat seither nicht gefragt. Aktualisiere die Installation und öffne einmal **Einstellungen** → **Betreiber** → **Anbieter** → **Connect**. |
 | Ein Kauf steht auf **wird geprüft** | Der Ausgang ist noch offen. Der Betrag bleibt höchstens 24 Stunden reserviert und wird dann nach dem tatsächlichen Ergebnis abgerechnet. Bestelle bis dahin nicht erneut.                                             |
 
+### Guthaben und Startguthaben
+
+Unter **Team und Guthaben** steht neben **Guthaben aufladen**, wie viel du jetzt ausgeben kannst. Wenn dein Gesamtguthaben höher ist, siehst du beide Beträge. Für laufende Aufträge vorgemerktes Guthaben oder eine Tagesgrenze können den verfügbaren Betrag verringern. Die Monatsgrenze deiner Installation begrenzt nur die Ausgaben.
+
+Wenn dir die Cloud **5 € Startguthaben anfordern** anbietet, prüfe zuerst den Namen der Organisation. Das Angebot gilt einmal pro Person für Cloud und Connect zusammen. Die ersten 5 € gelten 30 Tage. Bis zur ersten Aufladung ab 10 € kannst du davon täglich höchstens 2 € verwenden. Eine erfolgreiche Aufladung von mindestens 10 € Nettoguthaben innerhalb der angezeigten Frist bringt einmalig weitere 5 €. Dafür genügt es nicht, eine Karte zu hinterlegen.
+
 ### Warum gerade nichts gekauft wird
 
 Hält dein Guthaben oder ein Limit Käufe an, nennt die Installation den Grund. Alles, was das Guthaben betrifft, steht auch unter **Verbundene Installationen**:
 
-- **Kein Guthaben:** Lade Guthaben auf. Nach dem Bezahlen bei Crawl Foundry führt dich **Zurück zur Installation** zurück, dort klappen Käufe nach wenigen Sekunden wieder.
+- **Kein Guthaben:** Wähle **Aufladen**. Ist im Browser ein anderes Konto angemeldet, wähle **Konto wechseln** und melde dich mit dem Cloud-Konto an, mit dem du Connect bestätigt hast. Der Aufladelink bleibt erhalten. Nach dem Bezahlen bei Crawl Foundry führt dich **Zurück zur Installation** zurück, dort klappen Käufe nach wenigen Sekunden wieder.
 - **Ein Betrag ist offen:** Eine frühere Zahlung wurde zurückgeholt, nachdem ein Teil schon verbraucht war. Lade Guthaben auf, der offene Betrag wird zuerst verrechnet.
 - **Guthaben gesperrt:** Eine Zahlung ist strittig oder wird geprüft. Aufladen beendet das nicht. Bereits gesendete Käufe werden noch abgerechnet.
 - **Monats- oder Tageslimit verbraucht:** Erhöhe das Limit oder warte bis zum nächsten Monat oder Tag (UTC).

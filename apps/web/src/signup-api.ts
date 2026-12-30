@@ -23,6 +23,14 @@ export const signupApi = {
     read(guest.signup.confirm.$post({ json: { ticket, code, password } }), SignupResult),
   forgot: (email: string, proof: string) =>
     read(guest['password-forgotten'].$post({ json: { email, proof } }), Accepted),
+  welcomeState: (session: string, organizationId: string, signal: AbortSignal) =>
+    read(
+      welcome.$get(
+        { param: { organizationId } },
+        { headers: { 'X-Crawl-Session': session }, init: { signal } },
+      ),
+      WelcomeState,
+    ),
   // Claims the gift once, afterwards it only reads.
   welcome: (session: string, organizationId: string) =>
     read(

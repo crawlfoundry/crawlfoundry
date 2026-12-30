@@ -66,6 +66,7 @@ import { LanguageMissing } from './language-missing.tsx'
 import type { Locale } from './messages.ts'
 import { currentPlace } from './organization-places.ts'
 import {
+  connectFunds,
   connectRequest,
   currentAddress,
   fromPath,
@@ -688,6 +689,10 @@ function Personal({
     )
   if (!chosen || forbidden) return unavailable()
   function unavailable() {
+    const funds = connectFunds(location.pathname, location.searchStr)
+    const signOut = () => {
+      api.logout(data.identity.session).then(feed.restart).catch(feed.fail)
+    }
     const empty = !data.sites.length
     return (
       <main className="entry" id="main" tabIndex={-1}>
@@ -695,11 +700,24 @@ function Personal({
           <Brand home={() => go('/dashboard')} />
           <Panel>
             <Notice
-              title={t(empty ? 'noSites' : 'notAvailable')}
-              description={t(empty ? 'noAccess' : 'wrongTarget')}
+              title={t(funds ? 'connectFundsUnavailable' : empty ? 'noSites' : 'notAvailable')}
+              description={
+                funds
+                  ? t('connectFundsAccount', { name: data.identity.name })
+                  : t(empty ? 'noAccess' : 'wrongTarget')
+              }
             />
             <div className="toolbar">
-              <Button variant="primary" icon="dashboard" onClick={() => go('/dashboard')}>
+              {funds && (
+                <Button variant="primary" onClick={signOut}>
+                  {t('cnSwitchAccount')}
+                </Button>
+              )}
+              <Button
+                variant={funds ? 'plain' : 'primary'}
+                icon="dashboard"
+                onClick={() => go('/dashboard')}
+              >
                 {t('dashboard')}
               </Button>
               {empty && data.directory?.operator && capabilities.data && !capabilities.data.demo && (
@@ -712,13 +730,7 @@ function Personal({
                   {t('tools')}
                 </Button>
               ) : null}
-              <Button
-                onClick={() => {
-                  api.logout(data.identity.session).then(feed.restart).catch(feed.fail)
-                }}
-              >
-                {t('signOut')}
-              </Button>
+              {!funds && <Button onClick={signOut}>{t('signOut')}</Button>}
             </div>
           </Panel>
         </div>
@@ -773,11 +785,23 @@ function App() {
     </SharedWordsProvider>
   )
 }
-const enter = (place: EntryPlace, replace = false) =>
-  replace ? router.history.replace(place) : router.history.push(place)
+const enter = (place: EntryPlace, replace = false, request?: string) => {
+  // Keep Connect links through sign-in, signup and reloads. Only the form choice belongs in history.
+  const keep = request && (place === '/' || place === '/signup' || place === '/forgot')
+  const href = keep ? request : place
+  const state = keep && place !== '/' ? { connectEntry: place } : undefined
+  if (replace) router.history.replace(href, state)
+  else router.history.push(href, state)
+}
 function View({ state, shell }: { state: ReturnType<typeof feed.getSnapshot>; shell: Shell }) {
   const { t } = shell
-  const path = useLocation({ select: (location) => location.pathname })
+  const { pathname: path, searchStr } = useLocation()
+  const step = useLocation({
+    select: ({ state }) => {
+      const entry = 'connectEntry' in state ? state.connectEntry : undefined
+      return entry === '/signup' || entry === '/forgot' ? entry : undefined
+    },
+  })
   useLayoutEffect(() => addressStore.clear(), [state.generation])
   useEffect(() => {
     if (state.phase === 'login') visits.current++
@@ -819,6 +843,8 @@ function View({ state, shell }: { state: ReturnType<typeof feed.getSnapshot>; sh
       </Suspense>
     )
   const asked = connectRequest(path)
+  const target = asked ? path : connectFunds(path, searchStr)
+  const entry = target && step ? step : path
   if (asked && state.phase === 'ready')
     return (
       <Suspense fallback={<Loading label={t('loading')} />}>
@@ -871,10 +897,11 @@ function View({ state, shell }: { state: ReturnType<typeof feed.getSnapshot>; sh
         <SignIn
           shell={shell}
           feed={feed}
-          place={entryPlaces.find((place) => place === path) ?? '/'}
-          go={enter}
+          place={entryPlaces.find((place) => place === entry) ?? '/'}
+          go={target ? (place, replace) => enter(place, replace, target) : enter}
           entered={(next) => {
-            if (next || visitor) router.history.replace(next ?? '/')
+            if (target && next !== '/setup') router.history.replace(target)
+            else if (next || visitor) router.history.replace(next ?? '/')
           }}
         />
       )

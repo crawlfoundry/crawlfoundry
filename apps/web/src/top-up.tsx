@@ -58,7 +58,7 @@ function usePayments({ data, generation, view }: TopUpPage, page = 1) {
   // Every figure that a purchase or refund can move.
   const refresh = () =>
     Promise.all(
-      ['payments', 'balance', 'spending', 'available'].map((key) =>
+      ['payments', 'balance', 'spending', 'available', 'connect-welcome'].map((key) =>
         cache.invalidateQueries({ queryKey: [key, ...scope] }),
       ),
     )
@@ -68,8 +68,10 @@ function usePayments({ data, generation, view }: TopUpPage, page = 1) {
 // Without a provider and without a purchase the page stays as it is.
 export function TopUpButton({
   variant = 'plain',
+  balance,
+  total,
   ...page
-}: TopUpPage & { variant?: 'primary' | 'plain' }) {
+}: TopUpPage & { variant?: 'primary' | 'plain'; balance?: number | null; total?: number | undefined }) {
   const { t, go, path, search } = page
   const [open, setOpen] = useState(false)
   const { query } = usePayments(page)
@@ -80,9 +82,21 @@ export function TopUpButton({
   }
   const view = query.data
   const offered = !!view?.accounts.length
-  if (!offered && !returned) return null
+  // Before the first purchase the funds report can omit an unopened wallet.
+  const current = balance === null && offered ? view?.availableCents : balance
+  if (current == null && !offered && !returned) return null
   return (
     <>
+      {total !== undefined && current != null && total !== current && (
+        <span className="pay-available">
+          {t('payTotalBalance')} <strong>{euro(total, page.locale)}</strong>
+        </span>
+      )}
+      {current != null && (
+        <span className="pay-available">
+          {t('fundsReady')} <strong>{euro(current, page.locale)}</strong>
+        </span>
+      )}
       {offered && (
         <Button variant={variant} icon="plus" onClick={() => setOpen(true)}>
           {t('payTopUp')}
@@ -95,7 +109,7 @@ export function TopUpButton({
           closeLabel={t('close')}
         >
           {open && view ? (
-            <Order {...page} payments={view} />
+            <Order {...page} payments={view} totalBalance={total} />
           ) : returned === 'cancelled' ? (
             <Outcome icon="info" title={t('payLeft')} text={t('payLeftText')}>
               {offered && (
@@ -168,7 +182,11 @@ function useTopUpChoice(payments: PaymentView) {
   }
 }
 
-function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
+function Order({
+  payments,
+  totalBalance,
+  ...page
+}: TopUpPage & { payments: PaymentView; totalBalance: number | undefined }) {
   const { t, locale } = page
   const { api, query } = usePayments(page)
   const { quoteBlock, privateBuyer, availableCents, debtCents } = payments
@@ -291,7 +309,9 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
           }}
         >
           <dl className="pay-sum">
-            <dt>{t('payBalance')}</dt>
+            <dt>{t('fundsReady')}</dt>
+            <dd>{euros(availableCents)}</dd>
+            <dt>{t('payAmountAdded')}</dt>
             <dd>{valid ? euros(netCents) : '–'}</dd>
             {quote && (
               <>
@@ -307,12 +327,14 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
                 <dd>−{euros(debtCents)}</dd>
               </>
             )}
-            {valid && account.mode === 'live' && (
-              <>
-                <dt>{t('payAfter')}</dt>
-                <dd>{euros(availableCents + Math.max(0, netCents - debtCents))}</dd>
-              </>
-            )}
+            {valid &&
+              account.mode === 'live' &&
+              (totalBalance === undefined || totalBalance === availableCents) && (
+                <>
+                  <dt>{t('payAfter')}</dt>
+                  <dd>{euros(availableCents + Math.max(0, netCents - debtCents))}</dd>
+                </>
+              )}
           </dl>
           {!valid && <Notice alert title={t('payCustomRange')} />}
           {!own && <p className="sub">{t('payTaxThere', { provider })}</p>}

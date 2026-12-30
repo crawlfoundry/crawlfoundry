@@ -216,7 +216,7 @@ export type ServerOptions = {
     models?: boolean
   }
 }
-export const release = '0.0.5'
+export const release = '0.0.6'
 const mcpPath = /^\/mcp(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/
 // Populated at build time from the explicitly tested web predecessors.
 declare const CF_COMPATIBLE_WEB: string

@@ -148,11 +148,17 @@ Crawl Foundry receives your installation address when you pair it. Purchases sen
 | A program gets `not_shared`     | Crawl Foundry has not allowed this use yet, or your installation has not asked since. Update the installation and open **Settings** → **Operator** → **Providers** → **Connect** once. |
 | A purchase is **under review**  | The outcome is still open. The amount stays reserved for at most 24 hours and is then settled by the actual result. Do not order again until then.                                     |
 
+### Balance and welcome credit
+
+Under **Team and balance**, the amount next to **Top up balance** is what you can spend now. If the total balance is higher, you see both amounts. Funds set aside for running jobs or a daily limit can reduce the available amount. Your installation's monthly limit only caps spending.
+
+If the Cloud offers **Request €5 starting balance**, check the organization name before you confirm. The offer applies once per person across Cloud and Connect. The first €5 is valid for 30 days. Until you top up at least €10, you can use up to €2 a day. A successful top-up of at least €10 in net credit before the displayed deadline adds another €5 once. Saving a card alone does not qualify.
+
 ### Why nothing is bought
 
 If your balance or a limit stops purchases, the installation names the reason. Everything about the balance is also shown under **Connected installations**:
 
-- **No balance:** Add funds. After paying at Crawl Foundry, **Back to the installation** takes you back, and purchases work again there within seconds.
+- **No balance:** Choose **Add funds**. If your browser is signed in to another account, choose **Switch account** and sign in with the Cloud account you used to approve Connect. The top-up link stays open. After paying at Crawl Foundry, **Back to the installation** takes you back, and purchases work again there within seconds.
 - **An amount is due:** An earlier payment was taken back after part of it had been spent. Add funds, the open amount is settled first.
 - **Balance locked:** A payment is disputed or under review. Adding funds does not end this. Purchases already sent are still settled.
 - **Monthly or daily limit used up:** Raise the limit or wait for the next month or day (UTC).

@@ -267,6 +267,20 @@ export const signupMessages = {
   rgNoLink: ['Nicht angegeben', 'Not set'],
 
   wgTitle: ['Startguthaben', 'Starting balance'],
+  wgClaim: ['5 € Startguthaben anfordern', 'Request €5 starting balance'],
+  wgFor: [
+    'Für {name}, einmal pro Person für Cloud und Connect zusammen. 30 Tage gültig. Bis zur ersten Aufladung ab 10 € sind täglich bis zu 2 € nutzbar. Die erste erfolgreiche Aufladung ab 10 € Nettoguthaben innerhalb der 30 Tage bringt weitere 5 €.',
+    'For {name}, once per person across Cloud and Connect. Valid for 30 days. Use up to €2 a day until you top up at least €10. Get another €5 with your first successful top-up of at least €10 in net credit within those 30 days.',
+  ],
+  wgGranted: ['5 € Startguthaben erhalten', '€5 starting balance credited'],
+  wgUntil: [
+    'Lade bis {until} mindestens 10 € Nettoguthaben auf, um weitere 5 € zu erhalten. Bis zur ersten Aufladung ab 10 € kannst du täglich bis zu 2 € nutzen.',
+    'Top up at least €10 in net credit by {until} for another €5. You can use up to €2 a day until you top up at least €10.',
+  ],
+  wgUnavailable: [
+    'Das Startguthaben konnte nicht vergeben werden.',
+    'The starting balance could not be credited.',
+  ],
   wgOn: ['An', 'On'],
   wgOff: ['Aus', 'Off'],
   wgDayFull: ['An, für heute ausgeschöpft', 'On, used up for today'],
@@ -277,6 +291,9 @@ export const signupMessages = {
     'Neue Konten bekommen 5 € und nach der ersten Aufladung ab 10 € weitere 5 €',
     'New accounts get €5 and another €5 after a first top-up of at least €10',
   ],
+  wgTotal: ['Insgesamt höchstens {amount}', 'Overall limit {amount}'],
+  wgNoTotal: ['Keine Gesamtgrenze festgelegt', 'No overall limit set'],
+  wgTotalField: ['Gesamtgrenze der Aktion in Euro', 'Overall campaign limit in euros'],
   wgMonth: ['Höchstens {amount} im Monat', 'At most {amount} per month'],
   wgDay: ['Höchstens {amount} am Tag', 'At most {amount} per day'],
   wgPromised: ['Davon zugesagt: {amount}', 'Promised so far: {amount}'],
@@ -308,8 +325,8 @@ export const signupMessages = {
   wgMonthField: ['Höchstens im Monat, in Euro', 'At most per month, in euros'],
   wgDayField: ['Höchstens am Tag, in Euro', 'At most per day, in euros'],
   wgLimits: [
-    'Mindestens 10 €. Die Tagesgrenze darf nicht höher sein als die Monatsgrenze.',
-    'At least €10. The daily limit cannot be higher than the monthly limit.',
+    'Zum Aktivieren eine Gesamtgrenze festlegen. Jede Grenze muss mindestens 10 € betragen. Tagesgrenze ≤ Monatsgrenze ≤ Gesamtgrenze.',
+    'Set an overall limit to activate. Each limit must be at least €10. Daily limit ≤ monthly limit ≤ overall limit.',
   ],
   wgReviews: ['Startguthaben prüfen', 'Review starting balances'],
   wgGive: ['Vergeben', 'Give'],

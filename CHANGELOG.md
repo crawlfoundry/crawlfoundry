@@ -4,6 +4,9 @@ Crawl Foundry has a [Docker preview](README.md) and no stable release yet. The n
 
 ## Unreleased
 
+- The balance page shows available funds even at zero and the total when it differs. Connect owners can request an eligible welcome gift there. Operators can set an overall campaign limit.
+- Connect keeps the top-up link and the way back to your installation when you switch Cloud accounts.
+
 - Operators can go straight to missing SEO provider settings and prepare encrypted credential changes. Cloud and Connect can use one DataForSEO login with separate limits and permissions. The provider list shows successful Google and Bing sign-in checks.
 
 - If the first audit price fails to load, retry or add the website without starting an audit.
@@ -258,6 +261,9 @@ Crawl Foundry has a [Docker preview](README.md) and no stable release yet. The n
 - The interface and the guides are available in English and German.
 
 ## Unveröffentlicht
+
+- Beim Aufladen siehst du auch 0 € und bei abweichenden Beträgen zusätzlich das gesamte Guthaben. Wer über Connect einsteigt, kann dort verfügbares Startguthaben anfordern. Betreiber können eine Gesamtgrenze für die Aktion festlegen.
+- Wenn du das Cloud-Konto wechselst, bleiben der Aufladelink von Connect und der Rückweg zu deiner Installation erhalten.
 
 - Betreiber können fehlende SEO-Zugänge direkt öffnen und Änderungen verschlüsselt vorbereiten. Cloud und Connect können einen DataForSEO-Zugang mit getrennten Limits und Freigaben verwenden. Die Anbieterliste zeigt erfolgreiche Anmeldungen bei Google und Bing.
 

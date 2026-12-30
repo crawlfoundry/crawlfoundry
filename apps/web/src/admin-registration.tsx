@@ -216,7 +216,14 @@ const states = {
   month: 'wgMonthFull',
   total: 'wgTotalFull',
 } as const satisfies Record<WelcomeOverview['budget']['status'], Label>
-type Draft = { monthly: string; daily: string; days: string; active: boolean; freeAudit: boolean }
+type Draft = {
+  total: string
+  monthly: string
+  daily: string
+  days: string
+  active: boolean
+  freeAudit: boolean
+}
 
 // Only a hosted installation gives credit away, so an own server shows nothing.
 function Welcome() {
@@ -243,14 +250,20 @@ function Welcome() {
   const daily = parseEurCents(draft?.daily ?? '', maximumCents)
   const monthly = parseEurCents(draft?.monthly ?? '', maximumCents)
   const setting = WelcomeSetting.safeParse({
-    total: now.total,
+    total:
+      draft?.total === '' && !draft.active && now.total === null
+        ? null
+        : (parseEurCents(draft?.total ?? '', maximumCents) ?? undefined),
     daily,
     monthly,
     addressDays: /^\d{1,4}$/.test(draft?.days ?? '') ? Number(draft?.days) : null,
     active: draft?.active,
     freeAudit: draft?.freeAudit,
   })
-  const fits = setting.success && setting.data.daily <= setting.data.monthly
+  const fits =
+    setting.success &&
+    setting.data.daily <= setting.data.monthly &&
+    (setting.data.total === null || setting.data.monthly <= setting.data.total)
   const decision = WelcomeDecision.safeParse({ allowed: review?.allowed, reason })
   const notice = error && <p role="alert">{t(error)}</p>
   return (
@@ -264,6 +277,7 @@ function Welcome() {
             onClick={() => {
               clear()
               setDraft({
+                total: now.total === null ? '' : plain(now.total),
                 monthly: plain(now.monthly),
                 daily: plain(now.daily),
                 days: String(now.addressDays),
@@ -280,6 +294,10 @@ function Welcome() {
           <Row
             top={t(states[budget.status])}
             sub={t(budget.status === 'off' ? 'wgOffText' : 'wgOnText')}
+          />
+          <Row
+            top={now.total === null ? t('wgNoTotal') : t('wgTotal', { amount: amount(now.total) })}
+            sub={t('wgPromised', { amount: amount(budget.committedCents) })}
           />
           <Row
             top={t('wgMonth', { amount: amount(now.monthly) })}
@@ -352,6 +370,14 @@ function Welcome() {
             change={(active) => setDraft({ ...draft, active })}
           />
           <p className="sub">{t('wgActiveText')}</p>
+          <Field
+            type="text"
+            label={t('wgTotalField')}
+            value={draft.total}
+            change={(total) => setDraft({ ...draft, total })}
+            maxLength={10}
+            autoComplete="off"
+          />
           <Field
             type="text"
             label={t('wgMonthField')}

@@ -25,7 +25,8 @@ const component = `
   import {AdminConnect} from './admin-connect.tsx'
   import {ConnectRequestPage} from './connect-request.tsx'
   import {ConnectedPanel} from './connect-installations.tsx'
-  import {ConnectReturn} from './connect-return.tsx'
+  import {useConnectReturn} from './connect-return.tsx'
+  const ConnectReturn = props => useConnectReturn(props)
   const root=createRoot(document.getElementById('root'))
   const organization={organizationId:'${org}',name:'Studio Nord',accessRevision:'${session}',
     revision:'${session}',role:'owner',scope:'all',level:'manage',billing:true,solo:false,slug:'studio-nord'}

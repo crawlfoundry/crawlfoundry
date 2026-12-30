@@ -1,10 +1,11 @@
 {
-  "version": "0.0.5",
+  "version": "0.0.6",
   "published": "2026-12-30",
   "automation": "manual",
   "downtimeMinutes": 0,
   "en": {
     "features": [
+      "See available funds before topping up. Switch Cloud accounts without losing your Connect link.",
       "Open the provider settings from a missing SEO data notice. Cloud and Connect can share a DataForSEO login with separate spending limits and permissions.",
       "In Cloud, connect Google Search Console with read access to your website without enabling paid market data.",
       "Turn a site audit finding into a work package. After you fix the page, run the check again and compare the results.",
@@ -30,6 +31,7 @@
   },
   "de": {
     "features": [
+      "Sieh dein verfügbares Guthaben vor der Aufladung und wechsle das Cloud-Konto, ohne den Connect-Link zu verlieren.",
       "Öffne die Anbietereinstellungen direkt aus dem Hinweis auf fehlende SEO-Daten. Cloud und Connect können ein DataForSEO-Konto mit getrennten Ausgabenlimits und Freigaben verwenden.",
       "Verbinde in der Cloud die Google Search Console mit Lesezugriff für deine Website. Dafür brauchst du keine kostenpflichtigen Marktdaten.",
       "Erstelle aus einem Befund im Site Audit ein Arbeitspaket. Prüfe die Seite nach der Korrektur erneut und vergleiche die Ergebnisse.",

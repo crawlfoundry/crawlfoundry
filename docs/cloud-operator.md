@@ -221,4 +221,4 @@ Only a saved proposal with a matching receipt charges the wallet. Without a prop
 
 ## Welcome credit
 
-The campaign is off. There is no offer or switch in the application. Tests exercise it through `welcomeGifts` in `@crawlfoundry/database/testing`. `welcome-owner` records that one person owns the accounts of a Cloud, relay and local installation. It returns a `binding` first and needs `--binding HASH --receipt FILE --confirm` after the review. It credits nothing.
+The campaign starts off. In a hosted Cloud, open **Settings → Registration → Starting balance**. Before enabling it, set an overall budget and daily and monthly limits. Each new claim reserves room for both €5 stages. The second stage requires a successful top-up of at least €10 in net credit within 30 days. Saving the settings does not credit existing accounts. `welcome-owner` records that one person owns the accounts of a Cloud, relay and local installation. It returns a `binding` first and needs `--binding HASH --receipt FILE --confirm` after the review. It credits nothing.

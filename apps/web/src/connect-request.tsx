@@ -1,6 +1,6 @@
 import './admin.css'
 import './connect.css'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Brand, Button, Field, Icon, Loading, Panel, Select, State } from '@crawlfoundry/ui'
 import type { Dashboard } from '@crawlfoundry/contracts/audit'
@@ -8,7 +8,7 @@ import type { PairOutcome, PairRequest } from '@crawlfoundry/contracts/connect-l
 import { api, errorLabel } from './api.ts'
 import { connectCloudApi } from './connect-api.ts'
 import { limitText, parseCents } from './connect-parts.tsx'
-import type { Shell } from './context.ts'
+import { displayDate, type Shell } from './context.ts'
 import type { Feed } from './live.ts'
 import { Appearance } from './appearance.tsx'
 import type { Label } from './messages.ts'
@@ -49,6 +49,19 @@ export function ConnectRequestPage({
   const [done, setDone] = useState<'approved' | 'denied'>()
   const request = query.data
   const state = done ?? request?.state
+  // Ask the server once at the deadline. Client clock drift must not decide a request.
+  const { refetch } = query
+  const deadline = state === 'open' ? request?.expiresAt : undefined
+  useEffect(() => {
+    if (!deadline) return
+    const timer = window.setTimeout(
+      () => {
+        refetch().catch(() => undefined)
+      },
+      Math.max(1000, deadline - Date.now() + 250),
+    )
+    return () => window.clearTimeout(timer)
+  }, [deadline, refetch])
   return (
     <main className="entry cn-entry-page" id="main" tabIndex={-1}>
       <div className="entry-controls">
@@ -76,7 +89,12 @@ export function ConnectRequestPage({
               action={<Back request={request} data={data} label={t('cnAskBack')} />}
             />
           ) : state === 'expired' ? (
-            <State icon="clock" title={t('cnAskGone')} description={t('cnAskGoneText')} />
+            <State
+              icon="clock"
+              title={t('cnAskGone')}
+              description={t('cnAskGoneText', { host: hostOf(request.origin) })}
+              action={<Back request={request} data={data} label={t('cnAskBack')} />}
+            />
           ) : (
             <Decide request={request} shell={shell} data={data} done={setDone} />
           )}
@@ -183,6 +201,7 @@ function Decide({
       {over ? (
         <>
           <p role="alert">{t(over)}</p>
+          {over === 'cnAskGone' && <p>{t('cnAskGoneText', { host })}</p>}
           <Back request={request} data={data} label={t('cnAskBack')} />
         </>
       ) : !team ? (
@@ -228,7 +247,9 @@ function Decide({
               {t('cnReconnectTracking')} {t('cnTrackingCleanup')}
             </p>
           )}
-          <p className="sub">{t('cnAskWarn')}</p>
+          <p className="sub">
+            {t('cnAskWarn')} {t('cnAskDeadline', { time: displayDate(request.expiresAt, locale) })}
+          </p>
           {failed && <p role="alert">{t(failed)}</p>}
           <Button variant="primary" type="submit" disabled={busy || !monthlyLimit}>
             {t('cnAskConnect')}

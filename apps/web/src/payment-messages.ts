@@ -33,10 +33,12 @@ export const paymentMessages = {
   payTest: ['Test', 'Test'],
   payProvider: ['dem Zahlungsanbieter', 'the payment provider'],
   payBalance: ['Guthaben', 'Balance'],
+  payTotalBalance: ['Guthaben insgesamt', 'Total balance'],
+  payAmountAdded: ['Aufladebetrag', 'Top-up amount'],
   payTax: ['Steuer', 'Tax'],
   payTotal: ['Gesamtpreis', 'Total'],
   payDebt: ['Offener Betrag, wird zuerst ausgeglichen', 'Open amount, settled first'],
-  payAfter: ['Danach verfügbar', 'Available afterwards'],
+  payAfter: ['Danach ohne mögliche Boni', 'After top-up, excluding potential bonuses'],
   payTaxThere: [
     'Die Steuer kommt je nach Land hinzu. {provider} zeigt dir den Gesamtpreis, bevor du bezahlst.',
     'Tax is added depending on your country. {provider} shows you the total before you pay.',

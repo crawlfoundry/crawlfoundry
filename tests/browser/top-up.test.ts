@@ -144,7 +144,14 @@ await test('a top-up survives a lost answer, is credited once and can be refunde
     await route.abort('failed')
   })
   await page.goto(url)
+  const balance = page.locator('.fd-page .pay-available')
+  await balance.filter({ hasText: /Verfügbares Guthaben\s*0,00\s*€/ }).waitFor()
   await click('Guthaben aufladen')
+  await dialog.getByText('Verfügbares Guthaben', { exact: true }).waitFor()
+  await dialog
+    .getByText(/^0,00\s*€$/)
+    .first()
+    .waitFor()
   const pay = dialog.getByRole('button', { name: 'Weiter zu Polar' })
   const customerAmount = dialog.getByRole('textbox', { name: /Wunschbetrag in Euro/ })
   await dialog.getByRole('radio', { name: /^5,00/ }).check()
@@ -190,6 +197,8 @@ await test('a top-up survives a lost answer, is credited once and can be refunde
   assert.equal(page.url(), url)
   const funds = page.locator('header .header-funds')
   await funds.filter({ hasText: /50,00\s*€/ }).waitFor()
+
+  await balance.filter({ hasText: /50,00\s*€/ }).waitFor()
 
   // The same way back again books nothing more.
   await page.goto(returned + '&customer_session_token=discard')

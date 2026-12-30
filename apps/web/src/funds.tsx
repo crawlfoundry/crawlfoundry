@@ -10,7 +10,8 @@ import { course, parts, readFilter, show, size, type Split, type Unit } from './
 import { SpendingJobList } from './funds-jobs.tsx'
 import { Limits, LimitWarning } from './funds-limits.tsx'
 import type { OrganizationPage } from './organization-context.ts'
-import { ConnectReturn } from './connect-return.tsx'
+import { useConnectReturn } from './connect-return.tsx'
+import { ConnectWelcome } from './connect-welcome.tsx'
 import { euro, usd } from './order-money.tsx'
 import { Purchases, TopUpButton } from './top-up.tsx'
 import './funds-report.css'
@@ -19,7 +20,7 @@ type Props = OrganizationPage & { funds: Funds }
 type Report = Parameters<typeof ResultPanel<SpendingReport>>[0]['query']
 
 export function OrganizationFunds(props: Props & { report: Report }) {
-  const { funds, report, t, view } = props
+  const { funds, t, view } = props
   const { organization } = view
   if (
     funds.organizationId !== organization.organizationId ||
@@ -30,6 +31,17 @@ export function OrganizationFunds(props: Props & { report: Report }) {
           (funds.bookings.some((row) => row.domain) || funds.limits.some((limit) => limit.domain)))))
   )
     return <Notice title={t('notAvailable')} icon="shield" />
+  return <FundsPage {...props} />
+}
+
+function FundsPage(props: Props & { report: Report }) {
+  const {
+    funds,
+    report,
+    t,
+    view: { organization },
+  } = props
+  const back = useConnectReturn(props)
   const { data } = report
   const { wallet, supplier } = data ?? funds
   // The limits show the plain bar unless the chart above draws the course of the month.
@@ -40,14 +52,22 @@ export function OrganizationFunds(props: Props & { report: Report }) {
         title={t('orgFunds')}
         actions={
           <>
-            <ConnectReturn {...props} />
+            {back}
             <TopUpButton
               {...props}
+              balance={funds.wallet ? available(funds.wallet) : null}
+              total={funds.wallet?.balanceCents}
               variant={funds.wallet && available(funds.wallet) <= 0 ? 'primary' : 'plain'}
             />
           </>
         }
       />
+      {back && organization.role === 'owner' && organization.billing && (
+        <ConnectWelcome
+          key={props.generation + '-' + organization.organizationId + '-' + organization.accessRevision}
+          {...props}
+        />
+      )}
       <LimitWarning {...props} />
       <ResultPanel query={report}>
         {(value) =>
@@ -241,17 +261,8 @@ const available = (wallet: NonNullable<Funds['wallet']>) =>
   wallet.availableCents ?? wallet.balanceCents - wallet.reservedCents
 
 // The later chart as shape, first on the page.
-function NoSpending({
-  funds,
-  report,
-  data,
-  view,
-  openSite,
-  t,
-  locale,
-}: Props & { report: SpendingReport }) {
+function NoSpending({ funds, report, data, view, openSite, t }: Props & { report: SpendingReport }) {
   const money = report.wallet || report.supplier
-  const ready = funds.wallet ? available(funds.wallet) : 0
   const site = data.sites.find(
     (s) =>
       s.organizationId === view.organization.organizationId &&
@@ -263,13 +274,7 @@ function NoSpending({
       state="empty"
       backdrop={<GhostChart label={t(money ? 'fundsPeriod' : 'fundsPeriodJobs')} kind="bars" />}
       title={t(funds.bookings.length ? 'fundsQuiet' : money ? 'fundsNoCosts' : 'fundsNoJobs')}
-      note={
-        ready > 0
-          ? t('fundsReady', { amount: euro(ready, locale) })
-          : funds.bookings.length
-            ? undefined
-            : t(money ? 'fundsFirst' : 'fundsFirstJobs')
-      }
+      note={funds.bookings.length ? undefined : t(money ? 'fundsFirst' : 'fundsFirstJobs')}
       action={
         site && (
           <Button variant="primary" onClick={() => openSite(site, '/keywords')}>

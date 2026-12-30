@@ -24,6 +24,14 @@ export const shellMessages = {
     'Ask the site owner for an invitation. If you just lost access, select another website.',
   ],
   notAvailable: ['Dieses Ziel ist nicht verfügbar', 'This destination is unavailable'],
+  connectFundsUnavailable: [
+    'Mit diesem Konto kannst du das Guthaben nicht öffnen',
+    'This account cannot open the balance',
+  ],
+  connectFundsAccount: [
+    'Du bist als {name} angemeldet. „Konto wechseln“ meldet dich hier ab. Melde dich mit dem Cloud-Konto an, mit dem du Connect bestätigt hast. Danach öffnet sich dieser Link erneut.',
+    'You’re signed in as {name}. “Switch account” signs you out here. Sign in with the Cloud account you used to approve Connect. This link will then reopen.',
+  ],
   wrongTarget: [
     'Prüfe den Link oder deine Berechtigung. Es wurde keine andere Website geöffnet.',
     'Check your link or your access. No other website was opened.',
