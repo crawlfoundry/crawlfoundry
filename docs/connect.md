@@ -74,14 +74,14 @@ node cf.mjs providers --home DIR --confirm < SELECTION.json
 node cf.mjs status --home DIR
 ```
 
-| Profile field                                 | Meaning                                                                                                                                                              |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`, `origin`, `epoch`                       | Profile UUID, public HTTPS origin and current installation epoch. Any change needs a new grant.                                                                      |
-| `privateKey`                                  | Own Ed25519 key of this side, PKCS#8 DER as unpadded base64url                                                                                                       |
-| `payer`, `agreement`                          | Identical on both sides. `agreement` holds `reference`, `channel` (`connect-wallet-keyword-metrics`) and `validUntil`.                                               |
-| `priceVersion`, `eurPerUsd`, `riskLimitCents` | Identical version of at least 2, decimal exchange rate and rolling supplier exposure of 1 to 500 cents                                                               |
-| Local only                                    | `side: "local"`, `organizationId`, `relayOrigin` and the pinned public `relayKey` in SPKI DER                                                                        |
-| Relay only                                    | `side: "cloud"`, `account` with `login` and `password`, and the distinct digests `approvedLoginHash` and `cloudLoginHash`. Check both against the account inventory. |
+| Profile field                                 | Meaning                                                                                                                                                           |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `origin`, `epoch`                       | Profile UUID, public HTTPS origin and current installation epoch. Any change needs a new grant.                                                                   |
+| `privateKey`                                  | Own Ed25519 key of this side, PKCS#8 DER as unpadded base64url                                                                                                    |
+| `payer`, `agreement`                          | Identical on both sides. `agreement` holds `reference`, `channel` (`connect-wallet-keyword-metrics`) and `validUntil`.                                            |
+| `priceVersion`, `eurPerUsd`, `riskLimitCents` | Identical version of at least 2, decimal exchange rate and rolling supplier exposure of 1 to 500 cents                                                            |
+| Local only                                    | `side: "local"`, `organizationId`, `relayOrigin` and the pinned public `relayKey` in SPKI DER                                                                     |
+| Relay only                                    | `side: "cloud"`, `account` with `login` and `password`, and the digests `approvedLoginHash` and `cloudLoginHash`. Only equal digests require `sharedLogin: true`. |
 
 The installer mounts a copy at `/run/secrets/connect` and sets `CF_CONNECT_PROFILE`. After an interruption run `start` with the same installer. Never edit `provider-change.json`, `.env` or `instance.json` by hand.
 

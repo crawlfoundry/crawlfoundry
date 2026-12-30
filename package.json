@@ -1,6 +1,6 @@
 {
   "name": "crawlfoundry",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -68,6 +68,7 @@
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "hono": "5.0.3",
+    "jose": "6.3.1",
     "pg": "8.23.1",
     "pg-boss": "12.42.0",
     "playwright": "1.66.0",

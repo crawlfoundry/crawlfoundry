@@ -34,6 +34,7 @@ export const emptyStateMessages = {
   ],
   esCrawlPrice: ['{price} je 1.000 Seiten', '{price} per 1,000 pages'],
   esProviderTitle: ['Kein Datenanbieter eingerichtet', 'No data provider set up'],
+  esProviderCopy: ['Link für den Betreiber kopieren', 'Copy link for the operator'],
   esProviderSetUp: ['Datenanbieter einrichten', 'Set up data provider'],
   esProviderContact: ['Einrichten kann {name}.', '{name} can set it up.'],
   esProviderOperator: [

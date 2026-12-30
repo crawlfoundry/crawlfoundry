@@ -201,7 +201,7 @@ await test('a connection of a website links to what it needs at the provider', a
     await page.goto(site.origin + '/#/uebersicht?tab=google&site=' + site.fixture.a)
     await click('Google-Zugang einrichten')
     // The operator sets it up right there and comes back to the website afterwards.
-    await guide.title('Drei Dienste aktivieren')
+    await guide.title('Search Console aktivieren')
     assert.deepEqual(await hrefs(), [
       cloud + 'apis/library/searchconsole.googleapis.com',
       cloud + 'apis/library/analyticsadmin.googleapis.com',

@@ -1,3 +1,4 @@
+import { prepareProfiles, supplierAccess } from './supplier-access.ts'
 import { spawnSync } from 'node:child_process'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -311,6 +312,15 @@ export async function main() {
     return
   }
   const renderer = validateOptions(action, v, positionals)
+  if (action === 'supplier-profiles') {
+    prepareProfiles(v)
+    console.log('Prepared profiles.next. Review before activation. No service changes.')
+    return
+  }
+  if (action === 'supplier-access') {
+    await supplierAccess(v)
+    return
+  }
   if (action === 'prepare-agreement') {
     console.log(prepareAgreement(v, await readInput(4096)))
     return

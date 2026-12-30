@@ -42,6 +42,10 @@ import { simulatedSupplier } from '../cloud-metrics.ts'
 await test('live profiles bind agreement, installation, payer, account, HTTPS peer and signing key', () => {
   const { client, relay } = settings()
   assert.throws(() => profile({ ...relay, cloudLoginHash: relay.approvedLoginHash }))
+  assert.throws(() => profile({ ...relay, sharedLogin: true }))
+  assert.doesNotThrow(() =>
+    profile({ ...relay, sharedLogin: true, cloudLoginHash: relay.approvedLoginHash }),
+  )
   assert.throws(() => profile({ ...relay, account: { ...relay.account, login: 'other@example.org' } }))
   assert.throws(() =>
     profile({ ...relay, agreement: { ...relay.agreement, validUntil: Date.now() - 1 } }),

@@ -566,8 +566,12 @@ await test('Google file fallback, live client switch and renewal of a bound webs
   })
   assert.equal((await step('login'))?.state, 'done')
   assert.equal((await sites.list(owner, a, login)).ok, true)
+  const googleStatus = async () => (await service.view(owner)).items.find((row) => row.kind === 'google')
+  assert.equal((await googleStatus())?.testOutcome, 'ok')
+  assert.equal((await googleStatus())?.testedAt, (await step('login'))?.checkedAt)
   const stale = await start()
   assert.ok((await service.save(owner, { kind: 'google', version: 1, settings })).ok)
+  assert.equal((await googleStatus())?.testOutcome, null)
   await assert.rejects(accounts.finish(owner, stale.get('state') ?? '', 'fixture-gsc'), forbidden)
   assert.equal((await step('login'))?.state, 'open')
 

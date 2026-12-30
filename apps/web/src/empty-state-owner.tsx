@@ -4,8 +4,8 @@ import { Button } from '@crawlfoundry/ui'
 import { AccessRequestDialog } from './access-request-dialog.tsx'
 import { actionLevel, useAccessRequest, type AccessScope, type LockedAction } from './access-request.ts'
 import { RequestError } from './api.ts'
-import { usePage } from './context.ts'
-import { ProviderSetUp } from './instance-providers.tsx'
+import { usePage, useSessionPage } from './context.ts'
+import { CopyButton } from './program-copy.tsx'
 
 // The locked empty state names who can unlock it and asks that person in
 // place. The server names the responsible person, merges repeated requests and
@@ -69,34 +69,33 @@ export function useCrawlPrice(rendering: 'auto' | 'all' | 'off' = 'off', pageLim
   return t('esCrawlPriceAuto', { price: format(plain), rendered: format(rendered) })
 }
 
-// A fetch without a data provider. The operator sets it up here in a modal,
-// everyone else sees who can. Without the right to buy, the locked state asks a
-// manager as usual (useLocked).
-export function useProviderBlock(blocked: Blocked | null | undefined, done: () => void) {
+const setup = { s: 'providers', setup: 'dataforseo' } as const
+
+// Only operators can follow the link. Everyone else can send it to the operator.
+export function ProviderLinkAction() {
+  const { t, data, href, go } = useSessionPage()
+  const address = href('/betreiber', setup)
+  return data.directory?.operator ? (
+    <Button variant="primary" icon="plug" href={address} onClick={() => go('/betreiber', setup)}>
+      {t('esProviderSetUp')}
+    </Button>
+  ) : (
+    <CopyButton t={t} text={new URL(address, location.origin).href} label="esProviderCopy" />
+  )
+}
+
+export function useProviderBlock(blocked: Blocked | null | undefined) {
   const { t } = usePage()
-  const [open, setOpen] = useState(false)
   if (blocked?.reason !== 'provider') return undefined
   const name = blocked.contact?.name
   return {
     title: t('esProviderTitle'),
-    action: blocked.canSetUp ? (
-      <>
-        <Button variant="primary" icon="plug" onClick={() => setOpen(true)}>
-          {t('esProviderSetUp')}
-        </Button>
-        {open && (
-          <ProviderSetUp
-            kind="dataforseo"
-            close={() => {
-              setOpen(false)
-              done()
-            }}
-          />
-        )}
-      </>
-    ) : undefined,
+    action: blocked.canSetUp ? <ProviderLinkAction /> : undefined,
     ask: blocked.canSetUp ? undefined : (
-      <p className="es-note">{name ? t('esProviderContact', { name }) : t('esProviderOperator')}</p>
+      <>
+        <p className="es-note">{name ? t('esProviderContact', { name }) : t('esProviderOperator')}</p>
+        <ProviderLinkAction />
+      </>
     ),
   }
 }

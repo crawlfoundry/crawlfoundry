@@ -114,10 +114,10 @@ export const operatorGuideMessages = {
   gxCreate: ['Anlegen', 'Create'],
   gxSearch: ['Search Console', 'Search Console'],
   gxAnalytics: ['Analytics', 'Analytics'],
-  gxServicesTitle: ['Drei Dienste aktivieren', 'Turn on three services'],
+  gxServicesTitle: ['Search Console aktivieren', 'Turn on Search Console'],
   gxServicesWhy: [
-    'Klicke auf jeder Seite auf *Enable*, immer im selben Projekt.',
-    'Click *Enable* on every page, always in the same project.',
+    'Klicke für die Search Console auf *Enable*. Die beiden Analytics-Dienste brauchst du nur, wenn du später auch Analytics verbinden möchtest.',
+    'Click *Enable* for Search Console. The two Analytics services are optional. Enable them in the same project if you plan to connect Analytics later.',
   ],
   gxAppTitle: ['Crawl Foundry eintragen', 'Register Crawl Foundry'],
   gxAppWhy: [
@@ -189,13 +189,15 @@ export const operatorGuideMessages = {
     'Warnt Google vor einer ungeprüften App? Das ist deine eigene.',
     'Does Google warn about an unverified app? It is your own.',
   ],
-  gxProbeTicks: ['Setze beide Haken.', 'Tick both boxes.'],
+  gxProbeTicks: [
+    'Erlaube den Lesezugriff auf die Search Console.',
+    'Allow read access to Search Console.',
+  ],
   gxProbeAllow: ['Erlaube bei Bing das Lesen.', 'Allow reading at Bing.'],
   gxAllow: ['Erlauben', 'Allow'],
   gxTermsWord: ['Bedingungen', 'Terms'],
   gxUnchecked: ['Google hat diese App nicht geprüft', 'Google hasn’t verified this app'],
   gxSeeSearch: ['Search-Console-Daten ansehen', 'View Search Console data'],
-  gxSeeAnalytics: ['Analytics-Daten ansehen', 'View Analytics data'],
   gxProbeHint: ['Du verbindest damit noch keine Website.', 'This does not connect a website yet.'],
   gxProbeNoSite: [
     'Dafür fehlt noch eine Website. Die erste Anmeldung zeigt dann, ob der Zugang stimmt.',

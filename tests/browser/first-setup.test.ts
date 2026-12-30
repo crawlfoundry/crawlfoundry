@@ -515,11 +515,11 @@ await test('an access is set up in place, and a missing website holds nobody up'
     await look(page, 'zugaenge')
     const guide = guided(page, 'erst-zugang')
     await button(page, 'Google-Zugang: Einrichten').click()
-    await guide.title('Drei Dienste aktivieren')
+    await guide.title('Search Console aktivieren')
     await guide.looks('google')
     // A reload opens it again, closing leads back to the page.
     await page.reload()
-    await guide.title('Drei Dienste aktivieren')
+    await guide.title('Search Console aktivieren')
     assert.equal(new URL(page.url()).pathname, '/setup/providers/google')
     await page.keyboard.press('Escape')
     await guide.window.waitFor({ state: 'hidden' })

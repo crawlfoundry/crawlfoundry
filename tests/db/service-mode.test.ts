@@ -152,7 +152,9 @@ await test('cloud rejects direct credentials before body parsing, through the hu
   await client.query('UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=$1', [owner.subject])
   const result = await server.app.request(new Request(url, { headers }))
   assert.equal(result.status, 200)
-  assert.equal(ProviderSettings.parse(await result.json()).directMarket, false)
+  const settingsView = ProviderSettings.parse(await result.json())
+  assert.equal(settingsView.directMarket, false)
+  assert.equal(settingsView.cloudMarket, 'missing')
   const savedState = process.env.CF_JAVASCRIPT_STATE
   const enabled = process.env.CF_RENDER_ENABLED
   const renderer = async () => {

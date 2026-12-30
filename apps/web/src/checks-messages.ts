@@ -311,7 +311,6 @@ export const checksMessages = {
     'Domainprüfungen gibt es über Crawl Foundry Connect noch nicht. Mit einem eigenen Anbieterzugang gehen sie schon. Er ersetzt dein Guthaben als Quelle für alle SEO-Daten, und du bezahlst sie dann direkt beim Anbieter. Die Verbindung bleibt bestehen, du kannst jederzeit zurückwechseln.',
     'Domain checks are not available through Crawl Foundry Connect yet. They already work with your own provider account. It replaces your balance as the source of all SEO data, and you then pay the provider directly. The connection stays, and you can switch back at any time.',
   ],
-  ckSetUp: ['Zugang einrichten', 'Set up the connection'],
   ckNoTeam: [
     'Du brauchst Zugriff auf eine Organisation, um hier zu prüfen.',
     'You need access to an organization to run checks here.',

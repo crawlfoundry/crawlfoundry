@@ -12,11 +12,10 @@ export const operatorEntries: Entry[] = [
   { section: 'organizations', label: 'adOrganizations', icon: 'org' },
   { section: 'registration', label: 'rgTitle', icon: 'user' },
   { section: 'providers', label: 'adProviders', icon: 'plug' },
+  { section: 'connect', label: 'cnName', icon: 'link' },
   { section: 'payments', label: 'payAdmin', icon: 'wallet' },
   { section: 'system', label: 'adSystem', icon: 'monitor' },
 ]
-// Connect belongs to the providers and has no entry of its own.
 export function operatorEntry(section: Search['s']) {
-  const own = section === 'connect' ? 'providers' : section
-  return operatorEntries.find((entry) => entry.section === own) ?? overview
+  return operatorEntries.find((entry) => entry.section === section) ?? overview
 }

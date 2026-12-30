@@ -394,7 +394,7 @@ function Empty({ shared, tab, choose }: { shared: Shared; tab: Tab; choose: () =
   const [sent, setSent] = useState(false)
   const { run, pending, problem } = useCommand('domain-view-open')
   const text = useStateText()
-  const provider = useProviderBlock(shared.blocked, shared.refresh)
+  const provider = useProviderBlock(shared.blocked)
   // Saved parts open without a purchase, so nothing is missing then.
   const reason = shared.busy || shared.parts.length > 0 ? undefined : fetchBlock(shared)
   const lock = useLocked(reason === 'rights')

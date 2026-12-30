@@ -44,21 +44,25 @@ export function HeaderBalance({ org, showName = false }: { org: Organization; sh
     if (settled) sessionStorage.setItem(roomKey(org), settled)
   }, [org, settled])
   const label = org.name + ' · ' + balanceLabel(balance, t, locale)
+  const setup = balance?.source === 'unknown' && balance.reason === 'setup' && data.directory?.operator
+  const path = setup ? '/betreiber' : '/org/guthaben'
+  const params = setup ? ({ s: 'providers', setup: 'dataforseo' } as const) : { org: org.organizationId }
+  const title = setup ? label + ' · ' + t('esProviderSetUp') : label
   return (
     <Button
       className="header-funds"
       variant="ghost"
-      title={label}
-      href={href('/org/guthaben', { org: org.organizationId })}
-      onClick={() => go('/org/guthaben', { org: org.organizationId })}
+      title={title}
+      href={href(path, params)}
+      onClick={() => go(path, params)}
     >
-      <span className="sr">{label}</span>
+      <span className="sr">{title}</span>
       {showName && (
         <span className="truncate large" aria-hidden="true">
           {org.name}
         </span>
       )}
-      <Icon name="wallet" />
+      <Icon name={setup ? 'plug' : 'wallet'} />
       {(amount ?? pending) && (
         <strong aria-hidden="true" data-pending={amount ? undefined : ''}>
           {amount}

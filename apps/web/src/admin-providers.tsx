@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, DataTable, Panel, State, type SymbolName } from '@crawlfoundry/ui'
+import { Button, DataTable, Dialog, Panel, State, type SymbolName } from '@crawlfoundry/ui'
 import type { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import type { ProviderKind, ProviderSetting } from '@crawlfoundry/contracts/provider-settings'
 import { githubState, mailState, marketDown, providerState, type Check } from './admin-checks.ts'
@@ -11,6 +11,8 @@ import type { Admin } from './admin-state.ts'
 import type { Connect } from './connect-api.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import { SourceTable, useDataSources } from './data-sources.tsx'
+import { docsLink } from './docs-links.ts'
+import { AccessTransfer } from './supplier-access.tsx'
 import { AccessSetUp } from './instance-providers.tsx'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
@@ -292,7 +294,36 @@ export function AdminProviders({ admin }: { admin: Admin }) {
   )
   return (
     <>
-      <ConnectEntry connect={connect} />
+      {!providers?.cloudMarket && <ConnectEntry connect={connect} />}
+      {providers?.cloudMarket && (
+        <Panel title={t('adCloudSeo')}>
+          <ul className="ad-rows">
+            {(['dataforseo', 'seranking'] as const).map((kind) => (
+              <Row key={kind} top={nameOf(kind)} sub={useOf(kind)}>
+                <span className="sub">
+                  {t(
+                    providers.cloudMarket === 'missing'
+                      ? 'adCloudMissing'
+                      : kind === 'dataforseo'
+                        ? 'adCloudTariff'
+                        : 'adCloudSeparate',
+                  )}
+                </span>
+                <Button
+                  onClick={() => edit(kind)}
+                  aria-label={
+                    t(providers.cloudMarket === 'missing' ? 'prvSetUp' : 'adAccessChange') +
+                    ': ' +
+                    nameOf(kind)
+                  }
+                >
+                  {t(providers.cloudMarket === 'missing' ? 'prvSetUp' : 'adAccessChange')}
+                </Button>
+              </Row>
+            ))}
+          </ul>
+        </Panel>
+      )}
       <Panel title={t('adData')} className="ad-list">
         {!providers ? (
           unread
@@ -367,5 +398,39 @@ export function AdminProviders({ admin }: { admin: Admin }) {
         />
       )}
     </>
+  )
+}
+
+export function ConnectSuppliers() {
+  const { t, locale } = useSessionPage()
+  const [kind, select] = useState<'dataforseo' | 'seranking'>()
+  return (
+    <Panel title={t('adConnectSeo')}>
+      <p>{t('adConnectInfo')}</p>
+      <ul className="ad-rows">
+        {(['dataforseo', 'seranking'] as const).map((item) => (
+          <Row key={item} top={t(providerNames[item])}>
+            <Button
+              aria-label={t('adAccessChange') + ': ' + t(providerNames[item])}
+              onClick={() => select(item)}
+            >
+              {t('adAccessChange')}
+            </Button>
+          </Row>
+        ))}
+      </ul>
+      <a className="btn link" href={docsLink('connectData', locale)} target="_blank" rel="noreferrer">
+        {t('adCloudAccess')}
+      </a>
+      {kind && (
+        <Dialog
+          title={t('cnName') + ' · ' + t(providerNames[kind])}
+          closeLabel={t('close')}
+          close={() => select(undefined)}
+        >
+          <AccessTransfer channel="connect" supplier={kind} />
+        </Dialog>
+      )}
+    </Panel>
   )
 }

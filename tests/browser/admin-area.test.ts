@@ -69,7 +69,16 @@ await test('the operator finds the installation at the top of the settings and s
     assert.equal((await trail.innerText()).replace(/\s+/g, ' '), 'Dashboard Betreiber Übersicht')
     assert.deepEqual(
       (await rail.getByRole('link').allInnerTexts()).map((text) => text.split('\n')[0]),
-      ['Übersicht', 'Nutzer', 'Organisationen', 'Registrierung', 'Anbieter', 'Zahlungen', 'System'],
+      [
+        'Übersicht',
+        'Nutzer',
+        'Organisationen',
+        'Registrierung',
+        'Anbieter',
+        'Crawl Foundry Connect',
+        'Zahlungen',
+        'System',
+      ],
     )
     await page.goBack()
     await at(start)

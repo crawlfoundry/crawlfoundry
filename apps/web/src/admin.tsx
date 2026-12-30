@@ -6,7 +6,7 @@ import { AdminOrganizations } from './admin-organizations.tsx'
 import { AdminRegistration } from './admin-registration.tsx'
 import { AdminOverview } from './admin-overview.tsx'
 import { AdminPayments } from './admin-payments.tsx'
-import { AdminProviders } from './admin-providers.tsx'
+import { AdminProviders, ConnectSuppliers } from './admin-providers.tsx'
 import { useAdmin } from './admin-state.ts'
 import { AdminSystem } from './admin-system.tsx'
 import { AdminUser } from './admin-user.tsx'
@@ -73,7 +73,11 @@ function Content({
     case 'providers':
       return <AdminProviders admin={admin} />
     case 'connect':
-      return <AdminConnect connect={admin.connect} />
+      return admin.providers?.cloudMarket ? (
+        <ConnectSuppliers />
+      ) : (
+        <AdminConnect connect={admin.connect} />
+      )
     case 'payments':
       return <AdminPayments />
     case 'system':

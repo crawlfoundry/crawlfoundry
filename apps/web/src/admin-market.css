@@ -12,6 +12,11 @@
 .ad-market .notice > div {
   flex: 1 1 14rem;
 }
+.ad-transfer {
+  max-height: 10rem;
+  overflow: auto;
+}
+.ad-transfer,
 .ad-market code {
   overflow-wrap: anywhere;
   padding: 10px 12px;

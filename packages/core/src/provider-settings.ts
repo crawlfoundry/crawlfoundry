@@ -27,7 +27,7 @@ import { marketProviders } from '@crawlfoundry/database/market-wait'
 import { Fault } from './fault.ts'
 import { requireSuggestions, suggestionTransport } from './suggestions.ts'
 import type { GoogleConfig } from '@crawlfoundry/contracts/google'
-import { callbackFor, checkClient, revisionFor, validCallback } from './sign-in.ts'
+import { callbackFor, checkClient, revisionFor, signInRequest, validCallback } from './sign-in.ts'
 import { digest } from './digest.ts'
 import type { AutocompleteConfig } from './providers/autocomplete.ts'
 import { isLinkLogin, LinkSecret } from './connect-relay/account.ts'
@@ -566,6 +566,25 @@ export function providerSettingsService(
     actor: Principal,
     { items, programs, second }: Awaited<ReturnType<typeof store.settings>>,
   ): Promise<ProviderSettings> {
+    // Only a login with the current OAuth client revision proves access.
+    if (items.some(({ kind }) => kind === 'google' || kind === 'bing')) {
+      await hub.refresh()
+      const requests = items.flatMap((item) => {
+        const { kind } = item
+        if (kind !== 'google' && kind !== 'bing') return []
+        const { current, stamp, target } = signInRequest(connectionKey, hub, kind, item)
+        return current?.version === item.version && current.clientId === item.settings.clientId
+          ? [{ kind, stamp, target }]
+          : []
+      })
+      for (const { kind, checks } of await store.signInStatuses(db, actor, requests)) {
+        const item = items.find((entry) => entry.kind === kind)
+        if (item && checks.login) {
+          item.testedAt = checks.login.checkedAt
+          item.testOutcome = 'ok'
+        }
+      }
+    }
     for (const item of items) {
       if (item.kind !== 'google' && item.kind !== 'bing') continue
       const { clientId, testing } = item.settings
@@ -590,6 +609,7 @@ export function providerSettingsService(
     }
     return {
       directMarket: false,
+      ...(db.serviceMode === 'cloud' && { cloudMarket: hub.hosted ? 'configured' : 'missing' }),
       ...(renderer && { renderer }),
       items: items.filter((i) => i.kind !== 'dataforseo'),
       fallback: fallback.filter((k) => k !== 'dataforseo'),

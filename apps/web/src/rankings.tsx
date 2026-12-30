@@ -93,12 +93,11 @@ export function Rankings() {
     useDevices(r)
   const measure = useMeasure(r)
   // Without market data the area shows its empty state: the operator sets the
-  // provider up in a modal, everyone else reads who can.
+  // provider up in settings, everyone else reads who can.
   const provider = useProviderBlock(
     measure.known && !measure.enabled
       ? { reason: 'provider', canSetUp: !!data.directory?.operator, contact: null }
       : null,
-    () => measure.refresh(),
   )
   const tab: Tab = tabOf(search.ansicht)
   // The other tabs show their table with the rows that fill the window.

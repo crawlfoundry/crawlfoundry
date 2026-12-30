@@ -4,6 +4,18 @@ Rankings, Suchergebnisse, Keyword-Kennzahlen, Domainanalysen und Backlinks komme
 
 Kläre vorher, ob du die Ergebnisse für den Kunden speichern darfst. Vergleiche die [Preise deines Kontos](https://docs.dataforseo.com/v3/appendix/user_data/) mit dem ersten Angebot.
 
+## DataForSEO in der Cloud
+
+Öffne **Einstellungen → Betreiber → Anbieter → SEO-Daten für die Cloud**. Der Status zeigt, ob die App einen Tarif erhalten hat. Der Marktdienst verwahrt das Passwort. Bereite die [Cloud-Tarifdatei](https://github.com/crawlfoundry/crawlfoundry/blob/main/docs/cloud-operator.md#enable-keyword-metrics) für das genehmigte Konto vor. Für ein gemeinsames DataForSEO-Konto wähle **Ein Zugang für Cloud und Connect**. Beide Dienste teilen dann Guthaben und Passwort. Du legst die Limits und Freigaben weiterhin getrennt fest.
+
+1. Öffne ein privates Betreiberterminal im geschützten Profilordner auf Linux (Modus 0700, Dateien 0600). Setze `PROFILE` auf den absoluten Pfad zu diesem Ordner und starte den angezeigten Befehl im Verzeichnis von `cf.mjs`. Für ein einzelnes Cloud-Konto muss `cloud-card` vorliegen. Für SE Ranking enthält `cloud-ranking-terms` ausschließlich `account`, `basis`, `credits` und `eurPer1000Units` aus der Vereinbarung.
+2. Kopiere den Einmalcode ausschließlich aus diesem Terminal. Trage in der App den Code und die neuen API-Daten ein. Die Seite verschlüsselt die Eingaben lokal. Füge nur die verschlüsselte Antwort im selben Terminal ein. Schließe das Fenster nach dem Wechsel.
+3. Das Werkzeug schreibt eine neue Datei mit der Endung `.next`. Es ersetzt keine aktive Datei. Prüfe Ziel und Konto. Sichere den bisherigen Stand und prüfe die Rücksicherung vor der Freigabe. Beim gemeinsamen Zugang entsteht `dataforseo.next`. Bereite daraus [beide Dienstprofile](https://github.com/crawlfoundry/crawlfoundry/blob/main/docs/cloud-operator.md#enable-keyword-metrics) vor. Für ein einzelnes Cloud-Konto übernimm die geprüfte Datei als `cloud-supplier` und wende die **vollständige** Anbieterauswahl mit `cloudMetrics` an. Erhalte bestehende Quellen. Für SE Ranking verwende die vorbereitete Datei für die unten beschriebene Preisvorschau. Ein Kauf erfordert eine eigene Bestätigung.
+
+## Anbieterzugang für Connect
+
+Öffne **Einstellungen → Betreiber → Crawl Foundry Connect**. Für einen gemeinsamen Zugang gilt die Anleitung oben. Für einen eigenen Zugang verwende das private Verkaufsprofil `connect-relay` und den passenden Einmalcode für Connect. Der Ablauf entspricht dem [Wechsel in der Cloud](#dataforseo-in-der-cloud). Der Wechsel behält die Kontozuordnung, die Signatur und die übrigen Anbieter bei. Übernimm die geprüfte Datei erst nach der Sicherung und starte den Dienst kontrolliert neu. Für die Ersteinrichtung oder den Wechsel des Einkaufskontos brauchst du ein [freigegebenes Verkaufsprofil](https://github.com/crawlfoundry/crawlfoundry/blob/main/docs/cloud-operator.md). Im reinen Kopplungsbetrieb ist kein Verkauf eingerichtet.
+
 ## Wenn ein Abruf scheitert
 
 Lehnt der Anbieter den Zugang ab oder reicht das Guthaben nicht, kannst du als Betreiber den Anbieter aus der Meldung öffnen. Zeige auf den Link, um den Namen zu sehen. Auch nach einem Wechsel führt der Link zum Anbieter des Auftrags. Ihn sieht nur der angemeldete Betreiber der Installation, und nur bei Käufen über das eigene Konto.

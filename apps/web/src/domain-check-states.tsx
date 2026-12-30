@@ -25,7 +25,7 @@ import { type useCheckList } from './checks-query.ts'
 import { useConnect } from './connect-api.ts'
 import { useSessionPage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import { ProviderSetUp } from './instance-providers.tsx'
+import { ProviderLinkAction } from './empty-state-owner.tsx'
 import { euro } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
 import { useEngineName } from './tools-parts.tsx'
@@ -232,7 +232,6 @@ export function Blocked({
 }) {
   const { t, data, linked, formerConnect } = useSessionPage()
   const backdrop = useBackdrop(kind)
-  const [open, setOpen] = useState(false)
   if (!terms.mayBuy)
     return (
       <EmptyState
@@ -265,24 +264,7 @@ export function Blocked({
       backdrop={backdrop}
       title={t('ckOffline')}
       note={t(offline ? 'ckOfflineNote' : 'ckClosedNote')}
-      action={
-        offline && data.directory?.operator ? (
-          <>
-            <Button variant="primary" icon="plug" onClick={() => setOpen(true)}>
-              {t('ckSetUp')}
-            </Button>
-            {open && (
-              <ProviderSetUp
-                kind="dataforseo"
-                close={() => {
-                  setOpen(false)
-                  done()
-                }}
-              />
-            )}
-          </>
-        ) : undefined
-      }
+      action={offline ? <ProviderLinkAction /> : undefined}
     />
   )
 }

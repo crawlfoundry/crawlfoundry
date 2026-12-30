@@ -39,6 +39,7 @@ const profiles = z.discriminatedUnion('side', [
     account: directSettings.pick({ login: true, password: true }),
     approvedLoginHash: fingerprint,
     cloudLoginHash: fingerprint,
+    sharedLogin: z.literal(true).optional(),
   }),
 ])
 export type ConnectProfile = z.infer<typeof profiles>
@@ -64,7 +65,7 @@ function validPeer(config: ConnectProfile) {
       )
     }
     return (
-      config.approvedLoginHash !== config.cloudLoginHash &&
+      (config.approvedLoginHash === config.cloudLoginHash) === (config.sharedLogin === true) &&
       digest(config.account.login.toLowerCase()) === config.approvedLoginHash
     )
   } catch {

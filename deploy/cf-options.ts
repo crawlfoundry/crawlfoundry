@@ -72,6 +72,8 @@ const helpText =
   '  node cf.mjs revoke --home DIR --grant ID\n' +
   '  node cf.mjs approve-supplier --home DIR --receipt FILE --confirm < scope.json\n' +
   '  node cf.mjs revoke-supplier --home DIR --grant ID --confirm\n' +
+  '  node cf.mjs supplier-access --directory DIR --channel cloud|connect|shared --supplier dataforseo|seranking\n' +
+  '  node cf.mjs supplier-profiles --directory DIR\n' +
   '  node cf.mjs probe-seranking --home DIR --channel cloud|connect [--confirm] < private.json\n' +
   '    Preview one keyword export. Add maximumCents, validUntil and --confirm to buy. See docs/public/market-supplier.md.\n' +
   '    Preis für ein Keyword prüfen. Mit maximumCents, validUntil und --confirm kaufen. Siehe docs/public/de/market-supplier.md.\n' +

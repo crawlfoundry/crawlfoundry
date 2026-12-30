@@ -212,10 +212,7 @@ export const competitorsMessages = {
     'Marktdaten kann nur kaufen, wer die Website bearbeiten darf.',
     'Only people who may edit the website can buy market data.',
   ],
-  caNoSupplier: [
-    'Kein Marktdaten-Anbieter aktiv. In den Einstellungen unter Betreiber, Anbieter einrichten.',
-    'No market data provider active. Set one up in the settings under Operator, Providers.',
-  ],
+  caNoSupplier: ['Kein Marktdaten-Anbieter aktiv.', 'No market data provider active.'],
   caMetric: ['Kennzahl', 'Metric'],
   caDiff: ['Abstand', 'Difference'],
   caModuleLinkGap: ['Link-Lücke', 'Link gap'],

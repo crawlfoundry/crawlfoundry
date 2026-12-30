@@ -24,14 +24,21 @@ After creating the first account, enroll the operator's authenticator and keep t
 
 ## Enable keyword metrics
 
-Place two files with mode 0600 in `$INSTANCE/cloud-secrets`. Issue both for this origin and epoch and keep the account separate from Connect.
+Place two files with mode 0600 in `$INSTANCE/cloud-secrets`. Issue both for this origin and epoch and bind each channel to its approved account.
 
 | File             | Contents and recipient                                                                                                |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `cloud-card`     | The rate card alone. Only the app receives it.                                                                        |
 | `cloud-supplier` | The identical card in `card` and an `account` with `login` and `password`. Only the market worker receives this file. |
 
-The card holds the HTTPS `origin`, installation UUID `epoch`, `priceVersion` of at least 2, `validUntil` in UTC milliseconds, decimal string `eurPerUsd`, `riskLimitCents` and the two distinct digests `approvedLoginHash` and `connectLoginHash` (SHA-256 of the lowercase login).
+The card holds the HTTPS `origin`, installation UUID `epoch`, `priceVersion` of at least 2, `validUntil` in UTC milliseconds, decimal string `eurPerUsd`, `riskLimitCents` and the two digests `approvedLoginHash` and `connectLoginHash` (SHA-256 of the lowercase login).
+
+Use different accounts by default. To share one DataForSEO login between Cloud and Connect, set both digests to that login and add `"sharedLogin": true` to the card. Neither change works alone. A reset or depleted supplier balance affects both services. Keep independent agreements, sales switches and budgets. No customer installation receives the supplier password.
+
+1. In either operator panel, select **One login for Cloud and Connect**. The private terminal writes `dataforseo.next` even if neither channel is selling. Review the intended account before promoting this file to `dataforseo` in the private directory. Use mode 0700 on the directory and 0600 on its files.
+2. Place the approved `cloud-card` and the complete sales profile `connect-relay` there. For first setup use `"dataforseo": null` in the input template. For rotation the existing login must match. A pairing-only profile is insufficient.
+3. Run `node cf.mjs supplier-profiles --directory "$PROFILE"`. This checks the origin, account and tariffs and prepares both service configurations in a new `profiles.next` directory. Discard incomplete output on error. Keep these files private. Only the worker and the relay need their respective credentials at runtime.
+4. Close sales and let pending work finish. Back up, verify recovery, apply the full provider selection and restart the relay with its new file. Check both channels independently before reopening them. Never assume that replacing a file revokes a password with the supplier.
 
 ```sh
 printf '%s\n' '{"cloudMetrics":true}' | node cf.mjs providers --home "$INSTANCE" --confirm
@@ -70,7 +77,7 @@ Use this profile before the first sale. It cannot settle earlier orders. Retries
    | `priceVersion`   | Raise it with every change of rate or margin                                                          |
    | `eurPerUsd`      | Exchange rate without the margin, at most five decimals                                               |
    | `rateValidUntil` | Last day of that rate, as a date. After it nothing is sold, so renew the file in time.                |
-   | `dataforseo`     | `login` and `password` of an account used for Connect only                                            |
+   | `dataforseo`     | `login` and `password` of the approved DataForSEO account                                             |
    | `openrouter`     | `apiKey` in an object, or `null`                                                                      |
 
 2. Add `templates/connect-relay.yaml` from the package to the Compose files you maintain. The proxy ends TLS for `connect.crawlfoundry.com` and forwards to `127.0.0.1:8360`. The service needs outgoing HTTPS to the supplier. `GET /health` answers 200 when database and settings are ready.

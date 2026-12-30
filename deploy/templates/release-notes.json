@@ -1,10 +1,11 @@
 {
-  "version": "0.0.4",
-  "published": "2026-12-29",
+  "version": "0.0.5",
+  "published": "2026-12-30",
   "automation": "manual",
   "downtimeMinutes": 0,
   "en": {
     "features": [
+      "Open the provider settings from a missing SEO data notice. Cloud and Connect can share a DataForSEO login with separate spending limits and permissions.",
       "In Cloud, connect Google Search Console with read access to your website without enabling paid market data.",
       "Turn a site audit finding into a work package. After you fix the page, run the check again and compare the results.",
       "In Action Center, compare clicks on changed pages over the four weeks before and after the change. See how many days Search Console has reported so far.",
@@ -12,6 +13,7 @@
       "Where Connect offers visitor measurement, confirm the domain and data location once. Your own installation can stay private."
     ],
     "fixes": [
+      "The provider list shows successful Google and Bing sign-in checks for the current credentials.",
       "Free keyword research can save Google Web suggestions without a market service. Run an earlier search again to pick up missing suggestions.",
       "If a Polar refund loses its reply, the app checks the original request before the operator can decide again. A receipt for another payment or refund cannot end this check.",
       "When a visitor renews consent, the tracker resumes counting clicks and scroll depth without counting the page view twice.",
@@ -28,6 +30,7 @@
   },
   "de": {
     "features": [
+      "Öffne die Anbietereinstellungen direkt aus dem Hinweis auf fehlende SEO-Daten. Cloud und Connect können ein DataForSEO-Konto mit getrennten Ausgabenlimits und Freigaben verwenden.",
       "Verbinde in der Cloud die Google Search Console mit Lesezugriff für deine Website. Dafür brauchst du keine kostenpflichtigen Marktdaten.",
       "Erstelle aus einem Befund im Site Audit ein Arbeitspaket. Prüfe die Seite nach der Korrektur erneut und vergleiche die Ergebnisse.",
       "Vergleiche im Action Center die Klicks auf geänderte Seiten in den vier Wochen vor und nach der Änderung. Du siehst, für wie viele Tage Daten aus der Search Console vorliegen.",
@@ -35,6 +38,7 @@
       "Wenn Connect die Besuchermessung anbietet, bestätigst du einmal Domain und Speicherort. Deine eigene Installation kann privat bleiben."
     ],
     "fixes": [
+      "Die Anbieterliste zeigt erfolgreiche Probeanmeldungen bei Google und Bing für die aktuellen Zugangsdaten.",
       "Kostenlose Recherchen speichern Google-Web-Vorschläge auch ohne Marktdienst. Wiederhole eine frühere Suche, um fehlende Vorschläge abzurufen.",
       "Bleibt die Antwort auf eine Polar-Erstattung aus, prüft die App den ursprünglichen Auftrag vor der nächsten Entscheidung. Der Beleg einer anderen Buchung beendet diese Prüfung nicht.",
       "Nach erneuter Einwilligung erfasst der Tracker wieder Klicks und Scrolltiefe, ohne den Seitenaufruf doppelt zu zählen.",

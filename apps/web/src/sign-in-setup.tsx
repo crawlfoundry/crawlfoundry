@@ -58,7 +58,9 @@ export function useSignInSetup(
   async function refresh() {
     const fresh = await steps.load().catch(() => undefined)
     if (fresh) steps.put(fresh)
-    cache.invalidateQueries({ queryKey: ['operator-provider-setups'] }).catch(() => undefined)
+    cache
+      .invalidateQueries({ queryKey: ['operator-providers', data.identity.session] })
+      .catch(() => undefined)
     return fresh
   }
   const bad = (what: ReactNode, fix?: ReactNode, more: Partial<GuideAnswer> = {}): GuideAnswer => ({
@@ -169,11 +171,7 @@ export function useSignInSetup(
         label: freeName(t('gcOwnName', { name: data.identity.name }), accounts),
         shared: false,
       }
-      return client.googleBegin(
-        site.modules?.includes('monitoring')
-          ? { ...account, providers: ['gsc', 'ga4'] }
-          : { ...account, provider: 'gsc' },
-      )
+      return client.googleBegin({ ...account, provider: 'gsc' })
     }
     start()
       .then(({ url }) => {

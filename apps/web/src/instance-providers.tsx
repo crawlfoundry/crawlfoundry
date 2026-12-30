@@ -17,6 +17,8 @@ import { useProviderSetup, useSteps, type Steps } from './provider-setup.tsx'
 import { providerNames, useProviderSettings, type GuidedProvider } from './provider-store.ts'
 import type { ProviderSetupWord } from './setup-words.ts'
 import { SignInGuide } from './sign-in-guide.tsx'
+import { AccessTransfer } from './supplier-access.tsx'
+import { docsLink } from './docs-links.ts'
 import { useSignInSetup } from './sign-in-setup.tsx'
 
 type Way = Pick<ProviderGuideProps, 'sheet' | 'turn' | 'close'>
@@ -70,9 +72,9 @@ function Provider({
   const store = useProviderSettings(session)
   const { data, error } = store.settings
   if (error && !data) return <Unread kind={kind} error={error} again={store.reload} close={way.close} />
-  // Connect and Cloud buy SEO data themselves.
-  if (!data || ((kind === 'dataforseo' || kind === 'seranking') && data.directMarket === false))
-    return null
+  if (!data) return null
+  if ((kind === 'dataforseo' || kind === 'seranking') && data.directMarket === false)
+    return <HostedAccess kind={kind} cloud={data.cloudMarket} close={way.close} />
   return <Stepwise kind={kind} store={store} settings={data} {...way} />
 }
 
@@ -117,6 +119,45 @@ function Unread({
     </Dialog>
   )
 }
+// The operator can inspect the setup without giving the web process a purchasing key.
+function HostedAccess({
+  kind,
+  cloud,
+  close,
+}: {
+  kind: 'dataforseo' | 'seranking'
+  cloud: ProviderSettings['cloudMarket']
+  close: () => void
+}) {
+  const { t, locale } = useWords()
+  const ranking = kind === 'seranking'
+  return (
+    <Dialog title={t(providerNames[kind])} closeLabel={t('close')} close={close}>
+      <div className="stack">
+        {cloud ? (
+          <>
+            <strong>{t(cloud === 'missing' ? 'adCloudMissing' : 'adCloudTariff')}</strong>
+            <p>{t('adCloudWorker')}</p>
+            <p>{t(ranking ? 'adCloudRanking' : 'adCloudChange')}</p>
+            <p className="hint">{t('adCloudVerify')}</p>
+            <AccessTransfer channel="cloud" supplier={kind} />
+          </>
+        ) : (
+          <p>{t('adCloudSeparate')}</p>
+        )}
+        <a
+          className="btn link"
+          href={docsLink(cloud && !ranking ? 'cloudData' : ranking ? 'cloudRanking' : 'sales', locale)}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {t('adCloudAccess')}
+        </a>
+      </div>
+    </Dialog>
+  )
+}
+
 type Known = Loaded & { steps: Steps; setup: NonNullable<Steps['setup']> }
 function Opened({ kind, ...known }: Known) {
   return kind === 'google' || kind === 'bing' ? (

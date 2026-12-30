@@ -171,6 +171,16 @@ await test('the header shows the balance, hides it on request and never invents 
       }
     })
 
+    await t.test('only the operator can open provider setup from a missing balance', async () => {
+      balance = { source: 'unknown', reason: 'setup' }
+      await show({ full: true })
+      await title('Guthaben · Noch kein Datenanbieter eingerichtet · Datenanbieter einrichten')
+      assert.equal(await header.getAttribute('href'), '#/betreiber')
+      await show()
+      await title('Guthaben · Noch kein Datenanbieter eingerichtet')
+      assert.equal(await header.getAttribute('href'), '#/org/guthaben')
+    })
+
     await t.test('loading keeps room for the amount and does not say a number', async () => {
       balance = { source: 'wallet', availableCents: 1000 } as HeaderBalance['balance']
       await show()

@@ -13,6 +13,7 @@ const operator = [
   'Organisationen',
   'Registrierung',
   'Anbieter',
+  'Crawl Foundry Connect',
   'Zahlungen',
   'System',
 ]
@@ -69,6 +70,7 @@ await test('all settings share one place, keep former addresses and follow the r
     ['Betreiber Ganze Installation', 'Organisationen', '/admin/organizations', 'operator-orgs'],
     ['Betreiber Ganze Installation', 'Registrierung', '/admin/registration', 'operator-signup'],
     ['Betreiber Ganze Installation', 'Anbieter', '/admin/providers', 'operator-providers'],
+    ['Betreiber Ganze Installation', 'Crawl Foundry Connect', '/admin/connect', 'operator-connect'],
     ['Betreiber Ganze Installation', 'Zahlungen', '/admin/payments', 'operator-payments'],
     ['Betreiber Ganze Installation', 'System', '/admin/system', 'operator-system'],
     ['Organisation Studio Nord', 'Allgemein', root, 'org-general'],

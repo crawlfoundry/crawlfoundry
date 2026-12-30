@@ -9,7 +9,7 @@ import { useProfileApi } from './domain-profile-api.ts'
 import { Ghost } from './domain-view-charts.tsx'
 import type { AnalysisPrices } from '@crawlfoundry/contracts/competitors'
 import { priceOf, type Line } from './competitors-data.ts'
-import { noFetchText } from './competitors-parts.tsx'
+import { FetchNote, noFetchText } from './competitors-parts.tsx'
 
 // Whether the competitor analysis of the own website was opened by an own fetch.
 // Market data that other areas saved never opens a half analysis.
@@ -126,7 +126,7 @@ export function AnalysisEntry({
           <span className="sub">{t('dvOpenViewInfo')}</span>
         </div>
       ) : (
-        <p className="sub">{t(busy ? 'dvRunningInfo' : noFetchText(prices, domain, market, lines))}</p>
+        <FetchNote label={busy ? 'dvRunningInfo' : noFetchText(prices, domain, market, lines)} />
       )}
       {problem}
     </section>

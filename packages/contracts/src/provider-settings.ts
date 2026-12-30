@@ -385,6 +385,8 @@ export const RendererInactive = z.enum([
 export const ProviderSettings = z.strictObject({
   renderer: RendererInactive.or(z.enum(['ready', 'stopped'])).optional(),
   directMarket: z.literal(false).optional(),
+  // The app sees the Cloud tariff, never the worker's credentials.
+  cloudMarket: z.enum(['missing', 'configured']).optional(),
   items: z.array(ProviderSetting).max(ProviderKind.options.length),
   // A file profile from an earlier setup is used while no setting exists here.
   fallback: z.array(ProviderKind).max(ProviderKind.options.length),

@@ -4,6 +4,18 @@ Rankings, search results, keyword metrics, domain analyses and backlinks come fr
 
 Before you start, make sure that you may store the results for the customer. Compare the [rates of your account](https://docs.dataforseo.com/v3/appendix/user_data/) with the first quote.
 
+## DataForSEO in Cloud
+
+Open **Settings → Operator → Providers → SEO data for Cloud**. The status shows whether the app received a rate card. The market worker holds the password. Prepare the [Cloud rate card](https://github.com/crawlfoundry/crawlfoundry/blob/main/docs/cloud-operator.md#enable-keyword-metrics) for the approved account. To share a DataForSEO account, choose **One login for Cloud and Connect**. The services share the supplier balance and password. Set limits and permissions independently.
+
+1. Use a private operator terminal in the protected Linux profile directory (0700, files 0600). Set `PROFILE` to the absolute path of this directory and run the displayed command from the directory containing `cf.mjs`. A Cloud-only DataForSEO account requires `cloud-card`. For SE Ranking, put only the agreed `account`, `basis`, `credits` and `eurPer1000Units` in `cloud-ranking-terms`.
+2. Copy the one-time code only from your own terminal. Enter it with the new API credentials in settings. The browser encrypts them locally. Paste only the encrypted response into the same terminal. Close the dialog afterwards.
+3. The tool writes a new file ending in `.next` and leaves the active file intact. Check the target and account. Back up and verify recovery before activation. For a shared login use `dataforseo.next` to [prepare both service profiles](https://github.com/crawlfoundry/crawlfoundry/blob/main/docs/cloud-operator.md#enable-keyword-metrics). For a Cloud-only account install the reviewed file as `cloud-supplier` and apply the **complete** provider selection including `cloudMetrics`. Retain existing sources. For SE Ranking use the prepared file for the preview below. A purchase requires separate confirmation.
+
+## Provider access for Connect
+
+Open **Settings → Operator → Crawl Foundry Connect**. For a shared login follow the steps above. For a separate account use the private sales profile `connect-relay` and the matching Connect code. Follow the [Cloud procedure](#dataforseo-in-cloud). Rotation preserves account identity, signing material and other suppliers. Install the reviewed file after backup and restart the relay in a maintenance window. Initial setup or a new purchasing account requires an [approved sales profile](https://github.com/crawlfoundry/crawlfoundry/blob/main/docs/cloud-operator.md). A pairing-only relay has no sales account.
+
 ## When a data request fails
 
 If the supplier refuses access or the account has too little credit, the operator can open the supplier from the message. Hover over the link to see its name. The link follows the original order even after a change of supplier. Only the signed-in operator of the installation sees it, and only for purchases on their own account.

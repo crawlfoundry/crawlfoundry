@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout } from 'node:timers/promises'
+import { compactDecrypt, exportSPKI, generateKeyPair } from 'jose'
 import { Client } from 'pg'
 import type { Page, Route } from 'playwright'
 import type { MailSettings, MailSetup } from '@crawlfoundry/contracts/mail'
@@ -178,6 +179,8 @@ await test('Google is set up once for all websites and proven by a sign-in of th
   await context.route('https://accounts.google.com/**', async (route) => {
     const args = new URL(route.request().url()).searchParams
     assert.equal(args.get('client_id'), client.id)
+    assert.match(args.get('scope') ?? '', /webmasters.readonly/)
+    assert.doesNotMatch(args.get('scope') ?? '', /analytics/)
     const back = new URLSearchParams({ state: args.get('state') ?? '' })
     if (answer === 'cancelled') back.set('error', 'access_denied')
     else back.set('code', 'fixture-' + answer)
@@ -194,7 +197,7 @@ await test('Google is set up once for all websites and proven by a sign-in of th
   const cloud = 'https://console.cloud.google.com/'
   await page.goto(site.origin + '/admin/providers')
   await main.getByRole('button', { name: 'Einrichten: Google-Zugang' }).click()
-  await guide.title('Drei Dienste aktivieren')
+  await guide.title('Search Console aktivieren')
   await leads('Search Console', cloud + 'apis/library/searchconsole.googleapis.com')
   await leads('Analytics Admin', cloud + 'apis/library/analyticsadmin.googleapis.com')
   await leads('Analytics Data', cloud + 'apis/library/analyticsdata.googleapis.com')
@@ -243,6 +246,10 @@ await test('Google is set up once for all websites and proven by a sign-in of th
   await guide.looks('fertig')
   await guide.press('Fertig')
   await guide.window.waitFor({ state: 'hidden' })
+  const access = main.getByRole('listitem').filter({ hasText: 'Google-Zugang' })
+  await access.getByText('Funktioniert').waitFor()
+  await page.reload()
+  await access.getByText('Funktioniert').waitFor()
   await page.goto(site.origin + '/admin/providers/google')
   await guide.title('Google steht allen Websites offen')
   await guide.window.getByText(/^Angemeldet am /).waitFor()
@@ -289,6 +296,7 @@ await test('Bing is set up once for all websites and proven by a sign-in of the 
   await guide.title('Bing steht allen Websites offen')
   await guide.press('Fertig')
   await guide.window.waitFor({ state: 'hidden' })
+  await main.getByRole('listitem').filter({ hasText: 'Bing-Zugang' }).getByText('Funktioniert').waitFor()
   p.clean()
 })
 
@@ -450,5 +458,67 @@ await test('the first setup opens the same windows and gets them back after a si
   await page.goto(site.origin + '/admin/providers/github?github=ready')
   await guide.title('GitHub steht allen Websites offen')
   assert.equal(new URL(page.url()).pathname, '/admin/providers/github')
+  p.clean()
+})
+
+await test('Cloud and Connect prepare a credential change only for the selected recipient', async () => {
+  await using p = await operator()
+  const { page, site, main } = p
+  let leaked = false
+  const secret = 'fixture-password-1234'
+  page.on('request', (request) => {
+    if (request.url().includes(secret) || request.postData()?.includes(secret)) leaked = true
+  })
+  await page.route('**/api/v1/operator/providers', async (route) => {
+    const response = await route.fetch()
+    const json: unknown = await response.json()
+    await route.fulfill({
+      response,
+      json: { ...(json as object), directMarket: false, cloudMarket: 'missing' },
+    })
+  })
+  await page.goto(site.origin + '/admin/providers')
+  await main.getByRole('button', { name: 'Einrichten: DataForSEO' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText('Cloud-Tarif fehlt').waitFor()
+  assert.equal(new URL(page.url()).pathname, '/admin/providers/dataforseo')
+  const { publicKey, privateKey } = await generateKeyPair('ECDH-ES', { crv: 'P-256' })
+  const key = (await exportSPKI(publicKey)).split('\n').slice(1, -1).join('')
+  async function enter(code: string, ranking = false) {
+    await dialog.getByLabel(/Einmalcode/).fill(code)
+    await dialog.getByLabel(ranking ? 'Anbieterkonto' : 'API-Login').fill('operator@example.test')
+    await dialog.getByLabel(ranking ? 'API-Schlüssel' : 'API-Passwort').fill(secret)
+    await dialog.getByRole('button', { name: 'Änderung verschlüsseln' }).click()
+  }
+  await enter('connect.dataforseo.' + key)
+  await dialog.getByRole('alert').waitFor()
+  await enter('shared.dataforseo.' + key)
+  const response = dialog.locator('code.ad-transfer')
+  async function verify(code: string, account: object) {
+    await dialog.getByRole('button', { name: 'Verschlüsselte Antwort kopieren' }).waitFor()
+    const token = await response.innerText()
+    assert.ok(!token.includes(secret))
+    const { plaintext } = await compactDecrypt(token, privateKey)
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(plaintext)), { code, account })
+    assert.equal(await dialog.locator('input').count(), 0)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Verwerfen', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  await verify('shared.dataforseo.' + key, { login: 'operator@example.test', password: secret })
+  await page.locator('.settings-nav').getByRole('link', { name: 'Crawl Foundry Connect' }).click()
+  await main.getByRole('button', { name: 'Zugang wechseln: DataForSEO' }).click()
+  const shared = dialog.getByRole('checkbox', { name: 'Ein Zugang für Cloud und Connect' })
+  assert.equal(await shared.isChecked(), true)
+  await dialog.getByLabel('API-Passwort').fill(secret)
+  await shared.uncheck()
+  assert.equal(await dialog.getByLabel('API-Passwort').inputValue(), '')
+  await enter('connect.dataforseo.' + key)
+  await verify('connect.dataforseo.' + key, { login: 'operator@example.test', password: secret })
+  await main.getByRole('button', { name: 'Zugang wechseln: SE Ranking' }).click()
+  await page.setViewportSize({ width: 375, height: 820 })
+  await enter('connect.seranking.' + key, true)
+  await verify('connect.seranking.' + key, { account: 'operator@example.test', apiKey: secret })
+  assert.equal(leaked, false)
   p.clean()
 })

@@ -62,7 +62,11 @@ async function offer(
   }
 }
 
-await test('Cloud and Connect sell independently and settle against one paid balance', async () => {
+await test('Cloud and Connect sell independently and settle against one paid balance', () =>
+  launch(false))
+await test('sharing a login keeps the two sales decisions and charges separate', () => launch(true))
+
+async function launch(shared: boolean) {
   await using stack = new AsyncDisposableStack()
   const cloud = await agreedCloud(stack)
   const { epoch, call, bank, payment, wallet, foreignOrg } = cloud
@@ -99,13 +103,18 @@ await test('Cloud and Connect sell independently and settle against one paid bal
       posts[channel]++
       return Promise.resolve(metrics(request, { cost: 0.0138, demo: true }))
     }
-  const direct = cloudKeywordSource(cloud.secret, cloud.origin, epoch, simulate('cloud'))
+  const { card, account } = cloud.secret
+  const secret = shared
+    ? { account, card: { ...card, sharedLogin: true, connectLoginHash: card.approvedLoginHash } }
+    : cloud.secret
+  const direct = cloudKeywordSource(secret, cloud.origin, epoch, simulate('cloud'))
   const config = relayConfig({
     ...relaySettings,
-    dataforseo: { login: 'relay@example.org', password: randomUUID() },
+    dataforseo: shared ? account : { login: 'relay@example.org', password: randomUUID() },
     eurPerUsd: '1',
   })
-  assert.equal(config.accounts.dataforseo, cloud.secret.card.connectLoginHash)
+  assert.equal(config.accounts.dataforseo, secret.card.connectLoginHash)
+  assert.notEqual(config.accounts.dataforseo, cloud.profile)
   assert.deepEqual(await wallet(), { balance: 1000, reserved: 0 })
   await bank.credit(payment)
   // Neither opening the channel nor recording terms alone enables a purchase.
@@ -226,4 +235,4 @@ await test('Cloud and Connect sell independently and settle against one paid bal
   assert.deepEqual(report.findings, [])
   assert.equal(report.matched, true)
   assert.equal(report.debtCents, 0)
-})
+}

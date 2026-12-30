@@ -348,12 +348,7 @@ export function SignInGuide({ access, close, ...way }: Way & { access: SignInAcc
           <SketchGroup n={first + 1}>
             <strong>{t('gxUnchecked')}</strong>
           </SketchGroup>
-          <SketchTicks
-            n={first + 2}
-            label={app}
-            items={[t('gxSeeSearch'), t('gxSeeAnalytics')]}
-            single
-          />
+          <SketchTicks n={first + 2} label={app} items={[t('gxSeeSearch')]} single />
         </Sketch>
       ) : (
         <Sketch host="bing.com" first={first}>

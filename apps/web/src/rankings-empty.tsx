@@ -6,7 +6,7 @@ import { useLocked } from './empty-state-owner.tsx'
 // Before the first tracked keyword every tab of Rankings shows the same state
 // before the shape of its own content.
 // Without market data the same state names the provider set-up instead: the
-// operator gets the modal, everyone else reads who can (useProviderBlock).
+// operator gets the settings link, everyone else reads who can (useProviderBlock).
 export function RankingsEmpty({
   tab,
   action,

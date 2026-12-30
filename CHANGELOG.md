@@ -4,6 +4,8 @@ Crawl Foundry has a [Docker preview](README.md) and no stable release yet. The n
 
 ## Unreleased
 
+- Operators can go straight to missing SEO provider settings and prepare encrypted credential changes. Cloud and Connect can use one DataForSEO login with separate limits and permissions. The provider list shows successful Google and Bing sign-in checks.
+
 - If the first audit price fails to load, retry or add the website without starting an audit.
 
 - Cloud operators can connect [Google Search Console](docs/public/installation.md#google-search-console-and-google-analytics) independently of the market data service. Choose the matching property for each website.
@@ -256,6 +258,8 @@ Crawl Foundry has a [Docker preview](README.md) and no stable release yet. The n
 - The interface and the guides are available in English and German.
 
 ## Unveröffentlicht
+
+- Betreiber können fehlende SEO-Zugänge direkt öffnen und Änderungen verschlüsselt vorbereiten. Cloud und Connect können einen DataForSEO-Zugang mit getrennten Limits und Freigaben verwenden. Die Anbieterliste zeigt erfolgreiche Anmeldungen bei Google und Bing.
 
 - Wenn der Preis der ersten Prüfung nicht lädt, kannst du es erneut versuchen oder die Website ohne Prüfung hinzufügen.
 

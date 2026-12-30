@@ -26,6 +26,7 @@ const profile = z.strictObject({
   epoch: z.uuid(),
   approvedLoginHash: fingerprint,
   connectLoginHash: fingerprint,
+  sharedLogin: z.literal(true).optional(),
   priceVersion: RateCard.shape.priceVersion.min(2),
   validUntil: RateCard.shape.validUntil,
   eurPerUsd: directSettings.shape.eurPerUsd,
@@ -40,7 +41,8 @@ export function cloudCard(raw: unknown, origin: string, epoch: string) {
     !match.success ||
     match.data.origin !== origin ||
     match.data.epoch !== epoch ||
-    match.data.approvedLoginHash === match.data.connectLoginHash ||
+    (match.data.approvedLoginHash === match.data.connectLoginHash) !==
+      (match.data.sharedLogin === true) ||
     match.data.validUntil <= Date.now()
   )
     throw new Error('Invalid Cloud metrics configuration')

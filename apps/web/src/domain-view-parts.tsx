@@ -198,7 +198,7 @@ function BlockedCard({ shared, status }: { shared: Shared; status: CardStatus })
   const group = status.due.some(isLinkModule) ? 'backlinks' : 'keywords'
   const offer = shared.statusList.find((s) => s.group === group)
   const reason = offer && fetchBlock({ ...offer, market: shared.market, groups: [group] })
-  const provider = useProviderBlock(offer?.blocked, shared.refresh)
+  const provider = useProviderBlock(offer?.blocked)
   const lock = useLocked(reason === 'rights')
   if (!reason) return <span className="dv-state-text">{t('dvNoData')}</span>
   return ofSelection(reason) ? (

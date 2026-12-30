@@ -5,6 +5,7 @@ import { isLinkModule } from '@crawlfoundry/contracts/domain-profile'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import type { CompetitorTimeline } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
+import { ProviderLinkAction } from './empty-state-owner.tsx'
 import { blockNote, priceBlock, type FetchBlock } from './fetch-block.ts'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
@@ -210,6 +211,15 @@ export function noFetchText(
   return block ? analysisBlock[block] : 'caNoMarket'
 }
 
+export function FetchNote({ label }: { label: Label }) {
+  const { t } = usePage()
+  return (
+    <span className="sub ca-muted">
+      {t(label)} {label === 'caNoSupplier' && <ProviderLinkAction />}
+    </span>
+  )
+}
+
 export function FetchButton({
   shared,
   lines,
@@ -227,9 +237,7 @@ export function FetchButton({
   const price = usePriceText(shared, lines)
   if (!lines.some(shared.due)) return null
   if (!shared.prices?.canBuy || !price)
-    return (
-      <span className="sub ca-muted">{t(noFetchText(shared.prices, domain, shared.market, lines))}</span>
-    )
+    return <FetchNote label={noFetchText(shared.prices, domain, shared.market, lines)} />
   const text = small
     ? price
     : `${lines.some(shared.stored) ? t('caRefresh') : (label ?? t('caFetch'))} · ${price}`
